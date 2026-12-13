@@ -40,7 +40,9 @@ describe('a new hosted owner: nothing asked until Admin', () => {
       // fail for that, never for a step-up)
       note('updateCredentialSettings', await owner.try('PATCH', '/api/admin/credential-settings', { sharedSubscriptions: true, acknowledgedSharedSubscriptionRisk: true }))
       note('startCredentialLogin', await owner.try('POST', '/api/admin/credential-logins', { kind: 'chatgpt', label: 'ChatGPT', acknowledgedPlanNotice: true }))
-      // a Welcome write (the tools step's recommended tools), then its last step finishes it
+      // Welcome writes: the skills step's install from our catalog, the tools step's recommended tools; then its last
+      // step finishes it
+      note('installSkillPack', await owner.try('POST', '/api/onboarding/packs/general/install', { skills: [] }))
       note('updateSettings recommendedTools', await owner.try('PATCH', '/api/admin/settings', { recommendedTools: [] }))
       for (const id of ['profile', 'skills', 'files', 'tools', 'invite']) note(`welcome step ${id}`, await owner.try('PATCH', '/api/onboarding/welcome', { step: { id, state: 'skipped' } }))
       expect(refused).toEqual([])
@@ -56,5 +58,34 @@ describe('a new hosted owner: nothing asked until Admin', () => {
       if (prev === undefined) delete process.env.MYCEL_ADMIN_STEP_UP; else process.env.MYCEL_ADMIN_STEP_UP = prev
       await h.close()
     }
+  })
+})
+
+// What the Welcome's own screens call (pages/Welcome.tsx, components/onboarding/, lib/welcome*, store/welcome*, the skills
+// step's PackRows.tsx), by name
+// (API.x) or by address: every admin or owner endpoint among them carries a tag that answers without a step-up in the
+// Welcome, so a new endpoint there cannot bring the 12-07 prompt back. Dialogs a click opens from there (the team's
+// Google data, a team connection's template, Admin pages) live in other folders and ask on purpose.
+describe('the Welcome names no endpoint that would ask', () => {
+  test('every admin or owner endpoint its screens call is setup, own, member-view or exempt-ai', () => {
+    const fs = require('node:fs') as typeof import('node:fs')
+    const path = require('node:path') as typeof import('node:path')
+    const web = path.join(import.meta.dir, '../../web/src')
+    const files = ['pages/Welcome.tsx', ...fs.readdirSync(path.join(web, 'components/onboarding')).filter((f) => /\.tsx?$/.test(f)).map((f) => `components/onboarding/${f}`),
+      ...['lib', 'store'].flatMap((d) => fs.readdirSync(path.join(web, d)).filter((f) => /^welcome.*\.tsx?$/i.test(f)).map((f) => `${d}/${f}`)),
+      // what the skills step installs with (SkillsStep.tsx → installPacks)
+      'components/skills/PackRows.tsx']
+    const src = files.map((f) => fs.readFileSync(path.join(web, f), 'utf8')).join('\n')
+    // ConnectAi.tsx reads Admin's list only from an older server without the AI access's team ways
+    const KNOWN = new Set(['listCredentials'])
+    const bad: string[] = []
+    for (const { name, ep } of listEndpoints()) {
+      const n = String(name)
+      if (ep.auth === 'user' || ep.auth === 'public' || ep.stepUp || KNOWN.has(n)) continue
+      const byName = new RegExp(`\\b(API|[A-Z_]+)\\.${n}\\b`).test(src)
+      const byPath = !ep.path.includes(':') && src.includes(`'${ep.path}`)
+      if (byName || byPath) bad.push(`${n} ${ep.method} ${ep.path}`)
+    }
+    expect(bad).toEqual([])
   })
 })

@@ -65,7 +65,10 @@ const SETUP_PINNED = ['applyOrganize', 'createSkillShare', 'createTeamIntegratio
   // the tools step and the end screen read the Slack connector's state
   'slackAdmin',
   // the company card's brand preview (CompanyCard.tsx, added after 0.39.0 while the step-up was off)
-  'welcomeBrandPreview',
+  'welcomeBrandPreview', 'welcomeBrandPicture',
+  // the skills step installs from our own catalog (SkillsStep.tsx → PackRows.tsx); it never overwrites a skill the team
+  // has (status 'taken'), and the owner's 12-13 rule (nothing asked in the Welcome) replaces "installs are never setup"
+  'installSkillPack',
   // the invite step's team link (TeamLinkPanel.tsx): its groups and skill, turning it off
   'updateTeamLink', 'revokeTeamLink',
   // the team files step adds the people who should see the files to the team's group (TeamFilesStep.tsx)
@@ -112,15 +115,11 @@ describe('the contract table (enforceAuth)', () => {
     }
   })
 
-  test('the setup, member-view, own and exempt-ai lists are pinned; team catalog installs are never setup', () => {
+  test('the setup, member-view, own and exempt-ai lists are pinned', () => {
     expect(managing.filter(({ ep }) => ep.stepUp === 'setup').map(({ name }) => name as string).sort()).toEqual([...SETUP_PINNED].sort())
     expect(managing.filter(({ ep }) => ep.stepUp === 'member-view').map(({ name }) => name as string).sort()).toEqual([...MEMBER_VIEW_PINNED].sort())
     expect(managing.filter(({ ep }) => ep.stepUp === 'own').map(({ name }) => name as string).sort()).toEqual([...OWN_PINNED].sort())
     expect(managing.filter(({ ep }) => ep.stepUp === 'exempt-ai').map(({ name }) => name as string).sort()).toEqual([...EXEMPT_AI_PINNED].sort())
-    const install = all.find(({ name }) => name === 'installSkillPack')
-    expect(install).toBeTruthy()
-    expect(install!.ep.stepUp).toBeUndefined()
-    expect(verdict(install!.ep, 'owner', true, true)).toBe('forbidden step_up_required')
   })
 })
 

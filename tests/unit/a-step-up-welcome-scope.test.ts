@@ -171,10 +171,11 @@ describe('S3: the team AI connection in the window', () => {
       const access = await owner.call('GET', '/api/me/ai-access')
       expect(Array.isArray(access.teamWays.allowedKinds)).toBe(true)
       expect(typeof access.teamWays.sharedSubscriptions).toBe('boolean')
-      // a check: only a team connection this owner made (exempt-ai, docs/decisions/20261213-admin-mfa-passkey-sms.md)
+      // a check: only the team's only connection, made by this owner (exempt-ai, docs/decisions/20261213-admin-mfa-passkey-sms.md)
       const old = insertTeamConnection(h, { by: uid, at: at(h, -3600_000) })
       expect(forbidden(await owner.try('POST', `/api/admin/credentials/${old}/check`))).not.toBe('403 step_up_required')
       const others = insertTeamConnection(h, { by: null })
+      expect(forbidden(await owner.try('POST', `/api/admin/credentials/${old}/check`))).toBe('403 step_up_required')
       expect(forbidden(await owner.try('POST', `/api/admin/credentials/${others}/check`))).toBe('403 step_up_required')
       // the team has a connection now: no second one through the window
       expect(forbidden(await owner.try('POST', '/api/admin/credential-logins', login))).toBe('403 step_up_required')

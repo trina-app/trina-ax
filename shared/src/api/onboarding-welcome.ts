@@ -254,7 +254,7 @@ export const WELCOME = {
     summary: 'Put the website\'s pictures and a company intro file (named in the team\'s language, unless the owner gave intro files) into the team\'s brand folder, with no AI (owner). Writes only what is missing.' }),
   welcomeBrandPreview: endpoint({ method: 'GET', path: '/api/onboarding/welcome/brand/preview', auth: 'owner', stepUp: 'setup', owner: 'B', response: WelcomeBrandPreview,
     summary: 'What the welcome steps\' company card shows (owner): the team logo or the website\'s logo kept by the latest website reading, whether saving makes it the team logo, and up to four of the website\'s pictures saving puts into the brand folder. Stored copies only; nothing is fetched.' }),
-  welcomeBrandPicture: endpoint({ method: 'GET', path: '/api/onboarding/welcome/brand/picture', auth: 'owner', owner: 'B', query: WelcomeBrandPictureQuery, response: stream(false),
+  welcomeBrandPicture: endpoint({ method: 'GET', path: '/api/onboarding/welcome/brand/picture', auth: 'owner', stepUp: 'setup', owner: 'B', query: WelcomeBrandPictureQuery, response: stream(false),
     summary: 'The bytes of one picture the preview names (owner): PNG, JPEG or WebP by its bytes, the stored copy, never the website. 404 when it is gone. A request another site starts (Fetch Metadata) is refused.' }),
   getResultSuggestion: endpoint({ method: 'GET', path: '/api/onboarding/suggestion', auth: 'user', owner: 'B',
     query: z.object({ chatId: z.string().min(1).max(64), messageId: z.string().min(1).max(64), phone: z.enum(['0', '1']).optional() }), response: z.object({ suggestion: ResultSuggestion.nullable() }),

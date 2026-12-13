@@ -51,7 +51,7 @@ export function registerCredentialRoutes(kit: RouteKit, ctx: AppContext) {
   // an existing team connection in again where the server proves it is the same account (a ChatGPT sign-in: its account
   // is compared before the token is stored, credentials/login.ts storeChatgpt). Anything else (a second connection,
   // other assignments or priority, a reconnect that could swap the account) asks: otherwise an unconfirmed admin could
-  // route every member's chats through an account they hold. A check only of a team connection the caller made; a
+  // route every member's chats through an account they hold. A check only of the team's only connection, made by the caller; a
   // sign-in stopped only if it is the caller's own. (Review of fix/admin-step-up-qa S3, kept for every owner and admin.)
   const refuse = (): never => fail('forbidden', undefined, { params: { reason: 'step_up_required' } })
   const teamHasConnection = () => teamConnectionExists(ctx.db)
@@ -90,7 +90,10 @@ export function registerCredentialRoutes(kit: RouteKit, ctx: AppContext) {
   kit.handle(API.checkCredential, async ({ c, params, auth }) => {
     if (!canManage(auth)) {
       const row = ctx.db.query('SELECT created_by, owner_user_id FROM engine_credentials WHERE id = ?').get(params.id) as { created_by: string | null; owner_user_id: string | null } | null
-      if (!row || row.owner_user_id !== null || row.created_by !== auth.user.id) refuse()
+      // the caller's own team connection, and the team's only one (the first connection just made, or the one signed in
+      // again): a check of any other asks
+      const teamRows = (ctx.db.query('SELECT COUNT(*) AS n FROM engine_credentials WHERE owner_user_id IS NULL').get() as { n: number }).n
+      if (!row || row.owner_user_id !== null || row.created_by !== auth.user.id || teamRows !== 1) refuse()
     }
     const r = await checkCredential(cc(), params.id, auth.user.id, loc(c))
     changed()
