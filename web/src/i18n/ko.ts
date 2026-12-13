@@ -8341,6 +8341,7 @@ export const ko = {
   "accessRequest.add": "추가",
   "accessRequest.decline": "거절",
   "chat.shareFiles.keep": "원본은 내 파일에 그대로 있어요. 채팅을 삭제하면 채팅의 사본도 함께 삭제돼요.",
+  "chat.shareFiles.line": "이 채팅의 파일 {n}개도 함께 볼 수 있어요.",
   "chat.shareFiles.include": "파일도 같이 공유 ({n}개)",
   "chat.shareFiles.hint": "채팅에 사본이 생겨요. 원본은 그대로예요.",
   "chat.shareFiles.changed": "그사이 파일이 바뀌었어요. 목록을 확인하고 다시 눌러 주세요.",

@@ -8296,6 +8296,7 @@ export const es: Record<MessageKey, string> = {
   "accessRequest.add": "Añadir",
   "accessRequest.decline": "Rechazar",
   "chat.shareFiles.keep": "Sus originales se quedan en Mis archivos. Las copias del chat se eliminan si se elimina el chat.",
+  "chat.shareFiles.line": "{n, plural, one {También pueden abrir el archivo de este chat.} other {También pueden abrir los # archivos de este chat.}}",
   "chat.shareFiles.include": "Compartir también los archivos ({n})",
   "chat.shareFiles.hint": "El chat recibe copias. Sus originales no cambian.",
   "chat.shareFiles.changed": "Los archivos cambiaron desde entonces. Revise la lista y vuelva a pulsar.",

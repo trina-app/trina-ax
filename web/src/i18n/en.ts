@@ -8343,6 +8343,7 @@ export const en: Record<MessageKey, string> = {
   "accessRequest.add": "Add",
   "accessRequest.decline": "Decline",
   "chat.shareFiles.keep": "Your originals stay in My files. The chat's copies go away if the chat is deleted.",
+  "chat.shareFiles.line": "{n, plural, one {They can open the # file of this chat too.} other {They can open the # files of this chat too.}}",
   "chat.shareFiles.include": "Share the files too ({n})",
   "chat.shareFiles.hint": "The chat gets copies. Your originals stay put.",
   "chat.shareFiles.changed": "The files changed since. Check the list, then press again.",

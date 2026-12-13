@@ -112,6 +112,7 @@ import type { ChatRuntime } from './runtime'
 import { blankTeamAttachment, stopReasonOf, type MessageRow } from './store'
 import { attachmentLines } from './attachment-lines'
 import { sharedCopyMap } from './chat-files-share'
+import { chatFileReader } from './chat-file-grant'
 import { chatKindOf } from './place-ctx'
 import { BROWSER_TOOL_NAMES } from '../realtime/browser-tools'
 import { buildToolSet, widenOf, type ChatToolSet } from './tools'
@@ -1720,6 +1721,9 @@ export class TurnExec {
     // a shared chat too (docs/decisions/20261126-shared-chat-everything.md): such a file's owner's place goes through the
     // read card there (sharedSources granted), as any place someone in the chat cannot open
     this.files.grantReads = !guestPrompt && !this.restricted && !confidential && !this.slackChat && !this.templateScope && spec.clientKind !== 'schedule'
+    // a file this chat lists as its own opens for everyone the chat is shared with (chat/chat-file-grant.ts), for their
+    // AI too: read only, where a file shared one by one is read, and only while the chat is shared with people
+    this.files.chatReader = this.files.grantReads ? (rel) => (chatKindOf(this) === 'people' ? chatFileReader(rt.ctx, spec.userId, spec.chatId, rel) : null) : null
     // the person's own reads of the answers above on this branch (chat/carried-reads.ts): not for a guest or a restricted
     // run (theirs stay per answer); a failure only means a read again, as before
     this.carryReads = !guestTurn && mayCarryReads(rt.db, spec.userId, this.restricted)

@@ -275,6 +275,10 @@ export class TurnFiles {
    * box_shell and whose commands run in a work folder (chat/tools.ts); null everywhere else (a sub-agent's view, remote
    * MCP, a scheduled run, a guest, a confidential chat, a project chat). Looked up again at every call. */
   workFolder: (() => WorkFolder | null) | null = null
+  /** a team file this chat lists as its own, which everyone the chat is shared with may read through it (chat/
+   * chat-file-grant.ts chatFileReader): the person whose read it is, or null. Set by a chat turn's main AI in a chat
+   * shared with people (chat/turn.ts); null everywhere else. Read only: FileService.readAuth alone asks it */
+  chatReader: ((rel: string) => Principal | null) | null = null
   /** why there is no work folder to open now (devenv/work-files.ts NoWorkWhy), set with workFolder; null: this chat has
    * none (elsewhere). A sub-agent's view answers 'helper'. */
   workWhy: (() => NoWorkWhy) | null = null
@@ -404,8 +408,8 @@ export class TurnFiles {
     return new Proxy(this, {
       // a sub-agent (or a call whose agent is not known) never opens the chat's work folder or its files (chat:files/): the
       // main AI looks at results
-      get: (t, k) => (k === 'readHashes' ? own : k === 'agent' ? agent : k === 'agentView' ? true : k === 'carried' ? sub() : k === 'workWhy' ? helperWhy : k === 'workFolder' || k === 'workOldPath' || k === 'workRenewed' || k === 'chatPlace' || k === 'syncPlace' || k === 'placeInput' ? null : Reflect.get(t, k, t)),
-      set: (t, k, v) => (k === 'readHashes' || k === 'agent' || k === 'agentView' || k === 'carried' || k === 'workFolder' || k === 'workWhy' || k === 'workOldPath' || k === 'workRenewed' || k === 'chatPlace' || k === 'syncPlace' || k === 'placeInput' ? false : Reflect.set(t, k, v, t)),
+      get: (t, k) => (k === 'readHashes' ? own : k === 'agent' ? agent : k === 'agentView' ? true : k === 'carried' ? sub() : k === 'workWhy' ? helperWhy : k === 'workFolder' || k === 'workOldPath' || k === 'workRenewed' || k === 'chatPlace' || k === 'syncPlace' || k === 'placeInput' || k === 'chatReader' ? null : Reflect.get(t, k, t)),
+      set: (t, k, v) => (k === 'readHashes' || k === 'agent' || k === 'agentView' || k === 'carried' || k === 'workFolder' || k === 'workWhy' || k === 'workOldPath' || k === 'workRenewed' || k === 'chatPlace' || k === 'syncPlace' || k === 'placeInput' || k === 'chatReader' ? false : Reflect.set(t, k, v, t)),
     })
   }
 }
@@ -626,6 +630,14 @@ export class FileService {
       return g
     }
     try { return authorize(this.fx, this.rules(), user, input, 'read') } catch (e) {
+      // a file of this chat that the chat's people open through it (chat/chat-file-grant.ts): read as the person whose
+      // file it is, exactly that path; the main AI only (a sub-agent's view has no chat). Counted as a grant read, like
+      // a file shared with the person: someone else's words are in the turn
+      if ((e instanceof Denied || e instanceof ToolError) && !ctx.files.agentView && typeof input === 'string') {
+        let g: Authorized | null = null
+        try { const reader = ctx.files.chatReader?.(input) ?? null; if (reader) g = authorize(this.fx, this.rules(), reader, input.trim().normalize('NFC').replace(/^(?:\.?\/)+/, '').replace(/\/+$/, ''), 'read') } catch {}
+        if (g?.st?.isFile()) { ctx.files.grantReadPaths.add(g.rel); return g }
+      }
       if (!this.shared || !ctx.files.grantReads || !(e instanceof Denied || e instanceof ToolError)) throw e
       let g: Authorized | null = null
       try { g = this.shared.at(user, input) } catch {}

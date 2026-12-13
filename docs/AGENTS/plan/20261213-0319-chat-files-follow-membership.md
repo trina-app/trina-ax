@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-13
 - Branch: `fix/chat-files-follow-membership`
-- Status: in progress
+- Status: done
 - Where: server/src/chat, server/src/routes/files.ts, server/src/files/service.ts, web/src (FileBody, ChatShareDialog). Why: the access rule lives with chat sharing (docs/REPOSITORY-RULES.md)
 - Version impact: minor (a new optional `chat` query on three file routes and a new optional audience field; no migration)
 
@@ -61,4 +61,7 @@ web unit for the share dialog, web e2e share-chat-files.
 
 ## Result
 
-(filled in at the end)
+Built as planned. The server keeps sending `madeFiles` in the audience for an older app (its copy step still works
+there); this app shows only the line. HWP page previews and an HTML page's embedded files are not read through the
+chat (Download works). Tests: tests/unit/chat-file-grant.test.ts, tests/security/chat-file-grant.test.ts, the dialog's
+web unit test and web/test/e2e/share-chat-files.spec.ts rewritten for the rule.

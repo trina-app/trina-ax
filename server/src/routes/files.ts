@@ -50,6 +50,7 @@ import { deleteProjectForGood } from '../chat/project-delete'
 import { HttpError } from '../http/errors'
 import { openableTurnChats } from '../chat/version-chats'
 import { chatFilesOf } from '../chat/chat-files'
+import { chatFileReader } from '../chat/chat-file-grant'
 import type { HistoryResponse } from '@mycel/shared/api'
 import { isManager } from '../policy/access'
 
@@ -121,8 +122,24 @@ export const filesRoutes: RouteModule = {
     // which names an upload would take (QA TC-7241: Replace or keep both is asked first)
     kit.handle(API.namesTaken, ({ c, body, auth }) => mapErrors(c.get('locale'), () => svc.namesTaken(auth.user.id, body.folder, body.names)))
 
+    /** A read of one team file by the caller, or, where their own access refuses it and the request names the chat it
+     * was opened from, by the person whose file that chat lists (chat/chat-file-grant.ts: read only, exactly that
+     * file, checked again at every read). Without a chat, or not such a file: the caller's own refusal, unchanged. */
+    const asReader = async <T>(userId: string, chat: string | undefined, rel: string, run: (readerId: string, viaChat: boolean) => T | Promise<T>): Promise<T> => {
+      try { return await run(userId, false) } catch (e) {
+        if (!chat) throw e
+        const reader = chatFileReader(ctx, userId, chat, rel)
+        if (!reader) throw e
+        return await run(reader.id, true)
+      }
+    }
+
     kit.handle(API.content, ({ c, query, auth }) => mapErrors(c.get('locale'), async () => {
-      const r = await svc.content(auth.user.id, query.path, query.maxBytes)
+      // through a chat: read only for the caller, whatever the writer may do
+      const r = await asReader(auth.user.id, query.chat, query.path, async (id, viaChat) => {
+        const got = await svc.content(id, query.path, query.maxBytes)
+        return viaChat ? { ...got, access: 'read' as const } : got
+      })
       c.header(CONTENT_SHA_HEADER, r.sha256)
       return r
     }))
@@ -131,8 +148,9 @@ export const filesRoutes: RouteModule = {
     // programs and scripts are kept out of the team's files under any name a person gives them (uploads/file-type.ts)
     kit.handle(API.saveContent, ({ c, body, auth }) => mapErrors(c.get('locale'), () => { assertNameAllowed(body.path, c.get('locale'), 'body.path'); assertStorageRoom(Buffer.byteLength(body.content)); return svc.save(auth.user.id, body.path, body.content, body.baseSha256) }), { jsonLimit: 25 * 1024 * 1024 })
 
-    kit.handle(API.download, ({ c, query, auth }) => mapErrors(c.get('locale'), () => {
-      const f = svc.fileForDownload(auth.user.id, query.path, !query.preview && query.disposition === 'attachment')
+    kit.handle(API.download, ({ c, query, auth }) => mapErrors(c.get('locale'), async () => {
+      // an HTML page's embedded file is never read through a chat (its page's readers are the folder rules' own)
+      const f = await asReader(auth.user.id, query.embedIn === undefined ? query.chat : undefined, query.path, (id) => svc.fileForDownload(id, query.path, !query.preview && query.disposition === 'attachment'))
       // a file an HTML file's preview puts into the page (team-files/embed.ts): only one that everyone who can read the
       // page can read too; the person must be able to read the page as well (404 like any other file otherwise)
       if (query.embedIn !== undefined) {
@@ -156,7 +174,7 @@ export const filesRoutes: RouteModule = {
     // attachment thumbnail. A request that the browser cancels leaves the conversion queue.
     const previews = new HeicPreviews(path.join(ctx.config.dataDir, 'previewcache'))
     kit.handle(API.preview, ({ c, query, auth }) => mapErrors(c.get('locale'), async () => {
-      const f = svc.fileForDownload(auth.user.id, query.path, false)
+      const f = await asReader(auth.user.id, query.chat, query.path, (id) => svc.fileForDownload(id, query.path, false))
       const noPreview = (reason: 'no_preview' | 'busy' = 'no_preview') => fileError('unavailable', reason === 'busy' ? 'previewBusy' : 'noPreview', undefined, { reason })
       if (!isHeic(f.name)) return noPreview()
       let r: Awaited<ReturnType<typeof previews.jpeg>>

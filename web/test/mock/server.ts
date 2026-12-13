@@ -8889,9 +8889,33 @@ export class MockServer {
     over('getChatAudience', async (c, base) => {
       const a = (await base(c)) as ChatAudience
       const left = pending(c.params.id!)
-      // (also before the first share: the dialog's files box comes from here)
-      return (a.kind === 'people' || a.kind === 'private') && a.canEdit && left.length ? { ...a, madeFiles: out(left), madeFilesKey: filesKey(c.params.id!) } : a
+      // the Share dialog's one line: how many files the chat lists (docs/decisions/20261213-chat-files-follow-membership.md)
+      const n = this.chatMade.get(c.params.id!)?.files.filter((f) => this.files.has(f.path)).length ?? 0
+      const line = (a.kind === 'people' || a.kind === 'private') && a.canEdit && n ? { chatFiles: n } : {}
+      // (an older app's copy step: madeFiles and its key)
+      return (a.kind === 'people' || a.kind === 'private') && a.canEdit && left.length ? { ...a, ...line, madeFiles: out(left), madeFilesKey: filesKey(c.params.id!) } : { ...a, ...line }
     })
+    // a file the chat lists opens, read only, for everyone it is shared with (server/src/chat/chat-file-grant.ts): the
+    // file routes with `chat` read it as its creator when the caller's own access refuses it
+    const viaChat = (c: Ctx): Ctx | null => {
+      const chatId = c.query.chat
+      const p = c.query.path
+      if (!chatId || !p || !this.peopleShared.has(chatId) || !this.peopleAudience(chatId).includes(c.user.id)) return null
+      if (!(this.chatMade.get(chatId)?.files ?? []).some((f) => f.path === p)) return null
+      const owner = this.users.find((u) => u.id === ownerOf(chatId))
+      return owner ? { ...c, user: owner } : null
+    }
+    for (const name of ['download', 'content', 'preview'] as const) {
+      if (!h[name]) continue
+      over(name, async (c, base) => {
+        try { return await base(c) } catch (e) {
+          const as = viaChat(c)
+          if (!as) throw e
+          const r = await base(as)
+          return name === 'content' ? { ...(r as object), access: 'read' } : r
+        }
+      })
+    }
     over('previewChatAudience', async (c, base) => {
       const r = (await base(c)) as { check: { added: number; madeFiles?: unknown }; previewKey: string }
       const left = ownerOf(c.params.id!) === c.user.id || !this.peopleShared.has(c.params.id!) ? pending(c.params.id!) : []
