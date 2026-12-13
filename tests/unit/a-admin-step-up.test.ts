@@ -206,9 +206,9 @@ describe('end to end: sign-in, enrolment, trusted devices', () => {
     // new recovery codes and removing the authenticator are admin endpoints: the same refusal
     expect((await adam.client.try('POST', '/api/me/mfa/recovery-codes')).body.error.params).toEqual({ reason: 'step_up_required' })
     expect((await adam.client.try('DELETE', '/api/me/mfa/totp')).body.error.params).toEqual({ reason: 'step_up_required' })
-    // stepped up (as Google's sign-in would): starts without the password
+    // stepped up by a check (as Google's sign-in would): starts without the password
     const sid = h.ctx.db.query('SELECT id FROM sessions WHERE user_id = ? AND connector = 0 ORDER BY created_at DESC LIMIT 1').get(adam.id) as { id: string }
-    h.ctx.db.query('UPDATE sessions SET mfa_at = ? WHERE id = ?').run(new Date(now()).toISOString(), sid.id)
+    h.ctx.db.query('UPDATE sessions SET mfa_at = ?, mfa_checked_at = ? WHERE id = ?').run(new Date(now()).toISOString(), new Date(now()).toISOString(), sid.id)
     expect((await adam.client.try('POST', '/api/me/mfa/enrol', {})).status).toBe(200)
   })
 })

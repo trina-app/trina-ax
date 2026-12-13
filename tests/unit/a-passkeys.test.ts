@@ -1,12 +1,14 @@
 // Passkeys for the admin step-up (docs/AGENTS/plan/20261213-0539-admin-mfa-passkey-sms.md section 4 and "Tests";
 // server/src/auth/passkeys.ts, routes/auth.ts, migration 145_a), with a software authenticator (a-passkey-soft.ts):
-//   - adding the first passkey needs the password again (trust on first use), a later one a stepped-up sign-in; the
+//   - adding the first passkey needs the password again (trust on first use), a later one (or the authenticator) a step-up
+//     of the last 10 minutes; a credential another person registered is refused; the
 //     options name the team's own host as relying party, require user verification and carry a random user handle;
 //   - keeping it steps the sign-in up, trusts the device (recording the passkey), makes ten recovery codes, and tells
 //     the person and the owners; a step-up with it in a new sign-in;
 //   - refused: a replayed challenge, another sign-in's challenge, an expired one, another origin (in clientDataJSON or
 //     the request), another rp id, no user verification, another person's credential or user handle;
-//   - a counter that goes back marks it suspect: refused from then on, its devices end, it still counts as a method;
+//   - a counter that goes back marks it suspect: refused from then on, its devices and every sign-in's step-up end, it
+//     still counts as a method;
 //   - removing it ends only the devices it trusted, never the last method; adding a second one ends no device;
 //   - mfa-reset and becoming a member remove the passkeys; a page at an address cannot have one.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
@@ -82,6 +84,44 @@ describe('adding a passkey', () => {
     const back = await signIn('10.0.0.41')
     back.device = owner.device
     expect(await verified(back)).toBe(true)
+  })
+
+  test('another way to confirm needs a recent step-up (10 minutes): an older one ends and is asked again, then it goes on', async () => {
+    await setup('recent')
+    const first = await addPasskey()
+    h.advance(11 * 60_000)
+    // a passkey: refused, and the sign-in's step-up ends so the app asks
+    const r = await owner.try('POST', '/api/me/mfa/passkeys/register/start', {}, ORIGIN)
+    expect(r.status).toBe(403)
+    expect(r.body.error.params.reason).toBe('step_up_required')
+    expect(await verified(owner)).toBe(false)
+    // this device is trusted, yet it does not step the sign-in up again until a check is made
+    expect(owner.device).toBeTruthy()
+    expect(await verified(owner)).toBe(false)
+    // the authenticator app the same
+    const e = await owner.try('POST', '/api/me/mfa/enrol', {}, ORIGIN)
+    expect(e.status).toBe(403)
+    expect(e.body.error.params.reason).toBe('step_up_required')
+    // a step-up now, and both go on
+    await owner.call('POST', '/api/me/mfa/passkeys/check', { credential: first.auth.get(await startCheck(owner), PAGE, {}) }, ORIGIN)
+    expect(await verified(owner)).toBe(true)
+    expect((await owner.try('POST', '/api/me/mfa/passkeys/register/start', {}, ORIGIN)).status).toBe(200)
+    expect((await owner.try('POST', '/api/me/mfa/enrol', {}, ORIGIN)).status).toBe(200)
+  })
+
+  test('a credential another person already registered is refused, and stays theirs', async () => {
+    await setup('taken')
+    const mine = await addPasskey()
+    const bob = await addMember(h, owner, { username: 'bob', role: 'admin', password: 'Bob-password-0000-x' })
+    const { options } = await bob.client.call('POST', '/api/me/mfa/passkeys/register/start', { password: 'Bob-password-0000-x' }, ORIGIN)
+    // the same key pair and credential id answering bob's challenge
+    const again = new SoftAuthenticator().create(options, PAGE, {}, mine.made.credential)
+    const r = await bob.client.try('POST', '/api/me/mfa/passkeys/register', { credential: again.json }, ORIGIN)
+    expect(r.status).toBe(400)
+    expect(r.body.error.params.reason).toBe('passkey_failed')
+    const rows = h.ctx.db.query('SELECT user_id FROM user_webauthn WHERE credential_id = ?').all(mine.made.json.id) as { user_id: string }[]
+    expect(rows).toEqual([{ user_id: uid('olga') }])
+    expect((await bob.client.call('GET', '/api/me')).session.stepUp.methods.passkey).toBe(false)
   })
 
   test('a page that cannot have a passkey (an address) answers 404 passkey_unavailable', async () => {
@@ -202,6 +242,9 @@ describe('a step-up with a passkey', () => {
     expect(r.status).toBe(409)
     expect(r.body.error.params.reason).toBe('passkey_suspect')
     expect(await verified(d)).toBe(false)
+    // every sign-in of the person loses its step-up (c was confirmed with it, the owner's at the set-up)
+    expect(await verified(c)).toBe(false)
+    expect(await verified(owner)).toBe(false)
     expect(h.ctx.db.query('SELECT suspect_at IS NOT NULL AS s FROM user_webauthn WHERE credential_id = ?').get(made.json.id)).toEqual({ s: 1 })
     expect(h.ctx.db.query("SELECT COUNT(*) AS n FROM audit_log WHERE action = 'auth.mfa_passkey_suspect'").get()).toEqual({ n: 1 })
     expect(h.ctx.db.query("SELECT COUNT(*) AS n FROM credential_change_notices WHERE action = 'signin_passkey_suspect'").get()).not.toEqual({ n: 0 })

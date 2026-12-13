@@ -53,12 +53,13 @@ export class SoftAuthenticator {
     return Buffer.concat([sha256(rpId), Buffer.from([flags]), count, o.attested ?? Buffer.alloc(0)])
   }
 
-  /** navigator.credentials.create(options) answered on `pageOrigin` */
-  create(options: any, pageOrigin: string, bend: Bend = {}): { json: any; credential: SoftCredential } {
+  /** navigator.credentials.create(options) answered on `pageOrigin` (with `reuse`: that credential's id again, as a
+   * cloned or misbehaving authenticator would) */
+  create(options: any, pageOrigin: string, bend: Bend = {}, reuse?: SoftCredential): { json: any; credential: SoftCredential } {
     const { privateKey, publicKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' })
     const jwk = publicKey.export({ format: 'jwk' }) as { x: string; y: string }
     const cose = cbor(new Map<number, unknown>([[1, 2], [3, -7], [-1, 1], [-2, Buffer.from(jwk.x, 'base64url')], [-3, Buffer.from(jwk.y, 'base64url')]]))
-    const id = crypto.randomBytes(32)
+    const id = reuse ? reuse.id : crypto.randomBytes(32)
     const idLen = Buffer.alloc(2); idLen.writeUInt16BE(id.length, 0)
     const rpId = bend.rpId ?? options.rp.id
     const credential: SoftCredential = { id, key: privateKey, rpId: options.rp.id, userHandle: options.user.id, counter: bend.counter ?? 0 }

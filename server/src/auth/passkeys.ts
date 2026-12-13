@@ -237,7 +237,7 @@ export async function finishPasskeyCheck(db: Database, o: { userId: string; sess
     const ok = db.query('UPDATE user_webauthn SET sign_count = ?, last_used_at = ?, backed_up = ? WHERE id = ? AND suspect_at IS NULL AND (sign_count < ? OR (sign_count = 0 AND ? = 0))')
       .run(info.newCounter, at, info.credentialBackedUp ? 1 : 0, row.id, info.newCounter, info.newCounter).changes === 1
     if (!ok) return { result: 'failed' }
-    db.query('UPDATE sessions SET mfa_at = ?, step_up_locked_until = NULL, mfa_failures = 0 WHERE id = ?').run(at, o.sessionId)
+    db.query('UPDATE sessions SET mfa_at = ?, mfa_checked_at = ?, mfa_recheck = 0, step_up_locked_until = NULL, mfa_failures = 0 WHERE id = ?').run(at, at, o.sessionId)
     return { result: 'ok', row }
   }).immediate()
 }

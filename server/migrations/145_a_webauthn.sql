@@ -45,3 +45,7 @@ CREATE TABLE IF NOT EXISTS webauthn_challenges (
 CREATE UNIQUE INDEX IF NOT EXISTS webauthn_challenges_session ON webauthn_challenges(session_id, purpose);
 ALTER TABLE users ADD COLUMN webauthn_handle TEXT;
 ALTER TABLE mfa_trusted_devices ADD COLUMN method_id TEXT;
+-- the last step-up of this sign-in made with a method (a code, a passkey, a text, Google), not by a trusted device; and
+-- whether a trusted device may step it up again (0 after adding a way to confirm found the check too old)
+ALTER TABLE sessions ADD COLUMN mfa_checked_at TEXT;
+ALTER TABLE sessions ADD COLUMN mfa_recheck INTEGER NOT NULL DEFAULT 0;

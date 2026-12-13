@@ -35,7 +35,7 @@ import { reachedAt } from '../system/connection'
 import { canChooseEngine, filterEnginePrefs } from '../admin/engine-choice'
 import { myUsage } from '../admin/my-usage'
 import { registerAccountDeletionRoutes } from './account-deletion'
-import { checkCode, ensureRecoveryCodes, forgetDevicesOf, hasStepUpMethod, isRecoveryShaped, methodIdOf, methodsOf, recoveryWouldWaitFull, confirmEnrolment, forgetTrustedDevices, listTrustedDevices, markSessionVerified, mfaBroken, mfaDeviceCookie, mfaDeviceTokenOf, mfaEligible, mfaEnrolled, renewRecoveryCodes, revokeStepUp, startEnrolment, STEP_UP_LOCK_MS, STEP_UP_PERSON_TRIES, stepUpLockedUntil, TRUSTED_DEVICE_MS, trustDevice, trustedDeviceLive, type TrustMethod } from '../auth/mfa'
+import { checkCode, recentStepUpOrEnd, ensureRecoveryCodes, forgetDevicesOf, hasStepUpMethod, isRecoveryShaped, methodIdOf, methodsOf, recoveryWouldWaitFull, confirmEnrolment, forgetTrustedDevices, listTrustedDevices, markSessionVerified, mfaBroken, mfaDeviceCookie, mfaDeviceTokenOf, mfaEligible, mfaEnrolled, renewRecoveryCodes, revokeStepUp, startEnrolment, STEP_UP_LOCK_MS, STEP_UP_PERSON_TRIES, stepUpLockedUntil, TRUSTED_DEVICE_MS, trustDevice, trustedDeviceLive, type TrustMethod } from '../auth/mfa'
 import { isFreeRoam } from '../app-config'
 import { finishPasskeyCheck, finishPasskeyRegistration, passkeyInfo, passkeyPage, passkeysOf, removePasskey, startPasskeyCheck, startPasskeyRegistration, type PasskeyPage, type PasskeyRow } from '../auth/passkeys'
 import type { AuthenticationResponseJSON, RegistrationResponseJSON } from '@simplewebauthn/server'
@@ -293,7 +293,8 @@ export const authRoutes: RouteModule = {
       const has = hasStepUpMethod(ctx.db, auth.user.id)
       let firstBy: 'step-up' | 'password' = 'step-up'
       if (has) {
-        if (auth.session.stepUpNeeded) fail('forbidden', undefined, { params: { reason: 'step_up_required' } })
+        // a second factor next to another: a recent step-up, as for a passkey (recentStepUpOrEnd)
+        if (auth.session.stepUpNeeded || !recentStepUpOrEnd(ctx.db, auth.session.id, a().now())) fail('forbidden', undefined, { params: { reason: 'step_up_required' } })
       } else {
         // no working method at all (also a Google-linked person whose Google never vouched for its 2-Step Verification):
         // the password again, or a fresh Google check for an account without one (auth/reauth.ts); trust on first use
@@ -536,7 +537,7 @@ export const authRoutes: RouteModule = {
       if (!page) fail('not_found', msg('passkeyUnavailable', locale), { params: { reason: 'passkey_unavailable' } })
       return page!
     }
-    /** a passkey answer that did not verify: 422 passkey_failed (the screen says "This device didn't confirm") */
+    /** a passkey answer that did not verify: 400 passkey_failed (the screen says "This device didn't confirm") */
     const passkeyFailed = (locale: Locale): never => fail('validation', msg('passkeyFailed', locale), { params: { reason: 'passkey_failed' }, fields: { 'body.credential': 'failed' } })
     /** Adding a passkey: the step-up rules of the authenticator (a person with a method uses it; with none, the password
      * again: trust on first use, the owners and the person told when it is kept). */
@@ -546,7 +547,8 @@ export const authRoutes: RouteModule = {
       const page = pageOf(c, locale)
       let firstBy: 'step-up' | 'password' = 'step-up'
       if (hasStepUpMethod(ctx.db, auth.user.id)) {
-        if (auth.session.stepUpNeeded) fail('forbidden', undefined, { params: { reason: 'step_up_required' } })
+        // another way to confirm: a step-up of the last STEP_UP_RECENT_MS (an older one ends here, so the app asks)
+        if (auth.session.stepUpNeeded || !recentStepUpOrEnd(ctx.db, auth.session.id, a().now())) fail('forbidden', undefined, { params: { reason: 'step_up_required' } })
       } else {
         if (proofOf(body) === 'none') fail('forbidden', msg('passkeyEnrolReauth', locale), { params: { reason: 'reauth_required' }, fields: { 'body.password': 'required' } })
         await requireReauth(c, ctx, body)
@@ -599,6 +601,8 @@ export const authRoutes: RouteModule = {
       if (r.result === 'suspect') {
         // a counter that went back: a copied key? Refused from now on, the devices it trusted end, everyone told
         forgetDevicesOf(ctx.db, auth.user.id, methodIdOf({ kind: 'passkey', id: r.row.id }))
+        // and every sign-in of the person loses its step-up: one may have been confirmed with the copy
+        revokeStepUp(ctx.db, [auth.user.id])
         audit(ctx.db, { actor: auth.user.id, action: 'auth.mfa_passkey_suspect', target: auth.user.id, detail: { name: r.row.name, passkey: r.row.id } })
         notifySignInChange(ctx, auth.user.id, null, 'signin_passkey_suspect', { alsoTarget: true, owners: true })
         fail('conflict', msg('passkeySuspect', locale), { params: { reason: 'passkey_suspect' } })

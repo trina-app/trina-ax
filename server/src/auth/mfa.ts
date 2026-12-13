@@ -421,7 +421,7 @@ export async function checkCode(ctx: AppContext, userId: string, code: string, n
   const finish = <K extends 'totp' | 'recovery'>(kind: K, spend: () => boolean): K | 'gone' | null => ctx.db.transaction(() => {
     if (sessionId && !ctx.db.query('SELECT 1 FROM sessions WHERE id = ? AND user_id = ?').get(sessionId, userId)) return 'gone' as const
     if (!spend()) return null
-    if (sessionId) ctx.db.query('UPDATE sessions SET mfa_at = COALESCE(mfa_at, ?) WHERE id = ?').run(at, sessionId)
+    if (sessionId) ctx.db.query('UPDATE sessions SET mfa_at = COALESCE(mfa_at, ?), mfa_checked_at = ?, mfa_recheck = 0 WHERE id = ?').run(at, at, sessionId)
     return kind
   }).immediate()
   if (/^\d{6}$/.test(c)) return r?.enabled_at ? finish('totp', () => spendTotp(ctx, r, c, now)) : null
@@ -480,9 +480,29 @@ export function expireCarriedStepUps(db: Database, now: number): number {
   return db.query('UPDATE sessions SET mfa_at = NULL WHERE mfa_at IS NOT NULL AND mfa_at <= ? AND (connector = 1 OR chrome_link_id IS NOT NULL)').run(before).changes
 }
 
-/** This sign-in passed a step-up. */
-export function markSessionVerified(db: Database, sessionId: string, now: number): void {
-  db.query('UPDATE sessions SET mfa_at = ?, step_up_locked_until = NULL, mfa_failures = 0 WHERE id = ?').run(new Date(now).toISOString(), sessionId)
+/** Adding a way to confirm (a passkey, the authenticator) needs a step-up this recent, not just any stepped-up sign-in:
+ * a sign-in left open for hours (or kept by a trusted device) can't quietly gain a new factor. */
+export const STEP_UP_RECENT_MS = 10 * 60_000
+
+/** This sign-in passed a step-up with a method (sessions.mfa_checked_at: a code, a passkey, a text, Google; never a
+ * trusted device) within STEP_UP_RECENT_MS. Otherwise its step-up ends here and a trusted device can't renew it
+ * (mfa_recheck), so the app asks for a check (Me.session.stepUp.verified false) and the add can go on after. */
+export function recentStepUpOrEnd(db: Database, sessionId: string, now: number): boolean {
+  const r = db.query('SELECT mfa_checked_at FROM sessions WHERE id = ?').get(sessionId) as { mfa_checked_at: string | null } | null
+  if (r?.mfa_checked_at && now - Date.parse(r.mfa_checked_at) <= STEP_UP_RECENT_MS) return true
+  db.query('UPDATE sessions SET mfa_at = NULL, mfa_recheck = 1 WHERE id = ?').run(sessionId)
+  return false
+}
+
+/** A trusted device may step this sign-in up (not after recentStepUpOrEnd asked for a check). */
+export const deviceMayStepUp = (db: Database, sessionId: string): boolean =>
+  !(db.query('SELECT mfa_recheck FROM sessions WHERE id = ?').get(sessionId) as { mfa_recheck: number } | null)?.mfa_recheck
+
+/** This sign-in passed a step-up: with a method (a check: also mfa_checked_at), or by a trusted device (`device`). */
+export function markSessionVerified(db: Database, sessionId: string, now: number, o: { device?: boolean } = {}): void {
+  const at = new Date(now).toISOString()
+  if (o.device) db.query('UPDATE sessions SET mfa_at = ?, step_up_locked_until = NULL, mfa_failures = 0 WHERE id = ?').run(at, sessionId)
+  else db.query('UPDATE sessions SET mfa_at = ?, mfa_checked_at = ?, mfa_recheck = 0, step_up_locked_until = NULL, mfa_failures = 0 WHERE id = ?').run(at, at, sessionId)
 }
 
 /** Remove every step-up method of the person (their authenticator, passkeys, text-message number, recovery codes, Google's vouching), their trusted
