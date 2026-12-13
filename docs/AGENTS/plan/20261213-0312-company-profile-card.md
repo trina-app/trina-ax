@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-13 03:12
 - Branch: `fix/company-profile-card`
-- Status: in progress
+- Status: done
 - Where: `web/` (the Company step), `server/src/onboarding/` and `server/src/routes/onboarding-welcome.ts` (what the
   step reads), `shared/src/api/` (the contract). Why: the step and its server side live there (see
   docs/REPOSITORY-RULES.md)
@@ -69,4 +69,8 @@ the web unit tests of the step, `web/test/e2e/team-icon-from-site.spec.ts` and `
 
 ## Result
 
-(filled in at the end)
+Built as planned. The card shows the team logo, else the staged square icon, else the website's logo picture, else the
+initial; four photos at most; the footnote adds "and makes this logo the team logo" only when that is what saving does.
+Differs from the plan: the screenshots come from `web/test/e2e/shots-company-card.spec.ts` against the mock, fed the
+icon and photos the server's own picker and collector kept from treesoop.com (not committed), since the mock reads no
+website. The Edit save reads the preview again after the brand action.
