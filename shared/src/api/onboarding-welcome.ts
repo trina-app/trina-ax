@@ -244,15 +244,15 @@ export type ResultSuggestion = z.infer<typeof ResultSuggestion>
 export const DECK_VIDEO_SUGGESTION: boolean = false
 
 export const WELCOME = {
-  getWelcome: endpoint({ method: 'GET', path: '/api/onboarding/welcome', auth: 'admin', owner: 'B', response: WelcomeState,
+  getWelcome: endpoint({ method: 'GET', path: '/api/onboarding/welcome', auth: 'admin', owner: 'B', stepUp: 'own', response: WelcomeState,
     summary: 'Where the welcome steps stopped (owners and admins read it): which steps are done or skipped, the team group they set up, the deck chat of a row whose deck started on an earlier version.' }),
-  updateWelcome: endpoint({ method: 'PATCH', path: '/api/onboarding/welcome', auth: 'owner', owner: 'B', body: WelcomeUpdate, response: WelcomeState,
+  updateWelcome: endpoint({ method: 'PATCH', path: '/api/onboarding/welcome', auth: 'owner', owner: 'B', stepUp: 'own', body: WelcomeUpdate, response: WelcomeState,
     summary: 'Record a welcome step (owner): start, the team type, a step done or skipped, the invite shown, hide the Home entry.' }),
-  setupWelcomeTeam: endpoint({ method: 'POST', path: '/api/onboarding/welcome/team', auth: 'owner', owner: 'B', response: WelcomeTeamResult,
+  setupWelcomeTeam: endpoint({ method: 'POST', path: '/api/onboarding/welcome/team', auth: 'owner', owner: 'B', stepUp: 'setup', response: WelcomeTeamResult,
     summary: 'Every team\'s start, once: a group named after the team with its folder groups/<name>/, a meeting notes folder and a brand folder in it, the owner in it. No skill is installed.' }),
-  welcomeBrand: endpoint({ method: 'POST', path: '/api/onboarding/welcome/brand', auth: 'owner', owner: 'B', body: WelcomeBrand, response: WelcomeBrandResult,
+  welcomeBrand: endpoint({ method: 'POST', path: '/api/onboarding/welcome/brand', auth: 'owner', owner: 'B', stepUp: 'setup', body: WelcomeBrand, response: WelcomeBrandResult,
     summary: 'Put the website\'s pictures and a company intro file (named in the team\'s language, unless the owner gave intro files) into the team\'s brand folder, with no AI (owner). Writes only what is missing.' }),
-  welcomeBrandPreview: endpoint({ method: 'GET', path: '/api/onboarding/welcome/brand/preview', auth: 'owner', owner: 'B', response: WelcomeBrandPreview,
+  welcomeBrandPreview: endpoint({ method: 'GET', path: '/api/onboarding/welcome/brand/preview', auth: 'owner', stepUp: 'setup', owner: 'B', response: WelcomeBrandPreview,
     summary: 'What the welcome steps\' company card shows (owner): the team logo or the website\'s logo kept by the latest website reading, whether saving makes it the team logo, and up to four of the website\'s pictures saving puts into the brand folder. Stored copies only; nothing is fetched.' }),
   welcomeBrandPicture: endpoint({ method: 'GET', path: '/api/onboarding/welcome/brand/picture', auth: 'owner', owner: 'B', query: WelcomeBrandPictureQuery, response: stream(false),
     summary: 'The bytes of one picture the preview names (owner): PNG, JPEG or WebP by its bytes, the stored copy, never the website. 404 when it is gone. A request another site starts (Fetch Metadata) is refused.' }),

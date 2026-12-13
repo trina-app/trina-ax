@@ -12,13 +12,14 @@ export type StepUpMethod = 'google' | 'totp' | 'sms' | 'recovery'
 
 const managerRole = (me: Me | null | undefined): boolean => me?.user.role === 'owner' || me?.user.role === 'admin'
 
-/** An owner or admin: they manage without a step-up (docs/decisions/20261207-step-up-google-data-only.md; only the team's
- * Google data asks, and its refusal opens the step-up dialog). */
+/** An owner or admin whose sign-in may use the administrative interface now: stepped up, or nothing is asked here. */
 export function canManage(me: Me | null | undefined): boolean {
-  return !!me && managerRole(me)
+  if (!me || !managerRole(me)) return false
+  const s = me.session.stepUp
+  return !s || s.verified
 }
 
-/** An owner or admin whose sign-in has not confirmed it's them (the team's Google data would ask). */
+/** An owner or admin who must confirm it's them before Admin answers. */
 export function stepUpPending(me: Me | null | undefined): boolean {
   return managerRole(me) && !!me?.session.stepUp && !me.session.stepUp.verified
 }

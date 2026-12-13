@@ -8,10 +8,11 @@ import { canManage } from '../../auth/mfa'
 import { isGuestUser } from '../../credentials/guest-ai'
 import { catalogEntry, pinOf, type CatalogId } from './catalog'
 
-/** an active owner or admin, read from the database (the connections' own check: activeUser), never a guest */
+/** an active owner or admin, read from the database (the connections' own check: activeUser), never a guest. By role
+ * only: the admin endpoints that reach it already asked for the step-up (http/route.ts enforceAuth). */
 export const isToolManager = (db: Database, userId: string): boolean => {
   const v = activeUser(db, userId)
-  return !!v && canManage({ user: { role: v.role } }) && !isGuestUser(db, userId)
+  return !!v && canManage({ user: { role: v.role }, session: {} }) && !isGuestUser(db, userId)
 }
 
 export type ToolState = 'installing' | 'ready' | 'failed' | 'removing'

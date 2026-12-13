@@ -139,12 +139,18 @@ The set-up card shows, in this order:
    방식으로해"). Hosted servers only, while the hosting service says texts are on. The text is sent by **Google
    (Firebase Authentication / Identity Platform phone verification) for every country, Korea included** (owner:
    "한국도 그냥 firebase 로 다 하는게 어때? 안 섞이게"); section 6 and the trina-cloud plan §4–5. Which countries can
-   get a text is the hosting service's list (`available` already answers `{ on, countries }`): Korea plus the tested
-   launch countries, more as real teams ask and a test text arrives. **China (+86)** only if a real test delivers. A
+   get a text is the hosting service's list (`available` already answers `{ on, countries }`): **every region Firebase
+   supports at launch** (owner 2026-12-13; the send gate and the daily cap guard the cost), not a tested batch.
+   **China (+86)** only if a real test delivers. A
    number from a country not on
    the list gets, right after it is typed: "We can't text this number yet. Use a passkey or an authenticator app
-   instead." (ko: "이 번호로는 아직 문자를 보낼 수 없어요. 패스키나 인증 앱을 써 주세요."), with those two buttons.
+   instead." (ko: "이 번호로는 아직 문자를 보낼 수 없어요. 패스키나 인증 앱을 써 주세요."), with those two buttons,
+   the authenticator app first.
 3. "Other ways" (a link that opens a short list): authenticator app; Confirm with Google (browser only, as today).
+
+For a **+86 number**, or any number the hosting service cannot text, the card shows the **authenticator app first**,
+then the passkey (owner 2026-12-13: Chinese Android phones often lack Google services, so a phone passkey may not
+work there).
 
 If the device has no passkey support (Linux desktop without a security key, an Intel Mac without Touch ID, an old
 phone), the passkey button is not shown and the second method is the first button. A person who has both sees the one they used last first ("Try another
@@ -397,3 +403,14 @@ On the hosted test team, from the release tag, with a test admin who has no meth
 ## Result
 
 (filled in at the end)
+
+Build notes so far:
+
+- PR 2 (`feat/admin-mfa-gate`): the 0.39.0 rule is back behind `ADMIN_STEP_UP_DEFAULTS_LIVE` (false until the card
+  ships). Three narrowings found while building: a **Claude** sign-in again asks (its token names no account, so it
+  could swap the team's account; a ChatGPT one is compared before it is stored and stays exempt); the AI step's
+  `updateCredentialSettings` is `exempt-ai` but only to turn shared subscriptions on before the first connection; the
+  company card's `welcomeBrandPreview` (added after 0.39.0) joins the `setup` list. The `setup` list is otherwise what
+  the Welcome calls today (a grep of `web/src/components/onboarding` and `pages/Welcome.tsx`); its writes keep their
+  0.39.0 limits, and the window gives no more than trust on first use already does (an owner with no method may enrol
+  one with the password).

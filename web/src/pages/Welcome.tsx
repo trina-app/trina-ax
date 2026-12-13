@@ -41,7 +41,9 @@ import { slackView } from '../lib/slackState'
 import { countedSteps, inviteSkill, markStepsSeen, needsAi, nextStep, offeredHere, phoneSkips, prevStep, putOffSteps, resumeStep, setupReturnStep, skillNameOf, stepAfter, stepDone, stepPosition, wantsTeam } from '../lib/welcome'
 import { useLocale, useT, type MessageKey } from '../i18n'
 import { useAiAccess } from '../store/aiAccess'
-import { isOwner, useMeStrict, useSession } from '../store/session'
+import { isOwner, useMe, useMeStrict, useSession } from '../store/session'
+import { stepUpPending } from '../lib/stepUp'
+import { openStepUp } from '../components/stepup/StepUpDialog'
 import { useMemberWelcome } from '../store/memberWelcome'
 import { toast } from '../store/ui'
 import { useWelcome } from '../store/welcome'
@@ -1020,8 +1022,10 @@ function DoneStep({ progress, aiReady, computer, putOffHere, onStep, onExit }: {
     if (!progress.doneShownAt) void useWelcome.getState().update({ doneShown: true }).catch(() => {})
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settled])
-  // 지금 하기 after the setup is finished: the step opens (no step-up: docs/decisions/20261207-step-up-google-data-only.md)
-  const openStep = (s: WelcomeStep) => onStep(s)
+  // 지금 하기 after the setup is finished: its steps change team settings, so a sign-in that has not confirmed it's them
+  // does that first (in a dialog, Cancel to stay here), then the step opens (QA 2026-12-05: a refusal there was a dead end)
+  const me = useMe()
+  const openStep = (s: WelcomeStep) => (stepUpPending(me) ? openStepUp('welcome', () => onStep(s)) : onStep(s))
   // out of the steps (on a phone their entries go: Back from where this leads never walks them again)
   const home = () => onExit('/')
   // "준비 끝났어요" only when every row is done and AI answers; anything left: "거의 다 됐어요" and where the rest is (launch

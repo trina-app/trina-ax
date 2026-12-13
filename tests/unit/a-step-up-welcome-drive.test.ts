@@ -1,6 +1,6 @@
 // A new hosted team's owner, with Google Drive set up from the start, walks the Welcome's tools step and the chat's
-// connect card with no step_up_required (docs/decisions/20261207-step-up-google-data-only.md: only managing the team's
-// Google data asks; seeing whether it is connected does not). The status read (GET /api/admin/google-drive) carries the
+// connect card with no step_up_required (docs/decisions/20261213-admin-mfa-passkey-sms.md: nothing asks in the Welcome; its
+// status reads are 'setup', managing the team's Google data asks). The status read (GET /api/admin/google-drive) carries the
 // team share's summary (account, works or not, how many use it), never its folders; the share list stays gated.
 import { describe, expect, setDefaultTimeout, test } from 'bun:test'
 import fs from 'node:fs'
@@ -39,9 +39,10 @@ describe('Drive set up from the start: the Welcome tools step and the chat conne
   })
 })
 
-describe('what the Welcome and the chat card load on open never reaches a google-data endpoint', () => {
-  test('ToolsStep, ConnectCard and the useGoogleTeam hook name no google-data endpoint (only the dialogs a click opens do)', () => {
-    const gated = listEndpoints().filter(({ ep }) => ep.stepUp === 'google-data').map(({ name }) => String(name))
+describe('what the Welcome and the chat card load on open never reaches a gated Google data endpoint', () => {
+  test('ToolsStep, ConnectCard and the useGoogleTeam hook name no gated Google data endpoint (only the dialogs a click opens do)', () => {
+    // the team's Google data endpoints that always ask an owner's or admin's sign-in without a step-up
+    const gated = listEndpoints().filter(({ ep }) => ep.auth !== 'user' && ep.auth !== 'public' && !ep.stepUp && /google/.test(ep.path)).map(({ name }) => String(name))
     expect(gated).toContain('listDriveShares')
     const root = path.join(import.meta.dir, '../../web/src/components')
     const hits: string[] = []
