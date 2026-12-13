@@ -44,11 +44,11 @@ export function RoomNotifySettings({ prefs, onChange }: { prefs: NotificationPre
   return (
     <PrefSection title={t('notifications.section.rooms')} testId="notifications-rooms">
       {prefs.delivery && <DeliveryRow prefs={prefs} onChange={onChange} />}
-      <div className="py-3.5" data-testid="notification-room-level">
+      <div className="py-3" data-testid="notification-room-level">
         <p id="np-room-level" className={settingName}>{t('notifications.roomLevel')}</p>
         <p id="np-room-level-desc" className={clsx('mt-0.5', settingDesc)}>{t('notifications.roomLevelDesc')}</p>
         {phone ? (
-          <div role="radiogroup" aria-labelledby="np-room-level" aria-describedby="np-room-level-desc" className="mt-2 flex flex-col divide-y divide-line border-y border-line">
+          <div role="radiogroup" aria-labelledby="np-room-level" aria-describedby="np-room-level-desc" className="mt-2 flex flex-col divide-y divide-ink/6 border-t border-ink/6">
             {LEVELS.map((l) => {
               const on = prefs.roomLevel === l
               return (
@@ -90,7 +90,7 @@ function DeliveryRow({ prefs, onChange }: { prefs: NotificationPreferences; onCh
   const t = useT()
   const options = ['trina', 'slack'] as const
   return (
-    <div className="py-3.5" data-testid="notification-delivery">
+    <div className="py-3" data-testid="notification-delivery">
       <p id="np-delivery" className={settingName}>{t('notifications.delivery')}</p>
       <p id="np-delivery-desc" className={clsx('mt-0.5', settingDesc)}>{t('notifications.deliveryDesc')}</p>
       <div role="radiogroup" aria-labelledby="np-delivery" aria-describedby="np-delivery-desc" className="mt-2 flex flex-col gap-1.5">

@@ -91,7 +91,7 @@ describe('"Leave this chat" in the menus', () => {
       expect(out.ids?.includes('row-leave')).toBe(want)
       expect(out.ids?.includes('row-hide')).toBe(want)
       await r.unmount()
-      const m = await mount(<MemoryRouter><ChatTitleMenu chat={sharedChat(by)} title="Plan" onPin={() => {}} onHide={() => {}} onLeave={() => {}} /></MemoryRouter>)
+      const m = await mount(<MemoryRouter><ChatTitleMenu chat={sharedChat(by)} title="Plan" onHide={() => {}} onLeave={() => {}} /></MemoryRouter>)
       await m.click(m.container.querySelector('[data-testid="chat-menu"]') as unknown as FakeElement)
       const ids = (m.container.ownerDocument!.body.querySelectorAll('[role="menuitem"]') as unknown as FakeElement[]).map((e) => e.getAttribute('data-testid'))
       // the title menu: Hide only; Leave is in the who-sees dialog (docs/decisions/20261210-group-chat-polish.md)

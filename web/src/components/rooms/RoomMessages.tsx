@@ -275,7 +275,7 @@ export function RoomMessages({ roomId, messages, pending, meId, members, onThrea
 const AskFile = createContext<((fileId: string, name: string) => void) | null>(null)
 
 /** The right-click menu of a picture or file under a message (components/FileMenu.tsx): 이미지 복사 (a picture),
- * 링크 복사 (its message), 내려받기, 트리나에게 묻기 where the list asks. */
+ * 링크 복사 (its message), 다운로드, 트리나에게 묻기 where the list asks. */
 function useRoomFileMenu(f: RoomFile, item: ViewerItem, team?: RoomFileSave | null) {
   const ask = useContext(AskFile)
   return useFileMenu({ name: f.name, image: itemImage(item), link: itemLink(item), download: item.download, team: team ? { saved: !!team.saved, run: team.saved ? team.open : team.save } : null, ask: ask ? () => ask(f.id, f.name) : null })
@@ -868,7 +868,7 @@ function FileChip({ roomId, f, siblings, aiMade = false }: { roomId: string; f: 
   const viewer = useViewerItem(aiMade ? null : make)
   const team = useRoomFileSave(roomId, f, siblings)
   const fileMenu = useRoomFileMenu(f, make(useViewerMeta()), team)
-  const download = () => startDownload(roomFileUrl(roomId, f.id, { download: '1' }), f.name)
+  const download = () => startDownload(roomFileUrl(roomId, f.id, { download: '1' }), f.name, { size: f.size })
   const opens = roomFileOpens(f, me)
   const type = fileTypeLabel(f.name)
   const size = formatSize(f.size, locale)

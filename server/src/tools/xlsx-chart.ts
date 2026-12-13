@@ -131,7 +131,12 @@ function numCache(values: (number | string | null)[]): string {
 const NS = 'xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"'
 
 /** chartN.xml of one placed chart (ECMA-376 part 1, 21.2: element order as the schema has it) */
-export function chartXml(p: Placed, sheet: ChartSheet): string {
+/** A chart's own colours (the artifacts' Word export, artifacts/templates/d1-docx.ts: the brand kit's series colours):
+ * one "RRGGBB" per series, or for a pie one per point. Absent: Office's theme colours, as make_file's charts. */
+export interface ChartColors { series?: readonly string[]; points?: readonly string[] }
+const HEX6 = /^[0-9A-F]{6}$/
+const solid = (hex: string) => `<a:solidFill><a:srgbClr val="${hex}"/></a:solidFill>`
+export function chartXml(p: Placed, sheet: ChartSheet, colors?: ChartColors): string {
   const { spec, area } = p
   const at = (r: number, c: number) => shown(sheet.rows[r - 1]?.[c - 1])
   const cats: (number | string | null)[] = []
@@ -147,8 +152,12 @@ export function chartXml(p: Placed, sheet: ChartSheet): string {
     const name = at(area.r1, c)
     const tx = `<c:tx><c:strRef><c:f>${esc(ref(sheet.name, c, area.r1))}</c:f>${strCache([name])}</c:strRef></c:tx>`
     const val = `<c:val><c:numRef><c:f>${esc(ref(sheet.name, c, area.r1 + 1, c, area.r2))}</c:f>${numCache(vals)}</c:numRef></c:val>`
-    const head = `<c:idx val="${i}"/><c:order val="${i}"/>${tx}`
-    series.push(spec.type === 'line' ? `<c:ser>${head}<c:marker><c:symbol val="circle"/><c:size val="6"/></c:marker>${cat}${val}<c:smooth val="0"/></c:ser>`
+    // CT_*Ser: spPr right after tx; a pie's dPt (one fill a point) after spPr and explosion
+    const fill = colors?.series?.[i]?.toUpperCase()
+    const sp = fill && HEX6.test(fill) ? (spec.type === 'line' ? `<c:spPr><a:ln w="28575" cap="rnd">${solid(fill)}<a:round/></a:ln></c:spPr>` : `<c:spPr>${solid(fill)}</c:spPr>`) : ''
+    const dpt = spec.type === 'pie' ? (colors?.points ?? []).map((h, k) => (HEX6.test(h.toUpperCase()) ? `<c:dPt><c:idx val="${k}"/><c:bubble3D val="0"/><c:spPr>${solid(h.toUpperCase())}<a:ln w="19050">${solid('FFFFFF')}</a:ln></c:spPr></c:dPt>` : '')).join('') : ''
+    const head = `<c:idx val="${i}"/><c:order val="${i}"/>${tx}${sp}${dpt}`
+    series.push(spec.type === 'line' ? `<c:ser>${head}<c:marker><c:symbol val="circle"/><c:size val="6"/>${sp ? `<c:spPr>${solid(fill!)}<a:ln>${solid(fill!)}</a:ln></c:spPr>` : ''}</c:marker>${cat}${val}<c:smooth val="0"/></c:ser>`
       : spec.type === 'pie' ? `<c:ser>${head}${cat}${val}</c:ser>`
         : `<c:ser>${head}<c:invertIfNegative val="0"/>${cat}${val}</c:ser>`)
   }

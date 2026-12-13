@@ -1,6 +1,6 @@
 // The right-click menu of a picture or a file (components/FileMenu.tsx, docs/DECISIONS.md "A right-click menu on
 // pictures and files"): in the image viewer, under a room's or a thread's message, on an AI chat's attachment. Like
-// Slack's: 이미지 복사 (pictures only), 링크 복사, 내려받기, 팀 폴더에 저장 (a room file), 트리나에게 묻기. What applies, and the addresses it uses,
+// Slack's: 이미지 복사 (pictures only), 링크 복사, 다운로드, 팀 폴더에 저장 (a room file), 트리나에게 묻기. What applies, and the addresses it uses,
 // are decided here, pure and unit-tested (tests/unit/file-menu.test.ts).
 // - 링크 복사 is the app's own address of the place: the message it was sent in (`/rooms/<id>?m=<message>`, a reply at its
 //   thread) or the team file (`/files/view?path=…`). It names the place, never a key or token: someone who cannot open

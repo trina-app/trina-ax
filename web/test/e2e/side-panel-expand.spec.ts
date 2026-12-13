@@ -15,10 +15,15 @@ const main = (page: Page) => page.locator('main#main')
 const expandButton = (page: Page) => page.getByRole('button', { name: ko['preview.expand'], exact: true })
 const sideBySideButton = (page: Page) => page.getByRole('button', { name: ko['preview.sideBySide'], exact: true })
 const width = async (page: Page) => Math.round((await panel(page).boundingBox())!.width)
-/** the area right of the navigation (the rail and its list panel): what a big panel fills */
+/** the area right of the navigation (the rail and its list panel): what a big panel fills, less the floating panel's
+ * own margins (components/floatPanel.ts: 8px on its left, 12px on its right) */
 const pageArea = async (page: Page) => {
-  const right = await page.evaluate(() => Math.round(document.querySelector('[data-testid="side-panel"]')!.parentElement!.getBoundingClientRect().right))
-  return right - (await navRight(page))
+  const { right, margins } = await page.evaluate(() => {
+    const el = document.querySelector<HTMLElement>('[data-testid="side-panel"]')!
+    const cs = getComputedStyle(el)
+    return { right: Math.round(el.parentElement!.getBoundingClientRect().right), margins: Math.round(parseFloat(cs.marginLeft) + parseFloat(cs.marginRight)) }
+  })
+  return right - (await navRight(page)) - margins
 }
 
 /** A plain 320 × 200 PNG (one colour). */
@@ -97,7 +102,7 @@ test('from the AI chat: big, Esc and the button back side by side at the divider
   expect(area).toBeGreaterThan(side + 200)
   // the PDF follows the new width (fitted to the panel), and the panel's own actions are still there
   await expect.poll(async () => Math.round((await file.locator('[data-page="4"] canvas').boundingBox())!.width)).toBeGreaterThan(side)
-  await expect(file.getByRole('button', { name: ko['common.download'], exact: true })).toBeVisible()
+  await expect(file.getByTestId('file-panel-more')).toBeVisible()
   await expect(file.getByTestId('file-ask-ai')).toBeVisible()
   await expect(sideBySideButton(page)).toBeFocused()
   await readingPage4()
@@ -155,7 +160,9 @@ test('"add to chat" from a big panel goes back side by side, so the chat with it
   await openPdfFromChat(page)
   await expandButton(page).click()
   await expect(main(page)).toBeHidden()
-  await page.getByTestId('file-add-to-chat').click()
+  // 채팅에 추가 is in the panel's ⋯ (every width since the UX picks of 12-11)
+  await page.getByTestId('file-panel').getByTestId('file-panel-more').click()
+  await page.getByTestId('file-more-add-to-chat').click()
   await expect(main(page)).toBeVisible()
   await expect(page.getByTestId('attachment-chip').filter({ hasText: 'report.pdf' })).toBeVisible()
 })
@@ -233,7 +240,8 @@ test('from Files: the list is hidden; Esc goes side by side before it clears a s
   await row('handbook.pdf').getByRole('button').first().click()
   await expandButton(page).click()
   await expect(page.getByTestId('file-row').first()).toBeHidden()
-  await file.getByRole('button', { name: ko['preview.openInFiles'], exact: true }).click()
+  await file.getByTestId('file-panel-more').click()
+  await page.getByRole('menuitem', { name: ko['preview.openInFiles'], exact: true }).click()
   await expect(page.getByTestId('file-row').first()).toBeVisible()
   await expect(panel(page)).not.toHaveAttribute('data-expanded')
   await expect(page).toHaveURL(/\/files\?path=docs&select=handbook\.pdf/)

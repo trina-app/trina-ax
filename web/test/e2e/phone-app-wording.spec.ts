@@ -155,8 +155,10 @@ test.describe('390×844 notifications off in the phone\'s Settings', () => {
     const link = row.getByTestId('phone-push-settings')
     await expect(link).toHaveText(ko['push.openSettings'])
     // a link at the row's end, on the line's right: not a framed button under it
+    // (the row's own end: inside its group card's padding, docs/decisions/20261211-settings-groups-appearance.md)
     const [linkBox, rowBox] = [await link.boundingBox(), await row.boundingBox()]
-    expect(linkBox!.x + linkBox!.width).toBeGreaterThan(rowBox!.x + rowBox!.width - 8)
+    const padRight = await row.evaluate((el) => parseFloat(getComputedStyle(el).paddingRight))
+    expect(linkBox!.x + linkBox!.width).toBeGreaterThan(rowBox!.x + rowBox!.width - padRight - 8)
     expect(await link.evaluate((el) => getComputedStyle(el).borderTopWidth)).toBe('0px')
     expect(linkBox!.height).toBeGreaterThanOrEqual(44)
     await link.click()

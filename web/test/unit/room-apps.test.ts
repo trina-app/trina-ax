@@ -165,11 +165,10 @@ test('an app message as plain text: the card\'s lines and its link; the body\'s 
   expect(unescapeAppBody('Sentry: see https:\\/\\/a.example \\*not bold\\* \\@all\n<https://sentry.io/i/1>')).toBe('Sentry: see https://a.example *not bold* @all\nhttps://sentry.io/i/1')
 })
 
-test('an app card\'s "Show more" and "Show less" in every language, not the picker\'s "more services"', () => {
+test('an app card\'s "Show more" and "Show less" in every language', () => {
   for (const [locale, dict] of Object.entries(DICTS)) {
     const d = dict as Record<string, string>
     expect({ locale, more: !!d['roomApps.card.showMore'], less: !!d['roomApps.card.showLess'] }).toEqual({ locale, more: true, less: true })
-    expect(d['roomApps.card.showMore']).not.toBe(d['roomApps.showMore'])
   }
   expect(translate('ko', 'roomApps.card.showMore')).toBe('더 보기')
 })

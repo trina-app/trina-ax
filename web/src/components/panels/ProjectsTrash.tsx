@@ -66,7 +66,7 @@ export function ProjectsTrash({ managed }: { managed: readonly Project[] | null 
         </div>
       )}
       {/* stays open while its last project is restored (it says the trash is empty then) */}
-      <Modal open={open} onClose={() => setOpen(false)} title={t('projectsPanel.trashTitle')} returnTo={button.current}>
+      <Modal open={open} onClose={() => setOpen(false)} size="list" title={t('projectsPanel.trashTitle')} returnTo={button.current}>
         <div data-testid="projects-trash-dialog">
           {trashed.length ? (
             <ul className="divide-y divide-line">
@@ -107,12 +107,15 @@ function TrashedProject({ project: p, onOpen }: { project: Project; onOpen: () =
         <Link to={`/projects/${p.id}`} onClick={onOpen} className="block truncate text-sm font-medium text-ink hover:underline" title={p.name} data-testid="projects-trash-name">
           {p.name}
         </Link>
-        {moved && <p className="mt-0.5 text-meta text-muted break-keep" data-testid="projects-trash-moved">{moved}</p>}
-        {(until || !p.canRestore) && (
-          <p className="mt-0.5 text-meta text-faint break-keep" data-testid="projects-trash-when">
-            {[!p.canRestore ? restores : null, until].filter(Boolean).join(' · ')}
-          </p>
-        )}
+        {/* who moved it and when it goes: one line on a computer (the wide list dialog), two on a phone */}
+        <div className="sm:flex sm:flex-wrap sm:items-baseline sm:gap-x-2">
+          {moved && <p className="mt-0.5 text-meta text-muted break-keep" data-testid="projects-trash-moved">{moved}</p>}
+          {(until || !p.canRestore) && (
+            <p className="mt-0.5 text-meta text-faint break-keep" data-testid="projects-trash-when">
+              {[!p.canRestore ? restores : null, until].filter(Boolean).join(' · ')}
+            </p>
+          )}
+        </div>
       </div>
       {p.canRestore && (
         <Button size="sm" busy={busy} onClick={() => void restore()} data-testid="projects-trash-restore">

@@ -18,7 +18,7 @@ import type { VoiceInputState } from '../../lib/useVoiceInput'
 import type { MicState } from '../../lib/voice'
 import AiAccessBanner from '../chat/AiAccessBanner'
 import { ComposerToolbar } from '../chat/ComposerToolbar'
-import { composerRadius } from '../chat/composerBox'
+import { composerIconControl, composerRadius } from '../chat/composerBox'
 import { SecretWarning } from '../chat/SecretWarning'
 import { StopButton } from '../chat/StopButton'
 import { VoiceBar, VoiceHeld, VoiceLive, VoiceMic, VoiceProgress } from '../VoiceBar'
@@ -124,7 +124,7 @@ export function ComposerShell({
   const heldHeight = useRef<number | undefined>(undefined)
   const stopNow = stop ? () => void stop.onStop().catch((e) => stop.onError?.(e)) : null
   const recording = !!voice?.recording
-  const micButton = voice && mic && !replaceEnd && <VoiceMic voice={voice} mic={mic} disabled={micDisabled} tip />
+  const micButton = voice && mic && !replaceEnd && <VoiceMic voice={voice} mic={mic} disabled={micDisabled} tip className={composerIconControl} />
   const buttons = replaceEnd ?? (
     <>
       {/* while my answer runs: Send when ready (or Answer) only when there is something to send, beside Stop */}
@@ -139,10 +139,13 @@ export function ComposerShell({
         {secret?.held && <SecretWarning onSendAnyway={secret.onSendAnyway} onEdit={secret.onEdit} />}
         {aiBand && <AiAccessBanner />}
         {above}
-        {/* The one field that is focused most of the time: a quiet edge, as in Claude, not the 2px accent edge of
-            other fields. At rest --c-field-border (3:1); focused a darker 1px edge (--c-faint) and the caret. */}
+        {/* The one field that is focused most of the time: a frame, not a form field (it is large and says what it
+            is for), so a quiet edge as in the calm chat apps: the ink at 14 % at rest, 28 % while the text has focus,
+            and after the keyboard moved focus there the 2px accent ring (index.css [data-composer-frame]; >= 3:1;
+            the text itself draws no outline). docs/decisions/20261211-ui-polish-composer.md */}
         <div
-          className={clsx('relative', composerRadius, 'border bg-surface shadow-[var(--c-shadow)] transition', drag ? 'border-accent ring-2 ring-accent/30' : 'border-field-border focus-within:border-faint', frameClassName)}
+          className={clsx('relative', composerRadius, 'border bg-surface shadow-composer transition-[border-color,box-shadow] duration-150', drag ? 'border-accent ring-2 ring-accent/30' : 'border-composer-edge focus-within:border-composer-edge-focus', frameClassName)}
+          data-composer-frame
           {...dropProps}
           {...frameAttrs}
           data-testid={testId}
@@ -160,7 +163,7 @@ export function ComposerShell({
               // the text on top (it cannot be typed in while recording), growing with a live recording's words as the
               // field does; the bar in the row's place (as tall as ComposerToolbar), ✕ and ✓ where attach and send were
               <>
-                <VoiceHeld text={text || hint} style={{ minHeight: heldHeight.current }} className={clsx(FIELD_MAX, phoneFieldMax(files), fieldPad(false), text ? 'text-ink' : 'text-faint')} testId={heldTestId} />
+                <VoiceHeld text={text || hint} style={{ minHeight: heldHeight.current }} className={clsx(FIELD_MAX, phoneFieldMax(files), fieldPad(false), text ? 'text-ink' : 'text-placeholder')} testId={heldTestId} />
                 <VoiceBar voice={voice} className="box-content min-h-9 px-3 pt-1 pb-2.5" />
               </>
             )

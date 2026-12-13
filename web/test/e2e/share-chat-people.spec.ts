@@ -502,8 +502,8 @@ test.describe('the Share dialog\'s buttons at 390 in every language', () => {
 })
 
 // The cut-first header of a group chat (plan docs/AGENTS/plan/*-chat-header-faces.md): a phone's row is the title, the
-// faces and one ⋯. The ⋯ has 이 채팅의 댓글, 알림 and who sees it (no Share, people mark or notebook icon in the row),
-// and the person it was shared with still reaches 나가기 through it. HEADER_SHOTS=<dir>: the
+// faces and one ⋯. The ⋯ has 이 채팅의 댓글 and 알림 (no Share, people mark or notebook icon in the row); the faces open
+// who sees it, where the person it was shared with reaches 링크 복사 and 나가기. HEADER_SHOTS=<dir>: the
 // header at 1440 and 390, light and dark.
 test.describe('a group chat\'s header: faces and one ⋯', () => {
   for (const vp of [{ name: '1440', use: { viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' as const } }, { name: '390', use: { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, reducedMotion: 'reduce' as const } }]) {
@@ -558,11 +558,16 @@ test.describe('a group chat\'s header: faces and one ⋯', () => {
       const sheet = bob
       await expect(sheet.getByTestId('chat-comments-all')).toBeVisible()
       await expect(sheet.getByTestId('chat-notify')).toBeVisible()
-      await expect(sheet.getByTestId('chat-who-sees-item')).toHaveText(/볼 수 있는 사람 · 3명/)
+      // no 볼 수 있는 사람 and no 링크 복사 here: the faces open who sees it, with 링크 복사 and 나가기
+      // (docs/decisions/20261212-ux-cuts-chat.md)
+      await expect(sheet.getByTestId('chat-who-sees-item')).toHaveCount(0)
+      await expect(sheet.getByTestId('chat-copy-link')).toHaveCount(0)
       await expect(sheet.getByTestId('chat-hide')).toBeVisible()
       await shoot('more-sheet', true)
-      await sheet.getByTestId('chat-who-sees-item').click()
+      await bob.keyboard.press('Escape')
+      await bar.getByTestId('chat-header-open').click()
       await expect(bob.getByTestId('chat-share-leave')).toBeVisible()
+      await expect(bob.getByTestId('chat-share-copy-link')).toBeVisible()
       await bob.keyboard.press('Escape')
       await expect(bob.getByRole('dialog')).toHaveCount(0)
       // notifications off: the small bell-off mark beside the title, and only then
@@ -579,4 +584,32 @@ test.describe('a group chat\'s header: faces and one ⋯', () => {
       await ctx.close()
     })
   }
+})
+
+// A server where every chat is confidential reads no faces (Chat.tsx: no mention-people read), so a phone's group chat
+// has no faces to tap: its ⋯ keeps 볼 수 있는 사람 and 링크 복사 then, a way to who sees it and to the link
+// (docs/decisions/20261212-ux-cuts-chat.md, review of #1415).
+test.describe('a phone group chat with no faces (every chat confidential)', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, reducedMotion: 'reduce' })
+  test('its ⋯ has 볼 수 있는 사람 and 링크 복사, and who sees it opens', async ({ page, browser }) => {
+    await reset(page)
+    await signIn(page)
+    const w = await world(page)
+    expect((await saveAudience(page, w.chatId, [{ subjectType: 'user', subjectId: 'bob' }, { subjectType: 'user', subjectId: 'sora' }])).ok()).toBeTruthy()
+    expect((await page.request.post('/__test/confidential', { data: { all: true } })).ok()).toBeTruthy()
+    const ctx = await browser.newContext({ baseURL: test.info().project.use.baseURL, locale: 'ko-KR', viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, reducedMotion: 'reduce' })
+    const bob = await ctx.newPage()
+    await signIn(bob, BOB)
+    await bob.goto(`/c/${w.chatId}`)
+    const bar = bob.getByTestId('chat-bar')
+    await expect(bar.getByTestId('chat-more')).toBeVisible()
+    await expect(bar.getByTestId('chat-header-face')).toHaveCount(0)
+    await bar.getByTestId('chat-more').click()
+    await expect(bob.getByTestId('chat-who-sees-item')).toHaveText(/볼 수 있는 사람 · 3명/)
+    await expect(bob.getByTestId('chat-copy-link')).toBeVisible()
+    if (process.env.UXCUTS_SHOTS) await bob.screenshot({ path: `${process.env.UXCUTS_SHOTS}/a-no-faces-more-390.png` })
+    await bob.getByTestId('chat-who-sees-item').click()
+    await expect(bob.getByTestId('chat-share-copy-link')).toBeVisible()
+    await ctx.close()
+  })
 })

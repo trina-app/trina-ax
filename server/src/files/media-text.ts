@@ -208,7 +208,7 @@ export const MEDIA_TEXT = {
     zh: '这里没有转写工具，所以声音没有转写。管理员可以在“团队设置 › 语音输入”中查看缺少什么。',
   },
   noModel: {
-    ko: '음성 인식 모델을 아직 내려받지 못해서 소리를 받아쓰지 않았어요. 자동으로 다시 내려받으니 몇 분 뒤에 다시 읽으면 돼요.',
+    ko: '음성 인식 모델을 아직 다운로드하지 못해서 소리를 받아쓰지 않았어요. 자동으로 다시 다운로드하니 몇 분 뒤에 다시 읽으면 돼요.',
     en: 'The speech model could not be downloaded yet, so the sound was not transcribed. It is tried again automatically; reading it again in a few minutes will work.',
     id: 'Model suara belum berhasil diunduh, jadi suara tidak ditranskripsi. Unduhan dicoba lagi secara otomatis; membaca lagi beberapa menit lagi akan berhasil.',
     ja: '音声認識モデルをまだダウンロードできていないため、文字起こししませんでした。自動でもう一度ダウンロードするので、数分後にもう一度読み取ればできます。',
@@ -285,7 +285,7 @@ export const MEDIA_TEXT = {
   /** {mb}: the model's size, {done}: MB downloaded so far. The download (ahead of first use, or started by a read) was not
    * done in this read's time */
   modelDownloading: {
-    ko: '처음 한 번만 필요한 음성 인식 모델(약 {mb}MB)을 내려받는 중이라 아직 소리를 글로 바꾸지 못했어요({done}MB 받음). 다 받으면 바로 글로 바꿀 수 있어요.',
+    ko: '처음 한 번만 필요한 음성 인식 모델(약 {mb}MB)을 다운로드 중이라 아직 소리를 글로 바꾸지 못했어요({done}MB 받음). 다 받으면 바로 글로 바꿀 수 있어요.',
     en: 'The speech model (about {mb} MB, needed only the first time) is still downloading ({done} MB so far), so the sound was not turned into text yet. It can be as soon as the download is done.',
     id: 'Model suara (sekitar {mb} MB, hanya diperlukan pertama kali) masih diunduh ({done} MB sejauh ini), jadi suara belum diubah menjadi teks. Suara bisa diubah begitu unduhan selesai.',
     ja: '初回だけ必要な音声認識モデル（約 {mb} MB）をダウンロード中のため、まだ音声をテキストにできませんでした（{done} MB 完了）。ダウンロードが終わればすぐにテキストにできます。',

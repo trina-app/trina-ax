@@ -63,7 +63,6 @@ const SAME: Record<string, string> = {
   'web:gapps.gmail.category': 'id',
   'web:guest.ai.tokens': 'es',
   'web:integrations.field.clientId': 'ko',
-  'web:integrations.pick.label': 'es',
   'web:integrations.status.error': 'es',
   'web:md.diagram': 'id',
   'web:plan.title': 'es',

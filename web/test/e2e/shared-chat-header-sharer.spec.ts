@@ -98,9 +98,11 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
       // the header's words name nobody but who shared it (the faces' label names who sees it, for a screen reader)
       await expect(b.getByTestId('chat-title')).not.toContainText('Bob')
       if (!vp.phone) await expect(b.getByTestId('chat-shared-by')).not.toContainText('Bob')
-      // the title still opens its menu (a phone: the ⋯)
+      // the title still opens its menu (a phone: the ⋯); 링크 복사 is in the who-sees dialog the faces open, not here
+      // (docs/decisions/20261212-ux-cuts-chat.md)
       await b.getByTestId(vp.phone ? 'chat-more' : 'chat-menu').click()
-      await expect(b.getByTestId('chat-copy-link')).toBeVisible()
+      await expect(b.getByTestId('chat-hide')).toBeVisible()
+      await expect(b.getByTestId('chat-copy-link')).toHaveCount(0)
       await b.keyboard.press('Escape')
       await b.context().close()
 

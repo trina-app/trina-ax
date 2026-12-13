@@ -28,6 +28,7 @@ import { LogoTile } from './ConnectorsView'
 import { isEmptyAccess } from '../../lib/integrations'
 import { SettingRow, SettingsSection } from '../../pages/admin/common'
 import { toast } from '../../store/ui'
+import { CatalogPicker } from '../catalog/CatalogPicker'
 
 export const CLI_PATH = '/admin/connectors/cli'
 export const CLI_ADD_PATH = `${CLI_PATH}/add`
@@ -40,8 +41,11 @@ const TOKEN_PAGE: Partial<Record<TeamCliToolId, string>> = {
   gh: 'https://github.com/settings/personal-access-tokens/new',
   wrangler: 'https://dash.cloudflare.com/profile/api-tokens',
   supabase: 'https://supabase.com/dashboard/account/tokens',
+  vercel: 'https://vercel.com/account/settings/tokens',
 }
-const RECIPE_STEPS: Partial<Record<TeamCliToolId, number>> = { gh: 5, wrangler: 5, supabase: 3 }
+const RECIPE_STEPS: Partial<Record<TeamCliToolId, number>> = { gh: 5, wrangler: 5, supabase: 3, vercel: 3 }
+/** a token the vendor cannot limit enough: said under the recipe */
+const RECIPE_WARN: Partial<Record<TeamCliToolId, MessageKey>> = { supabase: 'teamCli.recipe.supabase.warn', vercel: 'teamCli.recipe.vercel.warn' }
 const UNAVAILABLE: Record<TeamCliUnavailable, MessageKey> = { flag: 'teamCli.unavailable.flag', off: 'teamCli.unavailable.off', platform: 'teamCli.unavailable.platform' }
 const REFUSAL: Record<string, MessageKey> = {
   not_shipped: 'teamCli.err.notShipped', exists: 'teamCli.err.exists', busy: 'teamCli.err.busy', token_line: 'teamCli.err.tokenLine', plain: 'teamCli.err.plain', not_found: 'teamCli.err.notFound',
@@ -144,7 +148,7 @@ function Recipe({ id, name }: { id: TeamCliToolId; name: string }) {
       <ol className="list-decimal space-y-1.5 pl-5 text-sm leading-relaxed text-ink/90 marker:text-faint">
         {Array.from({ length: n }, (_, i) => <li key={i}>{t(`teamCli.recipe.${id}.${i + 1}` as MessageKey)}</li>)}
       </ol>
-      {id === 'supabase' && <p className="flex items-start gap-2 text-sm text-warn" data-testid="team-cli-recipe-warn"><TriangleAlert size={14} className="mt-0.5 shrink-0" aria-hidden />{t('teamCli.recipe.supabase.warn')}</p>}
+      {RECIPE_WARN[id] && <p className="flex items-start gap-2 text-sm text-warn" data-testid="team-cli-recipe-warn"><TriangleAlert size={14} className="mt-0.5 shrink-0" aria-hidden />{t(RECIPE_WARN[id])}</p>}
       {page && (
         <a href={page} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-sm font-medium text-accent-text hover:underline max-md:min-h-11" data-testid="team-cli-recipe-link">
           {t('teamCli.recipe.open', { vendor: name })} <ExternalLink size={13} aria-hidden />
@@ -172,7 +176,6 @@ export function TeamCliAddPage({ cli, groups, users, me, initial, onAdded }: { c
   const [access, setAccess] = useState<IntegrationAccess>(TEAM_DEFAULT_ACCESS)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const pickName = useId()
   if (!d) return null
   const add = async () => {
     if (!chosen) return
@@ -192,21 +195,13 @@ export function TeamCliAddPage({ cli, groups, users, me, initial, onAdded }: { c
       ) : (
         <div className="space-y-6">
           {left.length > 1 && (
-            <fieldset data-testid="team-cli-pick">
-              <legend className="mb-2 text-label font-medium text-ink">{t('teamCli.pick')}</legend>
-              <div className="grid gap-2 sm:grid-cols-3">
-                {left.map((c) => (
-                  <label key={c.id} className={`flex cursor-pointer items-center gap-3 rounded-xl border px-3 py-2.5 hover:bg-hover has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-accent ${chosen?.id === c.id ? 'border-accent bg-accent-soft' : 'border-line'}`} data-testid="team-cli-pick-item" data-id={c.id}>
-                    <input type="radio" className="sr-only" name={pickName} checked={chosen?.id === c.id} onChange={() => { setPick(c.id); setPlain({}); setError(null) }} />
-                    <LogoTile src={cliLogo(c.id)} className="size-9 rounded-lg p-1.5" />
-                    <span className="min-w-0">
-                      <span className="block text-sm font-medium text-ink">{c.name}</span>
-                      <span className="block text-xs text-muted">{c.vendor}</span>
-                    </span>
-                  </label>
-                ))}
-              </div>
-            </fieldset>
+            // the shared catalog grid (components/catalog/CatalogPicker.tsx): one tool chosen, its form under it
+            <section aria-label={t('teamCli.pick')}>
+              <p className="mb-2 text-label font-medium text-ink">{t('teamCli.pick')}</p>
+              <CatalogPicker testId="team-cli-pick" selected={chosen?.id ?? null} searchLabel={t('teamCli.pick')}
+                items={left.map((c) => ({ id: c.id, name: c.name, line: c.vendor, icon: <LogoTile src={cliLogo(c.id)} className="size-7 rounded-md p-1" />, testId: 'team-cli-pick-item', data: { 'data-id': c.id } }))}
+                onPick={(id) => { setPick(left.find((c) => c.id === id)?.id ?? null); setPlain({}); setError(null) }} />
+            </section>
           )}
           {chosen && (
             <form className="space-y-5" onSubmit={(e) => { e.preventDefault(); if (ready && !busy) void add() }} data-testid="team-cli-form">

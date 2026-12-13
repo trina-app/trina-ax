@@ -107,6 +107,8 @@ test('the picker keeps its height between recent files, a folder and a search; s
   const dialog = page.getByRole('dialog')
   const list = dialog.getByTestId('picker-list')
   await expect(dialog.getByTestId('picker-recent')).toBeVisible()
+  // measured once the dialog's pop-in is over (its scale made the first height 350 of 352)
+  await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished.catch(() => null))))
   const h1 = (await list.boundingBox())!.height
   await dialog.getByTestId('picker-folder').filter({ hasText: 'marketing' }).click()
   await expect(dialog.getByRole('navigation')).toContainText('marketing')
@@ -189,7 +191,7 @@ test('a download-only (generated) file: "Ask AI" and "add to chat" are off with 
   await expect(page.getByTestId('file-ai-off-reason')).toHaveText(AI_OFF)
   await expect(page.getByTestId('chat-with-file')).toHaveAccessibleDescription(AI_OFF)
   // download is still there
-  await expect(page.getByRole('menuitem', { name: '내려받기' })).toBeEnabled()
+  await expect(page.getByRole('menuitem', { name: '다운로드', exact: true })).toBeEnabled()
   // the open menu with its reason line passes axe (WCAG 2.2 AA, as in a11y.spec.ts)
   const axe = await new AxeBuilder({ page }).include('[role="menu"]').withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze()
   expect(axe.violations.map((v) => v.id)).toEqual([])

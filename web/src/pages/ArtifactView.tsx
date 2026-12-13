@@ -32,6 +32,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent a
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { artifactDocUrl, type ArtifactDocEdit, type ArtifactDocExport, type ArtifactDocKind, type ArtifactDocMeta, type ArtifactDocPages, type ArtifactDocVersion } from '@mycel/shared/api'
 import { api, API, errorText, isApiError, saveBlob } from '../lib/api'
+import { DownloadNotice, readWithProgress } from '../lib/downloadNotice'
 import { wrapHtml, frameRunsScripts } from '../lib/artifacts'
 import { isDesktop } from '../lib/desktop'
 import { useFrameFiles } from '../lib/useFrameFiles'
@@ -394,11 +395,18 @@ function useArtifactExport(id: string) {
     const ac = new AbortController()
     abort.current = ac
     setBusy(format)
+    // the running notice while the server builds the file and while it comes (lib/downloadNotice.ts), in a browser too:
+    // the page fetches it itself, so nothing else shows how far it is; it goes when the file is handed on to be saved
+    const notice = new DownloadNotice(`${title} v${version}.${format}`)
+    notice.setCancel(() => ac.abort())
     try {
       const res = await api.call(API.exportArtifactDoc, { params: { id, format }, query: { version }, signal: ac.signal })
-      const blob = await res.blob()
+      const total = Number(res.headers.get('content-length') ?? 0)
+      const blob = await readWithProgress(res, (received) => notice.update(received, total))
+      notice.end(null)
       saveBlob(blob, exportFileName(res.headers.get('content-disposition'), `${title} v${version}.${format}`))
     } catch (e) {
+      notice.end(null)
       if (ac.signal.aborted) return
       const key = exportErrorKey(isApiError(e) ? e.code : undefined, isApiError(e) ? e.body.params?.reason : undefined)
       toast({ level: 'error', text: t(key, { format: t(EXPORT_LABEL[format]) }) })
@@ -500,7 +508,7 @@ function HistorySheet({ onClose, returnTo, children, title, testId = 'artifact-h
   useFocusTrap(ref, true, onClose, returnTo)
   return (
     <div className="fixed inset-0 z-40 flex flex-col justify-end" data-testid={testId}>
-      <button type="button" tabIndex={-1} aria-label={t('common.close')} className="absolute inset-0 animate-scrim-in bg-black/40" onClick={onClose} />
+      <button type="button" tabIndex={-1} aria-label={t('common.close')} className="absolute inset-0 animate-scrim-in bg-scrim" onClick={onClose} />
       <section ref={ref} role="dialog" aria-modal="true" aria-label={name} className="relative max-h-[70vh] animate-pop-in overflow-y-auto rounded-t-2xl border-t border-line-soft bg-surface pb-[env(safe-area-inset-bottom)] shadow-pop" data-testid={inner}>
         <div className="sticky top-0 flex items-center justify-between bg-surface px-4 pt-3 pb-2">
           <h2 className="text-title-sm">{name}</h2>

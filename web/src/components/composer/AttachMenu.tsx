@@ -9,6 +9,7 @@
 // - `off`: why the box takes no files here (a project room the person may only read): the button says it and a press
 //   says it again, nothing opens.
 import clsx from 'clsx'
+import { composerIconControl } from '../chat/composerBox'
 import { Camera, FolderOpen, Monitor, Plus, Smartphone } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import type { FileEntry } from '@mycel/shared/api'
@@ -146,6 +147,7 @@ export function AttachMenu({ onFiles, computer = true, onTeamFiles, teamAttached
             }
           }}
           compact
+          className={composerIconControl}
           data-testid={testId}
         >
           <Plus size={19} aria-hidden />

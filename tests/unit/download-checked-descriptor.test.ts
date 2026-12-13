@@ -8,7 +8,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { makeCApp, type CApp } from '../lib/c-app'
 import { componentC } from '../../server/src/team-files/component'
-import { fileBody, lentDescriptors, streamFile } from '../../server/src/team-files/download'
+import { fileBody, lendsMade, lentDescriptors, streamFile } from '../../server/src/team-files/download'
 import { hashOpen, openChecked } from '../../server/src/team-files/place'
 import { HeicPreviews, previewKey } from '../../server/src/files/heic-preview'
 import { sha256hex as sha256 } from '../lib/c-app'
@@ -294,7 +294,9 @@ describe('descriptors', () => {
     const etag = (await send(f)).headers.get('etag')!
     await Bun.sleep(50)
     const before = openCount()
-    const lent = lentDescriptors()
+    // lendsMade, not lentDescriptors: a descriptor lent before (by an earlier test, or another file in the same CI
+    // shard) is given back LEND_MS after its lend, maybe during these rounds; the rounds themselves lend none
+    const made = lendsMade()
     for (let i = 0; i < 40; i++) {
       const req = (init: RequestInit) => streamFile({ abs: f.abs, seen: f.st, name: f.name, req: new Request('http://team.localhost/x', init), disposition: 'attachment', via: 'relay' })
       expect((await req({ method: 'HEAD' })).body).toBeNull()
@@ -306,16 +308,18 @@ describe('descriptors', () => {
       await (await req({})).body!.cancel()
       expect(await new Response(await fileBody(openChecked(f.abs, f.st).fd, 0, CHECKED.length, { sendfile: false })).text()).toBe(CHECKED)
     }
-    expect(lentDescriptors()).toBe(lent)
+    expect(lendsMade()).toBe(made)
     expect(openCount() - before).toBeLessThan(10)
   })
 
   test('a Bun.file body borrows one descriptor, given back a little later', async () => {
     const dir = folder()
     const f = check(`${dir}/report.txt`)
-    const lent = lentDescriptors()
+    const [made, lent] = [lendsMade(), lentDescriptors()]
     const body = await fileBody(openChecked(f.abs, f.st).fd, 0, CHECKED.length, { sendfile: true })
     expect(body).toBeInstanceOf(Blob)
+    expect(lendsMade()).toBe(made + 1)
+    // no timer runs between the two reads (fileBody lends without waiting), so the count still shows the borrowed one
     expect(lentDescriptors()).toBe(lent + 1)
     expect(await new Response(body).text()).toBe(CHECKED)
   })

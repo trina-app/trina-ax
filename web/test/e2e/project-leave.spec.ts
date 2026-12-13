@@ -123,11 +123,12 @@ for (const vp of VIEWPORTS) {
       if (!vp.phone) {
         await b.keyboard.press('Escape')
         await b.goto('/projects')
-        const card = b.getByTestId('project-card').filter({ hasText: '혼자 프로젝트' })
+        // the list beside the page (the page has no cards since the UX picks of 12-11)
+        const card = b.locator('li').filter({ has: b.getByTestId('projects-panel-row').filter({ hasText: '혼자 프로젝트' }) })
         await card.hover()
-        await card.getByTestId('project-card-menu').click()
-        await expect(card.getByTestId('project-card-leave')).toBeDisabled()
-        await expect(card.getByTestId('project-card-leave')).toContainText(t['projects.leaveLast'])
+        await card.getByTestId('projects-panel-menu').click()
+        await expect(b.getByTestId('projects-panel-leave')).toBeDisabled()
+        await expect(b.getByTestId('projects-panel-leave')).toContainText(t['projects.leaveLast'])
       }
       expect((await b.request.post(`/api/projects/${id}/leave`, { headers: H })).status()).toBe(409)
     })

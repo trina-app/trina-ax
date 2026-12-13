@@ -72,11 +72,12 @@ function item(it: Drawn): string {
  * one layer, so the order of everything on the slide stays the display list's. */
 export function slideMarkup(s: Page, prefix = 's'): string {
   const parts: string[] = []
+  const W = s.size?.w ?? SLIDE_W, H = s.size?.h ?? SLIDE_H
   let run: Item[] = [], n = 0
   const flush = () => {
     if (!run.length) return
     const inner = vectorSvg(run, `${prefix}v${n++}`)
-    if (inner) parts.push(`<svg class="v" viewBox="0 0 ${SLIDE_W} ${SLIDE_H}" preserveAspectRatio="none" aria-hidden="true" focusable="false">${inner}</svg>`)
+    if (inner) parts.push(`<svg class="v" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true" focusable="false">${inner}</svg>`)
     run = []
   }
   for (const it of flat(s.items)) {
@@ -87,7 +88,8 @@ export function slideMarkup(s: Page, prefix = 's'): string {
     } else { flush(); parts.push(item(it)) }
   }
   flush()
-  return `<div class="c" style="background:${css(s.ground)}">${parts.join('')}</div>`
+  // a page off the grid sets its own unit (the stage's width over its px)
+  return `<div class="c" style="background:${css(s.ground)}${s.size ? `;--u:calc(100cqw/${W})` : ''}">${parts.join('')}</div>`
 }
 
 /** The page's own words (the slide counter has none). */

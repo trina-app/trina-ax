@@ -56,8 +56,10 @@ export const TerminalFolderFacts = z.object({
 })
 export type TerminalFolderFacts = z.infer<typeof TerminalFolderFacts>
 /** TERMINAL_TURN_CALL's answer: the computer's own mode for the AI's commands (매번 묻기 'ask', 자동 'auto'), and the
- * chat folder's facts when the chat has a folder. */
-export const TerminalTurnReport = z.object({ mode: z.enum(['ask', 'auto']), folder: TerminalFolderFacts.optional() })
+ * chat folder's facts when the chat has a folder. `chatFolder`: whether the chat on screen has a folder linked on this
+ * computer (the folder chip; the AI is told, chat/prompt.ts chatFolderLine): 'linked' (then `folder` has its name, in any
+ * mode), 'none', or 'missing' (linked and gone). An older app leaves it out and sends `folder` only in Auto. */
+export const TerminalTurnReport = z.object({ mode: z.enum(['ask', 'auto']), folder: TerminalFolderFacts.optional(), chatFolder: z.enum(['linked', 'none', 'missing']).optional() })
 export type TerminalTurnReport = z.infer<typeof TerminalTurnReport>
 /** TERMINAL_CHECK_CALL's answer: an exact rule (`rule`) or the read-only set (`read-only`) covers the line, and no floor
  * applies (received code, leaving the folder, a whole-home walk, no folder). `allow: false`: the review decides. */

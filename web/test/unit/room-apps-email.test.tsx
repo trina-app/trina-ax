@@ -1,5 +1,5 @@
-// Email into rooms, the web screens (plan docs/AGENTS/plan/20261123-0421-room-email.md): the picker shows the Email row
-// only when the server says email can be added (RoomAppList.mail), and why not otherwise; the Email guide says
+// Email into rooms, the web screens (plan docs/AGENTS/plan/20261123-0421-room-email.md): the picker shows the Email tile
+// when the server knows email (RoomAppList.mail), and its next screen says why it cannot be added when it cannot; the Email guide says
 // "Setting up the address…" and keeps Copy off until the mail service has the address; the settings show the last
 // forwarding confirmation with its code, the email address row, and the Email words for "Get a new address".
 import { afterAll, afterEach, beforeAll, expect, test } from 'bun:test'
@@ -45,7 +45,7 @@ afterAll(() => {
 
 const open = (start: Parameters<typeof AppsDialog>[0]['start']) => mount(<MemoryRouter><AppsDialog roomId={ROOM} start={start} /></MemoryRouter>)
 
-test('the picker: the Email row only when the server says email can be added; an older server shows none', async () => {
+test('the picker: the Email tile when the server knows email; an older server shows none', async () => {
   signIn()
   list = { items: [], available: true, max: 10, mail: { available: true } }
   const a = await open({ view: 'pick' })
@@ -62,25 +62,28 @@ test('the picker: the Email row only when the server says email can be added; an
   await b.unmount()
 })
 
-test('the picker: email turned off says an admin must turn it on (with the way to Team settings for admins); not connected says so', async () => {
+test('the picker: email that cannot be added is still a tile; its screen says an admin must turn it on (with the way to Team settings for admins), or that the server is not connected', async () => {
   signIn()
   list = { items: [], available: true, max: 10, mail: { available: false, reason: 'off' } }
   const a = await open({ view: 'pick' })
+  await a.until(() => a.find('apps-pick-email'), 'the tile', 3000)
+  // the reason is the next screen's, never a footnote under the tiles
+  expect(a.find('apps-email-unavailable')).toBeFalsy()
+  await a.click('apps-pick-email')
   await a.until(() => a.find('apps-email-unavailable'), 'the line', 3000)
-  expect(a.find('apps-pick-email')).toBeFalsy()
   expect(a.get('apps-email-unavailable').textContent).toContain('Let rooms get email')
   expect(a.get('apps-email-open-settings').getAttribute('href')).toBe('/admin/settings#ts-room-email')
   await a.unmount()
   useRoomApps.setState({ lists: {}, dialog: null })
   role = 'member'
   signIn()
-  const m = await open({ view: 'pick' })
+  const m = await open({ view: 'guide', service: 'email' })
   await m.until(() => m.find('apps-email-unavailable'), 'the line', 3000)
   expect(m.find('apps-email-open-settings')).toBeFalsy()
   await m.unmount()
   useRoomApps.setState({ lists: {}, dialog: null })
   list = { items: [], available: true, max: 10, mail: { available: false, reason: 'not_connected' } }
-  const n = await open({ view: 'pick' })
+  const n = await open({ view: 'guide', service: 'email' })
   await n.until(() => n.find('apps-email-unavailable'), 'the line', 3000)
   expect(n.get('apps-email-unavailable').textContent).toContain('connected to the Trina service')
   await n.unmount()

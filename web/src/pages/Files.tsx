@@ -25,7 +25,7 @@
 // projects and files"); a question the server asks (who would lose or gain sight of it) is asked with the row already
 // moved, and a no puts it back.
 import clsx from 'clsx'
-import { ArchiveRestore, BookmarkPlus, ImageIcon, Link2, ChevronDown, ChevronRight, Copy, Download, Eye, File as FileIcon, FileImage, FileSpreadsheet, FileText, Folder, FolderInput, FolderKanban, FolderPlus, FolderUp, History, Home, Lock, MessageSquarePlus, Paperclip, Pencil, Plus, Presentation, Search, Send, Signpost, SquareCheck, RefreshCw, Trash2, Upload, UserPlus, Users, X, FileCode, FileArchive, FileAudio, FileVideo } from 'lucide-react'
+import { ArchiveRestore, BookmarkPlus, ImageIcon, Link2, ChevronDown, ChevronRight, Copy, Download, Eye, File as FileIcon, FileImage, FileSpreadsheet, FileText, Folder, FolderInput, FolderKanban, FolderPlus, FolderUp, History, Home, Lock, MessageSquarePlus, Paperclip, Pencil, Plus, Presentation, Send, Signpost, SquareCheck, RefreshCw, Trash2, Upload, UserPlus, Users, X, FileCode, FileArchive, FileAudio, FileVideo } from 'lucide-react'
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { artifactDocUrl, type Access, type FileEntry, type FileHistoryEvent, type FileVersion, type HistoryResponse, type TrashItem, type TreeResponse } from '@mycel/shared/api'
@@ -66,7 +66,7 @@ import { DECLINED, fileChangeKey, fileChangePending, fileEdits, later, madeEntry
 import { optimistic } from '../lib/optimistic'
 import { toast } from '../store/ui'
 import { destructive } from '../lib/destructive'
-import { contentQueryReady, FileContentResults, FileNameResults } from '../components/FileContentSearch'
+import { contentQueryReady, FileContentResults, FileNameResults, FileSearchField } from '../components/FileContentSearch'
 import FileUploads from '../components/FileUploads'
 import FolderPicker from '../components/FolderPicker'
 import { FolderAccessChip, FolderAccessPanel, offersFolderAccess } from '../components/FolderAccess'
@@ -98,6 +98,7 @@ import { openOnAi, stackNow } from '../lib/screenHistory'
 import RecentFiles from './RecentFiles'
 import SharedFiles from './SharedFiles'
 import { storagePlansAction, storagePlansUrl } from '../components/StoragePlansLink'
+import { useKeptScroll } from '../lib/keptScroll'
 
 const ICONS: Record<FileIconKind, typeof FileIcon> = { folder: Folder, image: FileImage, pdf: FileText, doc: FileText, sheet: FileSpreadsheet, slides: Presentation, audio: FileAudio, video: FileVideo, code: FileCode, archive: FileArchive, text: FileText, other: FileIcon }
 
@@ -182,6 +183,9 @@ function Files() {
   const [params, setParams] = useSearchParams()
   const path = params.get('path') ?? ''
   const select = params.get('select')
+  // a phone: each folder comes back where it was (Back from a folder or a page opened from it); not while a file is
+  // picked out in it (its row scrolls itself into view) or the folder is searched (lib/keptScroll.ts)
+  const keep = useKeptScroll<HTMLDivElement>(!select && !params.get('q') && `files:${path}`)
   // Find work files on this computer: its button in the computer toolbar, its dialog below both headers (it stays open
   // when the window is made phone-narrow: QA TC-3504)
   const findWork = useFindWorkFilesEntry(path)
@@ -1034,33 +1038,8 @@ function Files() {
   /** file content search: in the toolbar on a computer; on a phone the top of the list, so it scrolls away (44 px tall,
    * 16 px text: iOS zooms into a smaller field) */
   const searchField = (
-    <label className={clsx('flex min-w-0 items-center gap-1.5 rounded-lg border border-field-border bg-surface focus-within:border-accent focus-within:ring-1 focus-within:ring-accent', phone ? 'h-11 flex-1 px-3' : 'h-8 @max-2xl:flex-1 px-2')}>
-      <Search size={phone ? 16 : 14} className="shrink-0 text-faint" aria-hidden />
-      <span className="sr-only">{t('files.search.label')}</span>
-      <input
-        type="search"
-        value={q}
-        onChange={(e) => setQuery(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === 'Escape' && q) {
-            e.preventDefault()
-            setQuery('')
-          }
-        }}
-        placeholder={t('files.search.placeholder')}
-        maxLength={200}
-        className={clsx('w-full min-w-0 bg-transparent outline-none placeholder:text-faint', phone ? 'text-base' : 'text-sm @2xl:w-48')}
-        data-testid="content-search-input"
-        data-own-clear
-      />
-      {q && (
-        <Tooltip label={t('files.search.clear')}>
-          <button type="button" className="touch-hit text-faint hover:text-ink max-md:-mr-2 max-md:inline-flex max-md:w-11 max-md:justify-center max-md:self-stretch max-md:items-center" onClick={() => setQuery('')} aria-label={t('files.search.clear')}>
-            <X size={14} aria-hidden />
-          </button>
-        </Tooltip>
-      )}
-    </label>
+    <FileSearchField value={q} onChange={setQuery} phone={phone} label={t('files.search.label')} placeholder={t('files.search.placeholder')}
+      className={phone ? 'flex-1' : '@max-2xl:flex-1'} inputClassName={phone ? undefined : '@2xl:w-48'} testId="content-search-input" />
   )
   /** who else sees this folder and what the person may do in it: after the breadcrumbs on a computer, under the search
    * on a phone */
@@ -1329,7 +1308,7 @@ function Files() {
               line that the app does that (components/onboarding/OpenAppLine.tsx; never a guest, a phone or inside the apps) */}
           {path === `users/${me.user.id}` && <OpenAppLine dismissible className="mx-4 mb-2 px-1.5 max-md:mt-3 sm:mx-6" />}
           {/* computer files over the list go to this folder; over a folder row, into that folder (the row shows it) */}
-          <div className={clsx('scroll-thin relative min-h-0 flex-1 overflow-y-auto px-2 pb-6 sm:px-4', drag && !over && 'bg-accent-soft/40 ring-2 ring-accent ring-inset')}>
+          <div ref={keep} className={clsx('scroll-thin relative min-h-0 flex-1 overflow-y-auto px-2 pb-6 sm:px-4', drag && !over && 'bg-accent-soft/40 ring-2 ring-accent ring-inset')}>
             {phone && (
               <>
                 <div className="mx-1 mt-2 mb-1 flex items-center gap-2">
@@ -1626,7 +1605,7 @@ function FileRow({ e, selected, open, checked, onCheck, pressSelect, selecting, 
     ...(picture ? [{ label: t('fileMenu.copyImage'), icon: icon(ImageIcon), onSelect: run(() => copyImageFrom(picture, t)), testId: 'file-copy-image' }] : []),
     // a file: its /f/<id> link (QA TC-3093); a folder keeps its Files address
     { label: t('rooms.menu.copyLink'), icon: icon(Link2), onSelect: run(() => void (folder ? copyLink(teamFileLink(e.path)) : copyFileLink(e.path))), testId: 'file-copy-link' },
-    ...(!folder ? [{ label: t('common.download'), icon: icon(Download), onSelect: run(() => startDownload(fileUrl(e.path), e.name)), testId: 'file-download' }] : []),
+    ...(!folder ? [{ label: t('common.download'), icon: icon(Download), onSelect: run(() => startDownload(fileUrl(e.path), e.name, { size: e.size ?? undefined })), testId: 'file-download' }] : []),
     { label: t(chatItemKey(folder), { name: aiName(t) }), icon: folder ? icon(MessageSquarePlus) : <AiMark place="menu" />, onSelect: run(onChat), disabled: aiOff, describedBy: aiWhy, testId: 'chat-with-file' },
     ...(!folder && onAddToChat ? [{ label: chatTitle ? t('files.addToChatNamed', { title: chatTitle }) : t('files.addToCurrentChat'), icon: icon(Paperclip), onSelect: run(onAddToChat), disabled: aiOff, describedBy: aiWhy, testId: 'add-to-chat' }] : []),
     ...(project ? [{ label: t('files.openProject'), icon: icon(FolderKanban), onSelect: run(() => onProject(project)), testId: 'open-project' }] : []),
@@ -1732,7 +1711,7 @@ function FileRow({ e, selected, open, checked, onCheck, pressSelect, selecting, 
         {...dropTarget}
         data-drop={dropOk ? 'ok' : dropNo ? 'no' : undefined}
         {...menu.row}
-        data-testid="file-card"
+        data-row-key={e.path} data-testid="file-card"
       >
         <button
           type="button"
@@ -1831,7 +1810,7 @@ function FileRow({ e, selected, open, checked, onCheck, pressSelect, selecting, 
       {...dropTarget}
       data-drop={dropOk ? 'ok' : dropNo ? 'no' : undefined}
       {...menu.row}
-      data-testid="file-row"
+      data-row-key={e.path} data-testid="file-row"
     >
       {/* phones: seen only while something is selected (a long press starts it); until then the box is still there for
           a screen reader, and shows when the keyboard reaches it */}

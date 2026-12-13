@@ -42,6 +42,7 @@ import { LoadError } from '../components/LoadError'
 import { useNameOf } from '../store/people'
 import { sentFilesText } from '../lib/groupChat'
 import { useResumeOnLanding } from '../components/onboarding/WelcomeResume'
+import { useKeptScroll } from '../lib/keptScroll'
 
 
 export default function Rooms() {
@@ -76,6 +77,8 @@ export default function Rooms() {
   }, [asked, setParams])
   // the phone's rows, sized by the list tokens (index.css): at least a ListRow's height, faces as big as a ListIcon
   const row = 'flex min-h-row-min items-center gap-3 px-4 py-2 hover:bg-hover sm:px-6'
+  // a phone: the list comes back where it was after a conversation opened from it (lib/keptScroll.ts)
+  const keep = useKeptScroll<HTMLDivElement>('rooms')
   // a computer: the 대화 panel beside the page is the list (with its ⊕ 새 대화), so the page says to pick one and keeps
   // only what the panel has not: the hidden conversations
   const computer = useMediaQuery('(min-width: 768px)')
@@ -91,7 +94,7 @@ export default function Rooms() {
     return (
       <div className="flex h-full flex-col overflow-y-auto" data-testid="rooms-page" data-rail="">
         <div className="mx-auto flex w-full max-w-2xl flex-1 flex-col">
-          <p className="px-6 pt-24 pb-8 text-center text-sm text-muted" data-testid="rooms-pick">{t(canStart ? 'rail.pickConversation' : 'rail.pickConversationOnly')}</p>
+          <p className="px-6 pt-24 pb-8 text-center text-sm text-muted" data-testid="rooms-pick">{canStart ? t('rail.pickConversation', { button: t('rooms.newChat') }) : t('rail.pickConversationOnly')}</p>
           {hidden.length > 0 && <HiddenRooms rooms={hidden} />}
         </div>
         {/* /rooms?new=1 (a link that asks for a new conversation) opens the people list here too */}
@@ -99,7 +102,7 @@ export default function Rooms() {
       </div>
     )
   return (
-    <div className="flex h-full flex-col overflow-y-auto" data-testid="rooms-page">
+    <div ref={keep} className="flex h-full flex-col overflow-y-auto" data-testid="rooms-page">
       <div className="mx-auto w-full max-w-2xl">
         <GuestOnlyLine className="px-4 pt-3" />
         {(() => {

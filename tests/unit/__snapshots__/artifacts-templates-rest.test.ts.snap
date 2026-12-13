@@ -152,23 +152,23 @@ exports[`S2, D2, D3, D4 and B2: every layout, block and tile, golden D4 en 1`] =
 
 exports[`S2, D2, D3, D4 and B2: every layout, block and tile, golden B2 ko 1`] = `
 {
-  "html": "1f523f5c9d868e08b92ece90c2cbf1be5fd27189a33e5a81f3eb4da245a3fd02",
-  "list": "7dc1cf959eba51f0f70edcf757d3515fe5538ae9e69baf812d2c7927c6e4b9f6",
-  "typst": "e99a2007c821bfbccb42e6092bf636db118387ed7e7a3897495c5ccb746bdbb4",
+  "html": "8c4e26ed92555c5f34f493cc4153040b66ca7e0d0e41c11fc77a141a48940801",
+  "list": "629434f94285a088ec5af84e2dd18a33dbac3faa41dd841881923c7ce0c93053",
+  "typst": "2e629985de69228c2d385bbd2f377006ae4f5982e5a6747688ddeb0a7b460cf3",
 }
 `;
 
 exports[`S2, D2, D3, D4 and B2: every layout, block and tile, golden B2 en 1`] = `
 {
-  "html": "8f19de4e55b1b2c99b9b0a532aa1df40c7233ed9ac5de32abb9af9c991108874",
-  "list": "56a0e784e211ff508793cab179ff187c478bd503059370f5fd0d7473ce095872",
-  "typst": "3d9900674005a70ca8eaf9edcf83b7558806e976ed0eaad8048749fd95ab4c84",
+  "html": "cbe3bbeff67dbe35a44fb8256816388ce0a6341da9863a63f004d5d7e7d31b00",
+  "list": "bf205dc2e428e8fc3884178bcd8f354e08e41a1a8f946403b82b8fb84edfcc44",
+  "typst": "59883c3805e576f1b5bcf533662867b3f98317c574aa59a15201a940f0d9d305",
 }
 `;
 
 exports[`S2, D2, D3, D4 and B2: every layout, block and tile, golden B2 ko tasks 1`] = `
 {
-  "html": "8afb3830a7e575b464092ac1ec9e9593439f5c7ab72eb2c3a0292d7649d10304",
+  "html": "3b34045cfe6f3a4200cd7f5d7e13b27e8a0d46428c5eb0809c5638c332571b8b",
   "list": "4414d8037b471a01451e07dd8546e0a9580e1240b2aacbc50dc49c6858c15075",
   "typst": "58a0a1717bbccd509e89f446f80cb4cf15109c8ff4a338b024e13895d7a13f31",
 }
@@ -176,7 +176,7 @@ exports[`S2, D2, D3, D4 and B2: every layout, block and tile, golden B2 ko tasks
 
 exports[`S2, D2, D3, D4 and B2: every layout, block and tile, golden B2 en tasks ink 1`] = `
 {
-  "html": "a23c19696c7c4f4c2f92c6641d4919751e7dd3fb3a48bb8520d41959c5e6141b",
+  "html": "85fa8191104cd4fa9daa2efa15548623c3c05080461daf85b6027ad080c8e1f4",
   "list": "d5b077c3b319d2e369fafb03723e26120118f7dbf64c29cfa36949febd59a15e",
   "typst": "c02d5db4e261a20af32cd12b690ee2c5761ea82c383657b88a0c60d1c32dcb27",
 }

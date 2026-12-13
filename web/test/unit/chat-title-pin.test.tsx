@@ -1,6 +1,6 @@
-// The chat's own title menu pins it too (QA TC-422; docs/DECISIONS.md "Pinned chats" said it was not built): "상단에
-// 고정" / "고정 해제" first, the row menu's own item (its words, its icon, its call: components/chat/chatMenuItems.tsx),
-// for anyone who sees the chat; the page passes the call (pages/Chat.tsx), and without it there is no item.
+// Pinning a chat is the chat list's (UX picks 12-11, docs/decisions/20261212-ux-cuts-chat.md): the row's "···" and long
+// press have "상단에 고정" / "고정 해제" (components/chat/chatMenuItems.tsx), for anyone who sees the chat; the chat's own
+// title menu no longer has it (it had since QA TC-422).
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from 'bun:test'
 import { createRef } from 'react'
 import { MemoryRouter } from 'react-router-dom'
@@ -51,36 +51,32 @@ function RowFirst({ c, out }: { c: Chat; out: { label?: string; icon?: string } 
 }
 
 for (const pinned of [false, true]) {
-  test(`the title menu's first item is the row menu's (${pinned ? '고정 해제' : '상단에 고정'}), and it runs the page's call`, async () => {
+  test(`pinning is the chat list's: the row menu has ${pinned ? '고정 해제' : '상단에 고정'} first, the title menu has none (UX picks 12-11)`, async () => {
     const c = chat({ pinned })
-    let calls = 0
     const row: { label?: string } = {}
     const r = await mount(<MemoryRouter><RowFirst c={c} out={row} /></MemoryRouter>)
     const rowIcon = iconOf(r.get('row-first'))
     await r.unmount()
-    const m = await mount(<ChatTitleMenu chat={c} title={c.title} onPin={() => calls++} onRename={() => {}} onDelete={() => {}} />)
+    expect(row.label).toBe(ko(pinned ? 'chat.unpin' : 'chat.pin'))
+    expect(rowIcon).toBe(pinned ? 'lucide-pin-off' : 'lucide-pin')
+    const m = await mount(<ChatTitleMenu chat={c} title={c.title} onRename={() => {}} onDelete={() => {}} />)
     try {
       await m.click('chat-menu')
       const list = items(m)
-      expect(list.map((e) => e.getAttribute('data-testid'))).toEqual([pinned ? 'chat-unpin' : 'chat-pin', 'chat-copy-link', 'chat-rename', 'chat-delete'])
-      expect(list[0]!.textContent?.trim()).toBe(ko(pinned ? 'chat.unpin' : 'chat.pin'))
-      expect(list[0]!.textContent?.trim()).toBe(row.label!)
-      expect(iconOf(list[0]!)).toBe(rowIcon!)
-      expect(rowIcon).toBe(pinned ? 'lucide-pin-off' : 'lucide-pin')
-      await m.click(list[0]!)
-      expect(calls).toBe(1)
+      expect(list.map((e) => e.getAttribute('data-testid'))).toEqual(['chat-copy-link', 'chat-rename', 'chat-delete'])
+      expect(list.some((e) => [ko('chat.pin'), ko('chat.unpin')].includes(e.textContent?.trim() ?? ''))).toBe(false)
     } finally {
       await m.unmount()
     }
   })
 }
 
-test("someone else's shared chat: the pin is there though nothing else is mine to change", async () => {
+test("someone else's shared project chat: only the link (nothing else is mine to change, no pin here)", async () => {
   const c = chat({ shared: true })
-  const m = await mount(<ChatTitleMenu chat={c} title={c.title} onPin={() => {}} />)
+  const m = await mount(<ChatTitleMenu chat={c} title={c.title} />)
   try {
     await m.click('chat-menu')
-    expect(items(m).map((e) => e.getAttribute('data-testid'))).toEqual(['chat-pin', 'chat-copy-link'])
+    expect(items(m).map((e) => e.getAttribute('data-testid'))).toEqual(['chat-copy-link'])
   } finally {
     await m.unmount()
   }
@@ -101,7 +97,7 @@ test('no call from the page: no item but the link and Share (a chat of mine outs
 // 224px in which "Share with project members" wrapped; its rows the app's menu rows
 test('the title menu uses the shared menu box and rows: its width fits the longest item', async () => {
   const c = chat({})
-  const m = await mount(<ChatTitleMenu chat={c} title={c.title} onPin={() => {}} onRename={() => {}} onDelete={() => {}} />)
+  const m = await mount(<ChatTitleMenu chat={c} title={c.title} onRename={() => {}} onDelete={() => {}} />)
   try {
     await m.click('chat-menu')
     const box = items(m)[0]!.parentElement!

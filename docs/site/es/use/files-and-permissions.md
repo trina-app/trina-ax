@@ -154,7 +154,7 @@ Cuando dice «resume esto» o «responde en ese hilo» sin dar un nombre, Trina 
 ![Archivos en un teléfono: Archivos recientes, Carpetas del equipo, Carpetas de proyectos, Mis archivos y Papelera](../../images/files/files-phone.webp "Archivos en un teléfono")
 
 - **Subir**: suba archivos o carpetas enteras desde la pantalla Archivos.
-- **Descargar**: en la aplicación de escritorio, un archivo que descargue va directamente a la carpeta Descargas de su ordenador, y un aviso ofrece **Mostrar en la carpeta**. Si ya hay un archivo con el mismo nombre, se conserva: el nuevo se guarda como "nombre (1)". En un navegador, el navegador decide dónde se guardan las descargas.
+- **Descargar**: en la aplicación de escritorio, un archivo que descargue va directamente a la carpeta Descargas de su ordenador, y un aviso ofrece **Mostrar en la carpeta**. Si ya hay un archivo con el mismo nombre, se conserva: el nuevo se guarda como "nombre (1)". En un navegador, el navegador decide dónde se guardan las descargas. Mientras se descarga, el aviso muestra el tamaño y el avance, con **Cancelar**; al terminar, un documento, una imagen, un audio o un vídeo también ofrece **Abrir**. La app del teléfono muestra el mismo aviso hasta que se abre el menú para compartir.
 - **Historial de versiones**: cada cambio guarda una versión que puede abrir o restaurar, como el historial de versiones
   de Google Docs. Para volver a una versión anterior: en la fila del archivo elija **⋯** › **Historial de versiones**,
   busque la versión que quiere, pulse **Restaurar** y confirme con **Restaurar**. Un mensaje dice "Se restauró v3." (el
@@ -167,7 +167,7 @@ Cuando dice «resume esto» o «responde en ese hilo» sin dar un nombre, Trina 
 
 Un archivo HTML, como un presupuesto o un informe que escribió la IA, se convierte en un PDF con el mismo aspecto que la página: sus colores y fondos, las celdas de tabla combinadas, el tamaño de página y los márgenes de la propia regla `@page` de la página (A4 si no indica ninguno) y sus saltos de página.
 
-- **En la vista previa**: abra el archivo `.html` y pulse **Guardar como PDF** en el encabezado de la vista previa. El PDF se guarda junto a la página con el mismo nombre, y el aviso enlaza a él. Un segundo PDF de la misma página se guarda como `name (2).pdf`, nunca encima del primero. En una carpeta que solo puede leer, el PDF se descarga. En un teléfono, la acción está en el menú **⋯**.
+- **En la vista previa**: abra el archivo `.html` y elija **Guardar como PDF** en el menú **⋯** de la vista previa. El PDF se guarda junto a la página con el mismo nombre, y el aviso enlaza a él. Un segundo PDF de la misma página se guarda como `name (2).pdf`, nunca encima del primero. En una carpeta que solo puede leer, el PDF se descarga.
 - **Pida a la IA**: "Convierte quote.html en un PDF". La IA imprime la propia página; no la reescribe como Markdown.
 - **Qué usa el PDF**: la página y sus propias imágenes, hojas de estilo y fuentes de la carpeta del equipo, por ruta relativa. Las direcciones web nunca se cargan: una imagen de la web aparece como un recuadro gris, igual que en la vista previa. Guarde la imagen en la carpeta del equipo y haga referencia a ella por su ruta. Los scripts de la página no se ejecutan, así que falta cualquier parte que dibujaría un script; escriba esa parte como HTML sin scripts.
 - **Límites**: hasta 200 páginas y 50 MB, y alrededor de un minuto por página. En un servidor se crean pocos PDF a la vez; los demás esperan.

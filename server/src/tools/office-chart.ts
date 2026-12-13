@@ -17,7 +17,7 @@ import * as XLSX from 'xlsx'
 import { MAKE_FILE_CHARTS_MAX } from '@mycel/shared'
 import { ToolError } from '../policy/errors'
 import { readZip, writeZip, type ZipEntry } from '../files/zip-write'
-import { CHART_TYPES, chartXml, esc, type ChartSheet, type ChartType } from './xlsx-chart'
+import { CHART_TYPES, chartXml, esc, type ChartColors, type ChartSheet, type ChartType } from './xlsx-chart'
 
 /** a chart block's language: ```chart */
 export const CHART_BLOCK_CLASS = 'chart'
@@ -30,6 +30,8 @@ export interface DocChart {
   title?: string
   categories: (string | number)[]
   series: { name: string; values: (number | null)[] }[]
+  /** the chart's own fills (the artifacts' Word export: the brand kit's colours); absent: Office's theme colours */
+  colors?: ChartColors
 }
 
 /** The chart of one ```chart block; ToolError naming what is wrong (nothing is saved then). */
@@ -128,7 +130,7 @@ export function chartWorkbook(c: DocChart): Uint8Array {
  * workbook's relationship (rId1 of the chart's .rels). */
 export function docChartXml(c: DocChart): string {
   const sheet = sheetOf(c)
-  const xml = chartXml({ spec: { type: c.type, range: '', ...(c.title ? { title: c.title } : {}) }, sheet: 0, area: { c1: 1, r1: 1, c2: 1 + c.series.length, r2: 1 + c.categories.length }, from: { col: 1, row: 1 } }, sheet)
+  const xml = chartXml({ spec: { type: c.type, range: '', ...(c.title ? { title: c.title } : {}) }, sheet: 0, area: { c1: 1, r1: 1, c2: 1 + c.series.length, r2: 1 + c.categories.length }, from: { col: 1, row: 1 } }, sheet, c.colors)
   // CT_ChartSpace: externalData comes after c:chart (and spPr / txPr, which this chart has none of)
   return xml.replace('</c:chartSpace>', '<c:externalData r:id="rId1"><c:autoUpdate val="0"/></c:externalData></c:chartSpace>')
 }

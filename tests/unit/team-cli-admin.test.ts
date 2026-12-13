@@ -3,7 +3,7 @@
 // side of the token handoff. Admin only (the role read from the database); the token sealed in the browser and never
 // sent back; add validates the tool, the token and the access rule; the install runs in the background (installing,
 // then ready or failed); Replace token runs the check command through runTool's gate before it saves; Update; who may
-// use it; Test; Remove takes the Always rows; vercel refused; the team's dev environment off.
+// use it; Test; Remove takes the Always rows; a tool not shipped refused; the team's dev environment off.
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -90,11 +90,11 @@ beforeAll(async () => {
 afterAll(async () => { setSrtSystem(null); await A.close() })
 
 describe('the admin API', () => {
-  test('owners and admins only; members and guests get 403; the catalog never lists vercel', async () => {
+  test('owners and admins only; members and guests get 403; the catalog lists the shipped tools', async () => {
     expect((await A.json(LIST, { as: 'alice' })).status).toBe(403)
     const l = await list('carol')
     expect(l.unavailable).toBeNull()
-    expect(l.catalog.map((c) => c.id)).toEqual(['gh', 'wrangler', 'supabase'])
+    expect(l.catalog.map((c) => c.id)).toEqual(['gh', 'vercel', 'wrangler', 'supabase'])
     expect(l.catalog.find((c) => c.id === 'wrangler')!.plainFields).toEqual(['CLOUDFLARE_ACCOUNT_ID'])
     expect(l.tools).toEqual([])
     const r = await A.json(LIST, { as: 'alice', ...jsonBody({ tool: 'gh', token: await seal(TOKEN) }) })
@@ -102,8 +102,10 @@ describe('the admin API', () => {
     expect(getTool(A.ctx.db, 'gh')).toBeNull()
   })
 
-  test('vercel (not shipped) is refused; an unknown group in the rule and a token on two lines are refused, nothing half-made', async () => {
-    let r = await A.json(LIST, { as: 'dana', ...jsonBody({ tool: 'vercel', token: await seal(TOKEN) }) })
+  test('a tool not shipped is refused (vercel stands in); an unknown group in the rule and a token on two lines are refused, nothing half-made', async () => {
+    const v = catalogEntry('vercel') as { shipped: boolean }
+    v.shipped = false
+    let r = await A.json(LIST, { as: 'dana', ...jsonBody({ tool: 'vercel', token: await seal(TOKEN) }) }).finally(() => { v.shipped = true })
     expect(r.status).toBe(400)
     expect(r.body.error.params.reason).toBe('not_shipped')
     r = await A.json(LIST, { as: 'dana', ...jsonBody({ tool: 'gh', token: await seal(TOKEN), access: { everyone: false, groups: ['no-such'], users: [] } }) })

@@ -14,6 +14,7 @@ import { randomHex, type Paths } from './paths'
 import { BROWSER_TOOL_NAMES, CONNECT_ALL, CONNECT_PROFILE, EXT, FILE_UPLOAD, HISTORY_TOOL, INSTRUCTIONS, LIST_PROFILES, TOOLS } from './tools'
 import { fileFrames, readUploadFiles } from './upload'
 import { OFF_TEXT, VERSION } from './host'
+import { staleNote, type StaleCheck } from './stale'
 
 type Json = Record<string, unknown>
 type Content = { type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string }
@@ -31,6 +32,9 @@ export interface McpDeps {
   /** how long connect tools wait before answering with the checklist */
   connectWaitMs?: number
   open?: (browser: BrowserId, dir: string, url: string) => Promise<boolean>
+  /** this process's program file is looked at for a newer version installed over it (stale.ts); only when it runs from
+   * its install folder */
+  stale?: StaleCheck
 }
 
 const SUPPORTED = ['2025-06-18', '2025-03-26', '2024-11-05']
@@ -129,7 +133,11 @@ export class LocalMcp {
         return reply({ tools: TOOLS })
       case 'tools/call': {
         const p = (msg.params ?? {}) as Json
+        // beside the call, never delaying it
+        const newer = this.d.stale?.check().catch(() => null)
         const out = await this.call(String(p.name ?? ''), (p.arguments ?? {}) as Json).catch((e) => text(`Error: ${String((e as Error)?.message ?? e)}`, true))
+        const installed = newer ? await newer : null
+        if (installed && this.d.stale) out.content.push({ type: 'text', text: staleNote(installed, this.d.stale.version, this.name) })
         return reply(out)
       }
       default:

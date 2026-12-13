@@ -40,7 +40,7 @@ for (const vp of [{ w: 1440, h: 900 }, { w: 390, h: 844 }]) {
     const log = track(page)
     await signIn(page)
     const phone = isPhone(page)
-    const projectsShown = () => expect(page.getByTestId(phone ? 'phone-projects-list' : 'project-new')).toBeVisible()
+    const projectsShown = () => expect(page.getByTestId(phone ? 'phone-projects-list' : 'projects-page')).toBeVisible()
     // a computer's 파일 opens 내 파일 (docs/decisions/20261125-upload-destination.md); a phone's 파일 tab is its places
     const filesShown = () => expect(phone ? page.getByTestId('phone-files-home') : page.locator('[data-testid="files-panel-mine"][aria-current="page"]')).toBeVisible()
 

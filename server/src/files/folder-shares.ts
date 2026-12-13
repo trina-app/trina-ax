@@ -47,7 +47,7 @@ import {
   FILE_SHARE_MAX, FOLDER_HOLDS_MAX, FOLDER_LIST_PAGE, FOLDER_LIST_SCAN, FOLDER_OPENS_PER_MIN, FOLDER_SHARES_PER_OWNER, fileLinkUrl, plainLabel,
   type FileLink, type FileShareRow, type FileShares as FileSharesView, type FolderShareBlock, type Locale, type SharedFolderEntry, type SharedFolderItem, type SharedFolderList,
 } from '@mycel/shared/api'
-import { artifactAt, artifactViewerOnly, COLS, fileSharesOf, markDead, msg, newLinkId, REACHES, sharesTouched, type ShareRow, type Subject, type Via } from './shares'
+import { artifactOfFile, artifactViewerOnly, confidentialArtifactInodes, COLS, fileSharesOf, markDead, msg, newLinkId, REACHES, sharesTouched, type ShareRow, type Subject, type Via } from './shares'
 import { childSegs, hiddenName, neverShared, personalProjectFolders, receiverSees, sharePlaceBlock, withinPathLimits } from './share-places'
 import { saveUndo } from './share-undo'
 import { devRunAlive } from '../devenv/srt/alive'
@@ -514,6 +514,10 @@ export class FolderShares {
     if (child.segs.length !== root.segs.length + names.length || !receiverSees(this.db, child.segs, projects)) return no
     if (st.isDirectory()) { if (st.isSymbolicLink()) return no }
     else { try { st = checkRegular(child.abs) } catch { return no } }
+    // a confidential artifact (one made in a confidential chat) never reaches a folder share's readers: as missing
+    // (decision docs/decisions/20261211-artifacts-followups.md, review of #1323 L5). The owner still opens it.
+    // The file is matched by its inode too: renamed outside the Files service it is still that artifact (review of #1386)
+    if (me.id !== owner && st.isFile() && artifactOfFile(this.db, child.rel, st)?.confidential) return no
     const crumbs = [baseName(root.rel), ...child.segs.slice(root.segs.length)]
     return { kind: 'open', row, by: me.id === owner ? 'owner' : 'grant', via, root, child, st, name: crumbs[crumbs.length - 1]!, crumbs }
   }
@@ -544,6 +548,20 @@ export class FolderShares {
     const o = this.openChild(userId, id, sub)
     if (o.kind !== 'open' || !o.st.isDirectory()) throw new HttpError('not_found')
     const projects = personalProjectFolders(this.db, o.root.segs[1]!)
+    // the live artifacts directly in this folder: a reader gets each one's viewer id (the folder page opens /a/<id>),
+    // and never sees a confidential one (openChild refuses it too)
+    const prefix = `${o.child.rel}/`
+    const arts = new Map((this.db.query("SELECT path, id, confidential FROM artifact_docs WHERE state = 'live' AND substr(path, 1, ?) = ? AND instr(substr(path, ?), '/') = 0")
+      .all(prefix.length, prefix, prefix.length + 1) as { path: string; id: string; confidential: number }[]).map((a) => [a.path.slice(prefix.length), a]))
+    const reader = o.by === 'grant'
+    // a confidential artifact renamed or moved here outside the Files service keeps its inode, not its path: while any
+    // confidential artifact exists, a reader's listing looks at each file's identity (at most FOLDER_LIST_SCAN lstats)
+    const secret = reader ? confidentialArtifactInodes(this.db) : new Set<string>()
+    const isSecret = (name: string) => {
+      if (arts.get(name)?.confidential) return true
+      if (!secret.size) return false
+      try { const s = lstatPinned(path.join(o.child.abs, name)); return secret.has(`${Number(s.dev)}:${Number(s.ino)}`) } catch { return true }
+    }
     const found: { name: string; dir: boolean; key: string }[] = []
     let truncated = false
     try {
@@ -553,6 +571,7 @@ export class FolderShares {
         if (hiddenName(e.name) || e.isSymbolicLink() || (!e.isDirectory() && !e.isFile())) continue
         const segs = [...o.child.segs, e.name]
         if (!withinPathLimits(segs) || !receiverSees(this.db, segs, projects)) continue
+        if (reader && !e.isDirectory() && isSecret(e.name)) continue
         found.push({ name: e.name, dir: e.isDirectory(), key: foldKey(e.name) })
       }
     } catch { throw new HttpError('not_found') }
@@ -575,7 +594,8 @@ export class FolderShares {
       try { st = lstatPinned(path.join(o.child.abs, e.name)) } catch { continue }
       // (the entry as it is now: a link put there since the directory was read, or a hard-linked file, is dropped)
       if (st.isSymbolicLink() || (e.dir ? !st.isDirectory() : !st.isFile() || st.nlink !== 1)) continue
-      items.push({ name: e.name, dir: e.dir, size: e.dir ? null : st.size, modifiedAt: st.mtime.toISOString(), mime: e.dir ? null : mimeOf(e.name) })
+      const art = e.dir ? undefined : artifactOfFile(this.db, `${prefix}${e.name}`, st) ?? undefined
+      items.push({ name: e.name, dir: e.dir, size: e.dir ? null : st.size, modifiedAt: st.mtime.toISOString(), mime: e.dir ? null : mimeOf(e.name), ...(art ? { artifact: art.id } : {}) })
     }
     const last = i > start ? found[i - 1]! : null
     return { crumbs: o.crumbs, items, next: i < found.length && last ? encodeListCursor(last) : null, ...(truncated ? { truncated: true as const } : {}) }
@@ -586,7 +606,9 @@ export class FolderShares {
     this.take(userId, L)
     const o = this.openChild(userId, id, sub)
     if (o.kind !== 'open' || !o.st.isFile()) throw new HttpError('not_found')
-    return { name: o.name, size: o.st.size, mime: mimeOf(o.name) }
+    // an artifact: the page opens its viewer (/a/<id>), which opens through this share (artifacts/store.ts grantOf)
+    const art = artifactOfFile(this.db, o.child.rel, o.st)
+    return { name: o.name, size: o.st.size, mime: mimeOf(o.name), ...(art ? { artifact: art.id } : {}) }
   }
 
   /** GET /api/files/shared/:id/download?sub=: the file to serve, with the lstat its descriptor must match. */
@@ -594,9 +616,9 @@ export class FolderShares {
     this.take(userId, L)
     const o = this.openChild(userId, id, sub)
     if (o.kind !== 'open' || !o.st.isFile()) throw new HttpError('not_found')
-    // an artifact inside the shared folder: never its raw JSON through the share (files/shares.ts artifactViewerOnly).
-    // Its viewer opens through a file share only: no id is given here
-    if (o.by === 'grant' && artifactAt(this.db, o.child.rel)) throw artifactViewerOnly(null)
+    // an artifact inside the shared folder: never its raw JSON through the share (files/shares.ts artifactViewerOnly);
+    // its viewer opens through this share (artifacts/store.ts grantOf), so the answer names it
+    if (o.by === 'grant') { const art = artifactOfFile(this.db, o.child.rel, o.st); if (art) throw artifactViewerOnly(art.id) }
     return { abs: o.child.abs, name: o.name, expect: { ino: o.st.ino, dev: o.st.dev } }
   }
 }

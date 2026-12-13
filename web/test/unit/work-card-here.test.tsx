@@ -66,6 +66,9 @@ test('the files section: "이 채팅의 파일 N", the newest rows, then 폴더�
     expect(one.html()).not.toContain('폴더 ·')
     expect(one.get('work-card-open-folder').textContent).toContain('폴더에서 보기')
     expect(one.find('work-card-all-files')).toBeNull()
+    // one line a file, as the whole list's (owner 12-12): no "트리나" under Trina's file
+    expect(one.html()).not.toContain('트리나')
+    expect(one.find('work-file-by')).toBeNull()
   } finally { await one.unmount() }
   // five files, three shown: the count says five and 모두 보기 opens the whole list
   let asked = 0
@@ -87,4 +90,22 @@ test('the files section: "이 채팅의 파일 N", the newest rows, then 폴더�
     expect(bare.find('work-card-all-files')).toBeNull()
     expect(bare.get('work-card-files-count').textContent).toBe('1')
   } finally { await bare.unmount() }
+})
+
+// owner 12-12: the card's rows are the whole list's one-line rows: who sent a file only when it is someone else
+test('the card\'s file rows: one line, who only for someone else, never 트리나 or 나', async () => {
+  const at = '2026-12-11T09:00:00.000Z'
+  const files = [
+    { key: 'p:a/1.md', name: '1.md', path: 'a/1.md', by: { kind: 'ai' as const }, at },
+    { key: 'p:a/2.md', name: '2.md', path: 'a/2.md', by: { kind: 'person' as const, user: OLGA }, at },
+    { key: 'p:a/3.md', name: '3.md', path: 'a/3.md', by: { kind: 'person' as const, user: BOB }, at },
+  ]
+  const page = await card({ ...data(), files, folder: 'a' })
+  try {
+    expect(page.html().match(/data-testid="work-card-file"/g)?.length).toBe(3)
+    expect(page.html().match(/data-testid="work-file-by"/g)?.length).toBe(1)
+    expect(page.get('work-file-by').textContent).toBe('Bob')
+    expect(page.html()).not.toContain('트리나')
+    expect(page.html()).not.toContain('내가 올림')
+  } finally { await page.unmount() }
 })

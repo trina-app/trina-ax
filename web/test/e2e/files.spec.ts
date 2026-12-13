@@ -440,7 +440,7 @@ test('version history: every earlier version can be restored, the newest too; on
   await rowMenu(page, 'q3.csv', '버전 기록')
   const ro = page.getByTestId('history-list')
   await expect(ro.locator('[data-version="1"]')).toBeVisible()
-  await expect(ro.locator('[data-version="1"]').getByRole('button', { name: '내려받기' })).toBeVisible()
+  await expect(ro.locator('[data-version="1"]').getByRole('button', { name: '다운로드', exact: true })).toBeVisible()
   await expect(ro.getByRole('button', { name: '되돌리기' })).toHaveCount(0)
 })
 
@@ -937,7 +937,7 @@ test.describe('phone', () => {
     await row(page, 'plan.md').getByRole('button').first().tap()
     const panel = page.getByTestId('file-panel')
     await expect(panel.getByRole('heading', { name: 'Plan', exact: true })).toBeVisible()
-    await expect(panel.getByRole('button', { name: '내려받기', exact: true })).toBeHidden()
+    await expect(panel.getByRole('button', { name: '다운로드', exact: true })).toBeHidden()
     const more = panel.getByTestId('file-panel-more')
     // from the keyboard: Enter opens it on its first item, the arrows move (and wrap), Esc closes it and gives the
     // keyboard back to ⋯ while the panel stays
@@ -945,7 +945,7 @@ test.describe('phone', () => {
     await page.keyboard.press('Enter')
     const items = panel.getByRole('menu').getByRole('menuitem')
     // a Markdown file is edited from here on a phone (QA TC-259)
-    await expect(items).toHaveText(['고치기', '드라이브에서 열기', '공유', '내려받기'])
+    await expect(items).toHaveText(['고치기', '드라이브에서 열기', '공유', '다운로드'])
     await expect(items.first()).toBeFocused()
     await page.keyboard.press('ArrowUp')
     await expect(items.last()).toBeFocused()

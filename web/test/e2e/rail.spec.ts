@@ -71,7 +71,7 @@ test('the rail replaces the sidebar; five places in order (no 더보기); each h
   await expect(page.getByTestId('chats-panel').getByTestId('rooms-activity')).toHaveCount(0)
   await expect(page.getByTestId('trina-panel')).toHaveCount(0)
   // the panel is the list: the page beside it does not repeat it (no rooms, no AI row, no second 새 대화)
-  await expect(page.getByTestId('rooms-pick')).toHaveText(t['rail.pickConversation'])
+  await expect(page.getByTestId('rooms-pick')).toHaveText(t['rail.pickConversation'].replace('{button}', t['rooms.newChat']))
   for (const x of ['rooms-ai', 'rooms-page-new-dm', 'rooms-row']) await expect(page.getByTestId('rooms-page').getByTestId(x)).toHaveCount(0)
 
   // 프로젝트: its list beside the rail (projects-panel.spec.ts)

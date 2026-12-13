@@ -46,6 +46,7 @@ import { requestableName } from '../lib/googleApps'
 import { Tooltip } from '../components/Tooltip'
 import { rowName } from '../components/list/List'
 import { Avatar } from '../components/Avatar'
+import { useKeptScroll } from '../lib/keptScroll'
 import { useAvatarOf, usePeopleList } from '../store/people'
 
 /** a reply in a thread under a shared AI chat's answer, or a mention of me in a shared chat: a conversation row, as a
@@ -339,6 +340,8 @@ function ActivityPage() {
   // nothing loaded shows here and older pages are left: read them by themselves, one after another, at most AUTO_PAGES
   // for this choice of tab and search (a read again keeps the rows, so it starts no new run)
   const choice = `${filter}|${q}`
+  // a phone: each tab's list comes back where it was after a notice opened from it (lib/keptScroll.ts)
+  const keep = useKeptScroll<HTMLDivElement>(`activity:${choice}`)
   const auto = useRef({ choice, pages: 0 })
   if (auto.current.choice !== choice) auto.current = { choice, pages: 0 }
   const empty = !!items && !visible.length && !!cursor && !error
@@ -358,7 +361,7 @@ function ActivityPage() {
   const openSearch = () => { setSearching(true); requestAnimationFrame(() => searchRef.current?.focus()) }
   return (
     // the scroll bar's room is kept when a tab's list is short (Windows, a Mac with a mouse): a tab never moves the page
-    <div className="flex h-full flex-col overflow-y-auto [scrollbar-gutter:stable]" data-testid="activity">
+    <div ref={keep} className="flex h-full flex-col overflow-y-auto [scrollbar-gutter:stable]" data-testid="activity">
       <div className={clsx(stickyCls, 'shrink-0 border-b border-line')}>
         <div className={clsx(pageColumn, 'px-4 pt-4 sm:px-6 sm:pt-5 max-md:pt-1')}>
           <div className="flex items-center justify-between gap-3 max-md:block">
@@ -539,7 +542,7 @@ function RoomRow({ item, onOpen }: { item: RoomNotice; onOpen: () => void }) {
   // a private channel (a named group room) has its lock, as in the Chats list
   const PlaceIcon = item.room.thread ? MessagesSquare : listed && isProjectRoom(listed) ? Folder : listed && isPrivateChannel(listed) ? Lock : item.room.kind === 'dm' || item.room.kind === 'group' ? MessageCircle : Hash
   return (
-    <li data-testid="notification-item">
+    <li data-testid="notification-item" data-row-key={item.id}>
       <Link to={roomNoticeLink(item.room)} onClick={onOpen} className={rowCls} data-testid="notification-room-row" data-unread={unread ? '' : undefined}>
         <RowBody
           face={<Face room={item.room} />}
@@ -588,12 +591,12 @@ function ChatThreadRow({ item, onOpen }: { item: InboxNotification; onOpen: () =
     context={th.title && !th.gone ? <><MessagesSquare size={13} aria-hidden className="shrink-0" /><bdi className="truncate">{th.title}</bdi></> : null}
   />
   if (!link) return (
-    <li data-testid="notification-item" data-unread={unread ? '' : undefined}>
+    <li data-testid="notification-item" data-row-key={item.id} data-unread={unread ? '' : undefined}>
       <button type="button" onClick={onOpen} className={clsx(rowCls, 'w-full text-left')} data-testid="notification-chat-thread-row">{body}</button>
     </li>
   )
   return (
-    <li data-testid="notification-item">
+    <li data-testid="notification-item" data-row-key={item.id}>
       <Link to={link.to} onClick={onOpen} className={rowCls} data-testid="notification-chat-thread-row" data-unread={unread ? '' : undefined}>{body}</Link>
     </li>
   )
@@ -640,7 +643,7 @@ function NoticeRow({ item, times = 1, unreadN = item.readAt ? 0 : 1, onRead, onC
       : <span className="block size-2 rounded-full bg-accent" data-testid="notification-unread"><span className="sr-only">{t('notifications.unreadMark')}</span></span>) : undefined}
   />
   if (!link) return (
-    <li data-testid="notification-item" data-unread={unread ? '' : undefined}>
+    <li data-testid="notification-item" data-row-key={item.id} data-unread={unread ? '' : undefined}>
       <div className="flex min-w-0 items-start gap-3 py-3">
         {body}
         {unread && <Button size="sm" onClick={onRead}>{t('notifications.markRead')}</Button>}
@@ -649,7 +652,7 @@ function NoticeRow({ item, times = 1, unreadN = item.readAt ? 0 : 1, onRead, onC
     </li>
   )
   return (
-    <li data-testid="notification-item">
+    <li data-testid="notification-item" data-row-key={item.id}>
       <Link to={link.to} onClick={onRead} className={rowCls} data-testid={link.testId} data-unread={unread ? '' : undefined}>{body}</Link>
       {below && <div className="-mt-2 min-w-0 pb-3 pl-12">{below}</div>}
     </li>

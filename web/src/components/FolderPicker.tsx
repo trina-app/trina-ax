@@ -131,7 +131,7 @@ export default function FolderPicker({
       open={open}
       onClose={onClose}
       title={title}
-      width={520}
+      size="list"
       footer={
         <>
           {allowCreate && tree?.access === 'write' && (
@@ -178,7 +178,8 @@ export default function FolderPicker({
       {error && <ErrorNote onRetry={() => setRev((r) => r + 1)}>{error}</ErrorNote>}
       {!tree && !error && <Skeleton lines={4} />}
       {tree && (
-        <ul className="max-h-72 overflow-y-auto rounded-lg border border-line">
+        // (a computer: two columns in the wide list dialog; owner 12-12: no tall narrow column)
+        <ul className="max-h-72 overflow-y-auto rounded-lg border border-line sm:grid sm:grid-cols-2 sm:content-start">
           {!folders.length && <li className="px-3 py-4 text-center text-sm text-faint">{t('files.noSubfolders')}</li>}
           {folders.map((f) => (
             <li key={f.path}>

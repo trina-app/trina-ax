@@ -33,7 +33,7 @@ test('projects: make a project by its name, open a chat in it', async ({ page })
   await reset(page)
   await signIn(page)
   await openTrinaRow(page, 'projects')
-  await page.getByTestId('project-new').click()
+  await page.getByTestId('projects-panel-new').click()
   // the name only (docs/DECISIONS.md "Making a project"): no kind, no folder, no instructions to fill first
   await expect(page.getByTestId('project-kind-team')).toHaveCount(0)
   await expect(page.getByTestId('project-folder')).toHaveCount(0)

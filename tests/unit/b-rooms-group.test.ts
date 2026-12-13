@@ -503,3 +503,44 @@ test('replay after a reconnect: someone taken out of a group chat gets a resync,
     expect(JSON.stringify(frames)).not.toContain('GROUP-REPLAY-ONE')
   } finally { hub.close() }
 })
+
+test('New message names a group chat while making it: one write with the name and one line, the rename rules, empty is a group DM, a 1:1 takes no name (docs/decisions/20261212-group-dm-name-on-create.md)', async () => {
+  const { mia, nora, otto, hub, messages, makeGroup } = await setup()
+  hub.clear()
+  // with a name: made named, in one write; every member's room.added/updated carries the name (no moment without it)
+  const g = await makeGroup(mia.client, [nora.id, otto.id], '  주간 회의  ')
+  expect(g).toMatchObject({ kind: 'group', name: '주간 회의', memberCount: 3 })
+  for (const e of hub.to('room.updated')) expect(JSON.stringify(e.data)).not.toContain('"name":null')
+  expect(hub.to('room.updated').map((e) => e.target).sort()).toEqual([mia.id, nora.id, otto.id].sort())
+  for (const c of [nora.client, otto.client]) expect(((await c.call('GET', '/api/rooms')).items as any[]).find((r) => r.id === g.id)?.name).toBe('주간 회의')
+  // its one line: who made it with whom; a new room is not "renamed" (no second line, Create a channel's either)
+  const lines = await messages(otto.client, g.id)
+  expect(lines.map((m) => m.event?.type)).toEqual(['created'])
+  expect(lines[0]).toMatchObject({ seq: 1, author: { id: mia.id }, body: '' })
+  // no unread and no list line (an event line is never a message)
+  expect(((await otto.client.call('GET', '/api/rooms')).items as any[]).find((r) => r.id === g.id)).toMatchObject({ unreadCount: 0, lastMessage: null })
+  // not audited, as a group room's name is not
+  expect((h.ctx.db.query('SELECT COUNT(*) n FROM audit_log WHERE target = ? OR detail LIKE ?').get(g.id, `%${g.id}%`) as { n: number }).n).toBe(0)
+
+  // the rename's rules (RoomName): at most ROOM_NAME_MAX after trimming, no control characters or bidi overrides
+  const before = (h.ctx.db.query("SELECT COUNT(*) n FROM rooms WHERE kind = 'group'").get() as { n: number }).n
+  expect((await mia.client.try('POST', '/api/rooms', { kind: 'group', userIds: [nora.id, otto.id], name: 'x'.repeat(ROOM_NAME_MAX + 1) })).status).toBe(400)
+  expect((await mia.client.try('POST', '/api/rooms', { kind: 'group', userIds: [nora.id, otto.id], name: 'a\u0007b' })).status).toBe(400)
+  expect((await mia.client.try('POST', '/api/rooms', { kind: 'group', userIds: [nora.id, otto.id], name: 'a‮b' })).status).toBe(400)
+  expect((h.ctx.db.query("SELECT COUNT(*) n FROM rooms WHERE kind = 'group'").get() as { n: number }).n).toBe(before)
+  const longest = await makeGroup(mia.client, [nora.id, otto.id], `  ${'가'.repeat(ROOM_NAME_MAX)}  `)
+  expect(longest.name).toBe('가'.repeat(ROOM_NAME_MAX))
+
+  // empty or spaces: today's group DM, titled by its people, with no rename line; the same people's group DM again
+  const plain = await makeGroup(mia.client, [nora.id, otto.id], '   ')
+  expect(plain.name).toBeNull()
+  expect((await messages(mia.client, plain.id)).map((m) => m.event?.type)).toEqual(['created'])
+  expect((await makeGroup(nora.client, [mia.id, otto.id], '')).id).toBe(plain.id)
+  expect((await makeGroup(otto.client, [mia.id, nora.id], null)).id).toBe(plain.id)
+
+  // a 1:1 takes no name: the DM body refuses one (strict), and the DM made without it has no name and no rename line
+  expect((await mia.client.try('POST', '/api/rooms', { kind: 'dm', userId: nora.id, name: 'Ours' })).status).toBe(400)
+  const dm = await mia.client.call('POST', '/api/rooms', { kind: 'dm', userId: nora.id })
+  expect(dm).toMatchObject({ kind: 'dm', name: null })
+  expect((await messages(mia.client, dm.id)).some((m) => m.event?.type === 'renamed')).toBe(false)
+})

@@ -789,10 +789,10 @@ describe('what the room gets', () => {
     expect(m.body.startsWith('fyi\n\n0번째 줄')).toBe(true)
     expect(m.body.endsWith(answerCutLine('en'))).toBe(true)
     expect(m.sharedAnswer).toEqual({ at: 5, cut: true })
-    // bob writes in Korean: "…(이하 생략) 전체는 내 … 기록에서"
+    // bob writes in Korean: "…(이하 생략) 전체는 내 … 채팅에서"
     const ko = await checked('bob', answer('bob', long), { roomId: rooms.dmAliceBob }, 'ko')
     expect(ko.json.message.body.endsWith(answerCutLine('ko'))).toBe(true)
-    expect(answerCutLine('ko')).toMatch(/^…\(이하 생략\) 전체는 내 .+ 기록에서$/)
+    expect(answerCutLine('ko')).toMatch(/^…\(이하 생략\) 전체는 내 .+ 채팅에서$/)
   })
 
   test("its file links are offered to each viewer only for files they may open", async () => {

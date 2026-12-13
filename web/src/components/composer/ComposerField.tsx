@@ -84,7 +84,7 @@ export const ComposerField = forwardRef<HTMLTextAreaElement, ComposerFieldProps>
     }
   }
   const cls = clsx(
-    'relative block w-full min-w-0 resize-none bg-transparent text-reading leading-reading text-ink outline-none placeholder:text-faint',
+    'relative block w-full min-w-0 resize-none bg-transparent text-reading leading-reading text-ink outline-none placeholder:text-placeholder',
     FIELD_MAX,
     phoneFieldMax(shell.files),
     pad ?? fieldPad(shell.line),

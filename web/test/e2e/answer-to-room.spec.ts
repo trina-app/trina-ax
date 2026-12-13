@@ -122,14 +122,14 @@ test('a long answer is said to be cut before it goes, and arrives cut; Esc close
   await expect(dialog).toHaveCount(0)
   await page.getByTestId('share-to-room').click()
   await dialog.getByTestId('share-room-option').filter({ hasText: 'Bob' }).click()
-  await expect(dialog.getByTestId('share-room-cut')).toHaveText('답변이 길어서 앞부분만 보내요 · 나머지는 내 트리나 기록에 있어요')
+  await expect(dialog.getByTestId('share-room-cut')).toHaveText('답변이 길어서 앞부분만 보내요 · 나머지는 내 트리나 채팅에 있어요')
   await dialog.getByTestId('share-room-send').click()
   await expect(page.getByTestId('toast').filter({ hasText: 'Bob · 1:1에 보냈어요' })).toBeVisible()
   await page.goto(`/rooms/${DM}`)
   const quote = page.getByTestId('room-scroller').getByTestId('room-shared-answer')
   await expect(quote).toContainText('아이디어 1:')
   await expect(quote).not.toContainText('아이디어 400:')
-  await expect(quote).toContainText('전체는 내 트리나 기록에서')
+  await expect(quote).toContainText('전체는 내 트리나 채팅에서')
 })
 
 test('a confidential chat (Safe operations 1A) has no 대화에 보내기: the server would refuse it', async ({ page }) => {
@@ -146,7 +146,9 @@ test.describe('a phone (390 px)', () => {
   test('the picker is a bottom sheet with the note and 보내기 at its foot', async ({ page }) => {
     await start(page)
     await ask(page, 'sources 이번 분기 매출은 어디서 보면 돼?')
-    await page.getByTestId('share-to-room').click()
+    // a phone's row is 복사 and ⋯: 대화에 보내기 is in the sheet ⋯ opens (docs/decisions/20261212-ux-cuts-chat.md)
+    await page.getByTestId('answer-actions-more').last().tap()
+    await page.getByTestId('answer-sheet-share').click()
     const dialog = page.getByRole('dialog', { name: '대화에 보내기' })
     await expect(dialog.getByTestId('share-room-option')).toHaveCount(2)
     const box = (await dialog.boundingBox())!

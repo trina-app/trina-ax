@@ -371,7 +371,21 @@ export function ModalFooter({ children }: { children: ReactNode }) {
   return ctx.slot ? createPortal(children, ctx.slot) : null
 }
 
-export function Modal({ open, onClose, title, children, width = 480, footer, returnTo }: { open: boolean; onClose: () => void; title: ReactNode; children: ReactNode; width?: number; footer?: ReactNode; returnTo?: HTMLElement | null }) {
+/** A dialog's size on a computer (a phone: always the bottom sheet). Owner 12-12: "여전히 세로로 엄청 길고 폭이 좁네" —
+ * a dialog whose body is a long list or a catalog is never a tall narrow column (docs/decisions/20261212-wide-dialogs-1212.md):
+ *   - `list`: a long list of one-line rows (files, people, versions): wide, and no taller than MODAL_LIST_MAX_H, so it is
+ *     never taller than it is wide; its height follows its content up to that
+ *   - `catalog`: a CatalogPicker grid, wide enough for its four columns (its container query), as short
+ *   - none: a form or a notice, `width` (default 480)
+ * A list or a catalog dialog passes its size (guard: web/test/unit/wide-dialogs.test.tsx, LIST_DIALOGS). */
+export type ModalSize = 'list' | 'catalog'
+export const MODAL_SIZES: Record<ModalSize, number> = { list: 760, catalog: 880 }
+/** the most a list or catalog dialog is high on a computer (40rem at 16 px: under MODAL_SIZES.list) */
+export const MODAL_LIST_MAX_H = 'sm:max-h-[min(calc(var(--app-h,100dvh)-4rem),40rem)]'
+
+/** `headerEnd`: an action in the title row before the close button (a list's "폴더에서 보기 ›"), in reach without scrolling */
+export function Modal({ open, onClose, title, children, width: widthIn = 480, size, footer, headerEnd, returnTo }: { open: boolean; onClose: () => void; title: ReactNode; children: ReactNode; width?: number; size?: ModalSize; footer?: ReactNode; headerEnd?: ReactNode; returnTo?: HTMLElement | null }) {
+  const width = size ? MODAL_SIZES[size] : widthIn
   const t = useT()
   const ref = useRef<HTMLDivElement>(null)
   const titleId = useId()
@@ -395,7 +409,7 @@ export function Modal({ open, onClose, title, children, width = 480, footer, ret
     // iOS Safari keeps the fixed layer's bottom under the keyboard), its footer's buttons in sight. The image
     // viewer's level (ImageViewer.tsx): of the two, the one opened last is on top (each goes to the end of <body>), so a
     // confirm or Share to room from the viewer's column is over the viewer, and a picture opened from a dialog over it
-    <div className="fixed inset-0 z-[55] flex animate-scrim-in items-end justify-center bg-black/40 max-sm:bottom-[var(--kb-inset,0px)] sm:items-center sm:p-4" onMouseDown={onClose}>
+    <div className="fixed inset-0 z-[55] flex animate-scrim-in items-end justify-center bg-scrim max-sm:bottom-[var(--kb-inset,0px)] sm:items-center sm:p-4" onMouseDown={onClose}>
       <div
         ref={ref}
         role="dialog"
@@ -403,14 +417,18 @@ export function Modal({ open, onClose, title, children, width = 480, footer, ret
         aria-labelledby={titleId}
         tabIndex={-1}
         // phones: below the status bar; without a footer the body keeps clear of the home indicator itself
-        className={clsx('flex max-h-[min(calc(var(--app-h,100dvh)*0.92),calc(var(--app-h,100dvh)-var(--safe-top)-0.5rem))] w-full flex-col rounded-t-2xl bg-surface text-ink shadow-pop outline-none [--sticky-bg:var(--c-surface)] sm:max-h-[calc(100dvh-2rem)] sm:animate-pop-in sm:rounded-2xl sm:border sm:border-line-soft', !hasFooter && 'max-sm:pb-[var(--safe-bottom)]')}
+        className={clsx('flex max-h-[min(calc(var(--app-h,100dvh)*0.92),calc(var(--app-h,100dvh)-var(--safe-top)-0.5rem))] w-full flex-col rounded-t-2xl bg-surface text-ink shadow-pop outline-none [--sticky-bg:var(--c-surface)] sm:animate-pop-in sm:rounded-2xl sm:border sm:border-line-soft', size ? MODAL_LIST_MAX_H : 'sm:max-h-[calc(100dvh-2rem)]', !hasFooter && 'max-sm:pb-[var(--safe-bottom)]')}
         style={{ maxWidth: width }}
+        data-size={size}
         onMouseDown={(e) => e.stopPropagation()}
       >
-        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-line py-2.5 pr-2.5 pl-5 max-sm:pr-3 max-sm:pl-4 sm:py-3">
+        {/* the title 20px in from the top and side, no rule under it: the body's own 20px sets it apart
+            (docs/decisions/20261211-ui-polish-composer.md) */}
+        <div className="flex shrink-0 items-center justify-between gap-2 pt-4 pr-3 pl-5 max-sm:pr-2.5 max-sm:pl-4" data-testid="modal-header">
           <h2 id={titleId} className="min-w-0 text-title-sm font-semibold">
             {title}
           </h2>
+          {headerEnd && <span className="ml-auto flex shrink-0 items-center">{headerEnd}</span>}
           <IconButton label={t('common.close')} onClick={onClose}>
             <X size={18} />
           </IconButton>
@@ -615,6 +633,29 @@ function escTakenElsewhere(target: EventTarget | null): boolean {
   }
 }
 
+/** a download's bar under its notice (Toast.progress): the share received, or a moving stripe when the size is not
+ * known; read by screen readers as a progress bar, never announced on every step */
+function ToastBar({ progress }: { progress: NonNullable<Toast['progress']> }) {
+  const known = !!progress.total && progress.total > 0
+  const pct = known ? Math.max(0, Math.min(100, Math.floor((progress.done / progress.total!) * 100))) : 0
+  return (
+    <span
+      role="progressbar"
+      aria-valuemin={0}
+      aria-valuemax={100}
+      {...(known ? { 'aria-valuenow': pct } : {})}
+      className="relative mt-1.5 block h-[3px] w-full overflow-hidden rounded-full bg-line"
+      data-testid="toast-progress"
+    >
+      {known ? (
+        <span className="absolute inset-y-0 left-0 rounded-full bg-accent transition-[width] duration-200" style={{ width: `${pct}%` }} />
+      ) : (
+        <span className="absolute inset-y-0 w-1/3 animate-toast-stripe rounded-full bg-accent" data-testid="toast-progress-stripe" />
+      )}
+    </span>
+  )
+}
+
 export const isPlainToast = (x: Toast) => !x.sticky && !x.action && !x.action2 && (x.level === 'success' || x.level === 'info')
 
 export function Toaster() {
@@ -665,7 +706,8 @@ export function Toaster() {
           <span className="min-w-0 flex-1 break-words">
             {x.text}
             {x.count && x.count > 1 && <span className="ml-1.5 text-xs font-medium tabular-nums opacity-70" data-testid="toast-count">×{x.count}</span>}
-            {x.detail && <span className="block text-xs text-faint">{x.detail}</span>}
+            {x.detail && <span className={clsx('block text-xs text-faint', x.progress && 'tabular-nums')}>{x.detail}</span>}
+            {x.progress && <ToastBar progress={x.progress} />}
           </span>
           {x.action2 && (
             <button

@@ -1,4 +1,4 @@
-// The sections of the personal Settings dialog (components/settings/SettingsDialog.tsx): profile, language, theme and text size, password, signed-in devices, the sites the AI can open (the
+// The sections of the personal Settings dialog (components/settings/SettingsDialog.tsx): profile and language (the theme, text size and chat width are 화면's: components/settings/Appearance.tsx), password, signed-in devices, the sites the AI can open (the
 // desktop app's in-app browser, and "Allow all websites" for the AI's web reads when the team allows it: BrowserSettings.tsx), what the AI remembers, what I allowed the AI in advance (AiAllowances.tsx), apps (the
 // team address, every phone and desktop app with one way to get it, components/settings/AppList.tsx, and in a web browser
 // only the guide to install the page as an app, components/settings/InstallGuide.tsx),
@@ -7,7 +7,7 @@
 // connections, with a connector's page under the section at /settings/connectors/<id>). Profile ends with "계정 삭제
 // 요청", its own page under the profile (/settings/account/delete, components/settings/AccountDeletion.tsx).
 // Phones (below 768 px; docs/AGENTS/plan/20261111-1748-phone-settings-rows.md): rows and switches like the iPhone's
-// Settings, not a web page's buttons. Language and theme are checkmark lists; Security & devices is two rows that open
+// Settings, not a web page's buttons. The language is a row with a sheet (the theme: 화면's picture cards); Security & devices is two rows that open
 // pages under it (the password form, every signed-in device); Memory has its "+" in the bar, a row opens its edit sheet
 // (forgetting one asks first) and "Forget all" is a red row; 트리나에게 허용한 것 also holds Browser and Dev environment
 // sites (`fold`). On a phone itself (the phone app, or a phone's browser) Apps sends the Apps page to a computer instead
@@ -20,7 +20,7 @@ import { rowName } from '../components/list/List'
 import { Brain, KeyRound, Laptop, Loader2, LogOut, MessageSquareWarning, Monitor, Pencil, Plus, Send, ShieldAlert, Smartphone, Tablet, Trash2, X } from 'lucide-react'
 import { lazy, useEffect, useId, useRef, useState } from 'react'
 import { Link, useLocation, useSearchParams } from 'react-router-dom'
-import { type Effort, type EngineId, type Memory, type Session, type TextSize, type Theme } from '@mycel/shared/api'
+import { type Effort, type EngineId, type Memory, type Session } from '@mycel/shared/api'
 import { APP_DOWNLOADS, PROFILE_TITLE_MAX } from '@mycel/shared'
 import { api, API, errorText, isApiError } from '../lib/api'
 import ProblemReportSheet from '../components/ProblemReportSheet'
@@ -48,10 +48,9 @@ import { BrowserSettings } from './BrowserSettings'
 import { browserTabShown, chromeLinkHere } from './settingsTabs'
 import { browserSettingsBridge, clientKind, desktop, storeApp } from '../lib/desktop'
 import { mobileApp } from '../lib/mobile'
-import { pickTextSize, TEXT_SIZE_PERCENT, TEXT_SIZES, useTextSize } from '../lib/textSize'
 import { teamAddressShown } from '../lib/team-address'
 import { canShareText, shareText } from '../lib/share'
-import { Badge, Button, CopyButton, EmptyState, Field, IconButton, Modal, Skeleton, confirmDialog, inputCls, noKeyRepeat, useCopy, useMediaQuery } from '../components/ui'
+import { Badge, Button, CopyButton, EmptyState, IconButton, Modal, Skeleton, confirmDialog, inputCls, noKeyRepeat, useCopy, useMediaQuery } from '../components/ui'
 import { LoadError } from '../components/LoadError'
 import { SourceCodeLinks, useServerSource } from '../components/SourceCodeLink'
 import { Avatar } from '../components/Avatar'
@@ -70,9 +69,10 @@ import { TwoStepSignIn } from '../components/settings/TwoStepSignIn'
 import { needsGoogleCheck } from '../lib/googleCheck'
 import AiApps from './AiApps'
 import { PhoneListGroup, PhoneListRow } from '../components/phone/PhoneList'
-import { PhoneChecks } from '../components/phone/PhoneChecks'
 import { SettingsBarAction, useSettingsBar } from '../components/settings/SettingsBar'
 import { SettingRow } from '../components/settings/SettingRow'
+import { SettingsGroup, useInSettingsGroup } from '../components/settings/SettingsGroup'
+import { Appearance } from '../components/settings/Appearance'
 import { MenuButton } from '../components/rooms/MenuButton'
 import { useDevicePick, type DevicePick } from '../components/DevicePick'
 import { useGoBack } from '../lib/back'
@@ -108,6 +108,7 @@ export default function SettingsPane({ tab, fold }: { tab: string; fold?: Settin
   return (
     <>
       {tab === 'profile' && <Profile />}
+      {tab === 'appearance' && <Appearance />}
       {tab === 'security' && <Security />}
       {tab === 'security-password' && <PasswordPage />}
       {tab === 'security-devices' && <Security all />}
@@ -180,8 +181,8 @@ function Section({ title, children, desc, page }: { title: string; children: Rea
  * `framed`: a field with its own frame, no hairline under it on a phone. `quietHint`: on a phone the hint is for screen
  * readers only (an error still shows). `value`: a value to read, not a control (the username): it stays on the right on a
  * phone too. */
-function Row({ label, hint, htmlFor, hintId, hintError, framed, quietHint, value, children }: { label: string; hint?: string; htmlFor?: string; hintId?: string; hintError?: boolean; framed?: boolean; quietHint?: boolean; value?: boolean; children: React.ReactNode }) {
-  return <SettingRow divided id={htmlFor} title={label} desc={hint} descId={hintId} descError={hintError} quietDesc={quietHint} framed={framed} inline={value} control={children} />
+function Row({ label, hint, htmlFor, hintId, hintError, framed, quietHint, value, testId, children }: { label: string; hint?: string; htmlFor?: string; hintId?: string; hintError?: boolean; framed?: boolean; quietHint?: boolean; value?: boolean; testId?: string; children: React.ReactNode }) {
+  return <SettingRow divided id={htmlFor} title={label} desc={hint} descId={hintId} descError={hintError} quietDesc={quietHint} framed={framed} inline={value} testId={testId} control={children} />
 }
 
 function Profile() {
@@ -199,7 +200,6 @@ function Profile() {
   const groupsLine = me.groups.map((g) => g.name).join(', ') || (isGuestMe(me) ? '' : t('settings.noGroups'))
   const signedIn = useSession((s) => s.signedIn)
   const setLocale = useSession((s) => s.setLocale)
-  const setTheme = useSession((s) => s.setTheme)
   const [name, setName] = useState(me.user.name)
   const [title, setTitle] = useState(me.user.title ?? '')
   const [email, setEmail] = useState(me.user.email ?? '')
@@ -269,7 +269,6 @@ function Profile() {
     if (emailChanged) return setAskEmail(true)
     await run()
   }
-  const theme = me.user.prefs.theme ?? 'system'
   const phone = useMediaQuery('(max-width: 767.98px)')
   // a phone's Settings bar: Save goes there (the same submit of this form, by its id)
   const bar = useSettingsBar()
@@ -307,7 +306,7 @@ function Profile() {
               </PhoneSection>
             </>
           ) : (
-          <>
+          <SettingsGroup testId="profile-field-group">
           <Row label={t('profile.photo')} hint={photoNote ?? t('profile.photoHint')} hintId={`${ids}-photo-hint`} hintError={!!photoNote} framed quietHint>
             <div className="flex items-center gap-3">
               {previewUrl ? (
@@ -336,9 +335,9 @@ function Profile() {
           <Row label={t('settings.email')} hint={freeRoam ? t('demo.free.profileFixed') : t('settings.emailHint')} htmlFor={`${ids}-email`} hintId={`${ids}-email-hint`} framed>
             <input id={`${ids}-email`} className={clsx(inputCls, freeRoam && 'bg-subtle text-muted')} type="email" value={email} readOnly={freeRoam} onChange={(e) => setEmail(e.target.value)} aria-describedby={`${ids}-email-hint`} data-testid="profile-email" />
           </Row>
-          <p className="pt-3 text-xs text-muted" data-testid="profile-visible">{visible}</p>
-          </>
+          </SettingsGroup>
           )}
+          {!phone && <p className="px-1 pt-2 text-meta text-muted" data-testid="profile-visible">{visible}</p>}
           <input ref={pick} type="file" accept={PHOTO_ACCEPT} className="hidden" tabIndex={-1} aria-hidden data-testid="profile-photo-input" onChange={(e) => { void choose(e.target.files?.[0]); e.target.value = '' }} />
           {phone && device.inputs}
           {changed && !bar && (
@@ -370,7 +369,7 @@ function Profile() {
             </PhoneListGroup>
           </PhoneSection>
         ) : (
-        <div className="mt-2">
+        <SettingsGroup className="mt-6" testId="profile-account">
           <Row label={t('auth.username')} value>
             <span className="block truncate text-sm text-muted md:text-right" data-testid="profile-username">
               {me.user.username}
@@ -401,7 +400,7 @@ function Profile() {
               </Link>
             )}
           </Row>}
-        </div>
+        </SettingsGroup>
         )}
       </Section>
       {/* a Home card the person hid (My setup, the team goal, "Ready in your team"): one quiet row each that brings it back */}
@@ -423,28 +422,18 @@ function Profile() {
           </PhoneListGroup>
         </PhoneSection>
       ) : (
-      <Section title={t('settings.language')} desc={t('settings.languageHint')}>
+      <SettingsGroup className="mb-8" testId="profile-language-group">
         {/* one select, not a row of every language (owner 2026-11-16) */}
-        <LanguageSelect className="md:w-64" label={t('settings.language')} testId="profile-locale" value={me.user.localeChoice ?? 'team'}
-          teamDefault={t('settings.languageTeam', { language: LOCALES.find((l) => l.id === me.team.defaultLocale)?.label ?? me.team.defaultLocale })}
-          onChange={(choice) => void setLocale(choice === 'team' ? null : choice).catch((e) => toast({ level: 'error', text: errorText(e, locale, t('error.network')) }))} />
-      </Section>
+        <Row label={t('settings.language')} hint={t('settings.languageHint')} htmlFor={`${ids}-locale`} hintId={`${ids}-locale-hint`}>
+          <LanguageSelect id={`${ids}-locale`} describedBy={`${ids}-locale-hint`} testId="profile-locale" value={me.user.localeChoice ?? 'team'}
+            teamDefault={t('settings.languageTeam', { language: LOCALES.find((l) => l.id === me.team.defaultLocale)?.label ?? me.team.defaultLocale })}
+            onChange={(choice) => void setLocale(choice === 'team' ? null : choice).catch((e) => toast({ level: 'error', text: errorText(e, locale, t('error.network')) }))} />
+        </Row>
+        {canChooseEngine(me) && <MyEngine />}
+      </SettingsGroup>
       )}
-      {canChooseEngine(me) && <MyEngine />}
-      {/* a phone: the theme as a checkmark list (its saving is the same setTheme as the buttons') */}
-      {phone && <PhoneTheme theme={theme} />}
-      {!phone && (
-      <Section title={t('settings.theme')}>
-        <div className="flex flex-wrap gap-2" role="radiogroup" aria-label={t('settings.theme')}>
-          {(['system', 'light', 'dark'] as Theme[]).map((x) => (
-            <button key={x} type="button" role="radio" aria-checked={theme === x} onClick={() => void setTheme(x).catch((e) => toast({ level: 'error', text: errorText(e, locale, t('error.network')) }))} className={clsx('rounded-lg border px-3 py-2 text-sm max-md:min-h-11', theme === x ? 'border-accent bg-accent-soft font-medium' : 'border-line hover:bg-hover')}>
-              {t(`settings.theme.${x}`)}
-            </button>
-          ))}
-        </div>
-      </Section>
-      )}
-      <TextSizeSetting />
+      {/* a phone (and a free-roam demo, which has no language row): the AI on its own */}
+      {(phone || freeRoam) && canChooseEngine(me) && <MyEngine />}
       {phone && !freeRoam && (
         <PhoneSection className="-mt-6">
           <PhoneListGroup title={t('accountDeletion.row')} footer={deletionRow.hint}>
@@ -517,96 +506,6 @@ function PhoneSection({ children, testId, className }: { children: React.ReactNo
   return <div className={clsx('-mx-4 mb-8', className)} data-testid={testId}>{children}</div>
 }
 
-/** 테마 on a phone: a checkmark list. Picking one is the theme buttons' setTheme. */
-function PhoneTheme({ theme }: { theme: Theme }) {
-  const t = useT()
-  const locale = useLocale()
-  const setTheme = useSession((s) => s.setTheme)
-  return (
-    <PhoneSection className="-mt-6">
-      <PhoneChecks title={t('settings.theme')} label={t('settings.theme')} testId="profile-theme" value={theme}
-        options={(['system', 'light', 'dark'] as Theme[]).map((x) => ({ value: x, label: t(`settings.theme.${x}`), testId: `theme-${x}` }))}
-        onChange={(x) => void setTheme(x).catch((e) => toast({ level: 'error', text: errorText(e, locale, t('error.network')) }))} />
-    </PhoneSection>
-  )
-}
-
-/** 글자 크기, like a phone's Text Size: a slider from a small to a large letter, five steps (lib/textSize.ts). The line
- * under it reads at the chosen size. The whole app takes the size when the slider is let go, or at once with the keyboard
- * or a tap (its change event): taking it during a drag would move the slider under the pointer. 기본 is the way back (no
- * reset button). Saved to the account a moment after the last change, so a few quick steps are one save. */
-function TextSizeSetting() {
-  const t = useT()
-  const locale = useLocale()
-  const setTextSize = useSession((s) => s.setTextSize)
-  // what the app uses (also when the account's size arrives while this is open), and what the slider points at
-  const applied = useTextSize()
-  const [size, setSize] = useState<TextSize>(applied)
-  useEffect(() => setSize(applied), [applied])
-  const input = useRef<HTMLInputElement>(null)
-  const pending = useRef<{ size: TextSize; timer: ReturnType<typeof setTimeout> } | null>(null)
-  const save = (s: TextSize) => void setTextSize(s).catch((e) => toast({ level: 'error', text: errorText(e, locale, t('error.network')) }))
-  const commit = (s: TextSize) => {
-    setSize(s)
-    pickTextSize(s)
-    if (pending.current) clearTimeout(pending.current.timer)
-    pending.current = { size: s, timer: setTimeout(() => { pending.current = null; save(s) }, 400) }
-  }
-  const latest = useRef(commit)
-  latest.current = commit
-  useEffect(() => {
-    const el = input.current
-    const onChange = () => latest.current(TEXT_SIZES[Number(el?.value)] ?? 'default')
-    el?.addEventListener('change', onChange)
-    return () => {
-      el?.removeEventListener('change', onChange)
-      // closing Settings right after a change still saves it
-      const p = pending.current
-      if (p) { clearTimeout(p.timer); save(p.size) }
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
-  const ticks = useId()
-  const glyph = t('settings.textSize.glyph')
-  // during a drag the line under the slider shows the size it points at
-  const ratio = TEXT_SIZE_PERCENT[size] / TEXT_SIZE_PERCENT[applied]
-  return (
-    <Section title={t('settings.textSize')}>
-      <div className="flex max-w-md items-center gap-3">
-        <span aria-hidden className="w-6 shrink-0 text-center text-xs text-muted">{glyph}</span>
-        <input
-          ref={input}
-          type="range"
-          min={0}
-          max={TEXT_SIZES.length - 1}
-          step={1}
-          value={TEXT_SIZES.indexOf(size)}
-          onChange={(e) => setSize(TEXT_SIZES[Number(e.target.value)] ?? 'default')}
-          // a touch that turned into a scroll ends with no change event: the slider goes back to the size in use
-          onPointerCancel={() => setSize(applied)}
-          list={ticks}
-          aria-label={t('settings.textSize')}
-          aria-valuetext={t(`settings.textSize.${size}`)}
-          className="h-8 min-w-0 flex-1 cursor-pointer accent-accent max-md:h-11"
-          data-testid="text-size"
-        />
-        <datalist id={ticks}>
-          {TEXT_SIZES.map((x, i) => <option key={x} value={i} />)}
-        </datalist>
-        <span aria-hidden className="w-6 shrink-0 text-center text-xl text-muted">{glyph}</span>
-      </div>
-      <p
-        className="mt-2 text-reading leading-reading"
-        style={ratio === 1 ? undefined : { fontSize: `calc(var(--text-reading) * ${ratio})`, lineHeight: `calc(var(--leading-reading) * ${ratio})` }}
-        data-testid="text-size-sample"
-      >
-        <span className="font-medium">{t(`settings.textSize.${size}`)}</span>
-        <span className="text-muted"> · {t('settings.textSize.sample')}</span>
-      </p>
-    </Section>
-  )
-}
-
 /** "내 기본 엔진/모델" (only for people who may pick the engine): what new chats start with; empty = the team default. A
  * phone: two list rows "Engine   Team default (Claude) ›" that open a sheet with ✓ (QA TC-378), saved at once as the
  * select boxes are. */
@@ -640,6 +539,8 @@ function MyEngine() {
   }
   const teamLabel = engineModelLabel(defaultEngine, defaultModel ? models[defaultEngine]?.find((x) => x.id === defaultModel)?.label ?? defaultModel : null)
   const phone = useMediaQuery('(max-width: 767.98px)')
+  const grouped = useInSettingsGroup()
+  const ids = useId()
   if (phone && loaded)
     return (
       <PhoneSection className="-mt-6">
@@ -658,43 +559,45 @@ function MyEngine() {
         </PhoneListGroup>
       </PhoneSection>
     )
-  return (
-    <Section title={t('settings.myEngine')} desc={t('settings.myEngineHint')}>
-      {!loaded ? (
-        <Skeleton lines={2} />
-      ) : (
-        <div className="grid gap-3 sm:grid-cols-2" data-testid="my-engine">
-          <Field label={t('settings.myEngine.engine')}>
-            <select className={inputCls} value={engine ?? ''} onChange={(e) => void save((e.target.value || null) as EngineId | null, null)} data-testid="my-engine-select">
-              <option value="">{t('settings.myEngine.team', { engine: teamLabel })}</option>
-              {engines.map((id) => (
-                <option key={id} value={id}>
-                  {ENGINE_LABEL[id]}
-                </option>
-              ))}
-            </select>
-          </Field>
-          {engine && (
-            <Field label={t('settings.myEngine.model')}>
-              <select className={inputCls} value={model ?? ''} onChange={(e) => void save(engine, e.target.value || null)} data-testid="my-model-select">
-                <option value="">{t('composer.defaultModel')}</option>
-                {(models[engine] ?? []).map((x) => (
-                  <option key={x.id} value={x.id}>
-                    {x.label}
-                  </option>
-                ))}
-              </select>
-            </Field>
-          )}
-          {effortShown && (
-            <Field label={t('composer.effort')}>
-              <select className={inputCls} value={myEffort ?? ''} onChange={(e) => void saveEffort(e.target.value)} data-testid="my-effort-select">
-                {effortOptions.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-              </select>
-            </Field>
-          )}
-        </div>
+  // a computer: one row each (the AI, its model, the depth), the select on the right; inside the profile's group with
+  // the language, else in a group of their own under the section's title
+  const rows = !loaded ? <div className="py-3"><Skeleton lines={2} /></div> : (
+    <>
+      <Row label={t('settings.myEngine')} hint={t('settings.myEngineHint')} htmlFor={`${ids}-engine`} hintId={`${ids}-engine-hint`} testId={grouped ? 'my-engine' : undefined}>
+        <select id={`${ids}-engine`} aria-describedby={`${ids}-engine-hint`} className={inputCls} value={engine ?? ''} onChange={(e) => void save((e.target.value || null) as EngineId | null, null)} data-testid="my-engine-select">
+          <option value="">{t('settings.myEngine.team', { engine: teamLabel })}</option>
+          {engines.map((id) => (
+            <option key={id} value={id}>
+              {ENGINE_LABEL[id]}
+            </option>
+          ))}
+        </select>
+      </Row>
+      {engine && (
+        <Row label={t('settings.myEngine.model')} htmlFor={`${ids}-model`}>
+          <select id={`${ids}-model`} className={inputCls} value={model ?? ''} onChange={(e) => void save(engine, e.target.value || null)} data-testid="my-model-select">
+            <option value="">{t('composer.defaultModel')}</option>
+            {(models[engine] ?? []).map((x) => (
+              <option key={x.id} value={x.id}>
+                {x.label}
+              </option>
+            ))}
+          </select>
+        </Row>
       )}
+      {effortShown && (
+        <Row label={t('composer.effort')} htmlFor={`${ids}-effort`}>
+          <select id={`${ids}-effort`} className={inputCls} value={myEffort ?? ''} onChange={(e) => void saveEffort(e.target.value)} data-testid="my-effort-select">
+            {effortOptions.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+          </select>
+        </Row>
+      )}
+    </>
+  )
+  if (grouped) return rows
+  return (
+    <Section title={t('settings.myEngine')}>
+      <SettingsGroup testId="my-engine">{rows}</SettingsGroup>
     </Section>
   )
 }

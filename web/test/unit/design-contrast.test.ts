@@ -4,7 +4,7 @@
 import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { contrast, LOOKS, over, SRC } from './tokens'
+import { contrast, inkLevels, LOOKS, over, SRC } from './tokens'
 
 const src = (file: string) => readFileSync(join(SRC, file), 'utf8')
 const GROUNDS = ['canvas', 'surface', 'subtle'] as const
@@ -40,6 +40,36 @@ describe('contrast in every look', () => {
       expect(contrast(t.danger!, t['danger-soft']!), 'danger on its hover tint').toBeGreaterThanOrEqual(4.5)
     })
   }
+})
+
+describe('text greys from the ink (docs/decisions/20261211-ui-polish-composer.md)', () => {
+  const levels = inkLevels()
+  test('muted is the ink at 72 %, faint at 64 %, decor 55 %, the message box\'s hint 45 %', () => {
+    expect(levels).toMatchObject({ muted: 0.72, faint: 0.64, decor: 0.55, placeholder: 0.45 })
+    // one definition for every look: no look sets a grey of its own
+    for (const file of ['index.css', 'theme.edition.css']) expect(src(file)).not.toMatch(/--c-(muted|faint):\s*#/)
+  })
+  for (const [name, t] of Object.entries(LOOKS)) {
+    test(`${name}: muted and faint >= 4.5:1 on every ground text sits on`, () => {
+      // the ✦ side panel's fill: c-accent-soft with 2 % of c-accent in light, c-accent-soft in dark (index.css --c-aside)
+      const aside = name.endsWith('light') ? over(t.accent!, 0.02, t['accent-soft']!) : t['accent-soft']!
+      const grounds: Record<string, string> = { canvas: t.canvas!, surface: t.surface!, subtle: t.subtle!, hover: t.hover!, bubble: t.bubble ?? t.subtle!, aside }
+      for (const grey of ['muted', 'faint'] as const)
+        for (const [g, bg] of Object.entries(grounds))
+          expect(contrast(over(t.ink!, levels[grey]!, bg), bg), `${grey} on ${g}`).toBeGreaterThanOrEqual(4.5)
+    })
+  }
+  test('decor and placeholder fall under 4.5:1 in light, so no words a person must read use them', () => {
+    const t = LOOKS['edition light']!
+    expect(contrast(over(t.ink!, levels.decor!, t.canvas!), t.canvas!)).toBeLessThan(4.5)
+    const files = new Bun.Glob('**/*.{ts,tsx}').scanSync({ cwd: SRC })
+    for (const f of files) {
+      const s = src(f)
+      expect(s.match(/\btext-decor\b/g), `${f}: text-decor (dots and marks only: bg-decor)`).toBeNull()
+      if (!['components/composer/ComposerField.tsx', 'components/composer/ComposerShell.tsx'].includes(f))
+        expect(s.match(/\btext-placeholder\b/g), `${f}: text-placeholder is the message box's hint only`).toBeNull()
+    }
+  }, 60_000)
 })
 
 describe('components use the pairs', () => {

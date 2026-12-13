@@ -219,7 +219,6 @@ test.describe('TC-254: project screens on a phone', () => {
     const plus = list.getByTestId('projects-panel-new')
     await expect(plus).toHaveText(t['projects.new'])
     expect((await plus.boundingBox())!.height).toBeGreaterThanOrEqual(44)
-    await expect(page.getByText(t['projects.desc'])).toHaveCount(0)
     await expect(page.locator('button.bg-accent')).toHaveCount(0)
     await shot(page, 'projects')
     await audit(page, 'Projects (phone)')

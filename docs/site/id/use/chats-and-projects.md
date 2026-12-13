@@ -188,6 +188,7 @@ Tekan **Bagikan** (**Simpan** jika chat sudah pernah dibagikan). Jika Anda kelua
 ## Menyematkan chat
 
 Di daftar chat Trina Anda, menu **···** sebuah chat (atau klik kanan pada barisnya, atau tekan lama di ponsel) berisi **Sematkan di atas**.
+Hanya di sini: menu pada judul chat itu sendiri tidak memilikinya.
 Chat yang disematkan tampil paling atas di daftar Trina Anda, yang terakhir disematkan lebih dulu, dengan pin kecil sebelum
 judulnya, di komputer maupun di ponsel. Halaman proyek juga menampilkan
 chat yang Anda sematkan lebih dulu. **Lepas sematan** mengembalikan chat ke tempatnya. Sematan hanya milik Anda, juga pada chat proyek bersama,
@@ -204,7 +205,8 @@ Tanda **+** di samping **Saluran** membuka menu kecil. **Buat saluran**: pilih o
 privat yang hanya bisa dilihat mereka. **Bagian baru** membuat salah satu bagian Anda sendiri, seperti dijelaskan di atas
 di bawah judul Bagian. Tanda **+** di samping **Pesan langsung** adalah **Pesan baru**: pilih satu orang untuk pesan
 langsung, atau beberapa orang untuk obrolan grup dengan nama mereka (jika sudah ada obrolan dengan orang yang persis sama,
-obrolan itu yang dibuka). Untuk menjadikan obrolan grup saluran privat, pilih **···** › **Jadikan saluran privat** dan beri nama.
+obrolan itu yang dibuka). Jika memilih beberapa orang, Anda juga bisa langsung mengisi **Nama (opsional)**: obrolan itu
+dimulai sebagai saluran privat dengan nama tersebut. Untuk menjadikan obrolan grup saluran privat, pilih **···** › **Jadikan saluran privat** dan beri nama.
 
 Obrolan langsung dengan seseorang yang sudah keluar dari tim menampilkan "<nama> sudah keluar dari tim" dan tidak memiliki kotak pesan. Riwayatnya tetap bisa dibaca.
 
