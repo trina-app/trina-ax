@@ -1,22 +1,24 @@
-// Text-message (SMS) codes for the admin step-up (server/src/auth/sms.ts, docs/AGENTS/plan/20261205-1319-admin-step-up-sms.md),
-// hosted servers only (Me.session.stepUp.smsAvailable / .sms):
-// - SmsSetup: add or change the number: "+82" and the number, the consent line (a required tick, its words fixed by the
-//   plan's privacy review), "Send code", then the 6 digits (the first method also brings the recovery codes). A person
-//   with no method yet gives the password again (ReauthDialog); one with a method needs a stepped-up sign-in first.
+// Text-message checks for the admin step-up (server/src/auth/sms.ts, docs/AGENTS/plan/20261213-0539-admin-mfa-passkey-sms.md
+// section 6), hosted servers only (Me.session.stepUp.smsAvailable / .smsCountries / .sms). Google sends and checks the
+// code on the hosting service's phone-check page, framed here (PhoneCheck); this app never sees a code.
+// - SmsSetup: add or change the number: the country (the hosting service's list, plus "Other country", which says at
+//   once that we can't text there yet), the number, the consent line (a required tick), Continue, then the check in the
+//   frame (the first method also brings the recovery codes). A person with no method yet gives the password again
+//   (ReauthDialog); one with a method needs a stepped-up sign-in first.
 // - SmsStepUp: "We'll text a code to •••• 1234" and "Send code" (never sent on its own, so opening Admin costs nothing
-//   until asked), then the code. "Didn't get it?" after SMS_DIDNT_GET_IT_SEC: Resend (greyed with a countdown until the
-//   limit allows) and the other ways. Paused (the hosting service is off): says so, nobody is locked out.
+//   until asked), then the check in the frame. Paused (the hosting service is off): says so, nobody is locked out.
 // The number is never shown back beyond its last 4 digits.
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { APP_PRIVACY_PATH } from '@mycel/shared/cloud-protocol/owner-claim'
+import { parsePhoneCheckMessage, PHONE_CHECK_MESSAGE, type PhoneCheckCloseReason } from '@mycel/shared/cloud-protocol/sms'
+import { callingCodeOf, phoneE164 } from '@mycel/shared/phone-countries'
 import { SERVICE_HOSTS } from '@mycel/shared/service-hosts'
-import type { SmsSent } from '@mycel/shared/api'
+import type { SmsCheck } from '@mycel/shared/api'
 import { api, API, errorText, isApiError } from '../../lib/api'
 import { formatResetTime } from '../../lib/format'
 import { useLocale, useT } from '../../i18n'
-import { readMeForStepUp } from '../../store/session'
+import { readMeForStepUp, useSession } from '../../store/session'
 import { passwordRefusal, ReauthDialog, type ReauthProof } from '../../pages/admin/common'
-import { MfaCodeForm } from '../MfaCodeForm'
 import { Button, Field, inputCls } from '../ui'
 import { SharedComputer } from './SharedComputer'
 import { StepFlow } from './StepFlow'
@@ -24,60 +26,119 @@ import { FlowLink } from './FlowLink'
 import { CheckRow } from './SharedComputer'
 import { ChevronLeft } from 'lucide-react'
 
-/** "Didn't get it?" shows this long after a send (server/src/auth/sms.ts SMS_DIDNT_GET_IT_SEC) */
-export const DIDNT_GET_IT_SEC = 30
 /** the hosting service's privacy policy (the console's page: its SMS section names the processors) */
 export const SMS_PRIVACY_URL = SERVICE_HOSTS.accountHost ? `https://${SERVICE_HOSTS.accountHost}${APP_PRIVACY_PATH}` : ''
+/** the picker's value for a country texts do not go to yet */
+const OTHER = 'other'
 
 /** "•••• 1234" */
 export const masked = (last4: string) => `•••• ${last4}`
 
-/** A Korean mobile number as typed after the "+82" box (010 1234 5678, 10 1234 5678, dashes or spaces): looks like one. */
-export function phoneLooksRight(raw: string): boolean {
-  const d = raw.replace(/[\s().-]/g, '')
-  return /^0?10\d{8}$/.test(d)
+/** The country the picker starts on: the browser's region, else the app language's usual one, when texts go there. */
+export function defaultCountry(countries: readonly string[], locale: string, languages: readonly string[] = typeof navigator === 'undefined' ? [] : navigator.languages ?? []): string {
+  const regions = languages.map((l) => l.split('-')[1]?.toUpperCase()).filter((r): r is string => !!r && /^[A-Z]{2}$/.test(r))
+  const byLocale: Record<string, string> = { ko: 'KR', ja: 'JP', id: 'ID', es: 'ES', zh: 'TW', en: 'US' }
+  return [...regions, byLocale[locale] ?? ''].find((c) => countries.includes(c)) ?? ''
 }
 
-/** A send refused, in plain words: the limit with the time it lifts, a refused number, paused, or the server's words. */
+/** The countries texts go to, by name in the app's language, each with its calling code. */
+function countryOptions(countries: readonly string[], locale: string): { code: string; label: string }[] {
+  let names: Intl.DisplayNames | null = null
+  try { names = new Intl.DisplayNames([locale], { type: 'region' }) } catch { /* an old browser: the codes */ }
+  return countries.filter((c) => callingCodeOf(c)).map((c) => ({ code: c, name: names?.of(c) ?? c }))
+    .sort((x, y) => x.name.localeCompare(y.name, locale))
+    .map((o) => ({ code: o.code, label: `${o.name} (+${callingCodeOf(o.code)})` }))
+}
+
+/** A start or a finish refused, in plain words: the limit with the time it lifts, a refused number, paused, or the
+ * server's words. */
 function sendError(e: unknown, locale: ReturnType<typeof useLocale>, t: ReturnType<typeof useT>): string {
   const reason = isApiError(e) ? e.body.params?.reason : undefined
   if (isApiError(e, 'rate_limited') && reason === 'sms_limit' && typeof e.body.params?.until === 'string') return t('sms.tooMany', { time: formatResetTime(e.body.params.until, locale) })
   if (reason === 'refused_number') return t('sms.refused')
+  if (reason === 'bad_number') return t('sms.numberProblem')
   if (reason === 'sms_paused' || reason === 'sms_unavailable') return t('sms.paused')
   if (reason === 'sms_broken') return t('sms.broken')
+  if (reason === 'sms_check_failed' || reason === 'sms_failed') return t('sms.checkFailed')
   return errorText(e, locale, t('error.network'))
 }
 
-/** seconds since `at` (ms), ticking every second while mounted */
-function useSince(at: number | null): number {
-  const [now, setNow] = useState(() => Date.now())
-  useEffect(() => {
-    if (at === null) return
-    setNow(Date.now())
-    const id = setInterval(() => setNow(Date.now()), 1000)
-    return () => clearInterval(id)
-  }, [at])
-  return at === null ? 0 : Math.max(0, Math.floor((now - at) / 1000))
-}
-
-interface Sent { at: number; last4: string; resendAfterSec: number }
-
-/** "Didn't get it?" after DIDNT_GET_IT_SEC: Resend (with a countdown until the limit allows) and, for a step-up, the
- * other ways. */
-function DidntGetIt({ sent, resend, busy, children }: { sent: Sent; resend: () => void; busy: boolean; children?: ReactNode }) {
+/**
+ * The phone check in a frame: the hosting service's page (check.frameUrl) says `ready`, gets the ticket (only from and
+ * to that frame, at its origin: never in an address), Google texts and checks the code there, and the page says
+ * `done` (or `closed` with a reason). On `done` this server is told (`finish`); its refusal comes back through
+ * `onFailed`. Messages from any other window or origin, or for another check, are ignored.
+ */
+export function PhoneCheck({ check, finish, onClosed, onFailed, testId = 'sms-check' }: {
+  check: SmsCheck
+  finish: (nonce: string) => Promise<void>
+  onClosed: (reason: PhoneCheckCloseReason) => void
+  onFailed: (e: unknown) => void
+  testId?: string
+}) {
   const t = useT()
-  const since = useSince(sent.at)
-  if (since < DIDNT_GET_IT_SEC) return null
-  const left = Math.max(0, sent.resendAfterSec - since)
+  const frame = useRef<HTMLIFrameElement>(null)
+  const origin = useMemo(() => new URL(check.frameUrl).origin, [check.frameUrl])
+  const [ready, setReady] = useState(false)
+  const [height, setHeight] = useState(360)
+  const [busy, setBusy] = useState(false)
+  // the latest handlers, without listening again (a new listener could miss a message)
+  const on = useRef({ finish, onClosed, onFailed })
+  on.current = { finish, onClosed, onFailed }
+  useEffect(() => {
+    let finished = false
+    const listen = (e: MessageEvent) => {
+      const win = frame.current?.contentWindow
+      if (!win || e.source !== win || e.origin !== origin) return
+      const m = parsePhoneCheckMessage(e.data)
+      if (!m) return
+      if (m.event === 'ready') {
+        setReady(true)
+        win.postMessage({ type: PHONE_CHECK_MESSAGE, v: 1, event: 'ticket', ticket: check.ticket }, origin)
+      } else if (m.event === 'height') setHeight(Math.min(900, Math.max(160, m.px)))
+      else if (m.event === 'done' && m.nonce === check.nonce && !finished) {
+        finished = true
+        setBusy(true)
+        on.current.finish(check.nonce).catch((err: unknown) => on.current.onFailed(err)).finally(() => setBusy(false))
+      } else if (m.event === 'closed' && (m.nonce === null || m.nonce === check.nonce) && !finished) on.current.onClosed(m.reason)
+    }
+    window.addEventListener('message', listen)
+    return () => window.removeEventListener('message', listen)
+  }, [origin, check.ticket, check.nonce])
   return (
-    <div className="space-y-1 border-t border-line pt-3" data-testid="sms-didnt-get-it">
-      <p className="text-xs text-faint">{t('sms.didntGetIt')}</p>
-      <Button size="sm" busy={busy} disabled={left > 0} onClick={resend} data-testid="sms-resend">
-        {left > 0 ? t('sms.resendIn', { sec: left }) : t('sms.resend')}
-      </Button>
-      {children}
+    <div className="space-y-2" data-testid={testId} data-ready={ready ? 'true' : 'false'}>
+      {!ready && <p className="text-sm text-muted" role="status" data-testid={`${testId}-loading`}>{t('sms.frameLoading')}</p>}
+      {busy && <p className="text-sm text-muted" role="status" data-testid={`${testId}-finishing`}>{t('sms.checking')}</p>}
+      <iframe ref={frame} src={check.frameUrl} title={t('sms.frameTitle')} referrerPolicy="origin" style={{ height }}
+        className={`block w-full rounded-lg border border-line bg-surface ${ready && !busy ? '' : 'invisible absolute h-0'}`} data-testid={`${testId}-frame`} />
     </div>
   )
+}
+
+/** What a closed check means for the screen: back to the start (with words, or a fresh check once for an expired
+ * ticket), or the caller's "can't text this number" (enrolment). */
+function useCheckFlow(o: { restart: () => Promise<void>; onRefused?: () => void }) {
+  const t = useT()
+  const locale = useLocale()
+  const [check, setCheck] = useState<SmsCheck | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const restarts = useRef(0)
+  const closed = (reason: PhoneCheckCloseReason) => {
+    setCheck(null)
+    if (reason === 'cancel') return
+    if (reason === 'bad_ticket' && restarts.current < 1) { restarts.current++; void o.restart(); return }
+    if (reason === 'cant_text' && o.onRefused) { o.onRefused(); return }
+    if (reason === 'texts_off') void readMeForStepUp()
+    setError(t(reason === 'texts_off' ? 'sms.paused' : reason === 'cant_text' ? 'sms.refused' : reason === 'rate_limited' ? 'sms.tooManyLater' : 'sms.checkFailed'))
+  }
+  const failed = (e: unknown) => {
+    setCheck(null)
+    if (isApiError(e) && (e.body.params?.reason === 'sms_paused' || e.body.params?.reason === 'step_up_locked')) void readMeForStepUp()
+    setError(sendError(e, locale, t))
+  }
+  /** a check the person started (not the one fresh restart after an expired ticket) */
+  const started = (c: SmsCheck) => { restarts.current = 0; setCheck(c) }
+  return { check, setCheck, started, error, setError, closed, failed }
 }
 
 /** The consent line and its required tick: what the number is for, how long it is kept and that it is optional, with the
@@ -108,8 +169,8 @@ function Consent({ checked, onChange }: { checked: boolean; onChange: (v: boolea
 export function SmsSetup({ onCodes, onStepUpNeeded, onRefused, testId = 'sms-setup' }: {
   /** confirmed: its new recovery codes (an empty list: the person keeps the codes they have) */
   onCodes: (codes: string[]) => void | Promise<void>
-  /** the hosting service will not text this number (422 refused_number): the caller offers other ways instead of the
-   * error here (the step-up's first-time card: the authenticator app first) */
+  /** texts do not go to this number's country yet ("Other country", 422 refused_number, or the page's cant_text): the
+   * caller offers other ways instead of the error here (the step-up's first-time card: the authenticator app first) */
   onRefused?: () => void
   /** the person has a method already and this sign-in is not stepped up: the caller shows the step-up */
   onStepUpNeeded?: () => void
@@ -117,24 +178,29 @@ export function SmsSetup({ onCodes, onStepUpNeeded, onRefused, testId = 'sms-set
 }) {
   const t = useT()
   const locale = useLocale()
+  const countries = useSession((x) => (x.status.kind === 'signed-in' ? x.status.me.session.stepUp?.smsCountries : undefined)) ?? []
+  const options = useMemo(() => countryOptions(countries, locale), [countries, locale])
+  const [country, setCountry] = useState(() => defaultCountry(countries, locale))
   const [phone, setPhone] = useState('')
   const [consent, setConsent] = useState(false)
-  const [sent, setSent] = useState<Sent | null>(null)
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
   const [askPassword, setAskPassword] = useState(false)
   const [shared, setShared] = useState(false)
+  const flow = useCheckFlow({ onRefused, restart: async () => {
+    try { flow.setCheck(await api.call(API.sendSmsCode, { body: { purpose: 'enrol' } })) } catch (e) { flow.failed(e) }
+  } })
+  const { error, setError } = flow
 
-  const took = (r: SmsSent) => setSent({ at: Date.now(), last4: r.last4, resendAfterSec: r.resendAfterSec })
-
-  /** null: sent; else the refusal's words for the password dialog (a wrong password) */
-  const send = async (proof?: ReauthProof): Promise<string | null> => {
-    if (!phoneLooksRight(phone)) { setError(t('sms.numberProblem')); return null }
+  /** null: started; else the refusal's words for the password dialog (a wrong password) */
+  const start = async (proof?: ReauthProof): Promise<string | null> => {
+    if (country === OTHER) { if (onRefused) onRefused(); else setError(t('sms.refused')); return null }
+    if (!country) { setError(t('sms.countryNeeded')); return null }
+    if (!phoneE164(phone, country)) { setError(t('sms.numberProblem')); return null }
     if (!consent) { setError(t('sms.consentNeeded')); return null }
     setBusy(true)
     setError(null)
     try {
-      took(await api.call(API.startSmsEnrolment, { body: { phone: `+82${phone.replace(/[\s().-]/g, '').replace(/^0/, '')}`, consent: true, ...(proof ?? {}) } }))
+      flow.started(await api.call(API.startSmsEnrolment, { body: { phone: phone.trim(), country, consent: true, ...(proof ?? {}) } }))
       setAskPassword(false)
       return null
     } catch (e) {
@@ -153,97 +219,97 @@ export function SmsSetup({ onCodes, onStepUpNeeded, onRefused, testId = 'sms-set
       setBusy(false)
     }
   }
-  const resend = async () => {
-    setBusy(true)
-    setError(null)
-    try { took(await api.call(API.sendSmsCode, { body: { purpose: 'enrol' } })) } catch (e) { setError(sendError(e, locale, t)) } finally { setBusy(false) }
+  const finish = async (nonce: string) => {
+    const r = await api.call(API.confirmSmsEnrolment, { body: { nonce, ...(shared ? { trustDevice: false } : {}) } })
+    await onCodes(r.recoveryCodes)
   }
 
-  const flow = <StepFlow steps={[t('sms.stepNumber'), t('sms.stepCode')]} at={sent ? 1 : 0} testId={`${testId}-steps`} />
-  if (!sent) {
+  const steps = <StepFlow steps={[t('sms.stepNumber'), t('sms.stepCode')]} at={flow.check ? 1 : 0} testId={`${testId}-steps`} />
+  if (!flow.check) {
     return (
-      <form className="space-y-3" data-testid={testId} data-step="number" noValidate onSubmit={(e) => { e.preventDefault(); void send() }}>
-        <div className="pb-2">{flow}</div>
+      <form className="space-y-3" data-testid={testId} data-step="number" noValidate onSubmit={(e) => { e.preventDefault(); void start() }}>
+        <div className="pb-2">{steps}</div>
         <p className="text-xs text-muted" data-testid="sms-warning">{t('settings.twoStep.smsWarning')}</p>
+        <Field label={t('sms.country')}>
+          <select className={inputCls} name="country" value={country} data-testid="sms-country" onChange={(e) => {
+            setCountry(e.target.value)
+            setError(null)
+            // texts do not go there yet: said at once, before a number is typed
+            if (e.target.value === OTHER) { if (onRefused) onRefused(); else setError(t('sms.refused')) }
+          }}>
+            {!country && <option value="" disabled>{t('sms.countryPick')}</option>}
+            {options.map((o) => <option key={o.code} value={o.code}>{o.label}</option>)}
+            <option value={OTHER}>{t('sms.otherCountry')}</option>
+          </select>
+        </Field>
         <Field label={t('sms.number')} hint={t('sms.numberHint')}>
-          <div className="flex items-stretch gap-2">
-            <span className="flex items-center rounded-lg border border-line bg-canvas px-3 text-sm text-muted" aria-hidden>+82</span>
-            <input className={inputCls} name="phone" type="tel" inputMode="tel" autoComplete="tel-national" value={phone} onChange={(e) => setPhone(e.target.value)}
-              placeholder="010 1234 5678" maxLength={20} aria-label={`${t('sms.number')} (+82)`} data-testid="sms-phone" />
-          </div>
+          <input className={inputCls} name="phone" type="tel" inputMode="tel" autoComplete="tel" value={phone} onChange={(e) => setPhone(e.target.value)}
+            placeholder={country === 'KR' ? '010 1234 5678' : country && country !== OTHER ? `+${callingCodeOf(country) ?? ''}` : ''} maxLength={24} data-testid="sms-phone" />
         </Field>
         <Consent checked={consent} onChange={setConsent} />
         {error && <p role="alert" className="text-sm text-danger" data-testid={`${testId}-error`}>{error}</p>}
-        <Button type="submit" variant="primary" className="w-full" busy={busy} data-testid="sms-send">{t('sms.sendCode')}</Button>
+        <Button type="submit" variant="primary" className="w-full" busy={busy} data-testid="sms-send">{t('mfa.continue')}</Button>
         {askPassword && (
-          <ReauthDialog title={t('sms.enrolTitle')} body={t('sms.setUpBody')} confirm={t('mfa.continue')} onClose={() => setAskPassword(false)} onConfirm={(proof) => send(proof)} />
+          <ReauthDialog title={t('sms.enrolTitle')} body={t('sms.setUpBody')} confirm={t('mfa.continue')} onClose={() => setAskPassword(false)} onConfirm={(proof) => start(proof)} />
         )}
       </form>
     )
   }
   return (
     <div className="space-y-3" data-testid={testId} data-step="code">
-      <div className="pb-2">{flow}</div>
-      <p className="text-sm text-muted" data-testid="sms-sent">{t('sms.sentTo', { number: masked(sent.last4) })} {t('sms.codeHint')}</p>
-      <MfaCodeForm mode="sms-enrol" shared={shared} testId={`${testId}-code`} onDone={(codes) => onCodes(codes ?? [])} />
+      <div className="pb-2">{steps}</div>
+      <p className="text-sm text-muted" data-testid="sms-sent">{t('sms.checkFor', { number: masked(flow.check.last4) })}</p>
+      <PhoneCheck check={flow.check} finish={finish} onClosed={flow.closed} onFailed={flow.failed} testId={`${testId}-check`} />
       <SharedComputer checked={shared} onChange={setShared} />
-      {error && <p role="alert" className="text-sm text-danger" data-testid={`${testId}-error`}>{error}</p>}
-      <DidntGetIt sent={sent} resend={() => void resend()} busy={busy} />
-      <FlowLink icon={<ChevronLeft size={15} aria-hidden />} label={t('stepUp.setup.prev')} onClick={() => { setSent(null); setError(null) }} testId={`${testId}-prev`} />
+      <FlowLink icon={<ChevronLeft size={15} aria-hidden />} label={t('stepUp.setup.prev')} onClick={() => { flow.setCheck(null); setError(null) }} testId={`${testId}-prev`} />
     </div>
   )
 }
 
-/** The step-up with a texted code. `others`: the other ways, shown under "Didn't get it?" once it shows (and by the
- * caller under "Try another way" until then: `onDidntGetIt`). */
-export function SmsStepUp({ sms, onDone, others, onDidntGetIt }: {
+/** The step-up with a text message: "Send code" opens the phone check of the confirmed number (the caller's other
+ * ways stay under it). */
+export function SmsStepUp({ sms, onDone }: {
   sms: { last4: string; paused: boolean; broken?: true }
   onDone: () => void | Promise<void>
-  others?: ReactNode
-  onDidntGetIt?: (shown: boolean) => void
 }) {
   const t = useT()
-  const locale = useLocale()
-  const [sent, setSent] = useState<Sent | null>(null)
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
   const [shared, setShared] = useState(false)
-  const since = useSince(sent?.at ?? null)
-  const shown = !!sent && since >= DIDNT_GET_IT_SEC
-  useEffect(() => { onDidntGetIt?.(shown) }, [shown, onDidntGetIt])
-
-  if (sms.broken) return <p className="rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn" role="note" data-testid="sms-broken">{t('sms.broken')}</p>
-  if (sms.paused) return <p className="rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn" role="note" data-testid="sms-paused">{t('sms.paused')}</p>
-  const send = async () => {
+  const open = async (fresh: boolean) => {
     setBusy(true)
-    setError(null)
+    flow.setError(null)
     try {
-      const r = await api.call(API.sendSmsCode, { body: {} })
-      setSent({ at: Date.now(), last4: r.last4, resendAfterSec: r.resendAfterSec })
+      const c = await api.call(API.sendSmsCode, { body: {} })
+      if (fresh) flow.started(c)
+      else flow.setCheck(c)
     } catch (e) {
-      // paused or locked meanwhile: the account says so (the screen follows it)
-      if (isApiError(e) && (e.body.params?.reason === 'sms_paused' || e.body.params?.reason === 'sms_broken' || e.body.params?.reason === 'step_up_locked')) void readMeForStepUp()
-      setError(sendError(e, locale, t))
+      flow.failed(e)
     } finally {
       setBusy(false)
     }
   }
-  if (!sent) {
+  const flow = useCheckFlow({ restart: () => open(false) })
+  const finish = async (nonce: string) => {
+    await api.call(API.verifySms, { body: { nonce, ...(shared ? { trustDevice: false } : {}) } })
+    await onDone()
+  }
+
+  if (sms.broken) return <p className="rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn" role="note" data-testid="sms-broken">{t('sms.broken')}</p>
+  if (sms.paused) return <p className="rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn" role="note" data-testid="sms-paused">{t('sms.paused')}</p>
+  if (!flow.check) {
     return (
       <div className="space-y-3" data-testid="sms-step-up" data-step="ask">
         <p className="text-sm text-muted">{t('sms.willText', { number: masked(sms.last4) })}</p>
-        {error && <p role="alert" className="text-sm text-danger" data-testid="sms-error">{error}</p>}
-        <Button variant="primary" className="w-full" busy={busy} onClick={() => void send()} data-testid="sms-send">{t('sms.sendCode')}</Button>
+        {flow.error && <p role="alert" className="text-sm text-danger" data-testid="sms-error">{flow.error}</p>}
+        <Button variant="primary" className="w-full" busy={busy} onClick={() => void open(true)} data-testid="sms-send">{t('sms.sendCode')}</Button>
       </div>
     )
   }
   return (
     <div className="space-y-3" data-testid="sms-step-up" data-step="code">
-      <p className="text-sm text-muted" data-testid="sms-sent">{t('sms.sentTo', { number: masked(sent.last4) })} {t('sms.codeHint')}</p>
-      <MfaCodeForm mode="sms" shared={shared} testId="step-up-sms-code" onDone={onDone} />
+      <p className="text-sm text-muted" data-testid="sms-sent">{t('sms.checkFor', { number: masked(flow.check.last4) })}</p>
+      <PhoneCheck check={flow.check} finish={finish} onClosed={flow.closed} onFailed={flow.failed} testId="step-up-sms-check" />
       <SharedComputer checked={shared} onChange={setShared} />
-      {error && <p role="alert" className="text-sm text-danger" data-testid="sms-error">{error}</p>}
-      <DidntGetIt sent={sent} resend={() => void send()} busy={busy}>{others}</DidntGetIt>
     </div>
   )
 }
