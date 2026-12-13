@@ -48,7 +48,7 @@ test('the owner\'s Home without AI: one line under the greeting, one button "AI 
   // "AI 연결하기": the ways as equal buttons, the API key first
   await card.getByTestId('no-ai-connect').click()
   const ways = page.getByTestId('connect-ai-dialog').getByTestId('welcome-ai-ways')
-  await expect(ways.getByRole('button')).toHaveText(['API 키로 연결', 'Claude 구독 연결', 'ChatGPT 구독 연결'])
+  await expect(ways.locator('button[data-way]')).toHaveText(['API 키로 연결', 'Claude 구독 연결', 'ChatGPT 구독 연결'])
   // "API 키로 연결": the same dialog with only the two keys to pick from
   await ways.getByTestId('welcome-ai-keys').click()
   await expect(page.getByTestId('kind-anthropic-api-key')).toBeVisible()
@@ -90,6 +90,33 @@ test('a member\'s Home without team AI: "아직 쓸 수 있는 AI가 없어요",
   await expect(dialog.getByTestId('credential-password')).toHaveCount(0)
 })
 
+test.describe('a phone (390×844)', () => {
+  test.use({ viewport: { width: 390, height: 844 } })
+
+  test('the AI step\'s 닫기 asks once more; 그래도 건너뛰기 goes on to 스킬 as on a computer (not out of the steps); the key help opens under its (?)', async ({ page }) => {
+    const errors = watchConsole(page)
+    await reset(page)
+    await noAi(page, 'connect_team')
+    await signIn(page)
+    await page.goto('/welcome')
+    await expect(page.getByTestId('welcome-ai')).toBeVisible()
+    const help = page.getByTestId('welcome-ai-keys-help')
+    await help.click()
+    const bubble = page.getByTestId('welcome-ai-keys-help-text')
+    await expect(bubble).toContainText('console.anthropic.com')
+    // under the (?), never over the heading
+    expect((await bubble.boundingBox())!.y).toBeGreaterThan((await help.boundingBox())!.y)
+    await page.keyboard.press('Escape')
+    await page.getByTestId('welcome-bar-later').click()
+    await expect(page.getByTestId('welcome-ai-skip')).toBeVisible()
+    await page.getByTestId('welcome-ai-skip-anyway').click()
+    await expect(page.getByTestId('skills-step')).toBeVisible()
+    await expect(page).toHaveURL(/\/welcome\?step=skills/)
+    await expect(page.getByTestId('welcome-ai-later-note')).toBeVisible()
+    expect(realErrors(errors)).toEqual([])
+  })
+})
+
 test.describe('a computer (1440×900)', () => {
   test.use({ viewport: { width: 1440, height: 900 } })
 
@@ -100,7 +127,20 @@ test.describe('a computer (1440×900)', () => {
     await signIn(page)
     await page.goto('/welcome')
     await expect(page.getByTestId('welcome-ai')).toBeVisible()
+    // where a key comes from: behind the (?) on the key button, shown on hover (owner 12-13), no paragraph under it
+    const keysHelp = page.getByTestId('welcome-ai-keys-help')
+    await expect(keysHelp).toHaveAccessibleDescription(/console\.anthropic\.com/)
+    await keysHelp.hover()
+    await expect(page.getByTestId('tooltip')).toContainText('console.anthropic.com')
+    // 나중에 하기 asks once more and says what waits for AI; "지금 연결하기" stays here
     await page.getByTestId('welcome-later').click()
+    const warn = page.getByRole('dialog', { name: 'AI 연결을 건너뛸까요?' })
+    await expect(warn).toContainText('예약 작업')
+    await warn.getByTestId('welcome-ai-skip-connect').click()
+    await expect(warn).toHaveCount(0)
+    await expect(page.getByTestId('welcome-ai')).toBeVisible()
+    await page.getByTestId('welcome-later').click()
+    await page.getByTestId('welcome-ai-skip-anyway').click()
     // on to 스킬, with one line on why 회사 소개 was passed; its bar is not filled as done
     await expect(page.getByTestId('skills-step')).toBeVisible()
     await expect(page.getByTestId('welcome-ai-later-note')).toHaveText('회사 소개는 AI가 있어야 해요. AI를 연결한 뒤에 할 수 있어요.')
