@@ -7,6 +7,8 @@ import { fail, HttpError } from '../http/errors'
 import { dismissSuggestion, resultSuggestion } from '../onboarding/suggestions'
 import { markWelcomeOpened, readWelcome, setupWelcomeTeam, updateWelcome, welcomeOut, welcomeRowThere, welcomeWouldFinish } from '../onboarding/welcome'
 import { brandOnRead, placeBrand } from '../onboarding/welcome-result'
+import { brandPicture, brandPreview } from '../onboarding/brand-preview'
+import { ICON_CSP } from './web-static'
 import { getChatRuntime } from '../chat/runtime'
 import { startOnboardingIconAi } from '../admin/team-icon-site'
 import type { AppContext } from '../context'
@@ -68,6 +70,23 @@ export const onboardingWelcomeRoutes: RouteModule = {
       const ai = (staged: Parameters<typeof startOnboardingIconAi>[4]) => startOnboardingIconAi(ctx, rt, auth.user, c.get('locale'), staged)
       const r = logged(ctx, 'the brand action', auth.user.id, () => placeBrand(ctx, auth.user.id, c.get('locale'), body, { siteIcon: true, ai }))
       return { ...r, progress: welcomeOut(ctx, readWelcome(ctx))! }
+    })
+    // 회사 소개's company card (docs/decisions/20261213-company-profile-card.md): what the latest website reading kept,
+    // the stored copies only (onboarding/brand-preview.ts)
+    kit.handle(API.welcomeBrandPreview, ({ auth }) => {
+      try { ctx.files.principal(auth.user.id) } catch { return fail('forbidden') }
+      return brandPreview(ctx, auth.user.id)
+    })
+    kit.handle(API.welcomeBrandPicture, ({ auth, c, query }) => {
+      // for this app's own pages: a request another site starts is refused (like /api/brand/logo)
+      const site = c.req.header('sec-fetch-site')
+      if (site !== undefined && site !== 'same-origin') fail('forbidden', undefined, { params: { reason: 'cross_site' } })
+      try { ctx.files.principal(auth.user.id) } catch { return fail('forbidden') }
+      const pic = brandPicture(ctx, auth.user.id, query.n)
+      if (!pic) return fail('not_found')
+      return new Response(new Uint8Array(pic.bytes), {
+        headers: { 'content-type': pic.type, 'content-security-policy': ICON_CSP, 'x-content-type-options': 'nosniff', 'cache-control': 'private, no-cache' },
+      })
     })
     kit.handle(API.getResultSuggestion, ({ query, auth }) => ({ suggestion: resultSuggestion(ctx, auth.user.id, query.chatId, query.messageId, getChatRuntime(ctx), { phone: query.phone === '1' }) }))
     kit.handle(API.dismissSuggestion, ({ body, auth }) => { dismissSuggestion(ctx, auth.user.id, body.key) })

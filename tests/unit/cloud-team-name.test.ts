@@ -69,7 +69,7 @@ const HIDDEN: Record<string, string> = {
 
 test('the one name rule: 1-60 characters, no surrounding spaces, NFC, no hidden characters (a joiner only in an emoji); the body is strict', () => {
   expect(TEAM_NAME_MAX).toBe(60)
-  const ok = ['Acme', '포텐랩', 'Café Ünïcode', 'A'.repeat(TEAM_NAME_MAX), 'R&D · 팀 2',
+  const ok = ['Acme', '트리나', 'Café Ünïcode', 'A'.repeat(TEAM_NAME_MAX), 'R&D · 팀 2',
     '\u{1f468}‍\u{1f469}‍\u{1f467} family', '❤️ Acme', '\u{1f44d}\u{1f3fd} team', 'A B', 'é̂̃̄̅'.normalize('NFC')]
   for (const n of ok) expect([n, teamNameProblem(n)]).toEqual([n, null])
   expect(teamNameProblem('')).toBe('empty')

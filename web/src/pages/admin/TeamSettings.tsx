@@ -230,9 +230,11 @@ export default function TeamSettingsPage() {
                               <LanguageSelect id="ts-locale" describedBy="ts-locale-desc" className="md:w-64" value={f.defaultLocale} onChange={(v) => setF({ ...f, defaultLocale: v })} testId="team-default-locale" />
                             } />}
                           <TeamIconRow />
-                          {/* the team's chat rooms on screen (docs/decisions/20261209-simple-member-ui.md): off keeps them in
-                              More only; nothing is deleted. Its first value came from the rooms' last 30 days of talk */}
-                          <SwitchRow id="ts-team-chat" testId="team-chat" value={f.teamChat !== 'hidden'} onChange={(v) => setF({ ...f, teamChat: v ? 'shown' : 'hidden' })} title={t('teamSettings.teamChat')} desc={t('teamSettings.row.teamChatDesc')} />
+                          {/* the team's chat (docs/decisions/20261213-team-chat-switch.md): off hides general rooms and DMs in
+                              every app and the server refuses them (`off`; a team the 12-09 default set to `hidden` shows ON, its rooms only
+                              tucked away); a project's own room stays; nothing is deleted. The
+                              setup steps' invite step asks the same (TeamChatQuestion.tsx) */}
+                          <SwitchRow id="ts-team-chat" testId="team-chat" value={f.teamChat !== 'off'} onChange={(v) => setF({ ...f, teamChat: v ? 'shown' : 'off' })} title={t('teamSettings.teamChat')} desc={t('teamSettings.row.teamChatDesc')} />
                         </SettingsSection>
                         <SettingsSection title={t('teamSettings.section.time')} id="ts-time" testId="team-settings-time">
                           {phone ? (

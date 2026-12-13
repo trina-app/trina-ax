@@ -9,7 +9,7 @@
 #   /var/lib/mycel-relay/registry.db                    the registry (Litestream replicates it)
 [Unit]
 Description=Team AX relay (instance %i)
-Documentation=https://github.com/potenlab/team-ax/blob/main/relay/README.md
+Documentation=https://github.com/trina-app/trina-ax/blob/main/relay/README.md
 After=network-online.target tailscaled.service
 Wants=network-online.target
 

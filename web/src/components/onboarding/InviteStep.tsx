@@ -9,8 +9,9 @@
 // invites many people, so the owner hands the role over after people join (Admin › Members, a person's "…").
 // Under the message, one quiet line for someone from outside the team: "Invite a guest" (GuestInviteFlow: the one group
 // chat or project first, then the guest form); not where the dialog around it has a Guest choice (`guestLine` false).
+// The setup steps put their one team chat question under it (`teamChat`, docs/decisions/20261213-team-chat-switch.md).
 import clsx from 'clsx'
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { teamFolderPath } from '../../lib/newChat'
 import type { WelcomeProgress } from '@mycel/shared/api'
@@ -71,9 +72,11 @@ export interface InviteStepProps {
   /** false: no "Someone from outside the team? Invite a guest" line (the dialog around it has a Guest choice already:
    * TeamMenu.tsx InvitePeople) */
   guestLine?: boolean
+  /** the setup steps' team chat question (TeamChatQuestion.tsx), above the step's buttons; absent elsewhere */
+  teamChat?: ReactNode
 }
 
-export function InviteStep({ onDone, onSkip, skillPath, made, retarget, prepare, title, shared, steps, guestLine = true }: InviteStepProps) {
+export function InviteStep({ onDone, onSkip, skillPath, made, retarget, prepare, title, shared, steps, guestLine = true, teamChat }: InviteStepProps) {
   const t = useT()
   // copied or sent: "다 했어요" takes over as the primary (the panel's copy button was the one before)
   const [sent, setSent] = useState(false)
@@ -100,6 +103,7 @@ export function InviteStep({ onDone, onSkip, skillPath, made, retarget, prepare,
         </p>
       )}
       {guest && <GuestInviteFlow onClose={() => setGuest(false)} />}
+      {teamChat}
       <div className="flex flex-wrap justify-end gap-2 border-t border-line pt-4">
         {onSkip && (
           <Button variant="ghost" onClick={onSkip} data-testid="invite-step-skip">

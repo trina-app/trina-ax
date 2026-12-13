@@ -18,6 +18,7 @@
 // Everything else (no access, not there, a malformed id, a check that throws) is `name: null`: the same answer, so a link
 // tells nothing about what the caller cannot open. Only a name is returned, cut to LINK_NAME_MAX, control characters
 // out; never a path. Nothing here is logged with a name or a path.
+import { roomOff } from '../admin/team-chat'
 import { LINK_NAME_MAX, type LinkName, type LinkNameRef, type RoomKind, type UserRef } from '@mycel/shared/api'
 import type { AppContext } from '../context'
 import { chatFor } from '../chat/shared'
@@ -71,6 +72,8 @@ function roomName(ctx: AppContext, v: Viewer, id: string): Named {
   const room = roomRow(ctx.db, id)
   if (!room || room.archived_at) return NONE
   if (!memberRow(ctx.db, id, v.id)) return NONE
+  // the team's chat is off (admin/team-chat.ts): a general room or DM has no name to show
+  if (roomOff(ctx.db, id)) return NONE
   if (!dmPairOk(ctx.db, room.kind, room.dm_key)) return NONE
   const n = roomNaming(ctx.db, room, v.id)
   const name = n.name === null ? null : cleanName(n.name)

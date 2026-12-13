@@ -18,18 +18,15 @@
 // on each row already says they can be taken out. "Stop sharing" (QA TC-ask1-15): a shared chat's creator, nothing
 // unsaved, takes everyone out in one press; the dialog closes and the toast's Undo puts the same people back.
 //
-// "Share the files too" (docs/decisions/20261121-share-chat-files.md; lean look docs/AGENTS/plan/
-// 20261122-0300-share-dialog-lean.md): when the chat made files in my own folder that the people in it can't open (the
-// check's madeFiles while adding people; the audience's madeFiles on a chat already shared), one checkbox row lists them
-// in place (the audience's list: GET …/audience, also before the first share), unticked: a file leaves My files only
-// when its owner ticks it and presses Share (Save on a chat already shared, which then saves the files alone). Ticked, the server reads them again at the press and copies them into the
-// chat (the originals stay in My files; the copies go with the chat: the hint's tooltip); anything changed since: the
-// list again, "Check the list, then press again". One box for all of them: the made-here files go together.
+// The chat's files (docs/decisions/20261213-chat-files-follow-membership.md, the owner 2026-12-13): everyone the chat
+// is shared with opens every file of "이 채팅의 파일", read only, through the chat (server/src/chat/chat-file-grant.ts).
+// Nothing is copied and nothing is ticked: one quiet line under the people says so when the chat has files
+// ("이 채팅의 파일 N개도 함께 볼 수 있어요"; the audience's chatFiles). The copy step of 20261121-share-chat-files.md went.
 //
 // Someone else's shared chat: who it is shared with, read only, "Only {name} can change who sees this chat." A chat of
 // mine in a personal project: why it can't be shared and Move; once moved out, this dialog opens again on it.
 // On a phone the dialog is the app's bottom sheet (ui.tsx Modal).
-import { AlertCircle, FileText, FolderInput, Info, Loader2 } from 'lucide-react'
+import { FolderInput, Info, Loader2 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation } from 'react-router-dom'
 import { create } from 'zustand'
@@ -90,8 +87,6 @@ export function ChatShareDialog({ chat, onClose, personal = false, returnTo, pic
   const reopened = useRef(false)
   // the files step asked again (the files changed since): its list and key
   const [filesAgain, setFilesAgain] = useState<{ files: ChatMadeFile[]; key: string } | null>(null)
-  // "Share the files too": the owner's own tick or untick, or null for the default (below, filesSafe)
-  const [filesPick, setWithFiles] = useState<boolean | null>(null)
   // Copy link (components/ShareCopyLink.tsx): the chat as this window knows it now (shared or not, how many), its toast says who opens it
   const copyLink = useCopyChatLink()
   const known = useChats((s) => s.chats.find((c) => c.id === chat.id))
@@ -145,7 +140,7 @@ export function ChatShareDialog({ chat, onClose, personal = false, returnTo, pic
   }), [audience, pickedKeys, nameOf, t])
   const picksKey = audienceKey(picks)
   // a new list of people: the files box back to its default, and the files list asked again forgotten
-  useEffect(() => { setWithFiles(null); setFilesAgain(null) }, [picksKey])
+  useEffect(() => { setFilesAgain(null) }, [picksKey])
 
   const close = async () => {
     if (!dirty) return onClose()
@@ -257,15 +252,8 @@ export function ChatShareDialog({ chat, onClose, personal = false, returnTo, pic
   // people joining a picked group later see it too: one grey line
   const grey = groupAdded ? t('chat.share.futureGroup') : null
   const label = saved.length ? t('common.save') : t('chat.share.share')
-  // the files step: the audience's list (or the list asked again). Only its creator ever gets one
-  const stepFiles: ChatMadeFile[] = !editable ? [] : (filesAgain?.files ?? audience?.madeFiles ?? [])
-  // nobody in it (a chat never shared, nobody picked, or everyone taken out): no files box, nothing to share them with
-  const filesStep = stepFiles.length > 0 && picks.length > 0 && !removesAll
-  const filesChanged = !!filesAgain
-  // unticked until its owner ticks it (#320: a file leaves My files only by a press that names files)
-  const withFiles = filesPick ?? false
-  // the files go only when ticked (and there are files to go)
-  const sendFiles = filesStep && withFiles
+  // the chat's files the people open through it: one quiet line while it is (or is about to be) shared with someone
+  const chatFiles = editable && picks.length > 0 && !removesAll ? audience?.chatFiles ?? 0 : 0
   const copyButton = <ShareCopyLink onCopy={() => void copyLink(known ?? chat, { inDialog: true })} testId="chat-share-copy-link" />
   return (
     <Modal
@@ -292,9 +280,9 @@ export function ChatShareDialog({ chat, onClose, personal = false, returnTo, pic
           {/* one press: only me again, Undo on the toast. A phone: a row of its own under the buttons */}
           {canStop && <Button variant="ghost" disabled={busy} onClick={() => void stop()} className="text-danger max-sm:order-last max-sm:w-full" data-testid="chat-share-stop">{t('chat.share.stop')}</Button>}
           {/* a visible way out besides ✕ (asks first with unsaved changes, as ✕ does); a phone: Cancel as wide as its
-              word, the main button the rest. The files checkbox decides whether the files go with the save */}
+              word, the main button the rest */}
           <Button variant="ghost" disabled={busy} onClick={() => void close()} className="max-sm:shrink-0" data-testid="chat-share-cancel">{t('common.cancel')}</Button>
-          <Button variant="primary" busy={busy} disabled={!(dirty || sendFiles)} onClick={() => void save(sendFiles)} className="max-sm:min-w-0 max-sm:flex-1" data-testid="chat-share-save">{label}</Button>
+          <Button variant="primary" busy={busy} disabled={!dirty} onClick={() => void save()} className="max-sm:min-w-0 max-sm:flex-1" data-testid="chat-share-save">{label}</Button>
         </>
       )}
     >
@@ -324,7 +312,7 @@ export function ChatShareDialog({ chat, onClose, personal = false, returnTo, pic
           {audience && !editable && creator && <p className="text-sm break-keep text-muted" data-testid="chat-share-read-only">{t('chat.share.readOnly', { name: creator.name })}</p>}
           {editable && (
             <>
-              {filesStep && <FilesStep files={stepFiles} already={!adding.length} changed={filesChanged} checked={withFiles} onChange={setWithFiles} />}
+              {chatFiles > 0 && <p className="text-xs leading-5 break-keep text-muted" data-testid="chat-share-files-line">{t('chat.shareFiles.line', { n: chatFiles })}</p>}
               {grey && <GreyLine text={grey} testId="chat-share-grey" />}
               {keepsThrough.map((k) => (
                 <p key={k.id} className="flex items-start gap-2 text-sm leading-6 break-keep text-muted" data-testid="chat-share-keeps-through">
@@ -338,38 +326,6 @@ export function ChatShareDialog({ chat, onClose, personal = false, returnTo, pic
         </div>
       )}
     </Modal>
-  )
-}
-
-/** "Share the files too (n)": one checkbox for the files the chat made in my own folder (they go together), each file
- * with its place under it, and one small hint (the copies going with the chat in its tooltip). `already`: a chat
- * already shared (no one being added). */
-function FilesStep({ files, already, changed, checked, onChange }: { files: readonly ChatMadeFile[]; already: boolean; changed: boolean; checked: boolean; onChange: (v: boolean) => void }) {
-  const t = useT()
-  return (
-    <section className="space-y-2 rounded-lg border border-line px-3 py-2.5" aria-labelledby="chat-share-files-title" data-testid="chat-share-files-step" data-already={already ? '' : undefined}>
-      <label className="flex cursor-pointer items-center gap-2.5 text-sm font-medium break-keep text-ink">
-        <input type="checkbox" className="size-4 shrink-0 accent-[var(--c-accent)]" checked={checked} onChange={(e) => onChange(e.target.checked)} aria-describedby="chat-share-files-hint" data-testid="chat-share-files-check" />
-        <span id="chat-share-files-title">{t('chat.shareFiles.include', { n: files.length })}</span>
-      </label>
-      {changed && (
-        <p role="status" className="flex items-start gap-2 text-sm leading-6 break-keep text-warn" data-testid="chat-share-files-changed">
-          <AlertCircle size={16} className="mt-1 shrink-0" aria-hidden />{t('chat.shareFiles.changed')}
-        </p>
-      )}
-      <ul className="space-y-1 pl-[26px]" aria-label={t('chat.shareFiles.list')}>
-        {files.map((f, i) => (
-          <li key={`${f.place}/${f.name}/${i}`} className="flex min-w-0 items-start gap-2 text-sm leading-5" data-testid="chat-share-files-item">
-            <FileText size={14} className="mt-0.5 shrink-0 text-faint" aria-hidden />
-            <span className="min-w-0">
-              <span className="block break-all text-ink">{f.name}</span>
-              <span className="block truncate text-xs text-muted" title={f.place}>{f.place}</span>
-            </span>
-          </li>
-        ))}
-      </ul>
-      <p id="chat-share-files-hint" className="pl-[26px] text-xs leading-5 break-keep text-muted" title={t('chat.shareFiles.keep')} data-testid="chat-share-files-hint">{t('chat.shareFiles.hint')}</p>
-    </section>
   )
 }
 

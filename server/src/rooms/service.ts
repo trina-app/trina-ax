@@ -69,6 +69,7 @@ import { claimGuestRoom, guestsAmong, isGuest, sharesPlace } from '../auth/guest
 import { afterGuestsLeft, dmPairOk } from './guest-reach'
 import { authorize, visiblePath } from '../policy/authorize'
 import { hasRoomStoredFiles, roomHasTeamPlace } from './team-place'
+import { assertTeamChatOn, GENERAL_ROOM_SQL, refuseTeamChat, roomOff, teamChatOff } from '../admin/team-chat'
 
 const services = new WeakMap<AppContext, Rooms>()
 /** Sending: a burst of SEND_BURST messages, then SEND_PER_SECOND a second (per person, all rooms together). More than
@@ -129,6 +130,9 @@ export class Rooms {
     const room = roomRow(this.db, roomId)
     let me = room && !room.archived_at ? memberRow(this.db, roomId, userId) : null
     if (!room || !me) return fail('not_found')
+    // the team turned its chat off (admin/team-chat.ts): a general room or DM is refused for everyone, guests too, after
+    // the membership check (someone outside it still learns nothing); a project's own room is never off
+    if (roomOff(this.db, roomId)) return refuseTeamChat(this.db)
     // a project's room while the project is in the trash (held as it is), a DM whose two no longer share a guest's
     // place: refused like a room that is not there (rooms/files.ts roomClosed: the room's files go by the same rule)
     if (roomClosed(this.db, room)) return fail('not_found')
@@ -145,6 +149,8 @@ export class Rooms {
   // ---------------- events ----------------
   /** Send to the room's members; `build` gets each member's row (null = not to them). */
   fanout(roomId: string, build: (m: MemberRow) => ServerEventInput | null, ms = members(this.db, roomId)) {
+    // the team's chat is off: a general room or DM tells nobody anything (a member line from the sync, an app's post)
+    if (roomOff(this.db, roomId)) return
     const by = new Map(ms.map((m) => [m.user_id, m]))
     this.ctx.services.realtime.publishEach((uid) => {
       const m = by.get(uid)
@@ -227,7 +233,7 @@ export class Rooms {
   listed(userId: string): Room[] {
     const rows = this.db.query(`SELECT r.*, m.user_id, m.joined_at, m.last_read_seq, m.visible_from_seq, m.history_from_seq, m.muted, m.notify_level, m.hidden_at,
       EXISTS (SELECT 1 FROM room_hidden_answers h WHERE h.room_id = m.room_id AND h.user_id = m.user_id) has_hidden FROM rooms r JOIN room_members m ON m.room_id = r.id
-      WHERE m.user_id = ? AND r.archived_at IS NULL AND ${NOT_HELD_SQL('r')}`).all(userId) as (RoomRow & MemberRow)[]
+      WHERE m.user_id = ? AND r.archived_at IS NULL AND ${NOT_HELD_SQL('r')}${teamChatOff(this.db) ? ` AND NOT ${GENERAL_ROOM_SQL('r')}` : ''}`).all(userId) as (RoomRow & MemberRow)[]
     const prefs = getPreferences(this.db, userId)
     // the folder rules once for the whole list (a team room's Files button, rooms/store.ts groupFolderFor)
     const rules = rulesOnce(this.db)
@@ -243,6 +249,8 @@ export class Rooms {
 
   /** The DM with `otherId` (made when there is none yet; not audited). Only an active person other than me. */
   openDm(userId: string, otherId: string): Room {
+    // the team's chat is off (admin/team-chat.ts): no DM, new or old
+    assertTeamChatOn(this.db)
     if (otherId === userId) fail('validation', undefined, { fields: { 'body.userId': 'yourself' } })
     const other = this.db.query("SELECT id FROM users WHERE id = ? AND status = 'active' AND deleted_at IS NULL").get(otherId)
     if (!other) fail('not_found')
@@ -282,6 +290,8 @@ export class Rooms {
    * a group DM of exactly these people that I am in already is opened instead of a second one
    * (docs/decisions/20261117-named-groups-private-channels.md). Everyone in it sees it from its first line. */
   createGroup(userId: string, userIds: readonly string[], name?: string | null, locale: Locale = 'en', inTx?: (roomId: string) => void): Room {
+    // the team's chat is off (admin/team-chat.ts): no new group chat or private channel
+    assertTeamChatOn(this.db, locale)
     // a guest makes no group chat: a member puts them into one (one group chat at most)
     if (isGuest(this.db, userId)) fail('forbidden')
     const others = [...new Set(userIds)].filter((id) => id !== userId)
@@ -734,20 +744,20 @@ export class Rooms {
    * put right first, and their histories opened, as before my AI chat reads them (syncFor). */
   search(userId: string, o: SearchInput): RoomSearchPage {
     this.syncFor(userId)
-    return searchRoomMessages(this.db, userId, o)
+    return this.onlyOn(searchRoomMessages(this.db, userId, o))
   }
   /** ⌘K: the files sent in my rooms with a message I can see, by name (rooms/search.ts searchRoomFiles); my team rooms'
    * histories opened first, as for the messages. */
   searchFiles(userId: string, o: SearchInput): RoomFileSearchPage {
     this.syncFor(userId)
-    return searchRoomFiles(this.db, userId, o)
+    return this.onlyOn(searchRoomFiles(this.db, userId, o))
   }
 
   /** "Files you sent": my own files in my rooms, largest first (rooms/search.ts listMyRoomFiles); my team rooms'
    * histories opened first, as for the search. */
   listMyFiles(userId: string, o: { cursor?: string; limit?: number }): MyRoomFilesPage {
     this.syncFor(userId)
-    return listMyRoomFiles(this.db, userId, o)
+    return this.onlyOn(listMyRoomFiles(this.db, userId, o))
   }
 
   /** A room's Files list (rooms/search.ts listRoomFiles): a room of mine (mine(): its history opened first, as on
@@ -766,7 +776,15 @@ export class Rooms {
    * histories opened first, as for the search. */
   recentFiles(userId: string): RecentRoomFiles {
     this.syncFor(userId)
-    return recentRoomFiles(this.db, userId)
+    return this.onlyOn(recentRoomFiles(this.db, userId))
+  }
+  /** While the team's chat is off (admin/team-chat.ts): a page of hits without those of general rooms and DMs. */
+  private onlyOn<P extends { items: { roomId: string }[]; rooms: { id: string }[] }>(page: P): P {
+    if (!teamChatOff(this.db)) return page
+    const off = new Set(page.rooms.map((r) => r.id).filter((id) => roomOff(this.db, id)))
+    for (const i of page.items) if (!off.has(i.roomId) && roomOff(this.db, i.roomId)) off.add(i.roomId)
+    if (!off.size) return page
+    return { ...page, items: page.items.filter((i) => !off.has(i.roomId)), rooms: page.rooms.filter((r) => !off.has(r.id)) }
   }
 
   /** Team files a person copied in with a phone's attach sheet (rooms/files.ts teamCopy), now sent in message

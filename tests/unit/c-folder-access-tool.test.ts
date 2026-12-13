@@ -610,6 +610,22 @@ describe('a member: "Ask an admin", and a hidden folder reads like a missing one
     } finally { db.query("DELETE FROM settings WHERE key = 'teamChat'").run() }
   })
 
+  test('the team\'s chat is off (docs/decisions/20261213-team-chat-switch.md): no "Ask an admin", even with a 1:1 chat there already; none is opened', async () => {
+    const db = h.ctx.db
+    const dm = (a: string, b: string) => db.query("SELECT id FROM rooms WHERE kind = 'dm' AND dm_key = ?").get([a, b].sort().join('|')) as { id: string } | null
+    const drop = (a: string, b: string) => db.query("DELETE FROM rooms WHERE kind = 'dm' AND dm_key = ?").run([a, b].sort().join('|'))
+    for (const a of ['carol', 'dana']) drop('alice', a)
+    // a 1:1 chat with the owner from before the switch
+    const room = roomsOf(h.ctx).openDm('alice', 'dana')
+    setSetting(db, 'teamChat', 'off')
+    try {
+      const r = await turn('alice', `give the finance group view access to Reports\n${call({ folder: 'Reports', action: 'add', who: { name: 'Bob Lee' } })}`, { answer: 'change' })
+      expect((r.step!.fixes ?? []).some((f) => f.kind === 'ask_admin')).toBe(false)
+      expect(dm('alice', 'carol')).toBeNull()
+      expect((db.query("SELECT COUNT(*) n FROM room_messages WHERE room_id = ? AND author_id = 'alice'").get(room.id) as { n: number }).n).toBe(0)
+    } finally { db.query("DELETE FROM settings WHERE key = 'teamChat'").run() }
+  })
+
   test('a folder hidden from the member answers exactly like a missing one: same words, no button, same audit reason', async () => {
     const hidden = await turn('alice', call({ folder: 'Board', action: 'add', who: { name: 'Bob Lee' } }))
     const missing = await turn('alice', call({ folder: 'Nowhere', action: 'add', who: { name: 'Bob Lee' } }))

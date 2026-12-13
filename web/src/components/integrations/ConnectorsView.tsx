@@ -2,7 +2,7 @@
 // title row of Admin's page (the title, the search and Add with its ⌄ menu), which stays at the top while the page
 // scrolls; one line of the connected ones (ConnectorRow); and Discover's grid of tiles (DiscoverGrid). A listed service's or a
 // connection's page is ConnectionPage.tsx.
-import { Check, Loader2, Plus, Search } from 'lucide-react'
+import { Check, Loader2, Plus, Search, Settings } from 'lucide-react'
 import clsx from 'clsx'
 import { useId, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
@@ -18,6 +18,7 @@ import { CatalogPicker, type CatalogItem } from '../catalog/CatalogPicker'
 import { useFreeRoam } from '../../store/demo'
 import { Button, IconButton, StickyHeader, inputCls, useMediaQuery } from '../ui'
 import { SplitAction, type AddMenuItem } from '../PageActions'
+import { Tooltip } from '../Tooltip'
 
 // the split button (Add ⌄, a connector's Connect ⌄) is every page's now (components/PageActions.tsx)
 export { SplitAction, type AddMenuItem } from '../PageActions'
@@ -43,7 +44,7 @@ export function ConnectorsHeader({ title, query, onQuery, onAdd, moreAdd, noSear
       <div className="flex w-full items-center gap-2 sm:ml-auto sm:w-auto">
         {!noSearch && <div className="relative min-w-0 flex-1 sm:w-52 sm:flex-none">
           <Search size={15} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-faint" aria-hidden />
-          <input type="search" value={query} onChange={(e) => onQuery(e.target.value)} placeholder={t('integrations.search')} aria-label={t('integrations.search')} className={`${inputCls} pl-9`} data-testid="connector-search" />
+          <input type="search" value={query} onChange={(e) => onQuery(e.target.value)} placeholder={t('catalog.search')} aria-label={t('catalog.search')} className={`${inputCls} pl-9`} data-testid="connector-search" />
         </div>}
         {onAdd && (moreAdd?.length ? (
           <SplitAction label={t('integrations.add')} icon={<Plus size={15} aria-hidden />} onPrimary={onAdd} items={moreAdd} testId="integration-add" menuLabel={t('integrations.addMore')} />
@@ -103,8 +104,8 @@ export interface DiscoverItem { id: string; name: string; line: string; logo: st
 
 /** Discover (Connectors' and Admin › Connectors'): the shared catalog grid (components/catalog/CatalogPicker.tsx,
  * docs/decisions/20261212-catalog-picker-grid.md). A tile: logo, name and one line (what it is), or up to two (why it
- * cannot be connected now: "아직 설정 안 됨", "요청 보냄"), and one small control at its right: the + that connects at
- * once, or an owner's or admin's "Set up" (Admin). A phone's two columns show no control: the tile opens the page, whose
+ * cannot be connected now: "아직 설정 안 됨", "요청 보냄"), and one icon-size control at its right: the + that connects
+ * at once, or an owner's or admin's "Set up" (a gear to Admin). A phone's two columns show no control: the tile opens the page, whose
  * main button is Connect (or Set up), and where "Add to a conversation" is. The tile opens its page, which has the rest (what it does, "Add to a conversation"
  * for a service with a conversation app). The page's own search filters the cards. `linkState`: the history state "Set
  * up" carries to Admin (opened from the welcome steps: their way back, onboarding/SetupReturn.tsx). */
@@ -125,7 +126,10 @@ export function DiscoverGrid({ cards, admin, linkState }: { cards: readonly Disc
       cardTestId: 'connector-card',
       cardData: { 'data-id': c.id, 'data-state': c.state },
       action: off ? (offLine ? undefined : (
-        <Link to={c.setUpTo ?? '/admin/connectors'} state={linkState} className="touch-hit rounded-lg px-2 py-1 text-xs font-medium text-muted hover:bg-hover hover:text-ink max-md:inline-flex max-md:min-h-11 max-md:items-center" data-testid="connector-set-up">{t('connectors.setUp')}</Link>
+        // icon-size, as the + (QA 0.50.0 walk: the word "설정하기" took the tile's line); its words are its label and tooltip
+        <Tooltip label={t('connectors.setUp')}>
+          <Link to={c.setUpTo ?? '/admin/connectors'} state={linkState} aria-label={t('connectors.setUp')} className="touch-hit inline-flex size-8 items-center justify-center rounded-full border border-line text-muted hover:bg-hover hover:text-ink" data-testid="connector-set-up"><Settings size={16} aria-hidden /></Link>
+        </Tooltip>
       )) : (
         <IconButton label={t('integrations.discover.add', { name: c.name })} className="rounded-full border border-line" onClick={c.onAdd} data-testid="connector-add">
           <Plus size={16} aria-hidden />
