@@ -434,7 +434,10 @@ export function Modal({ open, onClose, title, children, width: widthIn = 480, si
           </IconButton>
         </div>
         <div className="scroll-thin min-h-0 overflow-y-auto overscroll-contain p-5 max-sm:px-4"><ModalFooterSlot.Provider value={slotCtx}>{children}</ModalFooterSlot.Provider></div>
-        <div ref={setSlot} className={clsx('shrink-0 flex-wrap items-center justify-end gap-2 border-t border-line px-5 py-3 pb-[max(0.75rem,var(--safe-bottom))] max-sm:px-4', hasFooter ? 'flex' : 'hidden')} data-testid="modal-footer">{footer}</div>
+        {/* the footer row: a leading part that is not a button and not a row of its own (`mr-auto`, not `w-full`: Copy
+            link and its line, a status) takes the room the buttons leave and wraps inside it, so Cancel and Save stay
+            on one row on a phone (QA 0.50.0 walk: "저장" alone on a second row) unless they cannot fit */}
+        <div ref={setSlot} className={clsx('shrink-0 flex-wrap items-center justify-end gap-2 border-t border-line px-5 py-3 pb-[max(0.75rem,var(--safe-bottom))] max-sm:px-4 [&>.mr-auto:not(.w-full):not(button)]:flex-[1_1_0%]', hasFooter ? 'flex' : 'hidden')} data-testid="modal-footer">{footer}</div>
       </div>
     </div>,
     typeof document === 'undefined' ? null : document.body,
