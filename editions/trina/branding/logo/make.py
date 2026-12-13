@@ -8,7 +8,7 @@ macOS's iconutil for the desktop app's .icns.
 The Geist font is ax.trina.app's (public/docs/assets/site-nav/Geist-Variable.woff2 in the website repository, OFL).
 The web app's PNG icons and favicon.ico come from web/public/favicon.svg afterwards: bun web/scripts/make-icons.ts.
 """
-import os, shutil, subprocess, sys
+import os, shutil, struct, subprocess, sys, tempfile, zlib
 from fontTools.ttLib import TTFont
 from fontTools.varLib.instancer import instantiateVariableFont
 from fontTools.pens.svgPathPen import SVGPathPen
@@ -97,6 +97,64 @@ def mac_icns():
     shutil.rmtree(iconset)
 
 
+def png_rgba(path):
+    """The pixels of an 8-bit RGBA PNG as rsvg-convert writes it (non-interlaced), as bytes, row by row from the top."""
+    data = open(path, 'rb').read()
+    at, idat, w, h = 8, b'', 0, 0
+    while at < len(data):
+        n, kind = struct.unpack('>I4s', data[at:at + 8])
+        if kind == b'IHDR':
+            w, h, depth, ctype, _, _, interlace = struct.unpack('>IIBBBBB', data[at + 8:at + 21])
+            assert (depth, ctype, interlace) == (8, 6, 0), path
+        elif kind == b'IDAT': idat += data[at + 8:at + 8 + n]
+        at += 12 + n
+    raw, out, stride = zlib.decompress(idat), bytearray(), w * 4
+    prev = bytearray(stride)
+    for y in range(h):
+        f, row = raw[y * (stride + 1)], bytearray(raw[y * (stride + 1) + 1:(y + 1) * (stride + 1)])
+        for i in range(stride):
+            a = row[i - 4] if i >= 4 else 0; b = prev[i]; c = prev[i - 4] if i >= 4 else 0
+            if f == 1: row[i] = (row[i] + a) & 255
+            elif f == 2: row[i] = (row[i] + b) & 255
+            elif f == 3: row[i] = (row[i] + (a + b) // 2) & 255
+            elif f == 4:
+                p = a + b - c; pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                row[i] = (row[i] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
+        out += row; prev = row
+    return w, h, bytes(out)
+
+
+def win_ico():
+    """The Windows app's .ico (electron-builder.config.ts win.icon and the NSIS installer, uninstaller and header
+    icons): each size rendered from the SVG, 16 to 128 px as 32-bit BMP with an AND mask and 256 px as PNG, the classic
+    layout every Windows path reads. Not electron-builder's own converter: its icons tool wrote seven PNG entries scaled
+    with a ringing filter (pixels outside the tile at alpha 1..5, white or black), which Windows drew as a dark ring and
+    specks around the tile. tests/unit/desktop-win-ico.test.ts decodes it."""
+    entries = []
+    with tempfile.TemporaryDirectory() as tmp:
+        for size in (16, 20, 24, 32, 40, 48, 64, 96, 128, 256):
+            out = os.path.join(tmp, f'{size}.png')
+            png('desktop/scripts/trina-icon.svg', out, size)
+            if size == 256:
+                entries.append((size, open(out, 'rb').read())); continue
+            w, h, px = png_rgba(out)
+            xor = bytearray(); mask = bytearray()
+            mask_stride = ((w + 31) // 32) * 4
+            for y in reversed(range(h)):  # BMP rows go bottom up
+                bits = bytearray(mask_stride)
+                for x in range(w):
+                    r, g, b, a = px[(y * w + x) * 4:(y * w + x) * 4 + 4]
+                    xor += bytes((b, g, r, a)) if a else b'\0\0\0\0'
+                    if not a: bits[x // 8] |= 0x80 >> (x % 8)
+                mask += bits
+            header = struct.pack('<IiiHHIIiiII', 40, w, h * 2, 1, 32, 0, len(xor) + len(mask), 0, 0, 0, 0)
+            entries.append((size, header + bytes(xor) + bytes(mask)))
+    ico = struct.pack('<HHH', 0, 1, len(entries)); at = 6 + 16 * len(entries); body = b''
+    for size, data in entries:
+        ico += struct.pack('<BBBBHHII', size % 256, size % 256, 0, 0, 1, 32, len(data), at); at += len(data); body += data
+    with open(os.path.join(ROOT, 'desktop/build-resources/icon.ico'), 'wb') as fh: fh.write(ico + body)
+
+
 def main():
     font = sys.argv[1]
     L = 'editions/trina/branding/logo'
@@ -120,13 +178,14 @@ def main():
           '<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">\n'
           '<!-- The desktop app\'s icon (Trina edition), written by editions/trina/branding/logo/make.py: the macOS icon grid (an 824 px\n'
           '     tile with 184 px corners on a 1024 px canvas), the light tile with a hairline edge, the mark at 0.82 of the tile.\n'
-          '     make.py packs it into desktop/build-resources/icon.icns with iconutil; electron-builder makes the Windows .ico from icon.png. -->\n'
+          '     make.py packs it into desktop/build-resources/icon.icns (iconutil) and icon.ico. -->\n'
           f'<defs>{GRADIENT}</defs>\n'
           '<rect x="100" y="100" width="824" height="824" rx="184" fill="url(#bg)"/>\n'
           '<rect x="101.5" y="101.5" width="821" height="821" rx="182.5" fill="none" stroke="#14110f" stroke-opacity=".12" stroke-width="3"/>\n'
           f'<g transform="translate(100 100) scale(25.75)">{scaled("light", 0.82)}</g>\n</svg>\n')
     png('desktop/scripts/trina-icon.svg', 'desktop/build-resources/icon.png', 1024)
     mac_icns()
+    win_ico()
     # Linux (electron-builder.config.ts linux.icon): the same icon at each size the hicolor icon theme looks up; GNOME's
     # lookup stops at 512, so a lone 1024 px picture showed a generic gear (QA TC-5353). The .deb adds the SVG as scalable.
     for size in (16, 24, 32, 48, 64, 128, 256, 512):
