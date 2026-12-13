@@ -72,6 +72,7 @@ var (
 	engineURLRe     = regexp.MustCompile(`^https://[A-Za-z0-9./_+%-]+$`) // install-linux.sh / engines.sh download
 	engineSHARe     = regexp.MustCompile(`^[0-9a-f]{64}$`)
 	engineSHA12Re   = regexp.MustCompile(`^[0-9a-f]{12}$`)
+	engineStagedRe  = regexp.MustCompile(`^\.prune-[0-9a-f]{12}$`) // stagedName (prune.ts's TRASH pattern)
 	engineVerRe     = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
 	engineMemberRe  = regexp.MustCompile(`^[A-Za-z0-9._][A-Za-z0-9._-]*$`) // never an option to tar
 	engineCatalogRe = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
@@ -307,7 +308,7 @@ func engineTarget(nfd int) string {
 // engineFileSum: the SHA-256 of <sub>/<name> in the engine folder, read without following a link ("" when it is not a
 // regular file there)
 func engineFileSum(nfd int, sub, name string) string {
-	if !engineSHA12Re.MatchString(sub) {
+	if !engineSHA12Re.MatchString(sub) && !engineStagedRe.MatchString(sub) {
 		return ""
 	}
 	sfd, err := unix.Openat(nfd, sub, engDirFlags, 0)
@@ -338,24 +339,40 @@ func asideName() string {
 	return ".prune-" + hex.EncodeToString(b)
 }
 
-// settleEngine gives the checked folder tmp (placeEngine's) its name sha12. The folder current names (cur) is never
-// moved away: when it is sha12 (its program is not the pin: damaged), the two are exchanged in one step, so current
-// names a folder at every moment and the damaged one keeps tmp's name (prune.ts removes it). Another folder already
-// called sha12 (an earlier try that was not the pin) is renamed aside first.
-func settleEngine(nfd int, tmp, sha12, cur string) error {
-	if sha12 == cur {
-		if err := unix.Renameat2(nfd, tmp, nfd, sha12, unix.RENAME_EXCHANGE); err != nil {
-			return err
-		}
-		return unix.Fsync(nfd)
-	}
+// settleEngine gives the checked folder tmp (placeEngine's) its name sha12; exchange true: not now. The folder current
+// names (cur) is never moved away: when it is sha12 and there (its program is not the pin: damaged), the two are
+// exchanged later in one step (swapEngine, where the other flips happen: with the app's switch or at a quiet moment),
+// so current names a folder at every moment. When current names sha12 and no such folder exists (current dangles),
+// nothing runs from it: a plain rename now. Another folder already called sha12 (an earlier try that was not the pin)
+// is renamed aside first.
+func settleEngine(nfd int, tmp, sha12, cur string) (exchange bool, err error) {
 	var st unix.Stat_t
-	if unix.Fstatat(nfd, sha12, &st, unix.AT_SYMLINK_NOFOLLOW) == nil {
+	there := unix.Fstatat(nfd, sha12, &st, unix.AT_SYMLINK_NOFOLLOW) == nil
+	if sha12 == cur && there {
+		return true, nil
+	}
+	if there {
 		if err := unix.Renameat(nfd, sha12, nfd, asideName()); err != nil {
-			return err
+			return false, err
 		}
 	}
 	if err := unix.Renameat(nfd, tmp, nfd, sha12); err != nil {
+		return false, err
+	}
+	return false, unix.Fsync(nfd)
+}
+
+// swapEngine exchanges the checked folder tmp with the damaged sha12 that current names, in one rename: the damaged one
+// keeps tmp's name (prune.ts's TRASH pattern). A sha12 that is gone by now: a plain rename.
+func swapEngine(nfd int, tmp, sha12 string) error {
+	err := unix.Renameat2(nfd, tmp, nfd, sha12, unix.RENAME_EXCHANGE)
+	if errors.Is(err, unix.ENOENT) {
+		var st unix.Stat_t
+		if unix.Fstatat(nfd, tmp, &st, unix.AT_SYMLINK_NOFOLLOW) == nil {
+			err = unix.Renameat(nfd, tmp, nfd, sha12)
+		}
+	}
+	if err != nil {
 		return err
 	}
 	return unix.Fsync(nfd)
@@ -411,9 +428,30 @@ func putCatalog(nfd int, sub, work string, b []byte, own account) error {
 	return unix.Fsync(sfd)
 }
 
-// placeEngine moves the checked program (staged, in root's work folder) into app/engines/<name>/<tmp>/<name>: a
-// folder made in the work folder (750, the program 750, Codex's catalog 640, owner own), synced, then renamed in under a
-// new name of prune.ts's TRASH pattern (removed a day later unless settleEngine names it <sha12>). Returns that name.
+// stagedName: where a fetched engine waits before it is named <sha12>: .prune-<sha12>, prune.ts's TRASH pattern (removed
+// a day after it last changed unless settleEngine names it <sha12> or a later run uses it again and touches it). One
+// fixed name per pin, so a run that finds it there (an exchange that waits for a quiet moment, a refused version)
+// checks it and uses it again instead of fetching another copy.
+func stagedName(l engineLock) string { return ".prune-" + l.sha12() }
+
+// touchEngineDir moves the folder's ctime to now (prune.ts's age rule reads mtime and ctime), opened without following
+// a link
+func touchEngineDir(nfd int, sub string) error {
+	sfd, err := unix.Openat(nfd, sub, engDirFlags, 0)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(sfd)
+	var st unix.Stat_t
+	if err := unix.Fstat(sfd, &st); err != nil {
+		return err
+	}
+	return unix.Fchmod(sfd, st.Mode&0o7777)
+}
+
+// placeEngine moves the checked program (staged, in root's work folder) into app/engines/<name>/<stagedName>/<name>: a
+// folder made in the work folder (750, the program 750, Codex's catalog 640, owner own), synced, then renamed in (a
+// folder already under that name, whose program is not the pin, is renamed aside first). Returns that name.
 func placeEngine(nfd int, work, staged string, l engineLock, own account) (string, error) {
 	d := filepath.Join(work, "engine-dir-"+l.Name)
 	if err := os.RemoveAll(d); err != nil {
@@ -454,7 +492,13 @@ func placeEngine(nfd int, work, staged string, l engineLock, own account) (strin
 		_ = df.Sync()
 		df.Close()
 	}
-	tmp := asideName()
+	tmp := stagedName(l)
+	var st unix.Stat_t
+	if unix.Fstatat(nfd, tmp, &st, unix.AT_SYMLINK_NOFOLLOW) == nil {
+		if err := unix.Renameat(nfd, tmp, nfd, asideName()); err != nil {
+			return "", err
+		}
+	}
 	if err := unix.Renameat(unix.AT_FDCWD, d, nfd, tmp); err != nil {
 		if errors.Is(err, unix.EXDEV) {
 			return "", fmt.Errorf("%v: %s and app/engines must be on one file system (as for install-linux.sh)", err, work)
@@ -472,17 +516,31 @@ func flipEngine(nfd int, sha12 string, own account) error {
 	if err := unix.Symlinkat(sha12, nfd, tmp); err != nil {
 		return err
 	}
-	if err := unix.Fchownat(nfd, tmp, own.uid, own.gid, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+	// the installer's owner for the link (chown -h), set through an O_PATH fd of what is under the name now, after it
+	// is checked to be a link to sha12: the folder is the server account's, so the name may be swapped meanwhile, and a
+	// chown by name could land on something else (a hard link)
+	lfd, err := unix.Openat(nfd, tmp, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
 		_ = unix.Unlinkat(nfd, tmp, 0)
 		return err
 	}
-	// still the link made above (the folder is the server account's: never rename something else over current)
 	var st unix.Stat_t
 	buf := make([]byte, 64)
-	n, rerr := unix.Readlinkat(nfd, tmp, buf)
-	if err := unix.Fstatat(nfd, tmp, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil || st.Mode&unix.S_IFMT != unix.S_IFLNK || rerr != nil || string(buf[:n]) != sha12 {
+	ok := unix.Fstat(lfd, &st) == nil && st.Mode&unix.S_IFMT == unix.S_IFLNK
+	if ok {
+		n, rerr := unix.Readlinkat(lfd, "", buf)
+		ok = rerr == nil && n > 0 && string(buf[:n]) == sha12
+	}
+	if !ok {
+		unix.Close(lfd)
 		_ = unix.Unlinkat(nfd, tmp, 0)
 		return fmt.Errorf("app/engines: %s changed while current was switched", tmp)
+	}
+	err = unix.Fchownat(lfd, "", own.uid, own.gid, unix.AT_EMPTY_PATH)
+	unix.Close(lfd)
+	if err != nil {
+		_ = unix.Unlinkat(nfd, tmp, 0)
+		return err
 	}
 	if err := unix.Renameat(nfd, tmp, nfd, "current"); err != nil {
 		_ = unix.Unlinkat(nfd, tmp, 0)
@@ -627,9 +685,10 @@ func (u *updater) engineOwner() (account, error) {
 
 // ---- stage, flip, follow ----
 
-// engineStage: an engine whose lock's program is in app/engines/<name>/<sha12>, not yet current (prev)
+// engineStage: an engine whose lock's program is in app/engines/<name>/<sha12>, not yet current (prev); or, swap set,
+// in app/engines/<name>/<swap>, to be exchanged with the damaged <sha12> that current names already
 type engineStage struct {
-	name, sha256, sha12, prev, version string
+	name, sha256, sha12, prev, version, swap string
 }
 
 // stageEngines brings in, for every engine install.json names with a pin in locks, the pinned program when current is
@@ -717,15 +776,27 @@ func (u *updater) stageEngine(l engineLock, app, scriptDir string, own account) 
 	if u.engFailed[l.Sha256] {
 		return nil, "not tried again in this run (see above)", ""
 	}
+	script := u.engineScript(scriptDir)
+	if script == "" {
+		return nil, "root has no " + engineScriptName + " to fetch it (root files older than this mycel-ctl): sudo mycel-ctl update installs them", "failed"
+	}
+	tmp := stagedName(l)
+	if engineFileSum(nfd, tmp, l.Name) == l.Sha256 {
+		// placed by an earlier run (an exchange waiting for a quiet moment, or a version it refused): checked again
+		// here, used again, and touched so that prune.ts keeps it while it waits
+		if err := touchEngineDir(nfd, tmp); err != nil {
+			return nil, "not installed, the server keeps its engine: " + err.Error(), "failed"
+		}
+		if why := catalog(tmp); why != "" {
+			return nil, why, "failed"
+		}
+		return u.checkStaged(l, nfd, tmp, cur, script, st)
+	}
 	// a fetch that failed a short while ago waits (the timer); an administrator's run tries again now
 	if r, ok := readEngineState(u.e).Engines[l.Name]; ok && u.scheduled && r.Want == l.Sha256 && r.Result != "waiting" {
 		if at, err := time.Parse(time.RFC3339, r.At); err == nil && u.e.now().Sub(at) < engineRetry {
 			return nil, "not tried again before " + at.Add(engineRetry).UTC().Format(time.RFC3339) + " (last: " + r.Detail + ")", ""
 		}
-	}
-	script := u.engineScript(scriptDir)
-	if script == "" {
-		return nil, "root has no " + engineScriptName + " to fetch it (root files older than this mycel-ctl): sudo mycel-ctl update installs them", "failed"
 	}
 	staged := filepath.Join(u.work, "engine-"+l.Name)
 	_ = os.Remove(staged)
@@ -739,10 +810,14 @@ func (u *updater) stageEngine(l engineLock, app, scriptDir string, own account) 
 		os.Remove(staged)
 		return nil, "not installed, the server keeps its engine: the file does not match the SHA-256 and size of " + engineLockFile, "failed"
 	}
-	tmp, err := placeEngine(nfd, u.work, staged, l, own)
-	if err != nil {
+	if tmp, err = placeEngine(nfd, u.work, staged, l, own); err != nil {
 		return nil, "not installed, the server keeps its engine: " + err.Error(), "failed"
 	}
+	return u.checkStaged(l, nfd, tmp, cur, script, st)
+}
+
+// checkStaged: the staged folder tmp's version, then its name (settleEngine); the stage, or why not
+func (u *updater) checkStaged(l engineLock, nfd int, tmp, cur, script string, st *engineStage) (*engineStage, string, string) {
 	// --version as the engine account (install-linux.sh install_engines): on the placed file, which that account can
 	// read, still under its temporary name (a refused one never becomes <sha12>; prune.ts removes it)
 	got := u.engVersion(script, filepath.Join(u.e.base, "app", "engines", l.Name, tmp, l.Name))
@@ -752,8 +827,14 @@ func (u *updater) stageEngine(l engineLock, app, scriptDir string, own account) 
 		}
 		return nil, fmt.Sprintf("not installed: it says version %s, the pin is %s (the lockdown tests ran with the pin); the server keeps its engine", orNone(got), l.Version), "mismatch"
 	}
-	if err := settleEngine(nfd, tmp, l.sha12(), cur); err != nil {
+	exchange, err := settleEngine(nfd, tmp, l.sha12(), cur)
+	if err != nil {
 		return nil, "not installed, the server keeps its engine: " + err.Error(), "failed"
+	}
+	if exchange {
+		st.swap = tmp
+	} else if cur == l.sha12() {
+		return nil, "", "" // current dangled and names the pin's folder now: in place
 	}
 	return st, "", ""
 }
@@ -771,7 +852,11 @@ func (u *updater) flipEngines(st []engineStage, app string) []engineStage {
 	for _, s := range st {
 		nfd, err := openEngineDir(u.e.base, s.name, false, own)
 		if err == nil {
-			err = flipEngine(nfd, s.sha12, own)
+			if s.swap != "" {
+				err = swapEngine(nfd, s.swap, s.sha12)
+			} else {
+				err = flipEngine(nfd, s.sha12, own)
+			}
 			unix.Close(nfd)
 		}
 		if err != nil {
@@ -779,7 +864,11 @@ func (u *updater) flipEngines(st []engineStage, app string) []engineStage {
 			u.noteEngine(s.name, &EngineRecord{Want: s.sha256, Version: s.version, App: app, Result: "failed", Detail: "switching current failed: " + err.Error()})
 			continue
 		}
-		u.res.Notes = append(u.res.Notes, fmt.Sprintf("engine %s: %s (%s) installed, previous %s kept for a roll-back", s.name, s.version, s.sha12, orNone(s.prev)))
+		if s.swap != "" {
+			u.res.Notes = append(u.res.Notes, fmt.Sprintf("engine %s: %s (%s) installed again, the damaged folder put aside", s.name, s.version, s.sha12))
+		} else {
+			u.res.Notes = append(u.res.Notes, fmt.Sprintf("engine %s: %s (%s) installed, previous %s kept for a roll-back", s.name, s.version, s.sha12, orNone(s.prev)))
+		}
 		u.noteEngine(s.name, nil)
 		done = append(done, s)
 	}
@@ -793,7 +882,8 @@ func (u *updater) unflipEngines(st []engineStage) {
 		return
 	}
 	for _, s := range st {
-		if s.prev == "" {
+		// a swap put the pin back in place of a damaged folder: nothing to go back to
+		if s.prev == "" || s.swap != "" {
 			continue
 		}
 		if nfd, err := openEngineDir(u.e.base, s.name, false, own); err == nil {
@@ -887,6 +977,9 @@ type EngineStatus struct {
 	Want      string `json:"want"`      // the pin's <sha12>
 	Installed string `json:"installed"` // current's <sha12> ("" none)
 	InPlace   bool   `json:"inPlace"`
+	// Broken: current names the pin's folder but its program is missing or not a regular file (no hash here: status
+	// stays cheap; a program with other bytes is found by the next update run)
+	Broken bool `json:"broken,omitempty"`
 	// Record: why it is not in place (root/engines.json), nil when nothing was tried yet
 	Record *EngineRecord `json:"record,omitempty"`
 }
@@ -920,6 +1013,11 @@ func engineStatuses(e *env, in *Install, arch string) []EngineStatus {
 			s.Installed = t
 		}
 		s.InPlace = s.Installed == s.Want
+		if s.InPlace {
+			if fi, err := os.Lstat(filepath.Join(in.Base, "app", "engines", n, s.Installed, n)); err != nil || !fi.Mode().IsRegular() {
+				s.InPlace, s.Broken = false, true
+			}
+		}
 		if r, ok := rec.Engines[n]; ok && !s.InPlace {
 			s.Record = &r
 		}
@@ -934,6 +1032,9 @@ func engineLine(s EngineStatus) string {
 		return fmt.Sprintf("%s %s (%s), the pin of %s", s.Name, s.Version, s.Want, s.App)
 	}
 	line := fmt.Sprintf("%s: NOT THE PIN of %s: installed %s, pinned %s (%s)", s.Name, s.App, orNone(s.Installed), s.Version, s.Want)
+	if s.Broken {
+		line = fmt.Sprintf("%s: BROKEN: current names %s (the pin of %s, %s) but its program is missing or not a file", s.Name, s.Installed, s.App, s.Version)
+	}
 	if r := s.Record; r != nil {
 		line += "; " + r.Result + " at " + r.At + ": " + r.Detail
 	} else {
