@@ -299,8 +299,9 @@ engines_in_image() {
   done < <(find / -xdev -type f \( -name claude -o -name codex \) 2>/dev/null)
   lock="$(find "$KITDIR" -maxdepth 3 -name engines.lock.json -print -quit 2>/dev/null)"
   [[ -n "$lock" ]] || return 0
-  sizes="$(grep -o '"size": *[0-9]*' "$lock" | grep -o '[0-9]*$' | sort -u)"
-  shas="$(grep -o '"sha256": *"[0-9a-f]\{64\}"' "$lock" | grep -o '[0-9a-f]\{64\}' | sort -u)"
+  # Codex: sha256/size are its archive's, memberSha256/memberSize the program's inside it (both looked for)
+  sizes="$(grep -oE '"(size|memberSize)": *[0-9]+' "$lock" | grep -oE '[0-9]+$' | sort -u)"
+  shas="$(grep -oE '"(sha256|memberSha256)": *"[0-9a-f]{64}"' "$lock" | grep -oE '[0-9a-f]{64}' | sort -u)"
   for n in $sizes; do
     while IFS= read -r f; do
       grep -qx "$(sha256sum "$f" | cut -d' ' -f1)" <<<"$shas" && echo "$f"

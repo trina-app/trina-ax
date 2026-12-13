@@ -9,7 +9,9 @@
 //   manifest.json.sig and the release key kept in this repository (scripts/linux/keys/claude-code.asc, fingerprint
 //   CLAUDE_KEY_FPR below, checked before use); the linux-x64 / linux-arm64 checksums and sizes are taken from it.
 // - Codex: both codex-<cpu>-unknown-linux-musl.tar.gz of the GitHub release rust-v<v> are downloaded (dist/cache/),
-//   hashed, and compared with GitHub's own asset digest.
+//   hashed, and compared with GitHub's own asset digest. sha256/size are the archive's; memberSha256/memberSize are
+//   those of the program inside it (the file an install keeps: app/engines/codex/<memberSha256[:12]>/codex, which
+//   `mycel-ctl update` and engines.sh check after unpacking it).
 // - The locked Codex model catalog (every model without a shell, scripts/macos/codex-catalog.mjs) is the bundle's
 //   engines/codex-<v>.model_catalog.json, kept in scripts/linux/engines/. --codex-models makes it from a
 //   models_cache.json that a Codex CLI of that version fetched (client_version must match); the account-bound fields
@@ -31,7 +33,7 @@ export type LinuxEngineArch = 'linux-amd64' | 'linux-arm64'
 export interface EnginesLock {
   format: 1
   claude: { version: string } & Record<LinuxEngineArch, { url: string; sha256: string; size: number }>
-  codex: { version: string; modelCatalog: string } & Record<LinuxEngineArch, { url: string; sha256: string; member: string; size: number }>
+  codex: { version: string; modelCatalog: string } & Record<LinuxEngineArch, { url: string; sha256: string; member: string; size: number; memberSha256: string; memberSize: number }>
 }
 
 const SHA = /^[0-9a-f]{64}$/
@@ -65,7 +67,7 @@ export function checkEnginesLock(j: unknown, want?: { claude: string; codex: str
     const c = l.claude[a], x = l.codex[a]
     if (!c || !SHA.test(c.sha256) || !(c.size > 0) || c.url !== `${CLAUDE_BASE}/${l.claude.version}/${CLAUDE_PLATFORM[a]}/claude`) throw new Error(`engines.lock.json: claude ${a} entry is wrong`)
     const want2 = codexAsset(l.codex.version, a)
-    if (!x || !SHA.test(x.sha256) || x.url !== want2.url || x.member !== want2.member) throw new Error(`engines.lock.json: codex ${a} entry is wrong`)
+    if (!x || !SHA.test(x.sha256) || !(x.size > 0) || x.url !== want2.url || x.member !== want2.member || !SHA.test(x.memberSha256) || !(x.memberSize > 0)) throw new Error(`engines.lock.json: codex ${a} entry is wrong`)
   }
   if (l.codex.modelCatalog !== codexCatalogName(l.codex.version)) throw new Error('engines.lock.json: codex.modelCatalog is not the catalog of that version')
   return l
@@ -152,7 +154,14 @@ export async function lockCodex(v: string): Promise<EnginesLock['codex']> {
     }
     const got = crypto.createHash('sha256').update(fs.readFileSync(cache)).digest('hex')
     if (got !== digest) { fs.rmSync(cache); throw new Error(`${asset.file}: SHA-256 ${got}, GitHub says ${digest}`) }
-    out[a] = { url: asset.url, sha256: got, member: asset.member, size: meta.size }
+    // the program inside: what an install keeps and checks (memberSha256, memberSize)
+    const x = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-member-'))
+    try {
+      const t = Bun.spawnSync(['tar', '-xzf', cache, '-C', x, '--', asset.member], { stderr: 'pipe' })
+      if (t.exitCode !== 0) throw new Error(`${asset.file}: ${asset.member} not in the archive: ${t.stderr.toString().slice(0, 200)}`)
+      const prog = fs.readFileSync(path.join(x, asset.member))
+      out[a] = { url: asset.url, sha256: got, member: asset.member, size: meta.size, memberSha256: crypto.createHash('sha256').update(prog).digest('hex'), memberSize: prog.length }
+    } finally { fs.rmSync(x, { recursive: true, force: true }) }
   }
   out.modelCatalog = codexCatalogName(v)
   return out

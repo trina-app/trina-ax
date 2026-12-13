@@ -631,10 +631,10 @@ pk_fetch https://example.com/x "" "" "${d}/x" || echo no-hash-refused`, { PK_BUN
     // inside the update lock (a mycel-ctl update that runs finishes first)
     expect(s.indexOf('# ---- 6b)')).toBeGreaterThan(s.indexOf('flock -n 9'))
     // the distribution packages, the browser, the Python programs and the engine downloads: before the stop
+    // (the engines' download itself is engines.sh engine_fetch, called only by fetch_engines; see below)
     for (const step of ['pk_apt_install -- "${PKGS[@]}"', 'pk_browser_prepare "$PK_OPT/chrome-headless-shell"',
-      'pk_python_prepare "$PK_OPT/python/$PY" "$PY" || PY_NOT_READY+="$PY "', 'download "$url" "$sha" "$size" "$stage"',
-      'if pk_video_prepare "$PK_OPT/hyperframes" "linux-$ARCH"; then VIDEO_READY=1;',
-      'download "$url" "$sha" "$size" "$DL_WORK/codex.tar.gz"']) {
+      'pk_python_prepare "$PK_OPT/python/$PY" "$PY" || PY_NOT_READY+="$PY "', 'engine_fetch "$name" "$ARCH"',
+      'if pk_video_prepare "$PK_OPT/hyperframes" "linux-$ARCH"; then VIDEO_READY=1;']) {
       expect(`${step}: ${s.indexOf(step) > 0 && s.indexOf(step) < stop}`).toBe(`${step}: true`)
       expect(`${step}: ${s.indexOf(step, stop)}`).toBe(`${step}: -1`)
     }
@@ -653,10 +653,19 @@ pk_fetch https://example.com/x "" "" "${d}/x" || echo no-hash-refused`, { PK_BUN
     expect(installCall).toBeGreaterThan(stop)
     const fetchFn = s.slice(s.indexOf('fetch_engines() {'), s.indexOf('\n}\n', s.indexOf('fetch_engines() {')))
     const installFn = s.slice(s.indexOf('install_engines() {'), s.indexOf('\n}\n', s.indexOf('install_engines() {')))
-    expect(fetchFn).toContain('download "$url" "$sha" "$size" "$stage"')
+    expect(fetchFn).toContain('engine_fetch "$name" "$ARCH" "$sha" "$size" "$url" "$member" "$msha" "$msize" "$stage"')
+    const es = read('scripts/linux/engines.sh')
+    expect(es).toContain('from_cache claude "$sha" "$size" claude "$out" || download "$url" "$sha" "$size" "$out"')
+    expect(es).toContain('download "$url" "$sha" "$size" "$work/codex.tar.gz"')
+    // Codex: the archive is checked (sha256/size), then the program unpacked from it (memberSha256/memberSize); the
+    // host's cache is keyed and checked by the program's own hash; the member is never read as an option
+    expect(es).toContain('from_cache codex "$msha" "$msize" codex "$out"')
+    expect(es).toContain('sums "$out" "$msha" "$msize"')
+    expect(es).toContain('-- "$member"')
+    expect(es).toContain('--max-filesize "$size"')
     expect(installFn).toContain('mv "$DL_WORK/engine-$name" "$stage"')
-    expect(installFn).not.toMatch(/curl --proto|pk_fetch|apt-get|from_cache |download "/)
-    expect(s.slice(stop)).not.toMatch(/curl --proto|pk_fetch|apt-get|from_cache /)
+    expect(installFn).not.toMatch(/curl --proto|pk_fetch|apt-get|from_cache |download "|engine_fetch /)
+    expect(s.slice(stop)).not.toMatch(/curl --proto|pk_fetch|apt-get|from_cache |engine_fetch /)
     // a venv that failed before the stop is not built again while the server is stopped
     expect(s).toContain('if [[ "$PY_NOT_READY" != *" $PY "* ]] && PYPATH=$(pk_python_install')
     // prepare runs in the installer's shell, not a subshell (pk_python_install then knows what it built)

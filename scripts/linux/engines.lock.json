@@ -19,13 +19,17 @@
       "url": "https://github.com/openai/codex/releases/download/rust-v0.175.0/codex-x86_64-unknown-linux-musl.tar.gz",
       "sha256": "9ed2110b4f0a2792faa7ee5a6bec2c56c14204470affbdef0f03c4c184299c42",
       "member": "codex-x86_64-unknown-linux-musl",
-      "size": 117338284
+      "size": 117338284,
+      "memberSha256": "fa832e9d70ff4dd36ae29ac1fa3bfa58f37d4a54e5c0ebfa7b05829bdadf28b0",
+      "memberSize": 293550904
     },
     "linux-arm64": {
       "url": "https://github.com/openai/codex/releases/download/rust-v0.175.0/codex-aarch64-unknown-linux-musl.tar.gz",
       "sha256": "c0a23098ae235cb4336e04fe86a19dc0ffc81bcbcc07f7c1cc5e39dc88e11bad",
       "member": "codex-aarch64-unknown-linux-musl",
-      "size": 119105757
+      "size": 119105757,
+      "memberSha256": "923388e6efdfe5aad451cbbbbbdb6942e4cb56d760f440a7c412ace24e77a752",
+      "memberSize": 289943712
     },
     "modelCatalog": "engines/codex-0.175.0.model_catalog.json"
   }
