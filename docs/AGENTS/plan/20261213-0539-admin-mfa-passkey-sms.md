@@ -6,7 +6,7 @@
 - Where: server (`server/src/auth`, the route gate, migrations), shared (contract, `cloud-protocol`), web
   (`web/src/components/stepup`, Settings › Two-step verification, Admin), desktop (Electron WebAuthn set-up), mobile
   (native passkey bridge), six languages. The hosting service's part (customer console, SMS sending) is a separate
-  trina-cloud plan: `docs/AGENTS/plan/20261213-0539-admin-mfa-passkey-sms.md` in that repo. Why: the step-up, its
+  trina-cloud plan: `docs/AGENTS/plan/20261213-0542-admin-mfa-passkey-sms.md` in that repo. Why: the step-up, its
   methods and the admin pages live here (docs/REPOSITORY-RULES.md); provider keys stay on the hosting service.
 - Version impact: **minor**. A new visible method (passkey), the step-up asked again before Admin on hosted servers
   (a visible behaviour change), one additive migration. Nothing an installed team must do.
@@ -38,7 +38,7 @@ The owner chose design B on 2026-12-13. This plan does not reopen it:
 What the person sees, the first time: they open Admin, and one card says "Confirm it's you before changing team
 settings. You do this once on this device." with two buttons, **Use a passkey** and **Text me a code**, and a small
 "Other ways" link. After one of them, the ten recovery codes are shown once, and the Admin page opens. Next time on
-that device: nothing, for 30 days after the last use.
+that device: nothing, for 30 days.
 
 ## What exists and is reused (origin/dev 64e0683d6b)
 
@@ -81,19 +81,27 @@ The 0.39.0 "administrative interface" rule comes back, with the 12-07 onboarding
   owner's or admin's password change (unchanged).
 - **Never asks:** sign-in (password, Google, app sign-in), sign-up and team creation, members, an admin's own data
   reach (their files, their chats, what Trina AI sees for them), a person's own connectors, scheduled runs, Slack.
-- **Owner set-up window** (from 0.39.0, kept): for the owner only, while the Welcome is neither finished nor dismissed,
-  the team is under 7 days old and the owner has no method, the Welcome's own pinned endpoints answer without a
-  step-up (`stepUp: 'setup'`). After the Welcome ends there is a one-hour "done" window until the end screen is seen.
-- **Connecting the team's AI is exempt for good** (not only in the window): the AI provider sign-in and key endpoints
-  get `stepUp: 'exempt-ai'`: `createCredential`, `checkCredential`, `startCredentialLogin`, `getCredentialLogin`,
-  `cancelCredentialLogin`, `submitCredentialLoginCode` (the six that were `setup` in 0.39.0). Outside the owner's
-  set-up window the `firstOnly` limit of `routes/credentials.ts` does not apply (any owner or admin may connect or
-  reconnect the team's AI without a prompt; removing a connection or changing who may use it stays an admin action
-  that asks). Reason: the owner asked for no prompt there; an AI connection gives no access to Google
-  user data or to people's accounts. Listed in the CASA reply as the one named exception.
+- **Owner set-up window** (from 0.39.0, kept but narrower): for the owner only, while the Welcome is neither finished
+  nor dismissed, the team is under 7 days old and the owner has no method, the Welcome's own pinned endpoints answer
+  without a step-up (`stepUp: 'setup'`). After the Welcome ends there is a one-hour read-only "done" window until the
+  end screen is seen. Review fix: an attacker with the owner's password could simply never finish the Welcome, so PR 2
+  re-pins the list to what the Welcome UI really calls, each limited as in the 0.39.0 batch (team group adds only,
+  the team link scope, `updateSettings` only `recommendedTools`, invites, the reads the Welcome shows). Everything else
+  0.39.0 had as `setup` (general `settings`, budgets, `convertGuest`, `revokeInvite`, `updateEngines`, ...) asks. A unit
+  test pins the exact list, and the CASA reply names it.
+- **Connecting the team's AI is exempt** (owner rule), narrowly: the six credential endpoints that were `setup` in
+  0.39.0 (`createCredential`, `checkCredential`, `startCredentialLogin`, `getCredentialLogin`, `cancelCredentialLogin`,
+  `submitCredentialLoginCode`) get `stepUp: 'exempt-ai'`, which answers without a step-up **only** while the team has
+  no working AI connection (the first connection), or to sign an existing connection in again (same credential, its
+  `assignments`, `priority` and `moveFrom` unchanged). Review fix: otherwise an admin who has not confirmed could add
+  their own key at top priority for everyone and route every member's chats, including the Google data the AI reads,
+  through an account they control. So a second connection, or any change to who uses a connection or its order, asks.
+  This is the `firstOnly` rule of `routes/credentials.ts`, kept for every owner and admin, not only in the window.
+  Listed in the CASA reply as a named exception, with the reason (no access to Google user data or accounts).
 - **Read-only "member view"** (`stepUp: 'member-view'`, from 0.39.0): the few reads ordinary screens make (groups
   list, skill changes, the office update banner, the pack catalog) answer what a member would see instead of 403, so no
-  ordinary screen pops the dialog.
+  ordinary screen pops the dialog. The 0.39.0 `stepUp: 'own'` tag comes back too: admin-auth endpoints that serve the
+  admin's own data answer as they do for anyone.
 - **Where the dialog shows:** opening Admin shows the card in place of the page (not a modal on top of a half-loaded
   page). An admin action outside Admin (e.g. a chat tool that manages a project) that gets `step_up_required` opens
   the same card as a dialog. AI tool calls that need managing and have no stepped-up sign-in answer the AI with "an
@@ -104,7 +112,11 @@ The 0.39.0 "administrative interface" rule comes back, with the 12-07 onboarding
 - Hosted (`isHosted(cfg)`): always on. `MYCEL_ADMIN_STEP_UP` is ignored there (logged at start-up), so the hosting
   service does not need to set anything and no hosted server can drift to off. This replaces "the hosting service sets
   `on` per server" from 12-07: one less moving part, and it cannot be forgotten on a new host or template.
-- Self-installed: off by default, `MYCEL_ADMIN_STEP_UP=on` turns it on (unchanged). The text-message method needs the
+- Self-installed **that uses a Trina broker** (`trinaBrokerReason(cfg)` is `google_broker` or `slack_broker`: it
+  reaches Google data through our verified client, so it is in our CASA scope): on by default. Review fix. Its operator
+  may still set `MYCEL_ADMIN_STEP_UP=off` (owner: self-installs keep their off switch); the start-up line and Admin ›
+  Sign-in methods say so.
+- Other self-installs: off by default, `MYCEL_ADMIN_STEP_UP=on` turns it on (unchanged). The text-message method needs the
   hosting service, so a self-install has passkey, authenticator and Google (if its client sends `amr`).
 - `demo` and dev servers: unchanged (off).
 - Why not "the hosting service sets `on`": the 12-07 decision assumed that, but no mechanism exists. `mycel-enroll`
@@ -121,11 +133,14 @@ The set-up card shows, in this order:
 1. **Use a passkey** (primary). Shown when `PublicKeyCredential` exists and
    `isUserVerifyingPlatformAuthenticatorAvailable()` is true, or a cross-device passkey (hybrid, a phone) is possible.
 2. **Text me a code** (same size and weight; hosted servers only, while the hosting service says SMS is on). Korean
-   numbers (`+82 10`) at launch, as #1103.
+   numbers (`+82 10`) at launch, as #1103. Review fix (the market is global): the button has equal weight only where
+   it can work for the person, i.e. the team's language or time zone is Korean (`ko`, `Asia/Seoul`). Elsewhere it moves
+   into "Other ways" with "Korean mobile numbers only for now", and the authenticator app takes the second place.
+   Each new country moves up after its own delivery test (the trina-cloud plan).
 3. "Other ways" (a link that opens a short list): authenticator app; Confirm with Google (browser only, as today).
 
-If the device has no passkey support (Linux desktop without a security key, an old phone), the passkey button is not
-shown and "Text me a code" is the first button. A person who has both sees the one they used last first ("Try another
+If the device has no passkey support (Linux desktop without a security key, an Intel Mac without Touch ID, an old
+phone), the passkey button is not shown and the second method is the first button. A person who has both sees the one they used last first ("Try another
 way" lists the rest), as today.
 
 Every first method also makes the ten recovery codes (as today), shown once with "Save" and "I saved them".
@@ -166,20 +181,25 @@ runs in the renderer with the right origin.
   the Windows QA PC.
 - **Mac:** Electron needs `app.configureWebAuthn()` (Touch ID, keys kept in the login keychain, device-bound, not
   synced through iCloud Keychain) called first inside `whenReady()`, plus the keychain access group in the signed
-  app's entitlements. Electron 44.11.6 is new enough. A passkey made in the app is a separate passkey from the one in
+  app's entitlements. Electron 44.11.6 is new enough. It needs Apple silicon or a T2 chip: older Intel Macs fall back
+  to the second method. Credentials are kept per session partition, so PR 5 checks that the team partition
+  (`partitionFor(id,'app')`) stays the same across app updates and sign-outs. A passkey made in the app is a separate passkey from the one in
   Safari or Chrome: the app adds its own the first time, and the list in Settings names both.
 - **Linux:** no platform authenticator. A USB security key works; a phone passkey (hybrid, QR) is not promised. So on
   Linux the card opens on **Text me a code** and shows "Use a passkey" only if a key is detected.
-- **Phone app** (Expo, `react-native-webview` 14): neither iOS WKWebView nor Android WebView gives web pages passkeys
-  without app-side support. The web page asks the app through the existing WebView bridge (`window.ReactNativeWebView
-  .postMessage`), and a small native module calls the OS directly: iOS `ASAuthorizationPlatformPublicKeyCredential
-  Provider` (Face ID, iCloud Keychain passkeys), Android Credential Manager (Google Password Manager passkeys). This
-  needs:
-  - iOS: the associated-domains entitlement `webcredentials:*.trina.app`, and each hosted team server serves
-    `/.well-known/apple-app-site-association` with `webcredentials.apps` (the team server already serves app links on
-    the root domain through the Worker; team hosts need their own).
-  - Android: each hosted team server serves `/.well-known/assetlinks.json` with
-    `delegate_permission/common.get_login_creds` for the app's signing certificate.
+- **Phone app** (Expo, `react-native-webview` 14, loads the team's https origin):
+  - **iOS:** WKWebView supports passkeys (iOS 16+) for domains in the app's `webcredentials` entitlement, so the web
+    page's own `navigator.credentials` may work with no native module. Needs `webcredentials:*.trina.app` next to the
+    existing single `applinks:` entry in `mobile/app.config.ts`, and `webcredentials.apps` in the AASA the team server
+    already serves (`server/src/routes/app-links.ts`, contents from `shared/src/app-links.ts`). PR 6 first proves that
+    Apple's CDN resolves the wildcard for a team host created after the app was installed; if not, a native module
+    (`ASAuthorizationPlatformPublicKeyCredentialProvider`) through the WebView bridge.
+  - **Android:** Android WebView gives passkeys to pages only through androidx.webkit `setWebAuthenticationSupport`,
+    which `react-native-webview` does not expose. Preferred: a small Expo config plugin / native patch that turns it on
+    for the team WebView (the page then keeps its web origin). Fallback: a native Credential Manager module through the
+    bridge; its assertions carry `origin = android:apk-key-hash:<our signing cert>`, so the server then also accepts
+    exactly that origin for the team's RP ID. Both need `delegate_permission/common.get_login_creds` added to the
+    `assetlinks.json` the team server already serves.
   - A self-installed team on its own domain cannot be listed in the app's entitlement, so in the phone app it shows
     "Text me a code" / authenticator only. Said in Settings, not hidden.
   Until the mobile PR ships, the phone app hides "Use a passkey" (detected through the bridge version) and opens on
@@ -202,10 +222,16 @@ Unchanged code path. What changes:
 
 ### 7. Trusted device: 30 days
 
-Unchanged: `__Host-mfa_device` (table `mfa_trusted_devices`, `deviceBound` in `auth/mfa.ts`), slides 30 days, ends on
-the events listed above. Three changes:
+`__Host-mfa_device` (table `mfa_trusted_devices`, `deviceBound` in `auth/mfa.ts`), ends on the events listed above.
+Changes:
 
-- `deviceBound` adds the person's passkey ids, so removing a passkey ends the devices it trusted.
+- **Fixed 30 days from the factor check**, no longer sliding (review fix: a sliding trust never ends for an active
+  admin, and assessors expect a fixed lifetime; the owner's rule is "trusted device 30 days"). Supersedes the 12-05
+  "slides" line. Cost: one passkey tap or code a month per device.
+- **Each device records the method that trusted it** (new column `method_id` in the migration of PR 4). Removing that
+  method ends the device; the password, reset, role and sign-out-all events end all devices as today. Adding a method
+  ends nothing (review fix: hashing the full set of methods would re-prompt everywhere when someone adds a second
+  passkey). The existing `bound` hash keeps the password hash and linked Google account.
 
 - "Trust this device" is the default and has no checkbox, except the existing "This is a shared computer" box (no
   trust) which stays on the card.
@@ -220,11 +246,11 @@ In order:
 2. **Another method** the person has (a second passkey, the number, the authenticator).
 3. **Another owner** resets the person (Admin › Members › Reset two-step verification; owner only, never their own).
 4. **Trina operations** for a sole owner: the two-operator `mfa-reset` with the identity check in
-   `docs/MFA-RESET.md` (hosting service ops console, trina-cloud #237). The trina-cloud plan adds the customer
-   console's owner recovery to start it.
+   `docs/MFA-RESET.md` (hosting service ops console, trina-cloud #237, live since 12-06; it already mails the team's
+   account owners).
 
 After any reset the person's next Admin visit runs the first set-up again. The person and the owners get an Activity
-notice and an e-mail through the hosting service (hosted only).
+notice; on the operator path the account owners also get the hosting service's `mfa_reset` mail.
 
 Settings nudges once, after the first method: "Add a second way, in case you lose this device" (one line with "Add",
 dismissable). Not a blocker.
@@ -251,7 +277,7 @@ The existing rows stay (`audit_log`, `server/src/admin/audit.ts`): `auth.mfa_ver
 | # | PR | Where | Size | Depends |
 |---|---|---|---|---|
 | 1 | This plan + the decision file `docs/decisions/20261213-admin-mfa-passkey-sms.md` (supersedes the two 12-07 decisions for hosted servers and "passkeys never") | docs | 0.5 h (this PR) | none |
-| 2 | **Gate back on hosted.** Hosted always on; restore the "administrative interface" tags, the owner set-up window and member view from 0.39.0 (revert parts of #1214 and #1228, keep the 12-07 Welcome fixes); `exempt-ai` tag; contract walk test; signup → Welcome → AI → Admin test with no prompt until Admin | server, shared, web | 1 day | 1 |
+| 2 | **Gate back on hosted** (behind a build flag until PRs 3 and 4 are merged; 2–4 ship in one release, so hosted admins never meet the old authenticator-first card). Hosted always on; restore the "administrative interface" tags, the owner set-up window and member view from 0.39.0 (revert parts of #1214 and #1228, keep the 12-07 Welcome fixes); `exempt-ai` tag; contract walk test; signup → Welcome → AI → Admin test with no prompt until Admin | server, shared, web | 1 day | 1 |
 | 3 | **New first card.** Passkey/SMS equal buttons, "Other ways", order rules, shared-computer box; SMS first where no passkey; text and i18n | web, 6 languages | 1 day | 2 (can start in parallel behind a flag) |
 | 4 | **Passkey on the server and web.** Migration, `@simplewebauthn/server`, register/assert endpoints (`method` tagged), device binding, Settings list (name, last used, remove), audit | server, shared, web | 1.5 days | 2 |
 | 5 | **Desktop.** `app.configureWebAuthn()` in `whenReady`; `hardenAppSession` (`desktop/src/main/security.ts`) must not block WebAuthn for the team origin; Mac entitlement, signed-build check on Mac, Windows QA PC, Linux falls back to SMS | desktop | 0.5–1 day (incl. real runs) | 4 |
@@ -259,8 +285,9 @@ The existing rows stay (`audit_log`, `server/src/admin/audit.ts`): `auth.mfa_ver
 | 7 | **Docs and CASA.** `docs/CASA-ADMIN-MFA.md`, `docs/MFA-RESET.md`, `changes/admin-mfa-passkey-sms.md` (`docs/CONNECTIONS.md` "Google and two-step" is updated in PR 2, the PR that changes the surface) | docs | 0.5 day | 2–5 |
 
 PR 2 + 3 + 4 + 5 + 7 are enough for CASA (web and desktop). PR 6 may follow; until then the phone app uses SMS or the
-authenticator, which already works there. Total about 5–6 developer days plus review, and the trina-cloud PRs in
-parallel.
+authenticator, which already works there. Total about 8–10 developer days plus review (review fix: real runs on Mac,
+Windows and Linux, the Mac entitlement and the phone work take longer than the code), with the trina-cloud PRs in
+parallel. CASA needs only PRs 1–5 and 7 (about 6 days).
 
 ## Decisions
 
@@ -268,12 +295,17 @@ New: `docs/decisions/20261213-admin-mfa-passkey-sms.md`. Supersedes, for hosted 
 [20261207-step-up-google-data-only](../../decisions/20261207-step-up-google-data-only.md) and
 [20261207-step-up-off-for-launch](../../decisions/20261207-step-up-off-for-launch.md); restores the rule of
 [20261205-admin-step-up-mfa](../../decisions/20261205-admin-step-up-mfa.md) with the changes above; replaces its line
-"e-mail codes and passkeys never" with "passkeys first, e-mail codes never".
+"e-mail codes and passkeys never" with "passkeys first, e-mail codes never". It also replaces the 12-05 sliding trusted device with a fixed 30 days, narrows the
+owner set-up window and the AI-connection exemption (section 1), and turns the step-up on by default for
+self-installs that use a Trina broker (section 2).
 
 ## Risks
 
 - **Prompt coming back during sign-up.** Covered by the set-up window, the `exempt-ai` tag and a test that walks a new
   owner from sign-up through the Welcome and the AI connection with zero `step_up_required`.
+- **Team server and console differ on a trusted device.** The team server asks nothing for 30 days; the console still
+  asks one passkey tap (or a code) for an admin action more than 10 minutes after the last proof (CASA 2.4.1 re-auth).
+  Said in both plans so nobody expects them to match.
 - **Trust on first use.** Whoever has an admin's password before the admin set up a method can add their own passkey
   or number. Unchanged from 0.39.0: the owners and the person are told, the owner sees the method in Admin › Members
   and can reset it. Before this change the same person could do admin work with the password alone.
@@ -312,8 +344,8 @@ On the hosted test team, from the release tag, with a test admin who has no meth
 5. A second browser: Admin asks again (trusted device is per device). The device cookie flags in DevTools.
 6. Set-up with "Text me a code" on a second test admin (Korean test number, digits hidden in the shot).
 7. Wrong codes: the wait and the lock messages.
-8. Owner: Admin › Members › Reset two-step verification; the audit rows `auth.step_up`, `auth.passkey_added`,
-   `auth.mfa_reset`.
+8. Owner: Admin › Members › Reset two-step verification; the audit rows `auth.mfa_verified` (`method: passkey`),
+   `auth.mfa_passkey_added`, `auth.mfa_reset`.
 9. A member opening the app and an admin's own files: nothing asked.
 10. The new owner flow: sign-up → Welcome → connect AI with no prompt (to show the one exception is narrow).
 11. The code: `enforceAuth`, the contract walk test run, hosted ignoring the off switch (`step-up-off.ts`).
