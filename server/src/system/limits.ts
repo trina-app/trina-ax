@@ -275,7 +275,7 @@ export function backupRetentionDays(): number { return currentPlan()?.localBacku
 /** the plan's disk in bytes (the disk the VM gets: the disk.plan check), or null */
 export function planDiskBytes(): number | null { const g = currentPlan()?.diskGiB; return g ? g * 1024 * MIB : null }
 /** the storage the plan states and the storage guard enforces, in bytes: plan.json storageMiB when the plan allows
- * less than its disk (the hosted Free plan: 2.5 GB on a 5 GB disk, owner 2026-12-13), else the disk; null = no plan */
+ * less than its disk (the hosted Free plan: 5 GB on a 10 GB disk, owner 2026-12-13), else the disk; null = no plan */
 export function planStorageBytes(): number | null {
   const p = currentPlan()
   if (!p) return null

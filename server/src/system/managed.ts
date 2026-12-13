@@ -99,7 +99,7 @@ export function planStatus(db: Database, locale: Locale): PlanStatus {
       concurrency: effectiveConcurrency(db),
       maxActiveMembers: p.maxActiveMembers,
       activeMembers: seatsUsed(db),
-      // the storage the plan states (storageMiB when less than the disk: the hosted Free plan's 2.5 GB)
+      // the storage the plan states (storageMiB when less than the disk: the hosted Free plan's 5 GB on a 10 GB disk)
       diskGiB: (planStorageBytes() ?? p.diskGiB * 1024 ** 3) / 1024 ** 3,
       memoryMiB: p.memoryMiB,
       cpuCores: p.cpuCores,

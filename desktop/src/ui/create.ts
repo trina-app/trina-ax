@@ -2,7 +2,7 @@
 // browser, S3 name your team, S4 starting, and the state lines. The main process runs the flow (main/create-team.ts)
 // and says which screen to show; these only draw it and name the button that was pressed. Lean on purpose: one
 // primary button per screen, Back always.
-import { suggestTeamSlug, teamSlugOk } from '@mycel/shared/cloud-protocol/owner-claim'
+import { HEARD_FROM_ANSWERS, HEARD_FROM_OTHER_MAX, suggestTeamSlug, teamSlugOk, type HeardFromAnswer } from '@mycel/shared/cloud-protocol/owner-claim'
 import { freePlanLines, slugSuffix, startSteps, teamHost, type CreateView } from '../common/create-team'
 import type { UiKey } from '../common/i18n'
 import { h, tr, ui } from './dom'
@@ -10,7 +10,7 @@ import { h, tr, ui } from './dom'
 type Ctx = { store: boolean; teams: boolean; rerender: () => void }
 
 /** the name screen's own typing (kept while the screen redraws) */
-const form = { name: '', slug: null as string | null, editing: false, agreed: false, agreedAt: 0, suffix: slugSuffix() }
+const form = { name: '', slug: null as string | null, editing: false, agreed: false, agreedAt: 0, suffix: slugSuffix(), heard: null as HeardFromAnswer | null, heardOther: '' }
 let formFor: CreateView | null = null
 
 const slugNow = () => form.slug ?? suggestTeamSlug(form.name, form.suffix)
@@ -18,7 +18,7 @@ const slugNow = () => form.slug ?? suggestTeamSlug(form.name, form.suffix)
 export function createScreen(v: CreateView, ctx: Ctx): HTMLElement {
   if (v.screen === 'name') {
     // a new name screen (not a redraw of the same one): fresh typing; an address the console refused opens for editing
-    if (formFor?.screen !== 'name') Object.assign(form, { name: '', slug: null, editing: false, agreed: false, agreedAt: 0, suffix: slugSuffix() })
+    if (formFor?.screen !== 'name') Object.assign(form, { name: '', slug: null, editing: false, agreed: false, agreedAt: 0, suffix: slugSuffix(), heard: null, heardOther: '' })
     if (v.slugError && !form.editing) {
       form.editing = true
       form.slug = slugNow()
@@ -208,7 +208,7 @@ function nameTeam(v: Extract<CreateView, { screen: 'name' }>, ctx: Ctx) {
         class: 'stack',
         onsubmit: (e: Event) => {
           e.preventDefault()
-          if (ready()) ui.create.submit(form.name, slugNow(), form.agreedAt)
+          if (ready()) ui.create.submit(form.name, slugNow(), form.agreedAt, heardAnswer())
         },
       },
       h(
@@ -220,7 +220,8 @@ function nameTeam(v: Extract<CreateView, { screen: 'name' }>, ctx: Ctx) {
         h('p', { id: 'slug-error', class: 'error', role: 'alert', 'data-testid': 'slug-error' }, v.slugError ? tr('create.slugError') : ''),
       ),
       h('div', { class: 'group', 'data-group': 'plan' }, h('p', { class: 'plan-title' }, tr('create.planTitle')), plan),
-      // one more optional question goes here, as its own group above the agree box
+      // the optional question, its own group above the agree box; never part of ready()
+      v.nameLocked ? null : heardGroup(v, ctx),
       h(
         'div',
         { class: 'group', 'data-group': 'consent' },
@@ -242,6 +243,55 @@ function nameTeam(v: Extract<CreateView, { screen: 'name' }>, ctx: Ctx) {
       ),
       h('div', { class: 'actions' }, submit, back()),
     ),
+  )
+}
+
+const HEARD_TEXT: Record<HeardFromAnswer, UiKey> = {
+  search: 'heard.search', friend: 'heard.friend', social: 'heard.social', youtube: 'heard.youtube', blog: 'heard.blog', community: 'heard.community', other: 'heard.other',
+}
+
+/** what Create team sends: the picked chip (and the Other words), null when nothing is picked */
+function heardAnswer(): { answer: HeardFromAnswer; other?: string } | null {
+  if (!form.heard) return null
+  const other = form.heard === 'other' ? form.heardOther.trim() : ''
+  return other ? { answer: form.heard, other } : { answer: form.heard }
+}
+
+/**
+ * "How did you hear about <app>? (optional)": one chip at a time (the console's sign-up asks the same, trina-cloud
+ * #259); pressing the picked chip again clears it. Other opens a field of up to 100 characters. Optional: it never
+ * holds Create team back.
+ */
+function heardGroup(v: Extract<CreateView, { screen: 'name' }>, ctx: Ctx) {
+  return h(
+    'div',
+    { class: 'group', 'data-group': 'heard', role: 'group', 'aria-labelledby': 'heard-label', 'data-testid': 'heard-from' },
+    h('p', { id: 'heard-label', class: 'field-label' }, tr('heard.label')),
+    h(
+      'div',
+      { class: 'chips' },
+      ...HEARD_FROM_ANSWERS.map((a) =>
+        h(
+          'button',
+          {
+            type: 'button', class: 'chip', id: `heard-${a}`, 'data-testid': `heard-${a}`, 'aria-pressed': form.heard === a ? 'true' : 'false', disabled: v.busy,
+            onclick: () => {
+              form.heard = form.heard === a ? null : a
+              ctx.rerender()
+              if (form.heard === 'other') document.getElementById('heard-other-text')?.focus()
+            },
+          },
+          tr(HEARD_TEXT[a]),
+        ),
+      ),
+    ),
+    form.heard === 'other'
+      ? h('input', {
+          id: 'heard-other-text', type: 'text', class: 'heard-other', 'data-testid': 'heard-other-text', maxlength: HEARD_FROM_OTHER_MAX, spellcheck: 'false', value: form.heardOther, disabled: v.busy,
+          placeholder: tr('heard.otherPlaceholder'), 'aria-label': tr('heard.otherPlaceholder'),
+          oninput: (e: Event) => { form.heardOther = (e.target as HTMLInputElement).value },
+        })
+      : null,
   )
 }
 

@@ -6,7 +6,7 @@
 // and name, nothing secret), so reopening the app comes back to the starting screen. Claim addresses are never logged.
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { APP_EMAIL_CODE_RE, APP_MFA_CODE_RE, APP_PATHS, appTeamPath, isAppEmail, parseAppError, parseAppMe, parseAppTeam, suggestTeamSlug, teamSlugOk, type AppMe, type AppTeam } from '@mycel/shared/cloud-protocol/owner-claim'
+import { APP_EMAIL_CODE_RE, APP_MFA_CODE_RE, APP_PATHS, appTeamPath, cleanHeardFrom, isAppEmail, parseAppError, parseAppMe, parseAppTeam, suggestTeamSlug, teamSlugOk, type AppMe, type AppTeam } from '@mycel/shared/cloud-protocol/owner-claim'
 import { claimPage, noticeAction, noticeForError, oldSetupPage, slugSuffix, type CreateNotice, type CreateView } from '../common/create-team'
 import type { ApiAnswer, ConsoleSignIn } from './console-signin'
 import { debug } from './debug'
@@ -182,8 +182,8 @@ export class CreateTeam {
     this.show({ screen: 'off' })
   }
 
-  /** S3's button */
-  async submit(name: string, slug: string, agreedAt: number) {
+  /** S3's button. `heardFrom`: the optional "How did you hear about <app>?" answer (null: nothing picked) */
+  async submit(name: string, slug: string, agreedAt: number, heardFrom: unknown = null) {
     const v = this.v
     if (v.screen !== 'name' || v.busy || this.o.store) return
     // the team exists and failed over its address: the same team again with the new address (the console's retry, which
@@ -196,12 +196,17 @@ export class CreateTeam {
     this.show({ ...v, busy: true, slugError: false })
     // when the box was ticked, within this screen's time (the console records the consent with the terms version)
     const at = Number.isFinite(agreedAt) && agreedAt >= this.nameShownAt && agreedAt <= Date.now() ? agreedAt : Date.now()
-    const r = again
+    const body = {
+      v: 1, planId: 'free', displayName, slug: s, timeZone: this.o.timeZone(), locale: this.o.locale(),
+      consent: { termsVersion: v.plan.termsVersion, shownAt: new Date(at).toISOString() },
+    }
+    const heard = again ? null : cleanHeardFrom(heardFrom)
+    let r = again
       ? await this.o.signin.api('POST', appTeamPath(again.id, 'retry'), { v: 1, slug: s })
-      : await this.o.signin.api('POST', APP_PATHS.teams, {
-        v: 1, planId: 'free', displayName, slug: s, timeZone: this.o.timeZone(), locale: this.o.locale(),
-        consent: { termsVersion: v.plan.termsVersion, shownAt: new Date(at).toISOString() },
-      })
+      : await this.o.signin.api('POST', APP_PATHS.teams, heard ? { ...body, heardFrom: heard } : body)
+    // a console before the question (trina-cloud #259) refuses the unknown key: the answer is optional, so the same
+    // request once more without it; the team is made and only the answer is lost
+    if (heard && run === this.run && r.status === 400 && this.errorCode(r) === 'invalid_request') r = await this.o.signin.api('POST', APP_PATHS.teams, body)
     if (run !== this.run) return
     const team = r.status !== null && r.status < 300 ? parseAppTeam((r.body as { team?: unknown } | null)?.team) : null
     if (team) {
