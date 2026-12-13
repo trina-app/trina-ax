@@ -83,15 +83,21 @@ admin asks for a personal tool; it only sorts the list (`shared/src/api/team-too
   Settings with nothing to manage. One team switch, "Programs as connectors" (Team settings, key `localApps`, once
   "Apps on your computer"), covers these and apps on a computer.
 - Mobile apps are a wrapper around the web app (`mobile/README.md`): no connection screen of their own.
-- Google and two-step verification (decision [20261205-admin-step-up-mfa](decisions/20261205-admin-step-up-mfa.md)): no
-  connection, personal or team, changes who is asked. Owners and admins confirm with a second factor when they open
-  the admin pages; signing in with Google counts as that confirmation when Google says its own 2-Step Verification was
-  used (the id_token's `amr`). Making a team connection is management: an owner or admin whose sign-in has not
-  confirmed gets the confirmation step on the click. An owner's or admin's password reset or reset link for a person
-  (when made and when used) drops that person's own Google tokens (Drive removed, Google apps "Reconnect";
-  [20261204-admin-mfa-team-google-only](decisions/20261204-admin-mfa-team-google-only.md)). On a hosted team an owner or
-  admin may also confirm with a texted code; the text is sent through the hosting service, never a connection, and a
-  self-installed server offers none ([20261205-admin-step-up-sms](decisions/20261205-admin-step-up-sms.md)).
+- Google and two-step verification (decisions [20261205-admin-step-up-mfa](decisions/20261205-admin-step-up-mfa.md) and
+  [20261213-admin-mfa-passkey-sms](decisions/20261213-admin-mfa-passkey-sms.md)): no connection, personal or team,
+  changes who is asked. Owners and admins confirm with a second factor when they open the admin pages; signing in with
+  Google counts as that confirmation when Google says its own 2-Step Verification was used (the id_token's `amr`).
+  Making a team connection is management: an owner or admin whose sign-in has not confirmed gets the confirmation step
+  on the click. One exception: connecting the team's **first AI**, or signing a ChatGPT team connection in again to the
+  same account, never asks (contract `stepUp: 'exempt-ai'`); a second AI connection, a change to who uses one or their
+  order, or a Claude sign-in again asks. A person's own connections never ask. Where it is on: always on hosted
+  servers, by default on a self-install that uses our brokers, off by default elsewhere (`MYCEL_ADMIN_STEP_UP`); until
+  the release that ships the passkey card, only `MYCEL_ADMIN_STEP_UP=on` turns it on. An owner's or admin's password
+  reset or reset link for a person (when made and when used) drops that person's own Google tokens (Drive removed,
+  Google apps "Reconnect"; [20261204-admin-mfa-team-google-only](decisions/20261204-admin-mfa-team-google-only.md)). On
+  a hosted team an owner or admin may also confirm with a texted code; the text is sent through the hosting service,
+  never a connection, and a self-installed server offers none
+  ([20261205-admin-step-up-sms](decisions/20261205-admin-step-up-sms.md)).
 - The desktop terminal (`terminal_*` tools; not a connection, the person's own computer): desktop app only, never the
   web or a phone. It works in shared and project chats behind the person's once-per-person notice, as their own
   connections do (docs/decisions/20261201-terminal-shared-heavy-jobs.md). Its "Always allow" rules are kept by the

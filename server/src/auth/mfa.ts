@@ -1,12 +1,13 @@
-// A second factor (CASA 3.3.1) before the team's GOOGLE DATA connections ("step-up",
-// docs/decisions/20261207-step-up-google-data-only.md, which narrows docs/decisions/20261205-admin-step-up-mfa.md).
-// - Signing in never asks for a second factor. Members are never asked.
-// - Only the endpoints tagged stepUp 'google-data' (the team's Google data connections: a Drive shared with the team,
-//   the team's shared Gmail, Calendar, Docs or Sheets, the Google app they run on; http/route.ts enforceAuth) and the
-//   ownership handover ending a Drive share (requireGoogleDataStepUp) answer an owner's or admin's sign-in only once that
-//   sign-in passed a step-up (sessions.mfa_at); before, 403 with params.reason step_up_required. Everything else an
-//   owner or admin does (Admin, the Welcome, chat tools, in-process management: canManage) never asks. A person's own
-//   Google connections and members' use of the team's are not management and never ask.
+// A second factor (CASA 3.3.1) before the ADMINISTRATIVE INTERFACE ("step-up", docs/decisions/20261205-admin-step-up-mfa.md,
+// which replaces the sign-in gate of docs/decisions/20261202-casa-admin-mfa-uploads.md, 20261202-admin-mfa-opt-in.md,
+// 20261203-admin-mfa-google.md and 20261204-admin-mfa-team-google-only.md).
+// - Signing in never asks for a second factor: owners and admins use the app as members do. Members are never asked.
+// - The administrative interface is MANAGEMENT: every contract endpoint with auth admin, admin-reauth, owner or
+//   owner-reauth (http/route.ts enforceAuth), and every in-process management action (canManage). It answers an owner's
+//   or admin's sign-in only once that sign-in passed a step-up (sessions.mfa_at); before, 403 with params.reason
+//   step_up_required. Data reach (an admin's team files, what the AI sees for them: policy/access.ts isStaff) is not
+//   management and needs no step. The Welcome's setup endpoints (contract area 'setup') skip the step only until the
+//   Welcome is finished.
 // - A step-up: an authenticator code (TOTP), a recovery code, a trusted device (below), or Google's own 2-Step
 //   Verification (an id_token whose `amr` has "mfa" with a recent `auth_time`, auth/google-login.ts).
 //   On hosted servers also a text-message (SMS) code (auth/sms.ts, migration 141_a): a restricted authenticator (NIST
@@ -19,11 +20,11 @@
 //   step-up for STEP_UP_LOCK_MS, and STEP_UP_PERSON_TRIES wrong in STEP_UP_LOCK_MS from devices the person has not
 //   trusted lock the person's (routes/auth.ts withCodeLimit), with a notice to the owners. A recovery code and Confirm
 //   with Google still work while locked. An owner's or admin's password change needs a stepped-up sign-in.
-// - Off: by DEFAULT on every server, hosted included, until after launch (docs/decisions/20261207-step-up-off-for-launch.md):
-//   only MYCEL_ADMIN_STEP_UP=on in the server's environment turns it on (auth/step-up-off.ts stepUpOnAsked). Also off
-//   where it is on: a demo server, a developer's own (MYCEL_DEV_NO_MFA), unit-test harnesses, and a self-hosted server
-//   whose operator set MYCEL_ADMIN_STEP_UP=off where that is allowed (auth/step-up-off.ts: no Trina broker of any kind).
-//   While off, enrolled methods stay stored and are never asked for.
+// - On or off (auth/step-up-off.ts stepUpServerState, docs/decisions/20261213-admin-mfa-passkey-sms.md): always on a hosted
+//   server, on by default on a self-install that uses a Trina broker, off by default on other self-installs
+//   (MYCEL_ADMIN_STEP_UP=on / off). Until those defaults are live (ADMIN_STEP_UP_DEFAULTS_LIVE) only
+//   MYCEL_ADMIN_STEP_UP=on turns it on. Always off on a demo server, a developer's own (MYCEL_DEV_NO_MFA) and unit-test
+//   harnesses. While off, enrolled methods stay stored and are never asked for.
 //
 // - Trusted device (migrations 138_a, 139_a, 140_a): a step-up with an authenticator code, a text-message code or Google
 //   2-Step Verification (never a recovery code) trusts the device: 32 random bytes in its __Host-mfa_device cookie (HttpOnly, Secure,
@@ -65,7 +66,8 @@ import { hashToken, safeEqual } from './passwords'
 import { clearMfaCounters, limitIp } from './rate-limit'
 import { HttpError } from '../http/errors'
 import { findRecoveryAsync, newRecoverySalt, recoveryLineFull, normalRecoveryCode, recoveryDigest, sealDigest } from './recovery-hash'
-import { stepUpOffHonoured, stepUpOnAsked } from './step-up-off'
+import { stepUpServerState } from './step-up-off'
+import { selfInstalledDefault } from '../integrations/google-drive/broker'
 import { deleteSms, rekeySms, smsAvailability, smsMethodOf } from './sms'
 
 export const TOTP_STEP_SEC = 30
@@ -87,11 +89,12 @@ export const GOOGLE_MFA_SIGN_IN_MAX_MS = 30 * 24 * 3600_000
 export const mfaOffForTests = new WeakSet<AppContext>()
 
 /** Unit-test harnesses that test the step-up itself turn it on for their context, as MYCEL_ADMIN_STEP_UP=on does for a
- * real server (the step-up is off by default for now: auth/step-up-off.ts). Only code can add one. */
+ * real server (auth/step-up-off.ts). Only code can add one. */
 export const mfaOnForTests = new WeakSet<AppContext>()
 
-/** The step-up is turned on for this server: MYCEL_ADMIN_STEP_UP=on (or a test harness that tests it). */
-export const stepUpOn = (ctx: AppContext, env: Record<string, string | undefined> = process.env): boolean => mfaOnForTests.has(ctx) || stepUpOnAsked(env)
+/** The step-up is on for this server (auth/step-up-off.ts stepUpServerState), or a test harness that tests it turned it on. */
+export const stepUpOn = (ctx: AppContext, env: Record<string, string | undefined> = process.env): boolean =>
+  mfaOnForTests.has(ctx) || stepUpServerState(ctx.config, env, { brokerDefault: () => selfInstalledDefault(ctx, env) !== null }).on
 
 /** A developer's own local server (`bun run demo`, `bun run ai:scenarios`, scripts/dev.ts): MYCEL_DEV_NO_MFA=1 in the
  * environment of a dev-mode server that listens on this computer only, outside office mode, with no TLS listener. Never
@@ -107,41 +110,34 @@ export const ADMIN_MFA_SETTING = 'auth.adminMfa'
 /** MYCEL_ADMIN_MFA (0.35 to 0.38: "required" asked every owner and admin at sign-in) is no longer needed: the start-up
  * notice when it is set, else null. */
 export function adminMfaEnvWarning(env: Record<string, string | undefined> = process.env): string | null {
-  return (env.MYCEL_ADMIN_MFA ?? '').trim() ? 'MYCEL_ADMIN_MFA is no longer used: the second factor before the team\'s Google data is MYCEL_ADMIN_STEP_UP (off unless it is "on")' : null
+  return (env.MYCEL_ADMIN_MFA ?? '').trim() ? 'MYCEL_ADMIN_MFA is no longer used: the second factor before admin work is the step-up (MYCEL_ADMIN_STEP_UP, auth/step-up-off.ts)' : null
 }
 
-/** No step-up on this server: not turned on (the default for now, stepUpOn), a demo, a developer's own, a unit-test
- * harness, or MYCEL_ADMIN_STEP_UP=off where it is allowed (auth/step-up-off.ts). */
-export const mfaOff = (ctx: AppContext): boolean => !stepUpOn(ctx) || !!ctx.config.demo || mfaOffForTests.has(ctx) || devNoMfa(ctx.config) || stepUpOffHonoured(ctx.config)
+/** No step-up on this server: not on here (stepUpOn), a demo, a developer's own or a unit-test harness. */
+export const mfaOff = (ctx: AppContext): boolean => !stepUpOn(ctx) || !!ctx.config.demo || mfaOffForTests.has(ctx) || devNoMfa(ctx.config)
 
 const isAdminRole = (role: Role) => role === 'owner' || role === 'admin'
 
-/** This sign-in (an owner's or admin's) has not passed a step-up: the team's Google data connections do not answer it. */
+/** This sign-in (an owner's or admin's) must pass a step-up before the administrative interface answers it. */
 export function stepUpNeeded(ctx: AppContext, role: Role, sessionMfaAt: string | null): boolean {
   return isAdminRole(role) && !mfaOff(ctx) && !sessionMfaAt
 }
 
-/** Management by this caller: an owner or admin (docs/decisions/20261207-step-up-google-data-only.md: management needs
- * no step-up; only the team's Google data connections do, requireGoogleDataStepUp and the 'google-data' endpoints). Data
- * reach is policy/access.ts isStaff, never this. */
-export function canManage(auth: { user: { role: Role } } | null | undefined): boolean {
-  return !!auth && isAdminRole(auth.user.role)
-}
-
-/** The team's Google data connections, reached inside a handler that is not tagged 'google-data' (the ownership handover
- * ending a Drive share): 403 step_up_required for an owner's or admin's sign-in without a step-up. */
-export function requireGoogleDataStepUp(auth: { session: { stepUpNeeded?: boolean } }): void {
-  if (auth.session.stepUpNeeded) throw new HttpError('forbidden', undefined, { params: { reason: 'step_up_required' } })
+/** Management (the administrative interface) by this caller: an owner or admin whose sign-in passed its step-up (or a
+ * server where it is off). Data reach is policy/access.ts isStaff, never this. */
+export function canManage(auth: { user: { role: Role }; session: { stepUpNeeded?: boolean } } | null | undefined): boolean {
+  return !!auth && isAdminRole(auth.user.role) && !auth.session.stepUpNeeded
 }
 
 /** canManage for work done on behalf of a person outside an HTTP request (an AI turn, a connector): the person is an
- * active owner or admin now, and `sessionId` (the sign-in that asked) still exists. No sign-in (a scheduled run, a turn
- * nobody asked from a sign-in): never. */
+ * active owner or admin now, and `sessionId` (the sign-in that asked) still exists and passed its step-up. No sign-in
+ * (a scheduled run, a turn nobody asked from a sign-in): never. */
 export function sessionCanManage(ctx: AppContext, userId: string, sessionId: string | null | undefined): boolean {
   if (!sessionId) return false
-  const r = ctx.db.query("SELECT u.role, u.guest, u.status, u.deleted_at, s.expires_at FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ? AND s.user_id = ?")
-    .get(sessionId, userId) as { role: Role; guest: number; status: string; deleted_at: string | null; expires_at: string } | null
-  return !!r && !r.guest && r.status === 'active' && !r.deleted_at && isAdminRole(r.role) && Date.parse(r.expires_at) > Date.now()
+  const r = ctx.db.query("SELECT u.role, u.guest, u.status, u.deleted_at, s.mfa_at, s.expires_at FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ? AND s.user_id = ?")
+    .get(sessionId, userId) as { role: Role; guest: number; status: string; deleted_at: string | null; mfa_at: string | null; expires_at: string } | null
+  if (!r || r.guest || r.status !== 'active' || r.deleted_at || !isAdminRole(r.role) || Date.parse(r.expires_at) <= Date.now()) return false
+  return mfaOff(ctx) || !!r.mfa_at
 }
 
 /** This person may set up and use step-up methods (an owner or admin, where the step-up is not off). */

@@ -12,13 +12,14 @@ export type StepUpMethod = 'google' | 'totp' | 'sms' | 'recovery'
 
 const managerRole = (me: Me | null | undefined): boolean => me?.user.role === 'owner' || me?.user.role === 'admin'
 
-/** An owner or admin: they manage without a step-up (docs/decisions/20261207-step-up-google-data-only.md; only the team's
- * Google data asks, and its refusal opens the step-up dialog). */
+/** An owner or admin whose sign-in may use the administrative interface now: stepped up, or nothing is asked here. */
 export function canManage(me: Me | null | undefined): boolean {
-  return !!me && managerRole(me)
+  if (!me || !managerRole(me)) return false
+  const s = me.session.stepUp
+  return !s || s.verified
 }
 
-/** An owner or admin whose sign-in has not confirmed it's them (the team's Google data would ask). */
+/** An owner or admin who must confirm it's them before Admin answers. */
 export function stepUpPending(me: Me | null | undefined): boolean {
   return managerRole(me) && !!me?.session.stepUp && !me.session.stepUp.verified
 }
@@ -67,4 +68,25 @@ export function lastStepUpMethod(userId: string): string | null {
 export function rememberStepUpMethod(userId: string, m: StepUpMethod) {
   if (m === 'recovery') return
   try { localStorage.setItem(lastKey(userId), m) } catch { /* private window: Google or the app first next time */ }
+}
+
+/** A way on the first-time card (docs/AGENTS/plan/20261213-0539-admin-mfa-passkey-sms.md section 3): a passkey, a texted
+ * code, or the authenticator app. Google is always under "Other ways". */
+export type FirstWay = 'passkey' | 'sms' | 'app'
+
+/** The first-time card's buttons, at most two, with equal weight, and what goes under "Other ways":
+ * - a passkey first (where this device can make one), then "Text me a code" (hosted servers while texts are on);
+ * - no passkey here: the text button is the first; neither: the authenticator app is the one button;
+ * - a number the hosting service cannot text (a +86 number, a refused one): the authenticator app first, then the
+ *   passkey (owner, 2026-12-13: many phones there lack Google's services).
+ * `other` holds the rest, the app first (texts too after a refused number, to try another one); Google is added by the
+ * caller when a Google login is linked. */
+export function firstWays(o: { passkey: boolean; sms: boolean; smsRefused?: boolean }): { buttons: FirstWay[]; other: FirstWay[] } {
+  const buttons: FirstWay[] = o.smsRefused
+    ? ['app', ...(o.passkey ? ['passkey' as const] : [])]
+    : [...(o.passkey ? ['passkey' as const] : []), ...(o.sms ? ['sms' as const] : [])]
+  if (!buttons.length) buttons.push('app')
+  // after a refused number, texts stay under "Other ways" so another number can be tried
+  const other = (['app', 'sms'] as const).filter((w) => !buttons.includes(w))
+  return { buttons, other }
 }
