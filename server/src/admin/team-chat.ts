@@ -75,7 +75,9 @@ export function teamChatHidden(db: Database): boolean {
 /** The team turned its chat OFF (`off`, written only by the switch: Admin or the setup steps): the server refuses
  * general rooms and DMs. A team with `hidden` stored (the 12-09 default) keeps working as before. */
 export function teamChatOff(db: Database): boolean {
-  return getSetting(db, TEAM_CHAT_KEY) === 'off'
+  // (a database without the settings table, a unit test's small one: not off, so a check that only asks this, as
+  // chat/side-room.ts sideRoomOf does, answers as it did before the switch)
+  try { return getSetting(db, TEAM_CHAT_KEY) === 'off' } catch { return false }
 }
 
 /** SQL: the room `a` is general (not a project's own room: a mode 'room' link). */
