@@ -6824,7 +6824,7 @@ export const ko = {
   "share.src.rooms": "채널",
   "share.grey.unchecked": "이전 답 {n}개는 확인할 수 없었어요.",
   "share.linkAfterSave": "{button} 버튼을 누르면 추가한 사람도 링크를 열 수 있어요.",
-  "share.linkWho": "볼 수 있는 사람만 열려요.",
+  "share.linkWho": "볼 수 있는 사람만 열 수 있어요.",
   "share.who.person": "{name} 님",
   "share.who.group": "{name} 부서 사람들",
   "chat.share.filesNotCopied": "전에 첨부한 파일 {n}개는 공유하지 못했어요(너무 크거나, 저장 공간이 없거나, 그 뒤에 바뀜). 나만 열 수 있어요.",

@@ -6754,7 +6754,7 @@ export const zh: Record<MessageKey, string> = {
   "share.src.rooms": "频道",
   "share.grey.unchecked": "之前的{n, plural, one {#个回答} other {#个回答}}无法检查。",
   "share.linkAfterSave": "按下“{button}”后，新添加的人才能打开此链接。",
-  "share.linkWho": "仅有权限的人可以打开。",
+  "share.linkWho": "仅限有权限的人。",
   "share.who.person": "{name}",
   "share.who.group": "{name}",
   "chat.share.filesNotCopied": "之前附加的{n, plural, one {#个文件} other {#个文件}}没有共享（太大、存储空间不足或之后已更改）。只有你能打开。",
