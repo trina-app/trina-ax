@@ -23,6 +23,7 @@
 // onto it and the two become one.
 import fs from 'node:fs'
 import { HttpError } from '../http/errors'
+import { served } from '../http/served-stream'
 import { Denied, ToolError } from '../policy/errors'
 import { openPinned } from '../policy/pinned'
 import { contentDisposition, HELD_CAP, heldBytes, holdBody, inlineType, parseRange, RANGE_MAX, WHOLE_MAX } from './download'
@@ -59,13 +60,20 @@ export function openSame(abs: string, expect: CheckedFile): { fd: number; st: fs
 export function fdRangeStream(fd: number, start: number, end: number, piece = READ, onClose?: () => void): ReadableStream<Uint8Array> {
   let open = true
   let pos = start
+  // the reader left while a read was on the thread pool: the descriptor is closed when that read is back, never under
+  // it, and nothing is put into the cancelled stream (that threw out of the read's callback and ended the server)
+  let reading = false
+  let left = false
   const close = () => { if (open) { open = false; try { fs.closeSync(fd) } catch {} onClose?.() } }
   return new ReadableStream<Uint8Array>({
     pull(ctl) {
       const want = Math.min(piece, end + 1 - pos)
       if (want <= 0 || !open) { close(); ctl.close(); return }
       const buf = new Uint8Array(want)
+      reading = true
       return new Promise<void>((res, rej) => fs.read(fd, buf, 0, want, pos, (err, n) => {
+        reading = false
+        if (left) { close(); res(); return }
         if (err) { close(); rej(err); return }
         if (n === 0) { close(); ctl.close(); res(); return }
         pos += n
@@ -74,7 +82,7 @@ export function fdRangeStream(fd: number, start: number, end: number, piece = RE
         res()
       }))
     },
-    cancel() { close() },
+    cancel() { left = true; if (!reading) close() },
   })
 }
 
@@ -126,7 +134,7 @@ export async function streamOpen(fd: number, st: fs.Stats, o: StreamOpts): Promi
       headers.set('Content-Length', String(size))
       if (head || size === 0) { done(); return new Response(null, { status: 200, headers }) }
       mine = false
-      if (size > (o.wholeMax ?? WHOLE_MAX) || heldBytes() + size > (o.heldCap ?? HELD_CAP)) return new Response(fdRangeStream(fd, 0, size - 1, WHOLE_READ), { status: 200, headers })
+      if (size > (o.wholeMax ?? WHOLE_MAX) || heldBytes() + size > (o.heldCap ?? HELD_CAP)) return new Response(served(o.req, fdRangeStream(fd, 0, size - 1, WHOLE_READ)), { status: 200, headers })
       const release = holdBody(size, o.req.signal)
       try { return new Response(await readWhole(fd, size), { status: 200, headers }) } catch (e) { release(); throw e }
     }
@@ -135,7 +143,7 @@ export async function streamOpen(fd: number, st: fs.Stats, o: StreamOpts): Promi
     headers.set('Content-Length', String(end - range.start + 1))
     if (head) { done(); return new Response(null, { status: 206, headers }) }
     mine = false
-    return new Response(fdRangeStream(fd, range.start, end), { status: 206, headers })
+    return new Response(served(o.req, fdRangeStream(fd, range.start, end)), { status: 206, headers })
   } catch (e) {
     done()
     throw e

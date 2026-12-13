@@ -50,3 +50,17 @@ test('an artifact frame opens no connection to a host name it chose (why confide
     expect(Object.keys(result).length).toBe(8)
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
+
+test('the step-up\'s phone check: the hosting service\'s page loads as the team page\'s frame, reCAPTCHA inside it, nothing else of theirs', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'phone-check-native-'))
+  try {
+    const output = join(dir, 'main.cjs')
+    await exec('bun', ['build', join(import.meta.dirname, 'fixtures/phone-check-main.ts'), '--target=node', '--format=cjs', '--external=electron', `--outfile=${output}`])
+    const electron = createRequire(import.meta.url)('electron') as string
+    const result = await fixtureResult<{ reports: Record<string, string>; frames: string[] }>(electron, [output], { ...process.env, PHONE_CHECK_TEST_PROFILE: join(dir, 'profile') }, 'PHONE_CHECK_RESULT', 45_000)
+    // the page at its own origin, framed by the team page; reCAPTCHA framed by the page
+    expect(result.reports).toEqual({ team: expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+$/), 'phone-check': 'https://account.trina.app', 'recaptcha-nested': 'https://www.google.com' })
+    // another site, another page of the console, and reCAPTCHA straight in the team page never loaded
+    for (const key of ['other-evil.example', 'account-other', 'recaptcha-direct']) expect(result.reports[key], key).toBeUndefined()
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})

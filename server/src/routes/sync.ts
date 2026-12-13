@@ -6,6 +6,7 @@
 import fs from 'node:fs'
 import { API, type SyncChangesList } from '@mycel/shared/api'
 import { HttpError } from '../http/errors'
+import { served } from '../http/served-stream'
 import { mapErrors } from '../team-files/errors'
 import { syncOf } from '../sync/service'
 import { recoverJournals } from '../sync/journal'
@@ -64,7 +65,8 @@ export const syncRoutes: RouteModule = {
         },
         cancel() { void z.return(undefined) },
       })
-      return new Response(stream, { status: 200, headers: { 'content-type': 'application/zip', 'cache-control': 'no-store' } })
+      // sent by Bun.serve through a direct stream (a cancelled download crashed Bun 1.3.12: http/served-stream.ts)
+      return new Response(served(c.req.raw, stream), { status: 200, headers: { 'content-type': 'application/zip', 'cache-control': 'no-store' } })
     })
     kit.handle(API.syncSend, async ({ c, auth, params, body }) => {
       let meta: unknown

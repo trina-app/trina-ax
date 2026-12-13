@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { APP_DOWNLOADS, PRODUCT, TEAM_ICON_PATH, type TeamIconFile } from '@mycel/shared'
 import { joinPagePath, smartAppBanner } from '@mycel/shared/app-links'
+import { PHONE_CHECK_ORIGIN } from '@mycel/shared/service-hosts'
 import { compareVersions } from '../system/compare-versions'
 
 export const WEB_DEV_URL = 'http://localhost:19140'
@@ -17,8 +18,13 @@ export const cleanHost = (host: string | null | undefined): string | null => (ho
  * names and Office previews are drawn into this page, and this policy is the backstop against XSS there. Artifact and
  * HTML / SVG preview frames are not srcdoc documents (those would inherit this policy and need it loosened): they load
  * /sandbox/frame, which has its own policy (frameCsp). 'wasm-unsafe-eval' lets the page compile WebAssembly (sha256 of
- * large uploads), not JavaScript. frame-src 'self': a frame may not navigate to another site inside the app.
+ * large uploads), not JavaScript. frame-src 'self': a frame may not navigate to another site inside the app; the one
+ * other is the hosting service's phone-check page (PHONE_CHECK_ORIGIN: the admin step-up's text message, which Google
+ * sends and checks there; its reCAPTCHA frames sit inside that frame, so they need nothing here).
  */
+// only the phone-check page itself (a path source), not the whole account host
+const PHONE_CHECK_FRAMES = PHONE_CHECK_ORIGIN ? ` ${PHONE_CHECK_ORIGIN}/phone-check` : ''
+
 export function appCsp(host: string | null): string {
   const h = cleanHost(host)
   const ws = h ? ` wss://${h} ws://${h}` : ''
@@ -32,8 +38,8 @@ export function appCsp(host: string | null): string {
     `connect-src 'self' blob:${ws}`,
     "media-src 'self' data: blob:",
     "worker-src 'self'",
-    "frame-src 'self'",
-    "child-src 'self'",
+    `frame-src 'self'${PHONE_CHECK_FRAMES}`,
+    `child-src 'self'${PHONE_CHECK_FRAMES}`,
     "manifest-src 'self'",
     "object-src 'none'",
     "base-uri 'none'",

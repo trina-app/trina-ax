@@ -68,7 +68,7 @@ import { HttpError } from '../http/errors'
 import { findRecoveryAsync, newRecoverySalt, recoveryLineFull, normalRecoveryCode, recoveryDigest, sealDigest } from './recovery-hash'
 import { stepUpServerState } from './step-up-off'
 import { selfInstalledDefault } from '../integrations/google-drive/broker'
-import { deleteSms, rekeySms, smsAvailability, smsMethodOf } from './sms'
+import { deleteSms, rekeySms, smsAvailability, smsMethodOf, smsOffered } from './sms'
 
 export const TOTP_STEP_SEC = 30
 export const TOTP_DIGITS = 6
@@ -255,8 +255,10 @@ export interface StepUpState {
   verified: boolean; totp: boolean; google: boolean; googleLinked: boolean; recoveryLeft: number; broken: boolean; lockedUntil: string | null
   /** the confirmed text-message number's last 4 digits and whether texts are paused (auth/sms.ts), or null */
   sms: { last4: string; paused: boolean; broken?: true } | null
-  /** a number may be added here now (a hosted server whose hosting service sends texts) */
+  /** a number may be added here now (a hosted server whose hosting service checks numbers by text), and from which
+   * countries */
   smsAvailable: boolean
+  smsCountries: string[]
 }
 export function stepUpState(ctx: AppContext, userId: string, sessionId: string, now: number): StepUpState {
   const m = methodsOf(ctx.db, userId)
@@ -265,7 +267,7 @@ export function stepUpState(ctx: AppContext, userId: string, sessionId: string, 
   const a = smsAvailability(ctx, now)
   return {
     verified: !!s?.mfa_at, totp: m.totp, google: m.google, googleLinked: linked, recoveryLeft: recoveryLeft(ctx.db, userId), broken: mfaBroken(ctx, userId), lockedUntil: stepUpLockedUntil(ctx.db, userId, sessionId, now),
-    sms: smsMethodOf(ctx, userId, now), smsAvailable: a.on && a.countries.includes('KR'),
+    sms: smsMethodOf(ctx, userId, now), smsAvailable: smsOffered(a), smsCountries: smsOffered(a) ? a.countries : [],
   }
 }
 

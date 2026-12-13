@@ -1,30 +1,38 @@
-// A text message (SMS) code as a step-up method for owners and admins on HOSTED servers
-// (docs/AGENTS/plan/20261205-1319-admin-step-up-sms.md, docs/decisions/20261205-admin-step-up-sms.md; migration 141_a).
+// A text message (SMS) as a step-up method for owners and admins on HOSTED servers
+// (docs/AGENTS/plan/20261213-0539-admin-mfa-passkey-sms.md section 6, docs/decisions/20261213-admin-mfa-passkey-sms.md;
+// first built in docs/AGENTS/plan/20261205-1319-admin-step-up-sms.md, migration 141_a).
 //
-// - Offered only where this server is hosted (system/deployment.ts isHosted) and the hosting service says SMS is on for
-//   the number's country (`available`, cached SMS_AVAILABLE_CACHE_MS). A self-installed server never offers it and never
-//   calls the hosting service: enrol and send answer 404 sms_unavailable.
-// - THIS server makes the code: crypto.randomInt, 6 digits, SMS_CODE_TTL_MS, single use, only its hash kept
-//   (mfa_sms_codes). The hosting service renders one fixed text around it (shared/src/cloud-protocol/sms.ts smsText) and
-//   sends it; provider keys live only there. The call is signed with the relay team key like the team name report
-//   (system/cloud-team-name.ts), to the same control plane origin (google-drive/broker.ts brokerOrigin).
-// - A code counts only for its purpose and the sign-in that asked for it, and only the person's newest live code:
-//   a new send ends the earlier ones. A step-up code steps up that sign-in (routes/auth.ts verifyMfa, method 'sms');
-//   an enrol code only confirms the number it was sent to (enrol/confirm). Wrong codes share the authenticator's
-//   counters and locks (routes/auth.ts withCodeLimit).
-// - Sends per person: SMS_PER_MINUTE, SMS_PER_HOUR, SMS_PER_DAY (every send counts, whatever the answer). The hosting
-//   service has its own per-team, per-number and global caps.
+// - Offered only where this server is hosted (system/deployment.ts isHosted) and the hosting service says phone checks
+//   are on (`available` answers `on` and a `phoneCheck` page at PHONE_CHECK_ORIGIN, cached SMS_AVAILABLE_CACHE_MS), for
+//   a number from one of its countries. A self-installed server never offers it and never calls the hosting service:
+//   enrol and send answer 404 sms_unavailable.
+// - Google sends and checks the code, on the hosting service's phone-check page (Firebase phone verification); this
+//   server never makes, sends or sees a code. It signs a TICKET (startSmsCheck) with the relay team key, the key of
+//   every call to the hosting service (shared/src/cloud-protocol/sms.ts "The phone check"): the team origin, a random
+//   single-use nonce, a hash of this sign-in, the number, the purpose, the language and a 5-minute expiry. The team page
+//   frames the page and hands it the ticket by postMessage; when the frame says done, the page tells this server, which
+//   asks the hosting service for the result of that nonce (once: finishSmsCheck), checks it was issued to this sign-in,
+//   for this purpose and number, and compares the number's keyed hash.
+// - A check counts only for its purpose and the sign-in that started it, and only the person's newest live one: a new
+//   check ends the earlier ones. A step-up check steps up that sign-in; an enrol check only confirms the number it was
+//   for. The rows of mfa_sms_codes are the checks now (code_hash holds the nonce's hash; no code is kept anywhere here).
+// - Checks per person: SMS_PER_MINUTE, SMS_PER_HOUR, SMS_PER_DAY (every started check counts). Google's and the hosting
+//   service's limits (region allow list, reCAPTCHA, the daily cap and the budget switch) are the real guards on cost.
 // - The number: E.164, sealed with the server's credentials key (credentials/vault.ts, kind "sms", bound to the person),
-//   shown only as its last 4 digits, never logged or audited (the audit has the country). A paused SMS (the hosting
-//   service off, an older one, or the server not hosted any more) still counts as the person's method
-//   (auth/mfa.ts methodsOf), so nobody falls back to trust on first use; they use a recovery code or another way.
+//   shown only as its last 4 digits, never logged or audited (the audit has the country). It goes in the ticket, which
+//   the person's own browser reads (Google needs the number there anyway). A paused SMS (the hosting service off, an
+//   older one, or the server not hosted any more) still counts as the person's method (auth/mfa.ts methodsOf), so
+//   nobody falls back to trust on first use; they use a recovery code or another way.
 // - Removing it, mfa-reset, becoming a member and deleting the account remove the person's rows of both tables.
 import crypto, { type KeyObject } from 'node:crypto'
 import type { Database } from 'bun:sqlite'
 import {
-  parseSmsAvailableAnswer, parseSmsError, parseSmsSendAnswer, SMS_AVAILABLE_CACHE_MS, SMS_CODE_TTL_MS, SMS_LOCALES, SMS_MAX_BODY_BYTES,
-  SMS_PATHS, smsCountryOf, smsSigningString, type SmsLocale, type SmsPath, type SmsPurpose,
+  parsePhoneCheckResultAnswer, parseSmsAvailableAnswer, parseSmsError, PHONE_CHECK_RESULT_TTL_MS, PHONE_CHECK_TICKET_MAX_CHARS,
+  PHONE_CHECK_TICKET_TTL_MS, phoneCheckFrameUrl, phoneCheckTicketSigningString, SMS_AVAILABLE_CACHE_MS, SMS_LOCALES,
+  SMS_MAX_BODY_BYTES, SMS_PATHS, smsSigningString, type PhoneCheckTicket, type SmsLocale, type SmsPath, type SmsPurpose,
 } from '@mycel/shared/cloud-protocol/sms'
+import { onlyCountryOf, phoneE164 } from '@mycel/shared/phone-countries'
+import { PHONE_CHECK_ORIGIN } from '@mycel/shared/service-hosts'
 import { driveBrokerAuthorization } from '@mycel/shared/cloud-protocol/drive-broker'
 import type { AppContext } from '../context'
 import { Vault } from '../credentials/vault'
@@ -34,15 +42,14 @@ import { brokerOrigin } from '../integrations/google-drive/broker'
 import { loadOrCreateKey } from '../relay-client/registration'
 import { safeEqual } from './passwords'
 
-export const SMS_PER_MINUTE = 1
+/** 3, not 1: each opened frame is a check, and a fresh one after an expired ticket (or a reload) must not hit the limit */
+export const SMS_PER_MINUTE = 3
 export const SMS_PER_HOUR = 5
 export const SMS_PER_DAY = 10
 /** a number not confirmed within this long is dropped */
 export const SMS_PENDING_MS = 15 * 60_000
-/** send rows (no number, no code) are kept this long */
+/** check rows (no number, no code) are kept this long */
 export const SMS_KEEP_MS = 30 * 24 * 3600_000
-/** the screen offers "Didn't get it?" after this long */
-export const SMS_DIDNT_GET_IT_SEC = 30
 
 export interface SmsGateway {
   origin: string
@@ -51,7 +58,9 @@ export interface SmsGateway {
   now?: () => number
 }
 
-interface Avail { on: boolean; countries: string[]; at: number }
+/** `on`: the hosting service checks numbers now AND names a phone-check page at PHONE_CHECK_ORIGIN (an older one without
+ * the phone check, or a page anywhere else: paused) */
+interface Avail { on: boolean; countries: string[]; phoneCheck: string | null; at: number }
 interface State { gateway?: SmsGateway | null; avail: Avail | null; refreshing: Promise<Avail> | null }
 const states = new WeakMap<AppContext, State>()
 const stateOf = (ctx: AppContext): State => {
@@ -103,7 +112,15 @@ async function call(g: SmsGateway, path: SmsPath, body: unknown): Promise<{ stat
   }
 }
 
-const OFF: Omit<Avail, 'at'> = { on: false, countries: [] }
+const OFF: Omit<Avail, 'at'> = { on: false, countries: [], phoneCheck: null }
+
+/** the phone-check page an `available` answer names, when it is at PHONE_CHECK_ORIGIN (the only origin the app's frame
+ * rules let in), else null */
+function phoneCheckPage(a: { phoneCheck?: { url: string } }): string | null {
+  const url = a.phoneCheck?.url
+  if (!url || !PHONE_CHECK_ORIGIN) return null
+  try { return new URL(url).origin === PHONE_CHECK_ORIGIN ? url : null } catch { return null }
+}
 
 /** Ask the hosting service whether it sends texts now (and to which countries); cached SMS_AVAILABLE_CACHE_MS. A 404 (an
  * older hosting service), any error or no answer: off, cached for a shorter while so it is asked again soon. */
@@ -115,31 +132,36 @@ export function refreshSmsAvailability(ctx: AppContext, now = Date.now()): Promi
   const p = (async (): Promise<Avail> => {
     const r = await call(g, SMS_PATHS.available, { v: 1 })
     const a = r.status === 200 ? parseSmsAvailableAnswer(r.json) : null
-    // an error is retried after 5 minutes, not an hour
-    return s.avail = a ? { ...a, at: now } : { ...OFF, at: now - SMS_AVAILABLE_CACHE_MS + 5 * 60_000 }
+    const page = a ? phoneCheckPage(a) : null
+    // an error is asked again sooner (half the cache time)
+    return s.avail = a ? { on: a.on && !!page, countries: a.countries, phoneCheck: page, at: now } : { ...OFF, at: now - SMS_AVAILABLE_CACHE_MS / 2 }
   })().finally(() => { if (s.refreshing === p) s.refreshing = null })
   s.refreshing = p
   return p
 }
 
+export type SmsAvailability = Omit<Avail, 'at'>
+const view = (a: Avail): SmsAvailability => ({ on: a.on, countries: a.countries, phoneCheck: a.phoneCheck })
+
 /** The cached answer now (a stale or missing one is asked for again in the background; until it comes: off). */
-export function smsAvailability(ctx: AppContext, now = Date.now()): { on: boolean; countries: string[] } {
+export function smsAvailability(ctx: AppContext, now = Date.now()): SmsAvailability {
   if (!isHosted(ctx.config)) return OFF
   const s = stateOf(ctx)
   if (!s.avail || now - s.avail.at >= SMS_AVAILABLE_CACHE_MS) void refreshSmsAvailability(ctx, now).catch(() => {})
-  return s.avail ? { on: s.avail.on, countries: s.avail.countries } : OFF
+  return s.avail ? view(s.avail) : OFF
 }
 
 /** The cached answer, asked for first when there is none or it is stale (enrol and send wait for it). */
-export async function smsAvailabilityNow(ctx: AppContext, now = Date.now()): Promise<{ on: boolean; countries: string[] }> {
+export async function smsAvailabilityNow(ctx: AppContext, now = Date.now()): Promise<SmsAvailability> {
   if (!isHosted(ctx.config)) return OFF
   const s = stateOf(ctx)
   if (!s.avail || now - s.avail.at >= SMS_AVAILABLE_CACHE_MS) await refreshSmsAvailability(ctx, now)
-  return s.avail ? { on: s.avail.on, countries: s.avail.countries } : OFF
+  return s.avail ? view(s.avail) : OFF
 }
 
-/** New numbers may be added here now: hosted, and the hosting service sends to Korea (the only country at launch). */
-export const smsOffered = (a: { on: boolean; countries: string[] }): boolean => a.on && a.countries.includes('KR')
+/** New numbers may be added here now: hosted, phone checks on, and at least one country. Which numbers is
+ * `countries` (every region the hosting service's Firebase project allows, owner 2026-12-13). */
+export const smsOffered = (a: { on: boolean; countries: string[] }): boolean => a.on && a.countries.length > 0
 
 // ---------------- the number ----------------
 const vaults = new WeakMap<AppContext, Vault>()
@@ -150,22 +172,19 @@ function vaultOf(ctx: AppContext): Vault {
 }
 export const SMS_VAULT_KIND = 'sms'
 
-/** A number as typed (with or without +82, spaces and dashes) as E.164 with its country, or null when this server does
- * not take it (Korea mobile only at launch). */
-export function normalPhone(raw: string): { e164: string; country: string } | null {
-  const s = raw.replace(/[\s().-]/g, '')
-  let e164: string
-  if (/^\+\d{8,15}$/.test(s)) e164 = s
-  else if (/^0082\d+$/.test(s)) e164 = '+' + s.slice(2)
-  // a Korean national number: 010 1234 5678
-  else if (/^0\d{9,10}$/.test(s)) e164 = '+82' + s.slice(1)
-  // the screen's "+82" box with the number after it, without the 0
-  else if (/^1\d{9}$/.test(s)) e164 = '+82' + s
-  else return null
-  // +82 010...: the 0 after the country code is dropped
-  if (e164.startsWith('+820')) e164 = '+82' + e164.slice(4)
-  const country = smsCountryOf(e164)
-  return country ? { e164, country } : null
+/** A number as typed for the picked country (ISO 3166-1 alpha-2) as E.164 with that country; without a pick, a number
+ * in international form (+…) whose calling code names one country only. null: not a number we can read. Whether texts
+ * go to that country is `available.countries` (the route's check), and whether the number exists is Google's. */
+export function normalPhone(raw: string, country?: string): { e164: string; country: string } | null {
+  if (country) {
+    const e164 = phoneE164(raw, country)
+    return e164 ? { e164, country } : null
+  }
+  const s = raw.replace(/[\s().\-\u00a0]/g, '').replace(/^00/, '+')
+  if (!s.startsWith('+')) return null
+  const only = onlyCountryOf(s)
+  const e164 = only ? phoneE164(s, only) : null
+  return e164 && only ? { e164, country: only } : null
 }
 
 export interface SmsRow { id: string; user_id: string; phone_enc: string; key_version: number; last4: string; country: string; consent_at: string; verified_at: string | null; created_at: string }
@@ -212,7 +231,7 @@ export function confirmSmsNumber(db: Database, userId: string, smsId: string, no
   }).immediate()
 }
 
-/** Every number and send row of the person (removed, mfa-reset, demoted to member). The country of the confirmed number
+/** Every number and check row of the person (removed, mfa-reset, demoted to member). The country of the confirmed number
  * that went, or null when there was none. */
 export function deleteSms(db: Database, userId: string): string | null {
   const v = db.query('SELECT country FROM mfa_sms WHERE user_id = ? AND verified_at IS NOT NULL').get(userId) as { country: string } | null
@@ -221,10 +240,16 @@ export function deleteSms(db: Database, userId: string): string | null {
   return v?.country ?? null
 }
 
-// ---------------- codes ----------------
-const codeHash = (id: string, code: string) => crypto.createHash('sha256').update(`mfa-sms-v1\0${id}\0${code}`).digest('hex')
+// ---------------- phone checks ----------------
+/** a check's row keeps only this hash of its nonce (the nonce itself is in the person's browser and on the hosting
+ * service, never stored here) */
+const nonceHash = (nonce: string) => crypto.createHash('sha256').update(`mfa-sms-check-v1\0${nonce}`).digest('hex')
+/** The ticket's `sid`: an opaque hash of this server's sign-in (the hosting service only echoes it back). */
+export const phoneCheckSid = (sessionId: string): string => crypto.createHash('sha256').update(`mycel-phone-check-sid-v1\0${sessionId}`).digest('base64url')
+/** The number's keyed hash the hosting service answers (shared/src/cloud-protocol/sms.ts numberHash). */
+export const phoneCheckNumberHash = (nonce: string, e164: string): string => crypto.createHmac('sha256', Buffer.from(nonce, 'utf8')).update(e164, 'utf8').digest('hex')
 
-/** Seconds until this person may be sent another code (0: now), from their sends in the last day. */
+/** Seconds until this person may start another check (0: now), from their checks in the last day. */
 export function smsWaitSec(db: Database, userId: string, now: number): number {
   const rows = (db.query('SELECT created_at FROM mfa_sms_codes WHERE user_id = ? AND created_at > ? ORDER BY created_at DESC')
     .all(userId, new Date(now - 24 * 3600_000).toISOString()) as { created_at: string }[]).map((r) => Date.parse(r.created_at))
@@ -237,86 +262,96 @@ export function smsWaitSec(db: Database, userId: string, now: number): number {
   return waits.length ? Math.max(1, Math.ceil(Math.max(...waits) / 1000)) : 0
 }
 
-export type SmsSendResult = { result: 'accepted'; resendAfterSec: number } | { result: 'refused' | 'off' | 'error' | 'broken' } | { result: 'rate_limited' | 'limited'; retryAfterSec: number }
+export interface SmsCheckStarted { last4: string; frameUrl: string; ticket: string; nonce: string }
+export type SmsCheckStart = { result: 'started'; check: SmsCheckStarted } | { result: 'off' | 'broken' | 'no_host' } | { result: 'limited'; retryAfterSec: number }
 
 const asLocale = (l: string): SmsLocale => ((SMS_LOCALES as readonly string[]).includes(l) ? l : 'en') as SmsLocale
 
 /**
- * Send a new code for `purpose` to the number `row`, for the sign-in `sessionId`. The row of the send is written first
- * (it counts on the person's limits whatever happens); the code counts only once the hosting service took it, and then
- * the person's earlier live codes end. 'limited': this server's per-person limit; 'rate_limited': the hosting service's.
+ * Start a phone check of the number `row` for `purpose`, for the sign-in `sessionId` on the team page at `host` (its
+ * host name: the ticket's origin and the frame's `for`). Signs the ticket with the relay team key and keeps a row of
+ * the check (it counts on the person's limits from now); the person's earlier live checks end. Nothing is sent: Google
+ * texts the code only when the person asks on the page. 'off': texts are paused (or no key); 'no_host': this page's host
+ * cannot frame the check (not a plain host name); 'broken': the number does not open with this server's key.
  */
-export async function sendSmsCode(ctx: AppContext, o: { userId: string; row: SmsRow; sessionId: string; purpose: SmsPurpose; locale: string; now: number }): Promise<SmsSendResult> {
+export function startSmsCheck(ctx: AppContext, o: { userId: string; row: SmsRow; sessionId: string; purpose: SmsPurpose; locale: string; host: string; avail: SmsAvailability; now: number }): SmsCheckStart {
   const wait = smsWaitSec(ctx.db, o.userId, o.now)
   if (wait > 0) return { result: 'limited', retryAfterSec: wait }
   const g = smsGatewayOf(ctx)
-  if (!g) return { result: 'off' }
+  if (!g || !o.avail.on || !o.avail.phoneCheck) return { result: 'off' }
+  const frameUrl = phoneCheckFrameUrl(o.avail.phoneCheck, o.host)
+  if (!frameUrl) return { result: 'no_host' }
   let to: string
   // the number no longer opens with this server's key (a restore without it): it must be set up again
   try { to = phoneOf(ctx, o.row) } catch { return { result: 'broken' } }
-  const id = crypto.randomUUID()
-  const code = String(crypto.randomInt(0, 1_000_000)).padStart(6, '0')
-  const at = new Date(o.now).toISOString()
-  ctx.db.query("INSERT INTO mfa_sms_codes (id, user_id, sms_id, session_id, purpose, code_hash, expires_at, used_at, result, created_at) VALUES (?, ?, ?, ?, ?, NULL, ?, NULL, 'error', ?)")
-    .run(id, o.userId, o.row.id, o.sessionId, o.purpose, new Date(o.now + SMS_CODE_TTL_MS).toISOString(), at)
-  const r = await call(g, SMS_PATHS.send, { v: 1, id, to, code, locale: asLocale(o.locale), purpose: o.purpose })
-  const setResult = (result: string) => ctx.db.query('UPDATE mfa_sms_codes SET result = ? WHERE id = ?').run(result, id)
-  if (r.status === 200 && parseSmsSendAnswer(r.json, id)) {
-    ctx.db.transaction(() => {
-      // only the newest code counts
-      ctx.db.query('UPDATE mfa_sms_codes SET code_hash = NULL WHERE user_id = ? AND code_hash IS NOT NULL').run(o.userId)
-      ctx.db.query("UPDATE mfa_sms_codes SET code_hash = ?, result = 'accepted' WHERE id = ?").run(codeHash(id, code), id)
-    }).immediate()
-    return { result: 'accepted', resendAfterSec: smsWaitSec(ctx.db, o.userId, o.now) }
-  }
-  const e = parseSmsError(r.json)
-  // only the JSON code counts: a 422 or 429 without one (a proxy's page) is a failed send
-  if (r.status === 422 && e?.code === 'refused_number') { setResult('refused'); return { result: 'refused' } }
-  if (r.status === 429 && e?.code === 'rate_limited') { setResult('rate_limited'); return { result: 'rate_limited', retryAfterSec: e?.retryAfterSec ?? 3600 } }
-  // off: the kill switch or the global cap (503 sms_off), an older hosting service (404), or not served as a hosted team
-  // (403). A provider failure is also 503 (provider_error), and a 5xx without a JSON code (a proxy's page) or no answer
-  // within 15 s is a failed send, never "off"
-  if ((r.status === 503 && e?.code === 'sms_off') || r.status === 404 || (r.status === 403 && e?.code === 'not_hosted')) {
-    setResult('off')
-    const s = stateOf(ctx)
-    s.avail = { ...OFF, at: o.now - SMS_AVAILABLE_CACHE_MS + 5 * 60_000 }
-    return { result: 'off' }
-  }
-  return { result: 'error' }
+  let key: KeyObject
+  try { key = g.identity().key } catch { return { result: 'off' } }
+  const nonce = crypto.randomBytes(32).toString('base64url')
+  const exp = o.now + PHONE_CHECK_TICKET_TTL_MS
+  const ticket: PhoneCheckTicket = { v: 1, origin: `https://${o.host}`, nonce, sid: phoneCheckSid(o.sessionId), to, purpose: o.purpose, locale: asLocale(o.locale), exp }
+  const payload = Buffer.from(JSON.stringify(ticket), 'utf8').toString('base64url')
+  const sig = crypto.sign(null, Buffer.from(phoneCheckTicketSigningString(payload), 'utf8'), key).toString('base64url')
+  const wire = `${payload}.${sig}`
+  if (wire.length > PHONE_CHECK_TICKET_MAX_CHARS) return { result: 'off' }
+  ctx.db.transaction(() => {
+    // only the newest check counts
+    ctx.db.query('UPDATE mfa_sms_codes SET code_hash = NULL WHERE user_id = ? AND code_hash IS NOT NULL').run(o.userId)
+    ctx.db.query("INSERT INTO mfa_sms_codes (id, user_id, sms_id, session_id, purpose, code_hash, expires_at, used_at, result, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 'accepted', ?)")
+      .run(crypto.randomUUID(), o.userId, o.row.id, o.sessionId, o.purpose, nonceHash(nonce), new Date(exp + PHONE_CHECK_RESULT_TTL_MS).toISOString(), new Date(o.now).toISOString())
+  }).immediate()
+  return { result: 'started', check: { last4: o.row.last4, frameUrl, ticket: wire, nonce } }
 }
+
+/** 'ok' with the number's row id; 'failed': not this sign-in's live check of this purpose (and number), no finished
+ * result for it, or another number; 'gone': the sign-in ended meanwhile (a step-up); 'off': no hosting service to ask
+ * (not hosted any more, or an older one); 'error': no answer. */
+export type SmsCheckDone = { result: 'ok'; smsId: string } | { result: 'failed' | 'gone' | 'off' | 'error' }
 
 /**
- * Spend an SMS code: the person's newest live code, of `purpose`, sent for this sign-in (and for an enrol code, to the
- * number `smsId`). Spent atomically (two requests with the same code cannot both pass). The number it went to, or null.
+ * The frame said `done` for `nonce`: ask the hosting service for the result (it answers a nonce once, only to the key
+ * that signed its ticket) and accept it only when the nonce is the person's newest live check, started by this
+ * sign-in for `purpose` (and, for an enrol check, for the number `smsId`), the result names this sign-in, and the
+ * confirmed number's keyed hash is the one of the number this check was for. The check is spent atomically (two
+ * requests cannot both pass); a step-up check steps the sign-in up in the same transaction, only while the sign-in
+ * still exists and the number is still the person's confirmed one.
  */
-export function spendSmsCode(db: Database, o: { userId: string; sessionId: string; purpose: SmsPurpose; code: string; now: number; smsId?: string }): string | null {
-  const c = o.code.trim()
-  if (!/^\d{6}$/.test(c)) return null
-  const r = db.query('SELECT id, sms_id, session_id, purpose, code_hash FROM mfa_sms_codes WHERE user_id = ? AND code_hash IS NOT NULL AND used_at IS NULL AND expires_at > ? ORDER BY created_at DESC, rowid DESC LIMIT 1')
-    .get(o.userId, new Date(o.now).toISOString()) as { id: string; sms_id: string; session_id: string; purpose: string; code_hash: string } | null
-  // compared in full whatever matched before, so the time taken tells nothing
-  const ok = !!r && safeEqual(r.code_hash, codeHash(r.id, c))
-  if (!r || !ok || r.purpose !== o.purpose || r.session_id !== o.sessionId || (o.smsId !== undefined && r.sms_id !== o.smsId)) return null
-  const done = db.query('UPDATE mfa_sms_codes SET used_at = ?, code_hash = NULL WHERE id = ? AND used_at IS NULL AND code_hash IS NOT NULL').run(new Date(o.now).toISOString(), r.id).changes === 1
-  return done ? r.sms_id : null
-}
-
-/** A step-up with an SMS code: the code is spent and the sign-in stepped up in ONE transaction, only while the sign-in
- * still exists and the number is still the person's confirmed one. 'sms', 'gone' (the sign-in ended), or null (wrong). */
-export function checkSmsCode(db: Database, userId: string, code: string, now: number, sessionId: string): 'sms' | 'gone' | null {
-  return db.transaction(() => {
-    if (!db.query('SELECT 1 FROM sessions WHERE id = ? AND user_id = ?').get(sessionId, userId)) return 'gone' as const
-    const v = verifiedSms(db, userId)
-    if (!v) return null
-    const smsId = spendSmsCode(db, { userId, sessionId, purpose: 'step_up', code, now, smsId: v.id })
-    if (!smsId) return null
-    db.query('UPDATE sessions SET mfa_at = COALESCE(mfa_at, ?) WHERE id = ?').run(new Date(now).toISOString(), sessionId)
-    return 'sms' as const
+export async function finishSmsCheck(ctx: AppContext, o: { userId: string; sessionId: string; purpose: SmsPurpose; nonce: string; now: number; smsId?: string }): Promise<SmsCheckDone> {
+  const db = ctx.db
+  const r = db.query('SELECT id, sms_id, session_id, purpose FROM mfa_sms_codes WHERE user_id = ? AND code_hash = ? AND used_at IS NULL AND expires_at > ?')
+    .get(o.userId, nonceHash(o.nonce), new Date(o.now).toISOString()) as { id: string; sms_id: string; session_id: string; purpose: string } | null
+  if (!r || r.purpose !== o.purpose || r.session_id !== o.sessionId || (o.smsId !== undefined && r.sms_id !== o.smsId)) return { result: 'failed' }
+  const row = db.query('SELECT * FROM mfa_sms WHERE id = ? AND user_id = ?').get(r.sms_id, o.userId) as SmsRow | null
+  if (!row) return { result: 'failed' }
+  let to: string
+  try { to = phoneOf(ctx, row) } catch { return { result: 'failed' } }
+  const g = smsGatewayOf(ctx)
+  if (!g) return { result: 'off' }
+  const res = await call(g, SMS_PATHS.phoneCheckResult, { v: 1, nonce: o.nonce })
+  if (res.status === 404) return { result: 'off' }
+  if (res.status !== 200) {
+    // only the JSON code counts: no_result (409) is a check that did not finish for this key; the rest is no answer
+    const e = parseSmsError(res.json)
+    return (res.status === 409 && e?.code === 'no_result') || res.status === 400 ? { result: 'failed' } : { result: 'error' }
+  }
+  const answer = parsePhoneCheckResultAnswer(res.json, o.nonce, phoneCheckSid(o.sessionId))
+  // compared in full whatever matched before
+  const same = !!answer && safeEqual(answer.numberHash, phoneCheckNumberHash(o.nonce, to))
+  if (!answer || !same) return { result: 'failed' }
+  const at = new Date(o.now).toISOString()
+  return db.transaction((): SmsCheckDone => {
+    if (o.purpose === 'step_up') {
+      if (!db.query('SELECT 1 FROM sessions WHERE id = ? AND user_id = ?').get(o.sessionId, o.userId)) return { result: 'gone' }
+      if (verifiedSms(db, o.userId)?.id !== r.sms_id) return { result: 'failed' }
+    }
+    const spent = db.query('UPDATE mfa_sms_codes SET used_at = ?, code_hash = NULL WHERE id = ? AND used_at IS NULL AND code_hash IS NOT NULL').run(at, r.id).changes === 1
+    if (!spent) return { result: 'failed' }
+    if (o.purpose === 'step_up') db.query('UPDATE sessions SET mfa_at = COALESCE(mfa_at, ?) WHERE id = ?').run(at, o.sessionId)
+    return { result: 'ok', smsId: r.sms_id }
   }).immediate()
 }
 
-/** The sweeper (auth/sweeper.ts): numbers and sends of people who are not an owner or admin any more (or deleted),
- * numbers not confirmed in time, codes past their expiry (hash gone), send rows older than SMS_KEEP_MS. */
+/** The sweeper (auth/sweeper.ts): numbers and checks of people who are not an owner or admin any more (or deleted),
+ * numbers not confirmed in time, checks past their expiry (nonce hash gone), check rows older than SMS_KEEP_MS. */
 export function sweepSms(db: Database, now: number): void {
   // numbers of people who are no longer an active owner or admin (a demotion or deletion made by an older build after
   // a rollback never removed them): their purpose ended

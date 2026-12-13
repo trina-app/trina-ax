@@ -838,7 +838,7 @@ function TeamWeb({ address, hidden, pads, signOut, leaving, opened, onDevice, on
       // Camera (photo attachment) and microphone (voice input) for the team's own page only; iOS asks once per app.
       mediaCapturePermissionGrantType="grantIfSameHostElseDeny"
       onShouldStartLoadWithRequest={request => {
-        const decision = navigationDecision(address.origin, request.url, request.isTopFrame)
+        const decision = navigationDecision(address.origin, request.url, request.isTopFrame, service.phoneCheckHost)
         if (decision === 'external') external(request.url)
         return decision === 'internal'
       }}
