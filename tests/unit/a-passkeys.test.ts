@@ -13,6 +13,7 @@
 //   - mfa-reset and becoming a member remove the passkeys; a page at an address cannot have one.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { PASSKEY_CHALLENGE_MS, passkeyName, passkeyPage } from '../../server/src/auth/passkeys'
+import { androidAppOrigins } from '../../shared/src/app-links'
 import { recentStepUpOrEnd, resetMfa } from '../../server/src/auth/mfa'
 import { googleSteppedUp } from '../../server/src/auth/google-login'
 import { addMember, harness, OWNER_PW, withOwner, type Client, type Harness } from './a-lib'
@@ -225,6 +226,28 @@ describe('a step-up with a passkey', () => {
     expect(await tryWith({}, { origin: 'https://acme.trina.app' })).toBe(400)
     expect(await verified(c)).toBe(false)
     expect(await tryWith({})).toBe(200)
+  })
+
+  test('the Android phone app: its own origin (android:apk-key-hash of our certificates) is accepted for this host; another app\'s is not', async () => {
+    await setup('app-origin')
+    const app = androidAppOrigins()
+    expect(app.length).toBeGreaterThan(0)
+    // made in the app: the WebView answers with the app's origin; the request still comes from the team page
+    const auth = new SoftAuthenticator()
+    const { options } = await owner.call('POST', '/api/me/mfa/passkeys/register/start', { password: OWNER_PW }, ORIGIN)
+    const made = auth.create(options, PAGE, { origin: app[0] })
+    expect((await owner.try('POST', '/api/me/mfa/passkeys/register', { credential: made.json }, ORIGIN)).status).toBe(200)
+    const c = await signIn('10.0.0.57')
+    const tryWith = async (bend: Parameters<SoftAuthenticator['get']>[2]) => {
+      const o = await startCheck(c)
+      return (await c.try('POST', '/api/me/mfa/passkeys/check', { credential: auth.get(o, PAGE, bend) }, ORIGIN)).status
+    }
+    // another app (another certificate), or the app's origin with another host's rp id: refused
+    expect(await tryWith({ origin: `android:apk-key-hash:${Buffer.alloc(32, 7).toString('base64url')}` })).toBe(400)
+    expect(await tryWith({ origin: app[0], rpId: 'evil.localhost' })).toBe(400)
+    expect(await verified(c)).toBe(false)
+    expect(await tryWith({ origin: app[app.length - 1] })).toBe(200)
+    expect(await verified(c)).toBe(true)
   })
 
   test('registration is bound the same way: another origin, rp id, no user verification, a replayed challenge', async () => {

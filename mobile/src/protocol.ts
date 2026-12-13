@@ -104,6 +104,27 @@ export const GOOGLE_SIGNIN_CAPABILITY = 'google-signin-v1'
 export const SHARE_IN_CAPABILITY = 'share-in-v1'
 /** How long the app keeps a share no page took (a person who shared and then left the app). */
 export const SHARE_KEEP_MS = 30 * 60_000
+/** Optional, versioned: the page may use a passkey (navigator.credentials) in this app (admin step-up,
+ * docs/AGENTS/plan/20261213-0539-admin-mfa-passkey-sms.md section 5). Android: the app turned WebAuthn on for its WebView
+ * (androidx.webkit, modules/web-passkey; the answers carry the app's origin, which the team server accepts, and the team
+ * host's assetlinks.json lets the app use its passkeys). iPhone (16+): WKWebView runs the page's own WebAuthn for the
+ * hosts of the app's `webcredentials:` entitlement, the hosted team domain only. An app without it: the page offers no
+ * passkey and opens on the next way (a text message, the authenticator app). */
+export const PASSKEY_CAPABILITY = 'passkey-v1'
+/** Whether this app offers passkey-v1 to the team at `origin`. iPhone: iOS 16 or later, and a team on the hosted domain
+ * (the entitlement names `*.<teamDomain>`; a self-installed team's own domain cannot be listed). Android: the WebView
+ * can do WebAuthn for the app (the module said so); any https team host, as its own assetlinks.json decides. Never an
+ * address (an IP is no relying party) or plain http. */
+export function offersPasskey(o: { platform: 'ios' | 'android'; osVersion: string | number; webAuthn: boolean; origin: string; teamDomain: string | null | undefined }): boolean {
+  let u: URL
+  try { u = new URL(o.origin) } catch { return false }
+  const host = u.hostname.toLowerCase()
+  if (u.protocol !== 'https:' || !host.includes('.') || /^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.startsWith('[')) return false
+  if (o.platform === 'android') return o.webAuthn
+  const major = Number.parseInt(String(o.osVersion), 10)
+  const domain = o.teamDomain?.toLowerCase()
+  return Number.isFinite(major) && major >= 16 && !!domain && host.endsWith(`.${domain}`) && !host.slice(0, -domain.length - 1).includes('.')
+}
 /** The auth session's return address (shared/src/api/auth.ts googlePhoneReturn on the server; a test keeps them equal).
  * Not `open`: the app's link handler (team-link.ts readAppLink) never takes it. */
 export const googleSignInReturn = (scheme: string): string => `${scheme}://google-signin`

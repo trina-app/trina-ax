@@ -20,7 +20,7 @@ import { SheetGate } from './src/sheet'
 import { clearPickCache, photoPickIO } from './src/photo-io'
 import { ShareInbox } from './src/share-in'
 import { clearShareCache, shareInIO, tidyAppGroup } from './src/share-in-io'
-import { APPEARANCE_CAPABILITY, LANGUAGE_CAPABILITY, type PageLocale, BADGE_CAPABILITY, CHANGE_TEAM_CAPABILITY, DICTATION_CAPABILITY, GOOGLE_SIGNIN_CAPABILITY, googleSignInReturn, readGoogleSignInReturn, MOBILE_CAPABILITIES, NAV_CAPABILITY, PHOTO_PICK_CAPABILITY, PUSH_CAPABILITY, PUSH_LABEL_CAPABILITY, PUSH_PERMISSION_CAPABILITY, PUSH_REGISTERED_CAPABILITY, SHARE_IN_CAPABILITY, SHARE_TEXT_CAPABILITY, googleOAuthUrl, navigationDecision, sameTeam, type MobileConfig, PUSH_SYNC_CAPABILITY, PUSH_CLEAR_CAPABILITY } from './src/protocol'
+import { APPEARANCE_CAPABILITY, LANGUAGE_CAPABILITY, type PageLocale, BADGE_CAPABILITY, CHANGE_TEAM_CAPABILITY, DICTATION_CAPABILITY, GOOGLE_SIGNIN_CAPABILITY, googleSignInReturn, readGoogleSignInReturn, MOBILE_CAPABILITIES, NAV_CAPABILITY, PHOTO_PICK_CAPABILITY, PUSH_CAPABILITY, PUSH_LABEL_CAPABILITY, PUSH_PERMISSION_CAPABILITY, PUSH_REGISTERED_CAPABILITY, SHARE_IN_CAPABILITY, SHARE_TEXT_CAPABILITY, googleOAuthUrl, navigationDecision, offersPasskey, PASSKEY_CAPABILITY, sameTeam, type MobileConfig, PUSH_SYNC_CAPABILITY, PUSH_CLEAR_CAPABILITY } from './src/protocol'
 import { accentInk, installGuide, mobileProduct, mobileService } from './src/product'
 import { appBadge, devicePushToken, devices, forgetDelivered, labels, notificationPermission, onNotificationTap, openAppSettings, pushSyncNative, quietForeground } from './src/push'
 import { takesClear, takesSync } from './src/badge'
@@ -79,6 +79,16 @@ const dictationNative: DictationNative | null = !dictationModule ? null : Platfo
   start: async (n, l) => (await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.RECORD_AUDIO).catch(() => null)) === PermissionsAndroid.RESULTS.GRANTED && dictationModule.start(n, l),
   push: () => {}, stop: n => dictationModule.stop(n), cancel: n => dictationModule.cancel(n),
   addListener: (e, cb) => dictationModule.addListener(e, cb),
+}
+/** Android: the app's own module (modules/web-passkey) that turns WebAuthn on for the team page's WebView (passkey-v1,
+ * the admin step-up); null on the iPhone (WKWebView needs only the entitlement) and in a build without it. */
+interface WebPasskeyModule { supported(): boolean; enable(): Promise<number> }
+const webPasskey = Platform.OS === 'android' ? requireOptionalNativeModule<WebPasskeyModule>('WebPasskey') : null
+/** passkey-v1 for the team at `origin` (src/protocol.ts offersPasskey) */
+const passkeyFor = (origin: string): boolean => {
+  let webAuthn = false
+  try { webAuthn = !!webPasskey?.supported() } catch { /* none */ }
+  return offersPasskey({ platform: Platform.OS === 'ios' ? 'ios' : 'android', osVersion: Platform.Version, webAuthn, origin, teamDomain: service.teamDomain })
 }
 /** The colours around the page: the page's look once it said (appearance-v1), the phone's before. */
 const Look = createContext<Palette>(LIGHT)
@@ -626,7 +636,7 @@ function TeamWeb({ address, hidden, pads, signOut, leaving, opened, onDevice, on
   const receiver = useRef<MobileReceiver | null>(null)
   if (!receiver.current) {
     // push-label-v1 only where the notification extension can read the label key (an iPhone build with the extension)
-    const config: MobileConfig = { protocol: 1, appVersion: VERSION, ...(BUILD ? { appBuild: BUILD } : {}), platform: Platform.OS === 'ios' ? 'ios' : 'android', nonce: '0'.repeat(64), generation: 1, capabilities: [...MOBILE_CAPABILITIES, PUSH_CAPABILITY, PUSH_REGISTERED_CAPABILITY, PUSH_PERMISSION_CAPABILITY, APPEARANCE_CAPABILITY, NAV_CAPABILITY, SHARE_TEXT_CAPABILITY, PHOTO_PICK_CAPABILITY, BADGE_CAPABILITY, CHANGE_TEAM_CAPABILITY, GOOGLE_SIGNIN_CAPABILITY, LANGUAGE_CAPABILITY, SHARE_IN_CAPABILITY, ...(labels ? [PUSH_LABEL_CAPABILITY] : []), ...(takesSync(Platform.OS, !!labels) ? [PUSH_SYNC_CAPABILITY] : []), ...(takesClear(Platform.OS, pushSyncNative) ? [PUSH_CLEAR_CAPABILITY] : []), ...(dictationNative ? [DICTATION_CAPABILITY] : [])] }
+    const config: MobileConfig = { protocol: 1, appVersion: VERSION, ...(BUILD ? { appBuild: BUILD } : {}), platform: Platform.OS === 'ios' ? 'ios' : 'android', nonce: '0'.repeat(64), generation: 1, capabilities: [...MOBILE_CAPABILITIES, PUSH_CAPABILITY, PUSH_REGISTERED_CAPABILITY, PUSH_PERMISSION_CAPABILITY, APPEARANCE_CAPABILITY, NAV_CAPABILITY, SHARE_TEXT_CAPABILITY, PHOTO_PICK_CAPABILITY, BADGE_CAPABILITY, CHANGE_TEAM_CAPABILITY, GOOGLE_SIGNIN_CAPABILITY, LANGUAGE_CAPABILITY, SHARE_IN_CAPABILITY, ...(labels ? [PUSH_LABEL_CAPABILITY] : []), ...(takesSync(Platform.OS, !!labels) ? [PUSH_SYNC_CAPABILITY] : []), ...(takesClear(Platform.OS, pushSyncNative) ? [PUSH_CLEAR_CAPABILITY] : []), ...(dictationNative ? [DICTATION_CAPABILITY] : []), ...(passkeyFor(address.origin) ? [PASSKEY_CAPABILITY] : [])] }
     // the photo picker and the share sheet: one at a time, and not again right after one closed (src/sheet.ts)
     const sheets = new SheetGate()
     receiver.current = new MobileReceiver(address.origin, config, new FileTransfers(fileTransferIO()), async url => { await Linking.openURL(url) }, {
@@ -851,6 +861,8 @@ function TeamWeb({ address, hidden, pads, signOut, leaving, opened, onDevice, on
       onLoadStart={event => {
         const sameUrl = event.nativeEvent.url === currentUrl.current
         currentUrl.current = event.nativeEvent.url; stuck.current.cancel()
+        // passkey-v1 (Android): WebAuthn on for the WebView before the page can ask (idempotent; the iPhone needs nothing)
+        if (webPasskey && r.config.capabilities.includes(PASSKEY_CAPABILITY)) void webPasskey.enable().catch(() => {})
         if (!loadStartFences({ android: Platform.OS === 'android', loading: !!event.nativeEvent.loading, sameUrl, picking: r.picking })) return
         loadFailed.current = false; ready.current = false; void clear()
         // a new document: it says where Back goes once it has its bridge

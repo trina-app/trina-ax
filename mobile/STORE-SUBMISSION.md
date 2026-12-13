@@ -42,6 +42,17 @@ What the owner provides or decides before each store step. Engineering steps and
   instead of opening it directly.
 - Both: the `trina-ax` scheme (already registered) opens screen ④ for "앱에서 열기".
 
+## Passkeys in the app (admin step-up, passkey-v1)
+
+- **iPhone**: the app also declares `webcredentials:*.trina.app` (the same Associated Domains capability; no new App
+  ID setting). The `apple-app-site-association` of every team server, and the copy on `trina.app` (the Worker that
+  answers for the wildcard: upload it again when `shared/src/app-links.ts` changes), lists the app under
+  `webcredentials.apps`. iOS 16 or later; the page uses its own WebAuthn in WKWebView.
+- **Android**: `modules/web-passkey` turns WebAuthn on for the WebView (androidx.webkit). Credential Manager checks the
+  team host's own `assetlinks.json` for `delegate_permission/common.get_login_creds` with the certificate that signs
+  the installed app, and the team server accepts that certificate's `android:apk-key-hash:` origin. A build signed with
+  another key (a debug build) gets "This device didn't confirm" unless that key is listed.
+
 ## TestFlight (internal testers)
 
 1. A build number higher than the last upload (`BUILD_NUMBER`).
