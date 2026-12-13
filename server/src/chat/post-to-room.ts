@@ -692,7 +692,8 @@ export function postToRoomTool(exec: TurnExec): Tool {
         // room, a thread in it, or the teammate's 1:1 chat, made now when there is none). What the run read cannot move
         // the post anywhere else: another place still meets the refusal below
         const places = spec.clientKind === 'schedule' ? runPostPlaces(db, spec.turnId) : []
-        bySchedule = !explicit && !(strict && mentionAll) && places.some((p) => p.kind === 'room' ? !!roomId && p.id === roomId : !!peerId && p.id === peerId)
+        // (with a guest in this shared chat, as under Always: never own_words and no files, whose words the guest could steer)
+        bySchedule = !explicit && !(strict && (mentionAll || plain || !!all)) && places.some((p) => p.kind === 'room' ? !!roomId && p.id === roomId : !!peerId && p.id === peerId)
         byAlways = bySchedule || (!explicit && alwaysHere(place1, all ? 'post_files' : 'post_to_room') === 'on')
         // the person said [보내기] on this card for this same room or thread earlier in this chat (chat/card-approvals.ts,
         // docs/decisions/20261117-card-approved-once-per-chat.md): a post of the AI's text, with no note, no files to

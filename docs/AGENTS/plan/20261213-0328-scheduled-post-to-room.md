@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-13 03:28
 - Branch: `fix/scheduled-post-to-room`
-- Status: in progress
+- Status: done
 - Where: server (`server/src/tools/schedules.ts`, `server/src/chat/post-to-room.ts`, `server/src/chat/shared-actions.ts`,
   `server/src/chat/explicit-send.ts`, `server/src/chat/schedules.ts`), one migration. Why: the AI's tools and the
   scheduler are server code (docs/REPOSITORY-RULES.md).
@@ -75,4 +75,13 @@ without the person's Always" part of [20261201-undo-not-cards.md](../../decision
 
 ## Result
 
-Filled in at the end.
+Built as planned in PR #1450 (https://github.com/trina-app/trina-ax/pull/1450). Changes from the independent review:
+
+- A task with `post_to` shows its card also under the person's Always for scheduled tasks, unless their Always for
+  room posts is on too.
+- With a guest in a shared chat, a run's post to a stored place never goes as `own_words` or with files (the same as
+  under "Always allow").
+- A guest is never a stored place.
+
+Left as planned: the places are not listed on the Scheduled page; an edit in Settings keeps them; they are kept on
+either "Create" answer (the card's line names them).

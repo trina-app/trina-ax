@@ -12,6 +12,7 @@ import { CONFIRMED } from '../lib/schedule-card'
 import { roomsOf } from '../../server/src/rooms/service'
 import type { ScheduleApproval } from '../../server/src/chat/schedules'
 import { RAN_UNDER_SCHEDULE } from '../../server/src/chat/post-to-room'
+import { keepAlways } from '../../server/src/chat/always-allow'
 
 setDefaultTimeout(90_000)
 
@@ -174,11 +175,48 @@ describe('only the places the card named: what a run reads cannot send it anywhe
   })
 })
 
+describe('"Always allow" for scheduled tasks does not hide where a task posts', () => {
+  test('its card still shows for a task with post_to, until room posts are under Always too', async () => {
+    keepAlways(db(), 'alice', 'schedule_create', null)
+    const r = await turn(`매일 팀방에 올려줘\n${create('Always 1', '팀방에 올려줘', [teamName])}`, 'create')
+    expect(r.cards).toHaveLength(1)
+    expect(r.cards[0]!.question).toContain('On each run it posts here without asking')
+    keepAlways(db(), 'alice', 'post_to_room', null)
+    const r2 = await turn(`매일 팀방에 올려줘\n${create('Always 2', '팀방에 올려줘', [teamName])}`)
+    expect(r2.cards).toHaveLength(0)
+    expect(JSON.parse(placesOf('Always 2')!.post_places!)).toEqual([{ kind: 'room', id: teamRoom }])
+    db().query("DELETE FROM card_always_allow WHERE user_id = 'alice'").run()
+  })
+
+  test('the user\'s own words go to a stored place as dictated (own_words)', async () => {
+    const s = task('z', { ...CONFIRMED, postPlaces: [{ kind: 'person', id: 'bob' }] })
+    runs(s.id, 'tell Bob the meeting is at 10\n' + fake({ tool: 'post_to_room', args: { room: 'Bob Lee', text: 'meeting at 10 own', own_words: true }, sayResult: true }))
+    const run = await runNow(s.id)
+    expect(tool(run, 'post_to_room')?.ok).toBe(1)
+    expect(postedIn(bobDm, 'meeting at 10 own')).toBe(true)
+  })
+})
+
 describe('schedule_create refuses a place it cannot find, before any card', () => {
   test('no such room or teammate: nothing made, no card', async () => {
     const r = await turn(`매일 올려줘\n${create('Nowhere', '올려줘', ['zz-no-such-place'])}`, 'create')
     expect(r.cards).toHaveLength(0)
     expect(placesOf('Nowhere')).toBeNull()
     expect(tool(r.turnId, 'schedule_create')?.ok).toBe(0)
+  })
+
+  test('several matches: nothing made, the AI gets them to ask; a guest: refused', async () => {
+    const r = await turn(`매일 올려줘\n${create('Several', '올려줘', ['e'])}`, 'create')
+    expect(r.cards).toHaveLength(0)
+    expect(placesOf('Several')).toBeNull()
+    // a guest she has a 1:1 chat with
+    const carolDm = roomsOf(h.ctx).openDm('alice', 'carol').id
+    db().query("UPDATE users SET guest = 1 WHERE id = 'carol'").run()
+    const g = await turn(`매주 Carol에게 보내줘\n${create('Guest', 'send Carol the summary', [carolDm])}`, 'create')
+    db().query("UPDATE users SET guest = 0 WHERE id = 'carol'").run()
+    expect(g.cards).toHaveLength(0)
+    expect(placesOf('Guest')).toBeNull()
+    // (refused whichever way: a guest is never a place a task posts to unasked)
+    expect(tool(g.turnId, 'schedule_create')?.ok).toBe(0)
   })
 })

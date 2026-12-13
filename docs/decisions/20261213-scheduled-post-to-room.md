@@ -24,6 +24,7 @@
 - **Why:** the person's own ask that made the task is the consent, and they saw it on the card, like Claude Code's
   allow list. Prompt injection in a run can change what is posted (as under "Always allow" today) but not where it
   goes.
+- **Review (#1450):** a task with places shows its card also under the Always for scheduled tasks unless the Always for room posts is on too; with a guest in a shared chat a run never posts own_words or files to a stored place; a guest is never a stored place.
 - **Left out:** the places on the Scheduled page and in the Settings edit card (to change them, the task is made
   again; an edit keeps them); the "다시 확인" review card (a task with no card has no places).
 - **Tests:** `tests/unit/scheduled-post-to-room.test.ts`.

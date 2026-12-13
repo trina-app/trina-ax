@@ -628,6 +628,9 @@ export function madeWithoutCard(ctx: AppContext, turnId: string | null | undefin
  * them to ask the user, outside a shared chat, where a group chat's title is its members' names), refused. The card shows
  * what was found, so the person sees exactly where runs will post.
  */
+/** a guest (someone outside the team) is never a place runs post to unasked: post_to_room's card names them as such */
+const guestPlace = (shown: string) => new ToolError(`${shown} is a guest from outside the team, so a scheduled task cannot message them without asking; nothing was created. Tell the user they can send it in a chat instead.`)
+
 export function resolvePostPlaces(ctx: AppContext, userId: string, refs: readonly string[], L: Locale, o: { chatId?: string | null; projectId?: string | null; shared?: boolean } = {}): { place: PostPlace; label: string }[] {
   const db = ctx.db
   const rooms = roomsOf(ctx)
@@ -657,10 +660,12 @@ export function resolvePostPlaces(ctx: AppContext, userId: string, refs: readonl
       if (hidden && !isProjectRoom(db, r.room.id)) throw new ToolError(`this team keeps its chat rooms and direct messages off the screen, so runs can post only to a project's own chat room; ${shown} is not one, so nothing was created. Tell the user.`)
       // a 1:1 chat is kept as its other person (the same place: post_to_room matches a 1:1 chat by its person)
       const peer = r.room.kind === 'dm' ? (db.query('SELECT m.user_id AS id, u.name FROM room_members m JOIN users u ON u.id = m.user_id WHERE m.room_id = ? AND m.user_id <> ? LIMIT 1').get(r.room.id, userId) as { id: string; name: string } | null) : null
+      if (peer && isGuestUser(db, peer.id)) throw guestPlace(shown)
       if (peer) out.set(`person:${peer.id}`, { place: { kind: 'person', id: peer.id }, label: tr('postRoomDm', L, { name: peer.name.replace(/\s+/g, ' ').trim().slice(0, 40) }) })
       else out.set(`room:${r.room.id}`, { place: { kind: 'room', id: r.room.id }, label: roomTitleFor(db, r.room, r.me, L) })
     } else if ('person' in one && one.person) {
       const t = one.person
+      if (isGuestUser(db, t.id)) throw guestPlace(shown)
       if (hidden) throw new ToolError(`this team keeps its direct messages off the screen, so runs cannot post to ${shown}; nothing was created. Tell the user.`)
       out.set(`person:${t.id}`, { place: { kind: 'person', id: t.id }, label: tr('postRoomDm', L, { name: t.name.replace(/\s+/g, ' ').trim().slice(0, 40) }) })
     }
@@ -737,9 +742,12 @@ export function registerScheduleTools(ctx: AppContext, reg: ToolRegistry) {
       const quiet = madeWithoutCard(ctx, t.turnId, t.user.id, person, parsed.data, { sends: offered.length > 0 || scope.sends.length > 0 || !!scope.save || scope.sources.length > 0 || places.length > 0, urls: card.urls, longQuery: card.longQuery.length, sharedChat: shared })
       // the card offers "Always allow" for scheduled tasks (kind schedule_create); once on, its first answer (create, and
       // send where it may) without the card (Rule A)
+      // a task that posts to rooms or people (post_to): the person's Always for scheduled tasks skips its card only when
+      // their Always for room posts is on too; otherwise they see the line naming where it posts (review of #1450)
+      const always = places.length && !person.alwaysOn?.('post_to_room') ? {} : { always: 'schedule_create' as const }
       const answer = quiet ? 'create' : person.choose
-        ? await person.choose(card.question, options, { ...card.extra, always: 'schedule_create' })
-        : (await person.confirm(card.question, TEXT.create[L], TEXT.deny[L], { ...card.extra, always: 'schedule_create' })) ? 'create' : null
+        ? await person.choose(card.question, options, { ...card.extra, ...always })
+        : (await person.confirm(card.question, TEXT.create[L], TEXT.deny[L], { ...card.extra, ...always })) ? 'create' : null
       if (answer !== 'create' && answer !== 'create_write') throw new ToolError('the user did not allow this scheduled task, so it was not created. Do not try again unless the user asks; tell the user it was not created.')
       // the card may have waited: its save folder must still be the one it showed (the same folder on disk, the same rules)
       let save = scope.save
