@@ -44,7 +44,7 @@ import type { Locale, StorageBreakdown, StorageLevel, StorageStatus } from '@myc
 import { HttpError } from '../http/errors'
 import { ToolError } from '../policy/errors'
 import { getSetting, setSetting, teamTimeZone } from '../admin/settings'
-import { limitsActive, planDiskBytes, planManageUrl } from './limits'
+import { limitsActive, planManageUrl, planStorageBytes } from './limits'
 import { zonedParts } from './time-zone'
 import { cleanupAskedAt } from './storage-cleanup-asked'
 import { DISK_RESERVE_MAX, diskReserve, diskStat } from './disk-stat'
@@ -168,7 +168,7 @@ function teamDataMark(): TeamDataMark | null {
 
 /** What the plan counts: the team's data with a plan and a measurement, else statfs used. */
 export function teamUsed(real: Snapshot): number {
-  const m = planDiskBytes() !== null ? teamDataMark() : null
+  const m = planStorageBytes() !== null ? teamDataMark() : null
   return m ? teamDataFrom(m, real.usedBytes) : real.usedBytes
 }
 
@@ -180,10 +180,12 @@ export function storageSnapshot(fresh = false): Snapshot | null {
   return cached.s
 }
 
-/** The plan's bytes when the plan is smaller than the real disk, else null (no plan, or a plan the disk does not exceed). */
+/** The plan's bytes when the plan is smaller than the real disk, else null (no plan, or a plan the disk does not exceed).
+ * Also null until the first measurement of the team's data: before it `used` is statfs, the software included, and a
+ * plan well under the disk (the hosted Free plan, 2.5 GB on a 5 GB disk) would read as over at the first start. */
 function capOf(real: Snapshot): number | null {
-  const plan = planDiskBytes()
-  return plan !== null && plan < real.totalBytes ? plan : null
+  const plan = planStorageBytes()
+  return plan !== null && plan < real.totalBytes && teamDataMark() !== null ? plan : null
 }
 
 /** The view writes are judged by: the plan's bytes as the total when the disk is larger, `used` = what the plan counts
@@ -202,7 +204,7 @@ function viewOf(real: Snapshot, total: number): Snapshot {
 /** The view people see (the storage card, the control plane's figure): with a plan, the team's data of the plan's bytes
  * (a plan not smaller than the disk too); without a plan the real disk, as planView. */
 export function shownView(real: Snapshot): Snapshot {
-  const plan = planDiskBytes()
+  const plan = planStorageBytes()
   return plan === null ? planView(real) : viewOf(real, plan)
 }
 
@@ -216,7 +218,7 @@ export function shownLevel(real: Snapshot): StorageLevel {
 /** The team's data now for the control plane (admin.js cloud-status, run by mycel-ctl): null without a plan or a
  * measurement, or when the disk cannot be read; mycel-ctl then reports statfs. */
 export function teamDataBytesNow(o: { get: (k: string) => string | null; teamRoot: string; statfs?: (p: string) => StatFs }): number | null {
-  if (planDiskBytes() === null) return null
+  if (planStorageBytes() === null) return null
   const m = parseTeamDataMark(o.get(TEAM_DATA_KEY))
   if (!m) return null
   try { return teamDataFrom(m, snapshotOf((o.statfs ?? diskStat)(o.teamRoot)).usedBytes) } catch { return null }
@@ -228,8 +230,11 @@ export function cappedSnapshot(fresh = false): Snapshot | null {
   return s && planView(s)
 }
 
-/** Over the plan's limit: a real disk of that size would refuse at this point. */
-const isOver = (used: number, cap: number) => used + reserveBytes(cap) > cap
+/** Over the plan's limit: the team's data above the plan's bytes. The plan counts the team's data, not the disk
+ * (docs/decisions/20261207-storage-counts-team-data.md), so the real disk's reserve is not taken off it: with that
+ * reserve a 2.5 GB plan was over at 2.0 GB (docs/decisions/20261213-free-storage-2-5gb.md). The real disk keeps its
+ * own reserve (refusedBy). */
+const isOver = (used: number, cap: number) => used > cap
 
 function readOverSince(): number | null {
   const v = guard!.store.get(GRACE_KEY)
@@ -245,7 +250,7 @@ function writeOverSince(t: number | null): number | null {
 /** Start or clear the grace state from what is used now. A settings write only when it changes. No plan known (no plan
  * file, or it cannot be read now): no change at all, not even a settings read, so the state outlives a bad plan file. */
 function syncOverSince(real: Snapshot): number | null {
-  if (planDiskBytes() === null) return null
+  if (planStorageBytes() === null) return null
   const cap = capOf(real)
   const since = readOverSince()
   if (cap === null) return since === null ? null : writeOverSince(null)
@@ -524,7 +529,7 @@ export class StorageMonitor {
     const real = storageSnapshot()
     // with a plan: the team's data of the plan's bytes (the top of this file)
     const s = real ? shownView(real) : { totalBytes: 0, freeBytes: 0, usedBytes: 0, percent: 0 }
-    const disk = planDiskBytes()
+    const disk = planStorageBytes()
     return {
       totalBytes: s.totalBytes, usedBytes: s.usedBytes, freeBytes: s.freeBytes, percent: s.percent,
       // where the disk check uses the absolute floor, under it the card says what the check says (QA TC-209)
