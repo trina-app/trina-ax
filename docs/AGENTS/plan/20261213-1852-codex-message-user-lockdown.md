@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-13 18:52
 - Branch: `fix/codex-message-user-lockdown`
-- Status: in progress
+- Status: done
 - Where: server/src/engine (the locked Codex launch), tests. Why: the engine follow gate fails on Codex CLI 0.177.x
   (issues #1405, #1434, #1462) (see docs/REPOSITORY-RULES.md)
 - Version impact: patch. The locked Codex launch gets one more off switch; nothing changes for a user on the pinned
@@ -63,4 +63,7 @@ and on 0.175.0.
 
 ## Result
 
-Filled in at the end.
+Built as planned. `tests/engine/managed-real.ts`: on 0.177.4 (pin moved in the scratch checkout only, catalog from the
+bundled list) 5/19 before the change (the 403 above) and 19/19 after; on the pinned 0.175.0 19/19 after. With the
+switch, Codex 0.177.4 offers `functions[list_mcp_resources, list_mcp_resource_templates, read_mcp_resource]`,
+`mcp__team[...]` and `web[run]` only. The engine follow gate's unit list passes (195 tests).

@@ -7,7 +7,7 @@ import { CodexEventParser } from '../../server/src/engine/codex-parse'
 import { buildClaudeLaunch, builtinPluginIds, CLAUDE_ALLOWED_TOOLS, CLAUDE_BUILTIN_PLUGINS_OFF, claudeBuiltinPlugins, claudeLockSettings } from '../../server/src/engine/claude'
 import { initProblem } from '../../server/src/chat/subagents'
 import { isKeepAliveLine } from '../../server/src/chat/turn'
-import { buildCodexLaunch, codexArgs, prepareCodexTurn, type CodexConf } from '../../server/src/engine/codex'
+import { buildCodexLaunch, buildCodexReaderLaunch, codexArgs, prepareCodexTurn, type CodexConf } from '../../server/src/engine/codex'
 import { WORK } from '../lib/env'
 
 const L = (o: any) => JSON.stringify(o)
@@ -233,6 +233,14 @@ describe('locked engine invocations', () => {
     expect(a).toContain('mcp_servers.team.default_tools_approval_mode="approve"')
     expect(a).toContain('mcp_servers.team.enabled_tools=["list","glob","grep","read","write","edit"]')
     expect(a.some((x) => x.startsWith('--disable'))).toBe(false)
+  })
+  test('codex: request_user_input (Codex 0.177: the message_user namespace) is off in the chat and the reader launch', () => {
+    const conf = { bin: 'codex', codexHome: '/h', agentHome: '/a', catalog: '/cat.json', model: 'm1', auth: 'agent-own' } as const
+    const off = 'tools.experimental_request_user_input.enabled=false'
+    const chat = codexArgs(conf)
+    expect(chat[chat.indexOf(off) - 1]).toBe('-c')
+    const reader = buildCodexReaderLaunch({ turnId: 't', chatDir, token: 'tok', systemPrompt: 's', message: 'm', timeoutMs: 1, proxy: { port: 1, token: 'p' } }, conf).args
+    expect(reader[reader.indexOf(off) - 1]).toBe('-c')
   })
 })
 
