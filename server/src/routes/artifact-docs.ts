@@ -1,17 +1,21 @@
 // Route module "artifact-docs" — owner: component C (docs/WORKPLAN.md).
 // Implements: ARTIFACT_DOCS (the full-screen viewer /a/<id> of an artifact made from a template: its meta, versions,
 // pages, its downloads and a person's restore; the chat's answer cards; a person's copy and the link page's access
-// request; the request box's AI edits). Contract: shared/src/api/artifact-docs.ts. Logic:
+// request; the request box's AI edits) and ARTIFACT_TEMPLATES (team templates: "템플릿으로 저장" from the viewer, the
+// members' list, and Admin › Brand › Templates for owners and admins). Contracts: shared/src/api/artifact-docs.ts,
+// shared/src/api/artifact-templates.ts. Logic:
 // server/src/artifacts/http.ts, which opens every artifact with the caller's own read check (artifacts/store.ts
 // openDoc). A request another site starts is refused (Fetch Metadata: only this app's own fetch; a client that sends
 // no such header is not a page), like /api/files/thumb.
 import { API } from '@mycel/shared/api'
-import { artifactDocEdits, artifactDocExportFile, artifactDocText, holdArtifactDocText, releaseArtifactDocText, saveArtifactDocText, artifactDocMeta, artifactDocPages, startArtifactDocEdit, artifactDocVersions, chatArtifactDocs, copyArtifactDocByPerson, requestArtifactDocAccess, restoreArtifactDocByPerson } from '../artifacts/http'
+import { saveArtifactDocTemplate, previewTeamTemplate, artifactDocEdits, artifactDocExportFile, artifactDocMeta, artifactDocPages, startArtifactDocEdit, artifactDocVersions, chatArtifactDocs, copyArtifactDocByPerson, requestArtifactDocAccess, restoreArtifactDocByPerson, artifactDocText, holdArtifactDocText, releaseArtifactDocText, saveArtifactDocText } from '../artifacts/http'
 import { pruneArtifactExports } from '../artifacts/export'
 import { getChatRuntime } from '../chat/runtime'
 import { resumeEdits } from '../artifacts/edit-session'
 import { chatFor } from '../chat/shared'
 import { HttpError } from '../http/errors'
+import { canManage } from '../auth/mfa'
+import { deleteTeamTemplate, listAdminTeamTemplates, listTeamTemplates, patchTeamTemplate, publishTeamTemplate } from '../artifacts/team-templates'
 import { streamFile } from '../team-files/download'
 import type { RouteModule } from './module'
 
@@ -27,7 +31,7 @@ export const artifactDocsRoutes: RouteModule = {
     // then), and watched while any is still active (artifacts/edit-session.ts resumeEdits)
     const boot = setTimeout(() => { try { resumeEdits(ctx) } catch {} }, 0)
     ;(boot as { unref?: () => void }).unref?.()
-    kit.handle(API.getArtifactDoc, ({ c, params, auth }) => { sameSite(c.req.header('sec-fetch-site')); return artifactDocMeta(ctx, auth.user.id, params.id, c.get('locale')) })
+    kit.handle(API.getArtifactDoc, ({ c, params, auth }) => { sameSite(c.req.header('sec-fetch-site')); return artifactDocMeta(ctx, auth.user.id, params.id, c.get('locale'), { manager: canManage(auth) }) })
     kit.handle(API.listArtifactDocVersions, ({ c, params, auth }) => { sameSite(c.req.header('sec-fetch-site')); return artifactDocVersions(ctx, auth.user.id, params.id) })
     kit.handle(API.getArtifactDocPages, ({ c, params, query, auth }) => { sameSite(c.req.header('sec-fetch-site')); return artifactDocPages(ctx, auth.user.id, params.id, query.version, c.get('locale')) })
     // a download (artifacts/export.ts): built from the content on the server and kept per version, an attachment with a
@@ -64,5 +68,15 @@ export const artifactDocsRoutes: RouteModule = {
       chatFor(getChatRuntime(ctx), auth.user.id, params.id, 'view', { locale: c.get('locale') })
       return chatArtifactDocs(ctx, auth.user.id, params.id)
     })
+    // team templates (artifacts/team-templates.ts; decision docs/decisions/20261214-artifacts-team-templates.md): a save
+    // needs edit on the artifact (http.ts saveArtifactDocTemplate); an owner or admin past their step-up publishes, anyone
+    // else proposes a draft. Members list the published ones; guests are not on the guest allow-list
+    kit.handle(API.saveArtifactDocTemplate, ({ c, params, body, auth }) => { sameSite(c.req.header('sec-fetch-site')); return saveArtifactDocTemplate(ctx, auth.user.id, params.id, body, canManage(auth)) })
+    kit.handle(API.listTeamTemplates, ({ c }) => listTeamTemplates(ctx.db, c.get('locale')))
+    kit.handle(API.listAdminTeamTemplates, ({ c }) => listAdminTeamTemplates(ctx.db, c.get('locale')))
+    kit.handle(API.patchAdminTeamTemplate, ({ c, params, body, auth }) => patchTeamTemplate(ctx, auth.user.id, params.id, body, c.get('locale')))
+    kit.handle(API.publishAdminTeamTemplate, ({ c, params, auth }) => publishTeamTemplate(ctx, auth.user.id, params.id, c.get('locale')))
+    kit.handle(API.previewAdminTeamTemplate, ({ c, params, auth }) => { sameSite(c.req.header('sec-fetch-site')); return previewTeamTemplate(ctx, auth.user.id, params.id, c.get('locale')) })
+    kit.handle(API.deleteAdminTeamTemplate, ({ params, auth }) => { deleteTeamTemplate(ctx, auth.user.id, params.id) })
   },
 }

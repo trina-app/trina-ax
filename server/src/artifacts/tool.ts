@@ -29,7 +29,8 @@ import { neutralizeTags } from '../chat/prompt'
 import { authorize } from '../policy/authorize'
 import { Denied, ToolError } from '../policy/errors'
 import type { ToolRegistry, ToolResult } from '../tools/registry'
-import { artifactTemplate, catalogueText, hasArtifactTemplates } from './catalogue'
+import { hasArtifactTemplates } from './catalogue'
+import { catalogueListing, fullCatalogueText, resolveTemplate, usableTemplate } from './team-templates'
 import { registerBuiltInTemplates } from './templates'
 import { ARTIFACT_DOC_READ_MAX_CHARS, ARTIFACT_KINDS, ARTIFACT_REQUEST_MAX, type ArtifactKind, type ArtifactTemplate, type PageContent } from './model'
 import { pageForReader } from './page'
@@ -103,8 +104,9 @@ function groundingFor(ctx: AppContext, c: ToolCtx, kept: ReadonlySet<string> = n
   }
 }
 
-function templateOf(doc: DocRow): ArtifactTemplate {
-  const t = artifactTemplate(doc.template_id)
+/** The template an artifact was made with, at its version (a team template's too, whatever its state now). */
+function templateOf(ctx: AppContext, doc: DocRow): ArtifactTemplate {
+  const t = resolveTemplate(ctx.db, doc.template_id, doc.template_version)
   if (!t) throw new ToolError(`template ${doc.template_id} is not on this server: the artifact can be read but not changed here`, 'no_template')
   return t
 }
@@ -127,7 +129,7 @@ export const EDIT_SESSION_REFUSAL = 'This chat changes one artifact only: artifa
 /** What an edit session shows of an opened artifact (§6.4): its content with every picture the editor cannot open
  * themselves masked, and those pictures' paths, scrubbed from any text the tool returns. */
 function sessionView(ctx: AppContext, c: ToolCtx, o: Opened): { content: unknown; hidden: string[] } {
-  const t = templateOf(o.doc)
+  const t = templateOf(ctx, o.doc)
   const hidden: string[] = []
   const content = maskPictures(t, o.file.content, (p) => { const ok = readableBy(ctx, c, p); if (!ok) hidden.push(p); return ok })
   return { content, hidden }
@@ -145,12 +147,14 @@ export async function runArtifactDoc(ctx: AppContext, a: ArtifactDocArgs, c: Too
   const session = editSessionOf(ctx.db, c.turnId, c.user.id)
   if (session) return runInSession(ctx, a, c, session)
   if (a.action === 'templates') {
-    const text = catalogueText(a.kind)
+    // the team's templates with their samples (a.template: that one's only)
+    const text = fullCatalogueText(ctx, a.kind, { samples: true, only: a.template })
     return { text, summary: `${ARTIFACT_DOC_TOOL} templates${a.kind ? ` ${a.kind}` : ''}` }
   }
   if (a.action === 'create') {
-    const t = artifactTemplate(need(a.template, 'template', 'create'))
-    if (!t) throw new ToolError(`no template "${a.template}". ${catalogueText()}`, 'no_template')
+    // a team template: the newest version of a published, shown one (a draft, hidden or deleted one is no template)
+    const t = usableTemplate(ctx.db, need(a.template, 'template', 'create'))
+    if (!t) throw new ToolError(`no template "${a.template}". ${fullCatalogueText(ctx)}`, 'no_template')
     const title = need(a.title?.trim(), 'title', 'create')
     const checked = await validateArtifact(t, need(a.content, 'content', 'create'), groundingFor(ctx, c))
     if (!checked.ok) return { text: problemsText(checked.stage, checked.problems), isError: true, summary: `${ARTIFACT_DOC_TOOL} create ${t.id} -> ${checked.stage}: ${checked.problems.length} problems`, structured: { problems: checked.problems, stage: checked.stage } }
@@ -191,7 +195,7 @@ export async function runArtifactDoc(ctx: AppContext, a: ArtifactDocArgs, c: Too
     // that an edit from the viewer runs or waits
     return withRestoreLock(ctx, id, busy, async () => {
       if (base !== cur.latest) throw new ToolError(`stale: you edited version ${base}, but the newest is version ${cur.latest}. Read the newest (action "read") and apply the change to it`, 'stale')
-      const t = templateOf(cur.doc)
+      const t = templateOf(ctx, cur.doc)
       if (edits.length && cur.file.kind !== 'page') throw new ToolError('edits work on a free-form page only: use patch', 'bad_patch')
       let next: unknown
       try { next = applyPatch(cur.file.content, ops) } catch (e) { if (e instanceof PatchError) throw new ToolError(`${e.message}. Nothing was saved.`, 'bad_patch'); throw e }
@@ -245,7 +249,7 @@ async function runInSession(ctx: AppContext, a: ArtifactDocArgs, c: ToolCtx, ses
   if (cur.via === 'grant' && !cur.writer) throw new Denied('read-only: you can view this artifact but not change it')
   const { hidden } = sessionView(ctx, c, cur)
   if (base !== cur.latest) throw new ToolError(`stale: you edited version ${base}, but the newest is version ${cur.latest}. Read the newest (action "read") and apply the change to it`, 'stale')
-  const t = templateOf(cur.doc)
+  const t = templateOf(ctx, cur.doc)
   let next: unknown
   try { next = applyPatch(cur.file.content, ops) } catch (e) { if (e instanceof PatchError) return scrubResult({ text: `Error: ${e.message}. Nothing was saved.`, isError: true, summary: `${ARTIFACT_DOC_TOOL} edit ${id} -> bad patch` }, hidden); throw e }
   const kept = new Set(picturesOf(t, cur.file.content).map((p) => p.path))
@@ -258,7 +262,11 @@ async function runInSession(ctx: AppContext, a: ArtifactDocArgs, c: ToolCtx, ses
   // after that (review of #1328)
   if (editRow(ctx.db, session.id)?.status !== 'running') return { text: 'This request is over (it ran past its time): nothing was saved.', isError: true, summary: `${ARTIFACT_DOC_TOOL} edit ${id} -> refused: edit session over` }
   let v
-  try { v = saveVersion(ctx, c, id, { base, content: checked.content, request: session.request, grants: true, scope }) } catch (e) { if (e instanceof ToolError || e instanceof Denied) throw new ToolError(scrub(e.message, hidden), e instanceof ToolError ? e.code : 'denied'); throw e }
+  // an applied comment (Apply with AI, migration 376): the version keeps the comment's own words and its author, so the
+  // history says "from <name>'s comment" (the session's message frames them for the AI); a comment deleted since: the
+  // session's words
+  const comment = session.comment_id ? ctx.db.query('SELECT body FROM artifact_comments WHERE id = ? AND doc_id = ?').get(session.comment_id, id) as { body: string } | null : null
+  try { v = saveVersion(ctx, c, id, { base, content: checked.content, request: comment?.body ?? session.request, grants: true, scope, commentBy: session.comment_by ?? null }) } catch (e) { if (e instanceof ToolError || e instanceof Denied) throw new ToolError(scrub(e.message, hidden), e instanceof ToolError ? e.code : 'denied'); throw e }
   return { text: `Saved version ${v.version} of "${oneLine(cur.file.title, 120)}" (id ${id}). It shows in the viewer now. Tell the person in one or two sentences what changed.`, summary: `${ARTIFACT_DOC_TOOL} edit ${id} v${base} -> v${v.version} (edit session)`, structured: { id, version: v.version, problems: [] } }
 }
 
@@ -277,7 +285,7 @@ export async function restoreChecked(ctx: AppContext, c: ToolCtx, id: string, wa
   const now = openDoc(ctx, c, id, undefined, { change: true, grants: o.grants })
   if (want === now.latest) return { kind: 'already' }
   const old = openDoc(ctx, c, id, want, { grants: o.grants })
-  const t = templateOf(now.doc)
+  const t = templateOf(ctx, now.doc)
   const kept = new Set(picturesOf(t, now.file.content).map((p) => p.path))
   const checked = await validateArtifact(t, old.file.content, groundingFor(ctx, c, kept))
   if (!checked.ok) {
@@ -297,7 +305,7 @@ export type CopyOutcome =
  * copier's own rights: a picture they cannot read themselves is not copied (nothing of the source counts as kept). */
 export async function copyChecked(ctx: AppContext, c: ToolCtx, id: string, version?: number): Promise<CopyOutcome> {
   const src = openDoc(ctx, c, id, version, { grants: true })
-  const t = templateOf(src.doc)
+  const t = templateOf(ctx, src.doc)
   // a free-form page copied through a grant: the copy carries no team path the copier cannot open (page.ts
   // maskPageSource, review of #1327), as the viewer shows it to them
   const content = src.via === 'grant' && src.file.kind === 'page' ? pageForReader(ctx, c.user, src.file.content as PageContent) : src.file.content
@@ -318,7 +326,8 @@ export function registerArtifactDoc(ctx: AppContext, reg: ToolRegistry): void {
     description: ARTIFACT_DOC_DESCRIPTION,
     input: ArtifactDocInput,
     // the templates on this server, read when a turn starts (short: one line a layout)
-    listing: () => ({ description: `${ARTIFACT_DOC_DESCRIPTION}\nTemplates:\n${catalogueText()}`, input: ArtifactDocInput }),
+    // (team templates: one short line each; their layouts and samples are the `templates` action's)
+    listing: () => ({ description: `${ARTIFACT_DOC_DESCRIPTION}\nTemplates:\n${catalogueListing(ctx.db)}`, input: ArtifactDocInput }),
     // inert while the catalogue is empty (built-ins registered above; a test may drop them)
     available: () => hasArtifactTemplates(),
     describe: (a) => `${ARTIFACT_DOC_TOOL} ${a.action}${a.template ? ` ${a.template}` : ''}${a.id ? ` ${a.id}` : ''}`,

@@ -42,6 +42,10 @@ export const ArtifactDocMeta = z.object({
   sourceChatId: z.string().nullable(),
   /** what this server can build for it now (Download ▾): empty when none (no renderer for the template yet) */
   exports: z.array(ArtifactDocExport),
+  /** "템플릿으로 저장" (team templates, decision 20261214-artifacts-team-templates): 'publish' for an owner or admin with
+   * edit on it, 'propose' (a draft an admin publishes) for a member with edit; null when it cannot be one (no edit, a
+   * guest, confidential, a free-form page, changed outside the app). Absent: an older server */
+  saveAsTemplate: z.enum(['publish', 'propose']).nullable().optional(),
   createdAt: IsoTime,
   updatedAt: IsoTime,
 })
@@ -57,6 +61,9 @@ export const ArtifactDocVersion = z.object({
   /** a person saved it by typing in the viewer's edit mode (direct text editing): the history says "직접 수정 · <name>".
    * An older server: absent */
   direct: z.boolean().optional(),
+  /** made from a comment an editor applied with the AI: the comment's author (null: none, or no longer on the team;
+   * docs/decisions/20261214-artifacts-comments.md). Older servers omit it */
+  fromComment: z.object({ id: z.string(), name: z.string() }).nullable().optional(),
   /** its bytes are still kept (older file versions are removed by the team's version rules) */
   kept: z.boolean(),
   createdAt: IsoTime,

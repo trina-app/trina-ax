@@ -28,3 +28,12 @@ export function embedNarrowerFor(db: Database, rules: RuleSet, pageSegs: readonl
   const readers = activePeople(db).filter((p) => reads(p, pageSegs))
   return (fileSegs) => readers.some((p) => !reads(p, fileSegs))
 }
+
+/** embedNarrowerFor with the whole team as the page's readers: can some active member (never a guest: guests use no
+ * team template) not read the file? A team template's sample picture stays only when this says no
+ * (artifacts/team-templates.ts), since everyone in the team who may use the template sees it. */
+export function teamNarrowerFor(db: Database, rules: RuleSet): (fileSegs: readonly string[]) => boolean {
+  const reads = readerCheck(db, rules)
+  const readers = activePeople(db).filter((p) => p.role !== 'guest')
+  return (fileSegs) => readers.some((p) => !reads(p, fileSegs))
+}

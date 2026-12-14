@@ -21,8 +21,8 @@ describe('migration 370', () => {
     const cols = (t: string) => (A.ctx.db.query(`PRAGMA table_info(${t})`).all() as { name: string }[]).map((c) => c.name)
     expect(cols('artifact_docs')).toEqual(['id', 'path', 'ino', 'dev', 'birth_ms', 'kind', 'template_id', 'template_version', 'created_by', 'source_chat_id', 'confidential', 'share_id', 'thumb_version', 'state', 'trash_id', 'created_at', 'updated_at', 'source_artifact'])
     // source_artifact: migration 374 (a chat page saved to Drive, artifacts PR 13). request_scope: migration 371 (the viewer's history rule, artifacts PR 5).
-    // direct: migration 378 (direct text editing, phase 2)
-    expect(cols('artifact_doc_versions')).toEqual(['doc_id', 'version', 'sha256', 'size', 'asked_by', 'request', 'restored_from', 'turn_id', 'created_at', 'request_scope', 'direct'])
+    // comment_by: migration 376 (the author of a comment an editor applied with the AI); direct: migration 378 (direct text editing)
+    expect(cols('artifact_doc_versions')).toEqual(['doc_id', 'version', 'sha256', 'size', 'asked_by', 'request', 'restored_from', 'turn_id', 'created_at', 'request_scope', 'comment_by', 'direct'])
     expect(() => A.ctx.db.query("INSERT INTO artifact_docs (id, path, kind, template_id, template_version, created_by, created_at, updated_at) VALUES ('x', 'p', 'poster', 'T0', 1, 'alice', '', '')").run()).toThrow()
   })
 })

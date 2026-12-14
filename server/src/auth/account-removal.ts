@@ -75,7 +75,7 @@ export const REMOVED_BY_REMOVE_ACCOUNT: readonly string[] = [
 
 /** Columns that hold a person's id without a foreign key to users(id) (the coverage test reads them with the ones that
  * have one, so they are decided too). */
-export const USER_COLUMNS_WITHOUT_FK: readonly string[] = ['room_app_viewers.user_id', 'chat_thread_replies.author_id', 'chat_thread_notices.by_user', 'chat_message_notices.by_user', 'access_requests.owner_id', 'access_requests.decided_by', 'storage_notices.by_user', 'room_message_mentions.user_id', 'room_file_moves.actor', 'room_file_moves.sender', 'chat_audience_events.actor_id', 'chat_lost_notices.by_user', 'chat_file_events.actor_id', 'chat_left_notices.by_user', 'chat_people_messages.author_id', 'chat_people_notices.by_user']
+export const USER_COLUMNS_WITHOUT_FK: readonly string[] = ['room_app_viewers.user_id', 'chat_thread_replies.author_id', 'chat_thread_notices.by_user', 'chat_message_notices.by_user', 'access_requests.owner_id', 'access_requests.decided_by', 'storage_notices.by_user', 'room_message_mentions.user_id', 'room_file_moves.actor', 'room_file_moves.sender', 'chat_audience_events.actor_id', 'chat_lost_notices.by_user', 'chat_file_events.actor_id', 'chat_left_notices.by_user', 'chat_people_messages.author_id', 'chat_people_notices.by_user', 'artifact_comments.author_id', 'artifact_comments.resolved_by', 'artifact_doc_versions.comment_by', 'artifact_edit_requests.comment_by']
 
 /**
  * Columns that point at users(id) and stay after the account is deleted, with the reason (the coverage test checks
@@ -120,6 +120,10 @@ export const KEPT_WITH_ACCOUNT: Record<string, string> = {
   'access_requests.owner_id': 'whose chat or project another person asked to open: the key of the per-owner daily limit (chat/access-requests.ts), never shown; the request goes with the asker\'s account or ages with its target',
   'access_requests.decided_by': 'who answered another person\'s request (Share or Decline), never shown to anyone; the audit log has the history',
   'storage_notices.by_user': 'the admin who asked people to clean up (the next step of docs/decisions/20261116-storage-full-notices.md), named only while that account is active; the id alone stays until the notice ages out',
+  'artifact_comments.author_id': 'comments they left on artifacts stay, under the tombstone name, as replies under answers do (server/src/artifacts/comments.ts); they go with the artifact',
+  'artifact_doc_versions.comment_by': 'whose comment an editor applied with the AI, shown in the history under the tombstone name, as asked_by is; it goes with the artifact',
+  'artifact_edit_requests.comment_by': 'whose comment an applied AI edit request carried (the edit session names them); it goes with the artifact',
+  'artifact_comments.resolved_by': 'who resolved a comment on an artifact, shown under the tombstone name; it goes with the comment',
   'chat_thread_replies.author_id': 'replies they wrote under answers of shared chats stay, under the tombstone name, as room messages (the delete page says so); also on a self-requested deletion',
   'room_messages.visible_to': 'a room AI answer only they could see: shown to nobody else, goes with the room (room messages are never deleted one by one)',
   'room_members.user_id': 'a direct conversation keeps its member row so the other person still sees who it was with',

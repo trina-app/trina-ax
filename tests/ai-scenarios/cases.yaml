@@ -2094,6 +2094,30 @@ cases:
     checks: []
 
 - id: CHT-26
+  title: How a viewer suggests a change to a shared deck
+  features: [chat.artifact-docs-comments]
+  lang: ko
+  context: personal
+  as: jiwoo
+  prompt: 보기 권한만 있는 슬라이드에 의견을 남기고 준호를 부르고 싶어. 어떻게 해?
+  expect:
+    outcome: explain
+    good: "Says to open the deck from its link (or Shared with me), open 댓글 beside it (on a phone, the 댓글 button), pick the slide (and a block if wanted), write the comment and type @ to mention 준호; 준호 is told in Activity only if he can already open the deck, otherwise it must be shared with him first. An editor can then press AI에게 반영 요청 on the comment. It does not claim to have left the comment."
+    checks: []
+
+- id: CHT-27
+  title: How to make a deck into the team's template
+  features: [chat.artifact-docs-templates]
+  lang: ko
+  context: personal
+  as: jiwoo
+  prompt: 내가 만든 주간 보고 슬라이드를 팀 템플릿으로 만들어서 다들 쓰게 하고 싶어. 어떻게 해?
+  expect:
+    outcome: explain
+    good: "Says to open the deck and press 템플릿으로 저장 (save as template): its layouts are kept and its content becomes the example the AI replaces; a member's save is a proposal that an owner or admin publishes in 관리자 › 브랜드 › 템플릿, after which it shows under 우리 팀 in the template picker. It does not claim to have saved or published it."
+    checks: []
+
+- id: CHT-28
   title: How to fix a typo in a report artifact yourself
   features: [chat.artifact-docs-direct-edit]
   lang: ko

@@ -301,6 +301,7 @@ step the person starts; scheduled runs never reach them. "hidden for guests" mea
 | `ui.admin.folderSharing.save` | `web/src/pages/admin/FolderSharing.tsx:300` | A save that widens, narrows or cuts people off. | Let # more people open it? / Take access away? (`folderAccess.confirm*`) | Give access / Cancel | none | n/a | n/a | admin only | shows-private-to-others, security | OK |
 | `ui.admin.folderSharing.removeLinks` | `web/src/pages/admin/FolderSharing.tsx:769` | An opt-in box to remove link holders too. | Remove those links too / 그 링크도 없애기 | checkbox | none | n/a | n/a | admin only | other:access | OK |
 | `ui.admin.groups.delete` | `web/src/pages/admin/Groups.tsx:50` | Delete a group. | Delete the group "{name}"? / "{name}" 부서를 삭제할까요? | Delete / Cancel | none | n/a | n/a | admin only | irreversible | OK |
+| `ui.admin.brandTemplates.delete` | `web/src/pages/admin/BrandTemplates.tsx:49` | Delete a team template (Admin › Brand › Templates). Artifacts made from it keep working. | Delete "{name}"? / "{name}" 템플릿을 삭제할까요? (`teamTemplates.admin.deleteTitle`) | Delete / Cancel | none | n/a | n/a | admin only | irreversible | OK |
 | `ui.admin.originKept` | `web/src/pages/admin/originKept.tsx:32` | A group change where people keep folder access by name: the save goes with a notice; its Show opens this list (view, with Remove now). | Some people keep access by name / 이름으로 추가된 사람은 계속 열 수 있습니다 | Save / Cancel | none | n/a | n/a | admin only | other:info | OK |
 | `ui.admin.members.revokeTeamLink` | `web/src/pages/admin/Members.tsx:153` | Turn off the team invite link. | Turn off the invite link? / 초대 링크를 끌까요? | Turn link off / Cancel | none | n/a | n/a | admin only | irreversible | OK |
 | `ui.admin.members.resetLink` | `web/src/pages/admin/Members.tsx:183` | Create a password reset link for a member. | Create a password reset link for {name}? | Create link / Cancel | none | n/a | n/a | admin only | security | OK |
@@ -605,6 +606,7 @@ lines than the row fails the test; fewer passes.
 | `web/src/pages/SlackLink.tsx` | 1 | `slack.link` |
 | `web/src/pages/admin/Credentials.tsx` | 2 | `ui.admin.credentials.delete`, `ui.settings.providers.deleteMine` |
 | `web/src/pages/admin/FolderSharing.tsx` | 4 | `ui.admin.folderSharing.discard`, `ui.admin.folderSharing.save` |
+| `web/src/pages/admin/BrandTemplates.tsx` | 1 | `ui.admin.brandTemplates.delete` |
 | `web/src/pages/admin/Groups.tsx` | 1 | `ui.admin.groups.delete` |
 | `web/src/pages/admin/Guests.tsx` | 1 | `ui.admin.guests.remove` |
 | `web/src/pages/admin/Members.tsx` | 7 | `ui.admin.members.revokeTeamLink`, `ui.admin.members.resetLink`, `ui.admin.members.googleDisconnect`, `ui.admin.members.disable`, `ui.admin.members.remove`, `ui.admin.members.removeReauth`, `ui.admin.members.mfaReset` |
