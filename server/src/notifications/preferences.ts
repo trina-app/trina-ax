@@ -82,6 +82,8 @@ export function eventEnabled(p: NotificationPreferences, event: NotificationEven
     case 'project.joined': return true
     // someone added the person to a group chat (shown always, never pushed: Notifications.roomAdded)
     case 'room.added': return true
+    // a mention in a comment on an artifact (shown always, never pushed: Notifications.artifactCommentMention)
+    case 'artifact.comment_mention': return true
     // someone shared a chat with the person (shown always, Notifications.chatShared); its push follows "Chats shared
     // with me" (pushEventEnabled)
     case 'chat.shared': return true

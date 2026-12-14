@@ -130,16 +130,21 @@ export type PushEventType = z.infer<typeof PushEventType>
  * (room_app_notices; a push too: PushEventType), and room_app.leaver to the people who may manage an app in a room
  * when someone who was shown its address can no longer manage it (room_app_leaver_notices, migration 352; docs/DECISIONS.md
  * "Apps posting in rooms"). */
-export const NotificationEventType = z.enum([...PushEventType.options, 'skill.suggested', 'skill.reviewed', 'dev_env.job', 'dev_env.box', 'integration.request', 'onboarding.ai_request', 'team.joined', 'onboarding.first_run', 'account.deletion_request', 'integration.template', 'integration.template_reconnect', 'drive.share_reconnect', 'skills.merge_waiting', 'credential.change', 'owner.transferred', 'project.joined', 'service.request', 'service.ready', 'service.closed', 'files.stored_key', 'account.reset_link', 'hosting.key_copied', 'hosting.exported', 'relay.address_moved', 'engine.start_failed', 'storage.filling', 'storage.cleanup', 'account.deletion_due', 'room_app.leaver', 'file.access_answered', 'file.unshared_by_move', 'access.answered', 'chat.lost', 'chat.left', 'account.google_connected', 'group.deleted', 'room.added'])
+export const NotificationEventType = z.enum([...PushEventType.options, 'skill.suggested', 'skill.reviewed', 'dev_env.job', 'dev_env.box', 'integration.request', 'onboarding.ai_request', 'team.joined', 'onboarding.first_run', 'account.deletion_request', 'integration.template', 'integration.template_reconnect', 'drive.share_reconnect', 'skills.merge_waiting', 'credential.change', 'owner.transferred', 'project.joined', 'service.request', 'service.ready', 'service.closed', 'files.stored_key', 'account.reset_link', 'hosting.key_copied', 'hosting.exported', 'relay.address_moved', 'engine.start_failed', 'storage.filling', 'storage.cleanup', 'account.deletion_due', 'room_app.leaver', 'file.access_answered', 'file.unshared_by_move', 'access.answered', 'chat.lost', 'chat.left', 'account.google_connected', 'group.deleted', 'room.added', 'artifact.comment_mention'])
 export type NotificationEventType = z.infer<typeof NotificationEventType>
 export const InboxNotification = z.object({
   id: z.string(), eventType: NotificationEventType, sourceId: z.string(), code: NotificationEventType,
-  createdAt: z.string(), readAt: z.string().nullable(), chatId: z.string().nullable(), link: z.enum(['chat', 'connections', 'skills', 'project', 'integrations', 'admin_credentials', 'room', 'admin_members', 'admin_connectors', 'account_deletion', 'file', 'chat_thread', 'admin_storage', 'sent_files']).nullable(),
+  createdAt: z.string(), readAt: z.string().nullable(), chatId: z.string().nullable(), link: z.enum(['chat', 'connections', 'skills', 'project', 'integrations', 'admin_credentials', 'room', 'admin_members', 'admin_connectors', 'account_deletion', 'file', 'chat_thread', 'admin_storage', 'sent_files', 'artifact']).nullable(),
   /** 'room.added' only (room_added_notices; docs/decisions/20261202-activity-quiet-cleanup.md): someone added me to a group
    * chat or a private channel. Who did (a name while the account is there) and the chat while I am still in it: its id
    * and its own name (null: an unnamed group chat). `gone`: I am no longer in it (no link, no name). Never pushed.
    * Older servers omit it */
   roomAdded: z.object({ by: z.string().nullable(), roomId: z.string().nullable(), name: z.string().nullable(), gone: z.literal(true).optional() }).optional(),
+  /** 'artifact.comment_mention' only (artifact_comment_notices; docs/decisions/20261214-artifacts-comments.md): `by`
+   * mentioned me in a comment on the artifact `title` (link 'artifact' opens /a/<artifactId>?comment=<commentId>). Read
+   * when the notice is read and only while I still open the artifact; `gone`: I no longer do, or the comment is gone (no
+   * title, no link, never the comment's words). Never pushed. Older servers omit it */
+  artifactComment: z.object({ by: z.string().nullable(), title: z.string().nullable(), artifactId: z.string().nullable(), commentId: z.string().nullable(), gone: z.literal(true).optional() }).optional(),
   /** scheduled runs only: succeeded / finished with problems / failed (the inbox text follows it; older servers omit it) */
   outcome: ScheduleRunOutcome.nullable().optional(),
   /** 'chat.message' only (listed: a mention of me in a shared chat; a push's signed-in fetch: any): the message a tap
@@ -469,6 +474,8 @@ export function activityTabHas(item: Pick<InboxNotification, 'code' | 'room' | '
   if (item.code === 'chat.thread_reply') return tab === 'threads' || (tab === 'mentions' && !!item.chatThread?.mention)
   // a shared chat's message: a mention of me (while I still see the chat) is one; a plain message never is
   if (item.code === 'chat.message') return tab === 'mentions' && !!item.chatMessage?.mention
+  // a comment on an artifact that mentions me (docs/decisions/20261214-artifacts-comments.md)
+  if (item.code === 'artifact.comment_mention') return tab === 'mentions'
   const room = item.room
   if (!room || (item.code !== 'room.dm' && item.code !== 'room.mention')) return false
   if (tab === 'dms') return room.kind === 'dm' || room.kind === 'group'

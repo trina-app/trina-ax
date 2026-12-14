@@ -18,6 +18,7 @@ const GROUP_TITLES: Record<keyof typeof API_GROUPS, string> = {
   FILES: 'Files',
   ARTIFACTS: 'Artifacts',
   ARTIFACT_DOCS: 'Artifacts from templates (the viewer)',
+  ARTIFACT_COMMENTS: 'Comments on artifacts',
   JOBS: 'Jobs',
   LOCAL_APPS: 'Apps on your computer',
   BROWSER: 'In-app browser',

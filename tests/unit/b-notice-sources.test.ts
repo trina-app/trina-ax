@@ -15,7 +15,7 @@ const LISTED = [
   'project_notices', 'service_request_notices', 'service_request_closed_notices', 'stored_key_file_notices', 'reset_link_notices',
   'hosting_notices', 'engine_start_notices', 'storage_notices', 'room_app_notices', 'room_app_leaver_notices', 'chat_share_notices',
   'file_share_notices', 'chat_thread_notices', 'access_request_notices', 'chat_lost_notices', 'chat_left_notices',
-  'google_connect_notices', 'group_notices', 'room_added_notices',
+  'google_connect_notices', 'group_notices', 'room_added_notices', 'artifact_comment_notices',
 ]
 /** Kept as notices but never listed: an AI chat's answer (the chat list's markers show it), a person's message in a
  * shared chat, to Trina or to the people (the chat row's number shows it; a mention of me in either is listed through

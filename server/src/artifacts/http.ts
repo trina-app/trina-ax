@@ -46,7 +46,7 @@ const ctxOf = (ctx: AppContext, userId: string): ToolCtx => ({ user: ctx.files.p
 
 /** openDoc as an HTTP answer: not readable (or no such artifact) is 404, a version no longer kept is 404 version_gone,
  * a file no longer readable as an artifact is 409 bad_file. */
-function open(ctx: AppContext, userId: string, id: string, version?: number): { c: ToolCtx; o: Opened } {
+export function open(ctx: AppContext, userId: string, id: string, version?: number): { c: ToolCtx; o: Opened } {
   let c: ToolCtx
   try { c = ctxOf(ctx, userId) } catch { throw new HttpError('not_found') }
   try { return { c, o: openDoc(ctx, c, id, version, { grants: true }) } } catch (e) { throw trashedOr(ctx, userId, id, httpOf(e)) }
@@ -73,7 +73,7 @@ function httpOf(e: unknown): unknown {
   return e
 }
 
-const canWrite = (ctx: AppContext, c: ToolCtx, rel: string) => {
+export const canWrite = (ctx: AppContext, c: ToolCtx, rel: string) => {
   if (c.user.role === 'guest') return false
   try { const r = authorize(ctx.files.fx, ctx.files.rules(), c.user, rel, 'write'); return !!r.exists } catch { return false }
 }

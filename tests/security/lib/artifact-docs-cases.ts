@@ -8,6 +8,7 @@
 import { TurnFiles } from '../../../server/src/files/service'
 import { createDoc, docRow, saveVersion } from '../../../server/src/artifacts/store'
 import { resetArtifactDocRestores } from '../../../server/src/artifacts/http'
+import { resetArtifactCommentLimits } from '../../../server/src/artifacts/comments'
 import { resetArtifactExportCounts } from '../../../server/src/artifacts/export'
 import { artifactTemplate } from '../../../server/src/artifacts/catalogue'
 import { deck, dropTestTemplates, TEST_SLIDES, useTestTemplates } from '../../lib/artifact-test-template'
@@ -61,6 +62,14 @@ function aliceTeamDoc(w: World): Promise<string> {
   return teamMade
 }
 
+/** a comment of alice's on her artifact, its words carrying her canary (a new one per call: a delete takes one) */
+async function aliceComment(w: World): Promise<{ doc: string; id: string }> {
+  const doc = await aliceDoc(w)
+  const id = uuidv7()
+  w.inst.ctx.db.query("INSERT INTO artifact_comments (id, doc_id, version, page, author_id, body, created_at) VALUES (?, ?, 1, 0, 'alice', ?, ?)").run(id, doc, `note ${C.aliceArtifact}`, new Date().toISOString())
+  return { doc, id }
+}
+
 /** everyone but alice: the 404 of a missing artifact (anon 401, a forced password change 403), never her canary */
 const onlyAlice = (r: { status: number; text: string }, _w: World, who: string) => {
   if (who === 'memberIn') { if (r.status !== 200) throw new Error(`alice got ${r.status} for her own artifact`); return }
@@ -101,6 +110,21 @@ export const ARTIFACT_DOC_SPECS: Record<string, Spec> = {
       if (who === 'memberIn') { if (![200, 409, 429].includes(r.status)) throw new Error(`alice could not ask for an edit: ${r.status} ${r.text}`); return }
       onlyAlice(r, w, who)
     } },
+  // comments (docs/decisions/20261214-artifacts-comments.md): every route opens the artifact first, so alice only;
+  // everyone else the 404 of a missing artifact, never her comment's words or her canary
+  listArtifactDocComments: { build: (c, w) => withTemplates(async () => { await aliceComment(w); return c.get(`/api/artifact-docs/${await aliceDoc(w)}/comments`) }), scope: 'users-alice', check: onlyAlice },
+  postArtifactDocComment: { build: (c, w) => withTemplates(async () => { resetArtifactCommentLimits(); return c.post(`/api/artifact-docs/${await aliceDoc(w)}/comments`, { body: 'a note', version: 1, page: 0 }) }), scope: 'users-alice', check: onlyAlice },
+  resolveArtifactDocComment: { build: (c, w) => withTemplates(async () => { const m = await aliceComment(w); return c.post(`/api/artifact-docs/${m.doc}/comments/${m.id}/resolve`, { resolved: true }) }), scope: 'users-alice', check: onlyAlice },
+  deleteArtifactDocComment: { build: (c, w) => withTemplates(async () => { const m = await aliceComment(w); return c.del(`/api/artifact-docs/${m.doc}/comments/${m.id}`) }), scope: 'users-alice', check: onlyAlice },
+  // apply with the AI: alice may (200, or the request box's 409 / 429); everyone else the 404 and nothing is queued
+  applyArtifactDocComment: { build: (c, w) => withTemplates(async () => { const m = await aliceComment(w); return c.post(`/api/artifact-docs/${m.doc}/comments/${m.id}/apply`, {}) }), scope: 'users-alice',
+    check: (r, w, who) => {
+      // (alice's own answer carries her comment, canary and all)
+      if (who === 'memberIn') { if (![200, 409, 429].includes(r.status)) throw new Error(`alice could not apply her comment: ${r.status} ${r.text}`); return }
+      if (r.text.includes(C.aliceArtifact)) throw new Error(`${who} learned of alice's artifact through apply`)
+      onlyAlice(r, w, who)
+    } },
+  listArtifactDocCommentPeople: { build: (c, w) => withTemplates(async () => c.get(`/api/artifact-docs/${await aliceDoc(w)}/comment-people`)), scope: 'users-alice', check: onlyAlice },
   // the cards of a chat two people see (Team plan's shared chat: alice and erin): alice gets her card; erin sees the
   // chat but cannot read the file, so its card is left out and nothing of it reaches her; everyone else: the chat's 404
   listChatArtifactDocs: { build: (c, w) => withTemplates(async () => { await aliceTeamDoc(w); return c.get(`/api/chats/${w.ids.teamChat}/artifact-docs`) }), scope: 'team-chat',
