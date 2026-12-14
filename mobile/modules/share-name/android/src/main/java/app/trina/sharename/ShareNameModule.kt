@@ -6,6 +6,7 @@
 package app.trina.sharename
 
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
 import expo.modules.kotlin.exception.CodedException
@@ -34,6 +35,20 @@ class ShareNameModule : Module() {
 
   override fun definition() = ModuleDefinition {
     Name("ShareName")
+
+    /**
+     * The text or link that came with shared files (EXTRA_TEXT), or null. expo-sharing reads EXTRA_TEXT only for a
+     * SEND of text/plain; for a picture or a file it reads EXTRA_STREAM alone, and SEND_MULTIPLE never reads the text,
+     * so a picture shared with its link or caption (Chrome's Web Share, an image with its page link, a messenger)
+     * arrived without it. Read from the intent expo-sharing holds, so it goes when that is cleared.
+     */
+    Function("sharedText") {
+      val intent = heldShare() ?: return@Function null
+      if (intent.action != Intent.ACTION_SEND && intent.action != Intent.ACTION_SEND_MULTIPLE) return@Function null
+      // expo-sharing already gives this one's text
+      if (intent.action == Intent.ACTION_SEND && intent.type == "text/plain") return@Function null
+      sharedText(intent)
+    }
 
     /** null: not a file this app may read as shared; else its display name and size as the provider tells them (null
      * when it has none). Only the provider's columns: never a read of the file (a pipe would be downloaded whole). */
@@ -71,6 +86,26 @@ class ShareNameModule : Module() {
       // off the modules' shared queue: a slow provider (a picture downloaded from the cloud) holds only this copy
       withContext(Dispatchers.IO) { copyShared(context, uri, dest, max) }
     }
+  }
+
+  /**
+   * The share intent expo-sharing keeps (expo.modules.sharing.SharingSingleton.intent; cleared by its
+   * clearSharedPayloads). By name: expo-sharing comes prebuilt (an AAR, not a Gradle project this module can depend on).
+   * Null when it is not there.
+   */
+  private fun heldShare(): Intent? = try {
+    val singleton = Class.forName("expo.modules.sharing.SharingSingleton")
+    singleton.getMethod("getIntent").invoke(singleton.getField("INSTANCE").get(null)) as? Intent
+  } catch (e: Exception) { null }
+
+  /** EXTRA_TEXT as a String, a CharSequence (a styled text) or a list of them (some apps send one per file). */
+  private fun sharedText(intent: Intent): String? {
+    val text = try {
+      intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
+        ?: intent.getCharSequenceArrayListExtra(Intent.EXTRA_TEXT)?.mapNotNull { it?.toString()?.trim() }?.filter { it.isNotEmpty() }?.distinct()?.joinToString("\n")
+    } catch (e: Exception) { null }
+    // the app cuts it to its own limit (MAX_SHARE_TEXT); this only keeps a huge extra off the bridge
+    return text?.trim()?.take(16_000)?.ifEmpty { null }
   }
 
   private fun copyShared(context: Context, uri: String, dest: String, max: Double): Double {
