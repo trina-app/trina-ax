@@ -250,27 +250,29 @@ export function TwoStepSignIn({ phone, frame }: { phone: boolean; frame?: (child
   if (phone) {
     return (
       <>
+        {/* the rows with a description under the name show every line of it (wrap="all"): two lines cut the passkeys'
+            and the trusted devices' at 390 px */}
         <PhoneListGroup title={t('settings.twoStep.title')} labelId="security-two-step-title" footer={t('settings.twoStep.desc')} testId="security-two-step">
           {passkeyRow && (
-            <PhoneListRow icon={<Fingerprint size={16} />} wrap
+            <PhoneListRow icon={<Fingerprint size={16} />} wrap="all"
               title={<span className="block min-w-0"><span className="block">{t('settings.twoStep.passkeys')}</span><span className="block text-xs text-faint">{t('settings.twoStep.passkeysDesc')}</span>{addPasskey.error && <span role="alert" className="block text-xs text-danger" data-testid="two-step-passkey-error">{addPasskey.error}</span>}</span>}
               value={passkeyHere ? t('settings.twoStep.add') : undefined}
               onClick={passkeyHere && !addPasskey.busy ? () => run('add-passkey') : undefined} testId="two-step-passkeys" />
           )}
           {(passkeys ?? []).map((p) => (
-            <PhoneListRow key={p.id} icon={<Fingerprint size={16} />} wrap
+            <PhoneListRow key={p.id} icon={<Fingerprint size={16} />} wrap="all"
               title={<span className="block min-w-0"><span className="block [overflow-wrap:anywhere]">{p.name}</span><span className={p.suspect ? 'block text-xs text-warn' : 'block text-xs text-faint'}>{passkeyMeta(p)}</span></span>}
               value={t('settings.twoStep.remove')} onClick={() => run(`remove-passkey:${p.id}`)} testId="two-step-passkey" />
           ))}
           {s.googleLinked && (
-            <PhoneListRow icon={<ShieldCheck size={16} />} wrap
+            <PhoneListRow icon={<ShieldCheck size={16} />} wrap="all"
               title={<span className="block min-w-0"><span className="block">{t('settings.twoStep.google')}</span><span className="block text-xs text-faint">{t('settings.twoStep.googleDesc')}</span></span>}
               value={s.methods.google ? t('settings.twoStep.on') : undefined} testId="two-step-google" />
           )}
           {/* noun titles, the state and the action on the right (QA 2026-12-05: "Make new codes" and "Forget all" read as
               the rows' names) */}
           {smsRow && (
-            <PhoneListRow icon={<MessageSquare size={16} />} wrap
+            <PhoneListRow icon={<MessageSquare size={16} />} wrap="all"
               title={<span className="block min-w-0"><span className="block">{t('settings.twoStep.sms')}</span><span className={smsWarn ? 'block text-xs text-warn' : 'block text-xs text-faint'} data-testid="two-step-sms-desc">{smsDesc}</span><span className="block text-xs text-faint" data-testid="two-step-sms-warning">{t('settings.twoStep.smsWarning')}</span></span>}
               value={s.sms ? `${t('settings.twoStep.on')} · ${t('settings.twoStep.remove')}` : t('settings.twoStep.add')}
               onClick={() => run(s.sms ? 'remove-sms' : 'add-sms')} testId="two-step-sms" />
@@ -278,7 +280,7 @@ export function TwoStepSignIn({ phone, frame }: { phone: boolean; frame?: (child
           {smsRow && s.sms && s.smsAvailable && (
             <PhoneListRow icon={<MessageSquare size={16} />} title={t('settings.twoStep.smsChange')} onClick={() => run('add-sms')} testId="two-step-sms-change" />
           )}
-          <PhoneListRow icon={<Smartphone size={16} />}
+          <PhoneListRow icon={<Smartphone size={16} />} wrap="all"
             title={<span className="block min-w-0"><span className="block truncate">{t('settings.twoStep.app')}</span>{s.broken && <span className="block text-xs text-warn">{appDesc}</span>}</span>}
             value={s.methods.totp ? (s.broken ? t('settings.twoStep.remove') : `${t('settings.twoStep.on')} · ${t('settings.twoStep.remove')}`) : t('settings.twoStep.add')}
             onClick={() => run(s.methods.totp ? 'remove' : 'add')} testId="two-step-app" />
@@ -291,7 +293,7 @@ export function TwoStepSignIn({ phone, frame }: { phone: boolean; frame?: (child
             testId="two-step-renew"
           />
           <PhoneListRow
-            icon={<MonitorSmartphone size={16} />} wrap
+            icon={<MonitorSmartphone size={16} />} wrap="all"
             title={<span className="block min-w-0"><span className="block truncate">{t('settings.twoStep.trusted')}</span><span className="block text-xs text-faint">{trustedList}</span></span>}
             value={devices?.length ? t('settings.twoStep.forget') : undefined}
             onClick={devices?.length && !forgetting ? () => void forget() : undefined}
