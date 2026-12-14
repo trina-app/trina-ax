@@ -8850,7 +8850,7 @@ export const ja: Record<MessageKey, string> = {
   "artifactDoc.direct.block.other": "この部分",
   "artifactDoc.direct.historyLine": "直接編集 · {who}",
   "artifactDoc.direct.problem.empty": "空のままでは保存できません",
-  "artifactDoc.direct.problem.tooLong": "{max}文字まで入力できます",
+  "artifactDoc.direct.problem.tooLong": "{max, plural, one {#文字まで入力できます} other {#文字まで入力できます}}",
   "artifactDoc.direct.problem.control": "改行や見えない制御文字を削除してください",
   "artifactDoc.direct.problem.fit": "ページの枠に収まりません。少し短くしてください",
   "artifactDoc.direct.problem.other": "このままでは保存できません",

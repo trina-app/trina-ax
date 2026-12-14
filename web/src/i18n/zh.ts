@@ -8822,7 +8822,7 @@ export const zh: Record<MessageKey, string> = {
   "artifactDoc.direct.block.other": "这一部分",
   "artifactDoc.direct.historyLine": "直接编辑 · {who}",
   "artifactDoc.direct.problem.empty": "不能为空",
-  "artifactDoc.direct.problem.tooLong": "最多 {max} 个字符",
+  "artifactDoc.direct.problem.tooLong": "{max, plural, one {最多 # 个字符} other {最多 # 个字符}}",
   "artifactDoc.direct.problem.control": "请删除换行或隐藏的控制字符",
   "artifactDoc.direct.problem.fit": "太长，页面上放不下，请缩短",
   "artifactDoc.direct.problem.other": "无法按现在的内容保存",
