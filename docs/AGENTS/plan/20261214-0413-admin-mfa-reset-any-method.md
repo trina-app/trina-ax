@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-14 04:13
 - Branch: `fix/admin-mfa-reset-any-method`
-- Status: in progress
+- Status: done
 - Where: server/src/auth, server/src/routes/admin.ts, web settings, i18n. Why: a release blocker in the admin
   two-step check (see docs/REPOSITORY-RULES.md)
 - Version impact: patch: a backward-compatible fix; the reset item shows where it was promised (docs/MFA-RESET.md)
@@ -49,4 +49,8 @@ No migration. Owner-only list; the reset path itself is unchanged. Wording in 6 
 
 ## Result
 
-(filled in at the end)
+Built as planned in https://github.com/trina-app/trina-ax/pull/1490. Added after the review: the other lines that
+spoke of a lost phone or the authenticator app only (the reset dialog, "lost everything" help, the recovery-code file
+note, the reset notice) are method-neutral too, and removing your own authenticator app is told as its own notice
+(`signin_mfa_app_removed`) instead of as a reset. The test also checks the known networks, the step-up lock and that a
+number still being confirmed does not count.

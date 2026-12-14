@@ -120,9 +120,9 @@ describe('step-up method changes are told; the owner sees who has a method', () 
       expect(new Set((await owner.call('GET', '/api/admin/users')).mfaOn)).toEqual(new Set([ownerId, adam.id]))
       await adam.client.call('POST', '/api/me/mfa/recovery-codes')
       expect(notices('signin_mfa_codes_renewed')).toEqual(['adam', 'olga'])
-      // the admin removes their own authenticator (a stepped-up sign-in): told as a reset; no method, no codes left
+      // the admin removes their own authenticator (a stepped-up sign-in): told as that removal; no method, no codes left
       await adam.client.call('DELETE', '/api/me/mfa/totp')
-      expect(notices('signin_mfa_reset')).toEqual(['adam', 'olga'])
+      expect(notices('signin_mfa_app_removed')).toEqual(['adam', 'olga'])
       expect(h.ctx.db.query('SELECT COUNT(*) AS n FROM user_mfa_recovery WHERE user_id = ?').get(adam.id)).toEqual({ n: 0 })
       expect((await owner.call('GET', '/api/admin/users')).mfaOn).toEqual([ownerId])
       h.ctx.db.query('DELETE FROM credential_change_notices').run()
@@ -151,6 +151,7 @@ describe('the owner resets a person whose only way is a passkey or a text number
       const ownerId = (await owner.call('GET', '/api/me')).user.id
       const pia = await addMember(h, owner, { username: 'pia', role: 'admin', ip: '10.0.3.1' })
       const sam = await addMember(h, owner, { username: 'sam', role: 'admin', ip: '10.0.3.2' })
+      const pat = await addMember(h, owner, { username: 'pat', role: 'admin', ip: '10.0.3.3' })
       const db = h.ctx.db
       const at = new Date(h.auth.now()).toISOString()
       // pia: one passkey (and an open challenge), nothing else
@@ -159,11 +160,15 @@ describe('the owner resets a person whose only way is a passkey or a text number
       // sam: a verified text number (and a sent code), nothing else; a pending number alone would not count
       db.query("INSERT INTO mfa_sms (id, user_id, phone_enc, last4, country, consent_at, verified_at, created_at) VALUES ('sm1', ?, 'e', '1234', 'KR', ?, ?, ?)").run(sam.id, at, at, at)
       db.query("INSERT INTO mfa_sms_codes (id, user_id, sms_id, session_id, purpose, code_hash, expires_at, used_at, result, created_at) VALUES ('sc1', ?, 'sm1', 's', 'step_up', NULL, ?, NULL, 'accepted', ?)").run(sam.id, at, at)
-      // both: recovery codes, a trusted device and a stepped-up sign-in
+      // pat: a number still being confirmed only: no way yet, so not in mfaOn
+      db.query("INSERT INTO mfa_sms (id, user_id, phone_enc, last4, country, consent_at, verified_at, created_at) VALUES ('sm2', ?, 'e', '5678', 'KR', ?, NULL, ?)").run(pat.id, at, at)
+      // both: recovery codes, a trusted device, a stepped-up sign-in, a known network and a step-up lock
       for (const [u, method] of [[pia.id, 'passkey:pk1'], [sam.id, 'sms:sm1']] as const) {
         db.query("INSERT INTO user_mfa_recovery (user_id, code_hash) VALUES (?, 'h')").run(u)
         trustDevice(db, u, { client: 'web', userAgent: null }, h.auth.now(), method)
         db.query('UPDATE sessions SET mfa_at = ?, mfa_checked_at = ? WHERE user_id = ?').run(at, at, u)
+        db.query("INSERT INTO mfa_code_nets (user_id, net, last_at) VALUES (?, '10.0.3.0', ?)").run(u, at)
+        db.query('UPDATE users SET step_up_locked_until = ? WHERE id = ?').run(at, u)
       }
       expect(new Set((await owner.call('GET', '/api/admin/users')).mfaOn)).toEqual(new Set([ownerId, pia.id, sam.id]))
       // the same rows for both, after a reset: none
@@ -177,8 +182,10 @@ describe('the owner resets a person whose only way is a passkey or a text number
         ['mfa_trusted_devices', 'SELECT COUNT(*) AS n FROM mfa_trusted_devices WHERE user_id = ?'],
         ['stepped_up_sessions', 'SELECT COUNT(*) AS n FROM sessions WHERE user_id = ? AND (mfa_at IS NOT NULL OR mfa_checked_at IS NOT NULL)'],
         ['google', 'SELECT COUNT(*) AS n FROM users WHERE id = ? AND google_mfa_seen_at IS NOT NULL'],
+        ['mfa_code_nets', 'SELECT COUNT(*) AS n FROM mfa_code_nets WHERE user_id = ?'],
+        ['locked', 'SELECT COUNT(*) AS n FROM users WHERE id = ? AND step_up_locked_until IS NOT NULL'],
       ] as const).map(([k, q]) => [k, (db.query(q).get(u) as { n: number }).n]))
-      const none = { user_mfa: 0, user_mfa_recovery: 0, user_webauthn: 0, webauthn_challenges: 0, mfa_sms: 0, mfa_sms_codes: 0, mfa_trusted_devices: 0, stepped_up_sessions: 0, google: 0 }
+      const none = { user_mfa: 0, user_mfa_recovery: 0, user_webauthn: 0, webauthn_challenges: 0, mfa_sms: 0, mfa_sms_codes: 0, mfa_trusted_devices: 0, stepped_up_sessions: 0, google: 0, mfa_code_nets: 0, locked: 0 }
       expect(left(pia.id)).not.toEqual(none)
       expect(left(sam.id)).not.toEqual(none)
       await owner.call('POST', `/api/admin/users/${pia.id}/mfa-reset`, { password: OWNER_PW })

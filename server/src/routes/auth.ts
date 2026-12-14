@@ -348,7 +348,7 @@ export const authRoutes: RouteModule = {
       // no method left: the recovery codes go too (they were a way back to a method that is gone)
       if (!hasStepUpMethod(ctx.db, auth.user.id)) ctx.db.query('DELETE FROM user_mfa_recovery WHERE user_id = ?').run(auth.user.id)
       audit(ctx.db, { actor: auth.user.id, action: 'auth.mfa_removed', target: auth.user.id, detail: { method: 'totp' } })
-      notifySignInChange(ctx, auth.user.id, auth.user.id, 'signin_mfa_reset', { alsoTarget: true, owners: true })
+      notifySignInChange(ctx, auth.user.id, auth.user.id, 'signin_mfa_app_removed', { alsoTarget: true, owners: true })
       return { ok: true as const }
     })
     // Confirm with Google (auth/google-login.ts, intent reauth with the step-up mark): Google's own 2-Step Verification
