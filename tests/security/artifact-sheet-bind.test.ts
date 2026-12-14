@@ -17,6 +17,9 @@
 //     bound table's row into an unbound tile): after (a) a move to shared/ and (b) a later "Can edit" share, in an edit
 //     session. The patch applies to the stand-ins (tool.ts patchBase), never the saved values: the canary is in no new
 //     version's file, no version's pages and no AI read.
+//  10. A sheet no longer live (trashed, its pin dead, its row purged) is never checked against where it was at the save:
+//      a trashed one where it last was and where it was saved, the narrowest of both; dead or purged, stand-ins.
+//  11. The AI read names a sheet where it is now, never the (private) folder of the last save.
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -40,7 +43,7 @@ const FRESH = 'ALICE-SHEET-CANARY-8812'
 const NAME = 'Payroll 8812.csv'
 
 let h: Harness
-let admin: Client, alice: Client, bob: Client, carl: Client, gina: Client
+let owner: Client, admin: Client, alice: Client, bob: Client, carl: Client, gina: Client
 let ids: Record<'alice' | 'bob' | 'carl', string>
 let board = '', sheet = ''
 const tc = (id: string) => ({ user: h.ctx.files.principal(id), turnId: null, files: new TurnFiles() })
@@ -49,7 +52,7 @@ const csv = (note: string) => `Name,Amount,Note\nPro,5,${note}\nBasic,3,x\n`
 beforeAll(async () => {
   h = await harness('sec-artifact-sheet-bind')
   registerBuiltInTemplates()
-  const owner = await withOwner(h)
+  owner = await withOwner(h)
   admin = (await addMember(h, owner, { username: 'adam', role: 'admin' })).client
   const al = await addMember(h, owner, { username: 'alice' })
   const b = await addMember(h, owner, { username: 'bob' })
@@ -427,5 +430,109 @@ describe('9. a KPI label taken from the sheet is the sheet\'s: a stand-in never 
     const { sample } = sampleOf(h.ctx, B1, openDoc(h.ctx, tc(ids.alice), id, 1).file.content)
     clean(JSON.stringify(sample))
     expect(JSON.stringify(sample)).toContain(OWN)
+  }, 60_000)
+})
+
+// 10. A sheet that is no longer live (review of #1501): its pin row trashed (the path it last had is checked, and the
+// path of the last save, the narrowest of both), dead or purged (nobody is known to read it: stand-ins). alice saves a
+// dashboard (in her own folder) bound to shared/Wide 1501.csv: everyone reads it, so the values are kept in the file.
+// She moves the sheet into her own folder (viewers get stand-ins), shares the dashboard with dave, then trashes the
+// sheet. dave must never see the saved canary: pages, the AI read, a copy.
+describe('10. a trashed, dead or purged sheet: never checked against where it was at the save', () => {
+  const WIDE = 'WIDE-CANARY-1501'
+  let dave: Client, daveId = '', id = '', id2 = '', link = ''
+  const wideAt = 'shared/Wide 1501.csv'
+  const mine = () => `users/${ids.alice}/Wide 1501.csv`
+  const clean = (s: string) => { expect(s).not.toContain(WIDE); expect(s).not.toContain('Wide 1501') }
+  async function daveSeesNothing() {
+    resetSheetCache()
+    for (const q of ['', '?refresh=1', '?version=1']) {
+      const r = await dave.try('GET', `/api/artifact-docs/${id}/pages${q}`)
+      expect(r.status).toBe(200)
+      clean(JSON.stringify(r.body))
+    }
+    // a second dashboard in shared/ bound to the same sheet: carl (he reads shared/) through pages and the AI read
+    for (const q of ['', '?refresh=1', '?version=1']) {
+      const r = await carl.try('GET', `/api/artifact-docs/${id2}/pages${q}`)
+      expect(r.status).toBe(200)
+      clean(JSON.stringify(r.body))
+    }
+    const rd = await runArtifactDoc(h.ctx, { action: 'read', id: id2 } as never, tc(ids.carl))
+    expect(rd.isError ? rd.text : '').toBe('')
+    clean(rd.text + JSON.stringify(rd.structured))
+    resetArtifactDocRestores()
+    const cp = await dave.try('POST', `/api/artifact-docs/${id}/copy`, {})
+    expect(cp.status).toBe(200)
+    clean(JSON.stringify(openDoc(h.ctx, tc(daveId), cp.body.id).file.content))
+  }
+
+  beforeAll(async () => {
+    const d = await addMember(h, owner, { username: 'dave' })
+    dave = d.client; daveId = d.id
+    resetSheetCache()
+    fs.writeFileSync(path.join(h.ctx.files.fx.root, wideAt), csv(WIDE))
+    const content: DashboardContent = { tiles: [{ layout: 'table', w: 2, slots: { title: 'Wide' }, bind: { file: wideAt, range: 'A1:C3' } }] }
+    const r = await runArtifactDoc(h.ctx, { action: 'create', template: 'B1', title: 'Wide 10', content } as never, tc(ids.alice))
+    if (r.isError) throw new Error(r.text)
+    id = (r.structured as { id: string }).id
+    const saved = openDoc(h.ctx, tc(ids.alice), id).file.content as DashboardContent
+    link = saved.tiles[0]!.bind!.link!
+    const r2 = await runArtifactDoc(h.ctx, { action: 'create', template: 'B1', title: 'Wide 10 shared', content } as never, tc(ids.alice))
+    if (r2.isError) throw new Error(r2.text)
+    id2 = (r2.structured as { id: string }).id
+    await alice.call('POST', '/api/files/move', { from: docRow(h.ctx.db, id2)!.path, to: 'shared/Wide 10 shared.tboard', confirm: true })
+    expect(docRow(h.ctx.db, id2)!.path.startsWith('shared/')).toBe(true)
+    expect((openDoc(h.ctx, tc(ids.alice), id2).file.content as DashboardContent).tiles[0]!.bind!.link).toBe(link)
+    expect(fs.readFileSync(path.join(h.ctx.files.fx.root, docRow(h.ctx.db, id2)!.path), 'utf8')).toContain(WIDE)
+    // every reader of the dashboard reads the sheet: its values are in the file
+    expect(fs.readFileSync(path.join(h.ctx.files.fx.root, docRow(h.ctx.db, id)!.path), 'utf8')).toContain(WIDE)
+    await alice.call('POST', '/api/files/move', { from: wideAt, to: mine(), confirm: true })
+    expect(fileSharesOf(h.ctx).row(link)).toMatchObject({ state: 'live', path: mine() })
+    const s = await alice.try('PUT', '/api/files/shares', { path: docRow(h.ctx.db, id)!.path, add: [{ subjectType: 'user', subjectId: daveId }], remove: [] })
+    expect(s.status).toBe(200)
+  }, 60_000)
+
+  test('live, in alice\'s own folder: stand-ins for dave', async () => {
+    await daveSeesNothing()
+  }, 60_000)
+
+  test('trashed: checked where it last was (and where it was saved), never only at the old path', async () => {
+    const del = await alice.call('DELETE', `/api/files?path=${encodeURIComponent(mine())}`)
+    expect(del.trashId).toBeTruthy()
+    expect(fileSharesOf(h.ctx).row(link)).toMatchObject({ state: 'trashed', path: mine() })
+    await daveSeesNothing()
+  }, 60_000)
+
+  test('a dead pin: stand-ins', async () => {
+    h.ctx.db.query("UPDATE file_shares SET state = 'dead', trash_id = NULL WHERE id = ?").run(link)
+    await daveSeesNothing()
+  }, 60_000)
+
+  test('a purged row (the trash emptied): stand-ins', async () => {
+    h.ctx.db.query('DELETE FROM file_shares WHERE id = ?').run(link)
+    expect(fileSharesOf(h.ctx).row(link)).toBeNull()
+    await daveSeesNothing()
+  }, 60_000)
+})
+
+// 11. The AI read shows a binding's sheet where it is now (review of #1501 L1): a sheet saved in a private folder and
+// moved to shared/ is shown to carl (who reads shared/) by its shared path, never the private folder's name.
+describe('11. the AI read names the sheet where it is now, never the folder of the last save', () => {
+  test('carl\'s read: shared/…, not the private folder', async () => {
+    resetSheetCache()
+    const dir = `users/${ids.alice}/Secret plans 1501`
+    fs.mkdirSync(path.join(h.ctx.files.fx.root, dir), { recursive: true })
+    fs.writeFileSync(path.join(h.ctx.files.fx.root, `${dir}/L1.csv`), csv('l1'))
+    const content: DashboardContent = { tiles: [{ layout: 'table', w: 2, slots: { title: 'L1' }, bind: { file: `${dir}/L1.csv`, range: 'A1:C3' } }] }
+    const r = await runArtifactDoc(h.ctx, { action: 'create', template: 'B1', title: 'L1 board', content } as never, tc(ids.alice))
+    if (r.isError) throw new Error(r.text)
+    const id = (r.structured as { id: string }).id
+    await alice.call('POST', '/api/files/move', { from: `${dir}/L1.csv`, to: 'shared/L1 1501.csv', confirm: true })
+    await alice.call('POST', '/api/files/move', { from: docRow(h.ctx.db, id)!.path, to: 'shared/L1 board.tboard', confirm: true })
+    const rd = await runArtifactDoc(h.ctx, { action: 'read', id } as never, tc(ids.carl))
+    expect(rd.isError ? rd.text : '').toBe('')
+    const s = rd.text + JSON.stringify(rd.structured)
+    expect(s).toContain('shared/L1 1501.csv')
+    expect(s).not.toContain('Secret plans')
   }, 60_000)
 })
