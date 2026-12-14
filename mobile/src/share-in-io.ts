@@ -16,7 +16,7 @@ const cache = () => new Directory(Paths.cache, 'share-in')
  * (expo-file-system names it after the last part of its address), and its copy as a stream (`copy`: a pipe, which
  * many providers hand over, reads as 0 bytes through a file handle). Null in a build without it: nothing is taken. */
 const shareName = Platform.OS === 'android' ? requireOptionalNativeModule<{
-  look(uri: string): Promise<{ name: string | null } | null>
+  look(uri: string): Promise<{ name: string | null; size?: number | null } | null>
   copy(uri: string, dest: string, max: number): Promise<number>
 }>('ShareName') : null
 /** One read or write of a copy. */
@@ -57,17 +57,19 @@ export function shareInIO(): ShareIO {
     async stat(uri) {
       // Android: only another app's content:// file, with that app's name for it; iPhone: only the extension's copy in
       // the App Group, named as the original. Anything else is not a shared file (null: left out, never read)
-      let name: string | null = null
       if (Platform.OS === 'android') {
+        // the provider's own name and size only: expo-file-system's exists/size would read a pipe whole first
         const look = shareName ? await shareName.look(uri).catch(() => null) : null
         if (!look) return null
-        name = look.name
-      } else if (!inAppGroup(uri)) return null
+        const size = look.size ?? 0
+        return { name: look.name || null, size: Number.isSafeInteger(size) && size > 0 ? size : 0 }
+      }
+      if (!inAppGroup(uri)) return null
       const f = new File(uri)
       if (!f.exists) return null
       let size = 0
       try { size = f.size ?? 0 } catch { size = 0 }
-      return { name: name || f.name || null, size: Number.isSafeInteger(size) && size > 0 ? size : 0 }
+      return { name: f.name || null, size: Number.isSafeInteger(size) && size > 0 ? size : 0 }
     },
     async copy(uri, name, max) {
       const root = cache(); if (!root.exists) root.create({ intermediates: true })

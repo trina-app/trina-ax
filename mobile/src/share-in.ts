@@ -72,10 +72,14 @@ export function sharedName(name: string | null | undefined, mime: string, index:
 export function filePath(uri: string): string | null {
   let p = uri
   if (/^file:/i.test(p)) {
+    const host = /^file:\/\/([^/]*)/i.exec(p)?.[1]
+    if (host && host.toLowerCase() !== 'localhost') return null
     p = p.replace(/^file:(\/\/[^/]*)?/i, '')
+    // an encoded "/", "\\" or NUL would become a folder step (or "..") only when the file is opened
+    if (/%(2f|5c|00)/i.test(p)) return null
     try { p = decodeURI(p) } catch { return null }
   } else if (/^[a-z][a-z0-9+.-]*:/i.test(p)) return null
-  if (!p.startsWith('/') || p.split('/').includes('..')) return null
+  if (!p.startsWith('/') || p.includes('\\') || p.includes('\u0000') || p.split('/').some(part => part === '..' || part === '.')) return null
   return p.replace(/^\/private(?=\/var\/)/, '').replace(/\/+$/, '')
 }
 /** Whether `uri` is a file inside one of `dirs` (file addresses or paths), compared as filePath does: a folder's own

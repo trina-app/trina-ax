@@ -79,6 +79,8 @@ function Sheet() {
   const [query, setQuery] = useState('')
   // the conversation it is going to (one tap sends)
   const [busy, setBusy] = useState<string | null>(null)
+  // the same, at once (a second tap before the next render does not start a second upload)
+  const going = useRef(false)
   // the files already up in a conversation: trying Send again there does not send them twice
   const sent = useRef<{ roomId: string; files: (RoomFile | undefined)[] } | null>(null)
   // a phone (a touch screen, or a phone-wide window): the keyboard does not come up over the list before anything is
@@ -100,7 +102,7 @@ function Sheet() {
   const askShown = !noAi && (!query.trim() || t('shareIn.ask', { ai }).toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))
 
   const ask = () => {
-    if (busy) return
+    if (going.current) return
     // the new-chat box (Home, draft "new"): the files go up there as if picked, the text into the box
     handFilesToComposer('new', share.files, share.text?.trim() || null)
     finishShareIn()
@@ -108,8 +110,8 @@ function Sheet() {
   }
 
   const send = async (to: Room) => {
-    if (busy) return
-    if (nothing) return
+    if (going.current || nothing) return
+    going.current = true
     setBusy(to.id)
     try {
       if (sent.current?.roomId !== to.id) sent.current = { roomId: to.id, files: [] }
@@ -127,6 +129,7 @@ function Sheet() {
       toast({ level: 'success', text: up.length ? t('shareRoom.sentFiles', { room: label(to), n: up.length }) : t('shareRoom.sent', { room: label(to) }), action: { label: t('shareRoom.open'), run: () => navigateTo(`/rooms/${to.id}`) } })
     } catch (e) {
       toast({ level: 'error', text: errorText(e, locale, t('error.network')) })
+      going.current = false
       setBusy(null)
     }
   }
@@ -166,7 +169,7 @@ function Sheet() {
       </div>
       <ul id={`${id}-list`} role="listbox" aria-label={t('shareIn.title')} tabIndex={-1} className="pt-3 outline-none" data-testid="share-in-list">
         {askShown && (
-          <li role="option" aria-selected={false} onClick={ask} className={clsx(ROOM_OPTION_CLS, 'cursor-pointer hover:bg-hover')} data-testid="share-in-ask">
+          <li role="option" aria-selected={false} tabIndex={0} onClick={ask} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); ask() } }} className={clsx(ROOM_OPTION_CLS, 'cursor-pointer outline-none hover:bg-hover focus-visible:ring-2 focus-visible:ring-accent')} data-testid="share-in-ask">
             <span className="flex size-[22px] shrink-0 items-center justify-center rounded-md bg-accent-soft text-accent-text"><TrinaStar size={14} /></span>
             <span className="min-w-0 flex-1">
               <span className="block truncate font-medium text-ink">{t('shareIn.ask', { ai })}</span>
@@ -181,20 +184,23 @@ function Sheet() {
         ) : (
           hits.map((r) => {
             const takes = !nothing && (!files || roomTakesFiles(r)) && (!busy || busy === r.id)
-            const going = busy === r.id
+            const sending = busy === r.id
             return (
               <li
                 key={r.id}
                 role="option"
-                aria-selected={going}
+                aria-selected={sending}
                 aria-disabled={!takes || undefined}
-                aria-busy={going || undefined}
+                aria-busy={sending || undefined}
+                // a keyboard (the Mac app's share menu) sends with Enter or Space, as a tap does
+                tabIndex={takes ? 0 : -1}
                 onClick={() => { if (takes) void send(r) }}
-                className={clsx(ROOM_OPTION_CLS, takes ? 'cursor-pointer' : 'opacity-50', going ? 'bg-accent-soft' : takes && 'hover:bg-hover')}
+                onKeyDown={(e) => { if (takes && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); void send(r) } }}
+                className={clsx(ROOM_OPTION_CLS, 'outline-none focus-visible:ring-2 focus-visible:ring-accent', takes ? 'cursor-pointer' : 'opacity-50', sending ? 'bg-accent-soft' : takes && 'hover:bg-hover')}
                 data-testid="share-in-room"
                 data-room-id={r.id}
               >
-                <RoomOptionLabel room={r} end={going ? <Spinner className="shrink-0" /> : !files || roomTakesFiles(r) ? null : <span className="shrink-0 text-xs text-faint">{t('shareIn.noFiles')}</span>} />
+                <RoomOptionLabel room={r} end={sending ? <Spinner className="shrink-0" /> : !files || roomTakesFiles(r) ? null : <span className="shrink-0 text-xs text-faint">{t('shareIn.noFiles')}</span>} />
               </li>
             )
           })

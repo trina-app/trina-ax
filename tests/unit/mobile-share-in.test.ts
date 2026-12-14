@@ -104,6 +104,10 @@ test('the iPhone App Group: the extension\'s /private/var address is inside the 
   expect(inFolders(group, [group])).toBe(false)
   expect(inFolders(`${group}../x.png`, [group])).toBe(false)
   expect(inFolders(`${group}%2E%2E/x.png`, [group])).toBe(false)
+  // an encoded "/" or "\\" would become a folder step only when the file is opened; another host; a "." step
+  for (const way of ['..%2F..%2FData%2Fcookies', '..%2f..%2fx', '..%5C..%5Cx', 'a%00.png', './x.png']) expect(inFolders(`${group}${way}`, [group])).toBe(false)
+  expect(inFolders(shared.replace('file:///', 'file://elsewhere/'), [group])).toBe(false)
+  expect(inFolders(shared.replace('file:///', 'file://localhost/'), [group])).toBe(true)
   expect(inFolders('content://media/external/images/media/1', [group])).toBe(false)
   expect(inFolders('file:///private/var/mobile/Containers/Data/Application/Z/Library/Cookies/Cookies.binarycookies', [group])).toBe(false)
   expect(inFolders(shared, [])).toBe(false)
@@ -118,7 +122,11 @@ test('the phone\'s copies: the iPhone checks the App Group by path (inFolders), 
   expect(io).toContain('shareName.copy(uri, to.uri, max)')
   const kt = fs.readFileSync(path.resolve(import.meta.dir, '../../mobile/modules/share-name/android/src/main/java/app/trina/sharename/ShareNameModule.kt'), 'utf8')
   // the copy refuses what look refuses (another app\'s content:// file only) and writes only under cache/share-in
-  expect(kt).toMatch(/AsyncFunction\("copy"\)[\s\S]*shared\(context, uri\) \?: throw ShareNotSharedException\(\)/)
+  expect(kt).toMatch(/AsyncFunction\("copy"\) Coroutine[\s\S]*withContext\(Dispatchers\.IO\) \{ copyShared\(/)
+  expect(kt).toMatch(/fun copyShared[\s\S]*shared\(context, uri\) \?: throw ShareNotSharedException\(\)/)
+  // the size comes from the provider's columns, never a read (a pipe would be downloaded whole before the capped copy)
+  expect(kt).toContain('OpenableColumns.SIZE')
+  expect(io).toMatch(/look\.size/)
   expect(kt).toContain('File(context.cacheDir, "share-in")')
   expect(kt).toContain('openInputStream(u)')
   expect(kt).toMatch(/if \(total > limit\) throw ShareTooBigException\(\)/)

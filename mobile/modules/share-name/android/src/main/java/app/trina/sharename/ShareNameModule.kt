@@ -10,9 +10,12 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.exception.Exceptions
+import expo.modules.kotlin.functions.Coroutine
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 class ShareTooBigException : CodedException("share_too_big")
 class ShareNotSharedException : CodedException("share_not_shared")
@@ -32,19 +35,28 @@ class ShareNameModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("ShareName")
 
-    /** null: not a file this app may read as shared; else its display name (or null when the provider has none). */
-    AsyncFunction("look") { uri: String ->
+    /** null: not a file this app may read as shared; else its display name and size as the provider tells them (null
+     * when it has none). Only the provider's columns: never a read of the file (a pipe would be downloaded whole). */
+    AsyncFunction("look") Coroutine { uri: String ->
       val context = appContext.reactContext ?: throw Exceptions.ReactContextLost()
-      val u = shared(context, uri) ?: return@AsyncFunction null
-      val name = try {
-        context.contentResolver.query(u, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-          val i = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-          if (i >= 0 && c.moveToFirst()) c.getString(i)?.take(255) else null
+      withContext(Dispatchers.IO) {
+        val u = shared(context, uri) ?: return@withContext null
+        var name: String? = null
+        var size: Double? = null
+        try {
+          context.contentResolver.query(u, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
+            if (c.moveToFirst()) {
+              val n = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+              if (n >= 0 && !c.isNull(n)) name = c.getString(n)?.take(255)
+              val z = c.getColumnIndex(OpenableColumns.SIZE)
+              if (z >= 0 && !c.isNull(z)) size = c.getLong(z).toDouble()
+            }
+          }
+        } catch (e: Exception) {
+          // no name or size: the copy still counts every byte
         }
-      } catch (e: Exception) {
-        null
+        mapOf("name" to name, "size" to size)
       }
-      mapOf("name" to name)
     }
 
     /**
@@ -54,33 +66,38 @@ class ShareNameModule : Module() {
      * the picture was left out. More than `max` stops the copy and deletes it (a provider may say no size, or a wrong
      * one, and send on).
      */
-    AsyncFunction("copy") { uri: String, dest: String, max: Double ->
+    AsyncFunction("copy") Coroutine { uri: String, dest: String, max: Double ->
       val context = appContext.reactContext ?: throw Exceptions.ReactContextLost()
-      val u = shared(context, uri) ?: throw ShareNotSharedException()
-      val root = File(context.cacheDir, "share-in").canonicalFile
-      val target = Uri.parse(dest).path?.let { File(it).canonicalFile } ?: throw ShareBadTargetException()
-      if (Uri.parse(dest).scheme != "file" || !target.path.startsWith(root.path + File.separator)) throw ShareBadTargetException()
-      val limit = max.toLong()
-      var total = 0L
-      try {
-        val input = context.contentResolver.openInputStream(u) ?: throw ShareNotSharedException()
-        input.use { from ->
-          target.outputStream().use { to ->
-            val buffer = ByteArray(256 * 1024)
-            while (true) {
-              val n = from.read(buffer)
-              if (n < 0) break
-              total += n
-              if (total > limit) throw ShareTooBigException()
-              to.write(buffer, 0, n)
-            }
+      // off the modules' shared queue: a slow provider (a picture downloaded from the cloud) holds only this copy
+      withContext(Dispatchers.IO) { copyShared(context, uri, dest, max) }
+    }
+  }
+
+  private fun copyShared(context: Context, uri: String, dest: String, max: Double): Double {
+    val u = shared(context, uri) ?: throw ShareNotSharedException()
+    val root = File(context.cacheDir, "share-in").canonicalFile
+    val target = Uri.parse(dest).path?.let { File(it).canonicalFile } ?: throw ShareBadTargetException()
+    if (Uri.parse(dest).scheme != "file" || !target.path.startsWith(root.path + File.separator)) throw ShareBadTargetException()
+    val limit = max.toLong()
+    var total = 0L
+    try {
+      val input = context.contentResolver.openInputStream(u) ?: throw ShareNotSharedException()
+      input.use { from ->
+        target.outputStream().use { to ->
+          val buffer = ByteArray(256 * 1024)
+          while (true) {
+            val n = from.read(buffer)
+            if (n < 0) break
+            total += n
+            if (total > limit) throw ShareTooBigException()
+            to.write(buffer, 0, n)
           }
         }
-      } catch (e: Exception) {
-        target.delete()
-        throw e
       }
-      total.toDouble()
+    } catch (e: Exception) {
+      target.delete()
+      throw e
     }
+    return total.toDouble()
   }
 }
