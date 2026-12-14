@@ -273,6 +273,13 @@ export function sharedSection(sh: SharedPrompt, locale: Locale = 'en', post = fa
  * artifact (template "page"), and the person's own words decide between a template and none. */
 export const FREEFORM_DRIVE_RULE = 'A new page the user will look at, keep or share (a web page, a diagram, an interactive page or calculator, a poster, a document draft, code) is an artifact: make it with artifact_doc, template "page" (free-form: {type, source}), not with the artifact tool and not as long code in the answer; it is saved in Drive (My files › Artifacts, or the project\'s folder), opens at its link, and is shared and versioned like a template artifact. Slides, reports and dashboards use a template unless the user asks for none ("without a template", in any language, means template "page"; "use the report template" means that template): the user\'s words decide. To change a free-form artifact, read it and edit it with edits [{old, new}] on its source.'
 
+/** Where artifact_doc is offered (docs/decisions/20261214-artifact-doc-routing.md): a deck, document or dashboard the
+ * person asks for without naming a file type is a template artifact, a named type or app stays make_file. Before it, QA
+ * (2026-12-14) "buatkan laporan mingguan singkat untuk tim marketing" became a plain Word file from make_file. */
+export const ARTIFACT_DOC_ROUTING_RULE = 'A new slide deck, document (a report, proposal, brief, notes) or dashboard the user asks for without naming a file type or an app is an artifact: make it with artifact_doc and the template that fits best (the team\'s own templates count like the built-in ones), not with make_file; it is saved in Drive and opens in the artifact viewer, where it can also be downloaded (PDF, and PPTX or DOCX where its kind has one). When the user names a file type or an app (Word, .docx, PowerPoint, .pptx, Excel, .xlsx, PDF, CSV, Hangul, a file to download), use make_file. A table of data to work in is an .xlsx file unless they ask for a dashboard. An existing .docx, .pptx or .xlsx file is changed as a file.'
+/** the ARTIFACT_DOC_ROUTING_RULE addition where intro_deck is offered: a company introduction deck keeps its own tool */
+export const ARTIFACT_DOC_INTRO_DECK_LINE = 'A company introduction deck is still made with intro_deck.'
+
 const roomLine = (s: string) => oneLine(s).replace(/[<>]/g, ' ').slice(0, 120)
 
 /** Where "continue in a chat only you see" is, as the AI tells it (QA TC-7041: the AI translated the label and sent the
@@ -1964,6 +1971,8 @@ export function turnPromptSections(files: FileService, i: PromptInput): Section[
     // free-form artifacts are Drive artifacts where artifact_doc is offered (docs/design/artifacts.md §4.4, PR 13): the
     // artifact tool then only changes the pages a chat already has
     tools.has('artifact_doc') ? FREEFORM_DRIVE_RULE : '',
+    // a deck, document or dashboard with no file type named is a template artifact, not a make_file file (QA 2026-12-14)
+    tools.has('artifact_doc') ? ARTIFACT_DOC_ROUTING_RULE + (tools.has('intro_deck') ? ' ' + ARTIFACT_DOC_INTRO_DECK_LINE : '') : '',
     tools.has('artifact') ? (tools.has('artifact_doc') ? 'Pages already made in this chat (in <chat_pages>) stay in the chat panel: change them with the artifact tool instead of making new ones there. To change' : 'For things the user will look at or reuse (a web page, a diagram, a document draft, code), use the artifact tool instead of pasting long code in the answer. To change') + ' a page of this chat ("make the text bigger"), also one made for someone else here, read it with the artifact tool and save the change with the same key (update or rewrite): a new key makes a second, separate card. To show an earlier version ("show the version before Junho\'s change"), read it with its version number, say what differs, and tell the person it opens in the page\'s panel with the version arrows; restore it only when they ask to go back to it. A web page is opened in a browser after each save: fix the errors the result names before you say it is done. When the person asks for an image or a picture, make a picture file (an SVG saved as PNG with make_file), not a web page.' : '',
     tools.has('save_url') ? SAVE_URL_RULE : '',
     tools.has('box_shell') ? LOOK_AND_HAND_OVER_RULE : '',

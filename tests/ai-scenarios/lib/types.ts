@@ -67,7 +67,7 @@ const CaseFields = {
   features: z.array(z.string()).min(1),
   /** happy path / another place (context) / another install / a refusal / a cross-feature office flow */
   kind: Kind.default('happy'),
-  lang: z.enum(['ko', 'en', 'ja']),
+  lang: z.enum(['ko', 'en', 'ja', 'id']),
   context: Context,
   /** who asks (a fixture username) */
   as: z.string(),
