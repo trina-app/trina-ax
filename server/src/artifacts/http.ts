@@ -187,7 +187,7 @@ export async function restoreArtifactDocByPerson(ctx: AppContext, userId: string
   if (restores.size > 10_000) for (const [k, ts] of restores) if (!ts.some((x) => at - x < 60_000)) restores.delete(k)
   let r
   // the artifact's lock (§7.2): refused while an AI edit runs or waits, and no edit starts while this is saved
-  try { r = await withRestoreLock(ctx, id, () => new HttpError('conflict', undefined, { params: { reason: 'busy' } }), () => restoreChecked(ctx, c, id, version, undefined, { grants: true })) } catch (e) { throw httpOf(e) }
+  try { r = await withRestoreLock(ctx, id, () => new HttpError('conflict', undefined, { params: { reason: 'busy' } }), () => restoreChecked(ctx, c, id, version, undefined, { grants: true }), userId) } catch (e) { throw httpOf(e) }
   if (r.kind === 'already') throw new HttpError('conflict', undefined, { params: { reason: 'already_newest' } })
   // checked like an edit as the person restoring: a picture they cannot open does not come back. The viewer names it by
   // its file name only (the path is in the version's content, which they may read; the picture's bytes they may not)

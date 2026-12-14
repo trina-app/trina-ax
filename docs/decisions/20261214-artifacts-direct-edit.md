@@ -19,9 +19,10 @@
     number keeps a number when the typed text is one.
   - **Save is explicit,** one new version each (`PUT …/text` with the base version and the changed fields only). No
     autosave: a version every few seconds would fill the history (kept 50) and the per-person limits, and an explicit
-    Save matches "each save is a version". Ctrl/Cmd+S saves. Cancel or the page's Back with typed text leave at once
-    with Undo in the toast, which brings the edit mode back with the text (decision 20261123-do-then-undo; no new confirm
-    dialog); closing or reloading the tab gets the browser's own leave warning (ASKS `ui.artifact.directEdit.leave`).
+    Save matches "each save is a version". Ctrl/Cmd+S saves. Leaving with typed text (Cancel, the page's Back, the
+    browser's Back or any other in-app navigation) leaves at once with Undo in the toast, which opens the artifact again
+    in the edit mode with the text (decision 20261123-do-then-undo; no new confirm dialog); closing or reloading the tab
+    gets the browser's own leave warning (ASKS `ui.artifact.directEdit.leave`).
   - **Checked like the AI's edit:** `validate.ts validateArtifact` (the schema with its control and direction character
     rule, the fit on the page, the template's rules). The problems come back per field path (`code` empty, too_long,
     control, fit or other) and show under that field; nothing is saved.
@@ -30,12 +31,18 @@
     outside". The version is marked `direct` (migration 378), has no request words and `request_scope` 'asker' (as a
     viewer restore); the history says "직접 수정 · <name>". Audited as `artifact.direct_edit`.
   - **The lock (PR 8's, `edit-session.ts`):** while a person is in the edit mode they hold the artifact (`POST …/text/hold`,
-    renewed every 20 s, ends 60 s after the last renew, at most 15 minutes in all, so a closed tab never holds the queue
-    long and a request never waits past its 20-minute limit). Meanwhile a request from the request box waits in the queue
-    (it never starts under them), and an ordinary chat's `artifact_doc` edit or another person's restore is refused as
-    busy. Their Save takes the lock like a restore and is refused (409 busy) while an AI edit runs; the edit view shows
-    that one is running and Save waits. Save, Cancel and leaving the page end the hold, and the waiting request then runs
-    on the newest version. Two people editing at once each hold it; the second Save is stale.
+    renewed every 20 s, ends 60 s after the last renew). Meanwhile a request from the request box waits in the queue, and
+    an ordinary chat's `artifact_doc` edit or **another person's** restore is refused as busy (the holder's own are not).
+    Their Save takes the lock like a restore and is refused (409 busy) while an AI edit runs; the edit view shows that one
+    runs and Save waits. Save, Cancel and leaving the page end the hold, and the waiting request then runs on the newest
+    version. Two people editing at once each hold it; the second Save is stale.
+  - **Holds are bounded (review of #1488):** the holds of one artifact share one window: it starts with the first hold
+    and all holds together block for at most 15 minutes; releasing and holding again, or another editor taking over,
+    does not restart it. A new window starts only after the artifact went 5 minutes with no hold blocking. Whatever the
+    holds, a waiting AI request waits behind them at most 5 minutes from when it was asked, then it runs (the holder's
+    Save is then busy, then stale). A request that waited past its 20 minutes never got a turn and is refunded. When the
+    renew answers that the window is over, the edit view says so ("편집 시간이 끝났어요"), keeps the text and offers Copy; Save
+    still works while no AI edit runs.
   - **Stale:** a Save on a version that is no longer the newest is refused (409 stale with the newest number). The typed
     text stays on screen; "내 글 복사" copies the changed fields (named) to the clipboard and "새 버전 불러오기" loads the
     newest. No merge.

@@ -8806,6 +8806,7 @@ export const zh: Record<MessageKey, string> = {
   "artifactDoc.direct.saved": "已保存为 v{v}",
   "artifactDoc.direct.noChange": "没有修改",
   "artifactDoc.direct.discarded": "已放弃修改的文字",
+  "artifactDoc.direct.holdEnded": "编辑时间已结束（15 分钟）。其他人的 AI 修改现在可能会先保存。你的文字还在，请现在保存或先复制。",
   "artifactDoc.direct.problems": "未保存。请修改标出的字段。",
   "artifactDoc.direct.problemsDoc": "未保存：文档不符合模板规则。",
   "artifactDoc.direct.stale": "在此期间已保存了 v{v}，所以你的修改没有保存。请先复制你的文字，再加载新版本。",

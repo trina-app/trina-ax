@@ -8834,6 +8834,7 @@ export const es: Record<MessageKey, string> = {
   "artifactDoc.direct.saved": "Guardado como v{v}",
   "artifactDoc.direct.noChange": "No hay cambios",
   "artifactDoc.direct.discarded": "Se descartó el texto que cambió",
+  "artifactDoc.direct.holdEnded": "Su tiempo de edición terminó (15 minutos). Ahora los cambios de la IA de otras personas pueden guardarse antes. Su texto sigue aquí: guárdelo ahora o cópielo.",
   "artifactDoc.direct.problems": "No se guardó. Corrija los campos marcados.",
   "artifactDoc.direct.problemsDoc": "No se guardó: el documento ya no sigue las reglas de su plantilla.",
   "artifactDoc.direct.stale": "Mientras tanto se guardó la v{v}, así que sus cambios no se guardaron. Copie su texto y cargue la versión nueva.",

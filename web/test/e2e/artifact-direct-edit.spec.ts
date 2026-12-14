@@ -108,6 +108,35 @@ test('problems show under their field; a stale Save is refused with Copy my text
   await expect(field(page, 'blocks[1].text')).toHaveValue('다시 바뀐 문단')
 })
 
+test('the browser\'s Back with typed text leaves, and Undo brings the edit mode back; a hold that ran out says so', async ({ page }) => {
+  await reset(page, { withAdmin: true })
+  await signIn(page)
+  const id = await report(page)
+  await page.goto('/files')
+  // into the artifact inside the app (a history entry of the app, so Back stays in it)
+  await page.evaluate((to) => { history.pushState({}, '', to); dispatchEvent(new PopStateEvent('popstate')) }, `/a/${id}`)
+  await expect(page.getByTestId('artifact-view-title')).toHaveText('4분기 영업 보고서')
+  await page.getByTestId('artifact-direct-edit').click()
+  await field(page, 'blocks[1].text').fill('브라우저 뒤로 전에 쓴 글')
+  await page.goBack()
+  await expect(page).not.toHaveURL(new RegExp(`/a/${id}$`))
+  await page.getByRole('button', { name: '실행 취소' }).click()
+  await expect(page).toHaveURL(new RegExp(`/a/${id}$`))
+  await expect(field(page, 'blocks[1].text')).toHaveValue('브라우저 뒤로 전에 쓴 글')
+  await page.getByTestId('artifact-direct-cancel').click()
+
+  // the artifact's holds have had their 15 minutes: the edit mode says so, keeps the text, offers Copy, and Save works
+  expect((await page.request.post('/__test/artifact-doc-hold-over', { data: { id } })).ok()).toBeTruthy()
+  await page.getByTestId('artifact-direct-edit').click()
+  await expect(page.getByTestId('artifact-direct-hold-ended')).toContainText('편집 시간이 끝났어요')
+  await field(page, 'blocks[1].text').fill('시간이 끝난 뒤 쓴 글')
+  await page.getByTestId('artifact-direct-hold-copy').click()
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('시간이 끝난 뒤 쓴 글')
+  await shot(page, 'hold-ended')
+  await page.getByTestId('artifact-direct-save').click()
+  await expect(page.getByTestId('artifact-version')).toHaveText('v2 / 2')
+})
+
 test('a phone edits in the same form, with Cancel and Save at the bottom', async ({ browser, page }) => {
   await reset(page, { withAdmin: true })
   await signIn(page)

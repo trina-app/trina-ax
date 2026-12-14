@@ -8880,6 +8880,7 @@ export const ko = {
   "artifactDoc.direct.saved": "v{v}(으)로 저장했어요",
   "artifactDoc.direct.noChange": "바뀐 글이 없어요",
   "artifactDoc.direct.discarded": "고친 글을 버렸어요",
+  "artifactDoc.direct.holdEnded": "편집 시간이 끝났어요(15분). 이제 다른 사람의 AI 수정이 먼저 저장될 수 있어요. 내 글은 그대로 있으니 바로 저장하거나 복사해 두세요.",
   "artifactDoc.direct.problems": "저장하지 못했어요. 표시된 칸을 고쳐 주세요.",
   "artifactDoc.direct.problemsDoc": "문서가 템플릿 규칙에 맞지 않아 저장하지 못했어요.",
   "artifactDoc.direct.stale": "그사이 v{v}이(가) 저장돼서 내 수정은 저장하지 않았어요. 내 글을 복사해 두고 새 버전을 불러오세요.",

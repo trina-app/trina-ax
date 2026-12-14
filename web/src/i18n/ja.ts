@@ -8834,6 +8834,7 @@ export const ja: Record<MessageKey, string> = {
   "artifactDoc.direct.saved": "v{v} として保存しました",
   "artifactDoc.direct.noChange": "変更はありません",
   "artifactDoc.direct.discarded": "変更した文章を破棄しました",
+  "artifactDoc.direct.holdEnded": "編集時間(15分)が終わりました。他の人のAI修正が先に保存されることがあります。文章はそのまま残っているので、今すぐ保存するかコピーしてください。",
   "artifactDoc.direct.problems": "保存できませんでした。印の付いた欄を直してください。",
   "artifactDoc.direct.problemsDoc": "テンプレートのルールに合わないため保存できませんでした。",
   "artifactDoc.direct.stale": "その間に v{v} が保存されたため、変更は保存されていません。自分の文章をコピーしてから新しいバージョンを読み込んでください。",

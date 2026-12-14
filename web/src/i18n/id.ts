@@ -8878,6 +8878,7 @@ export const id: Record<MessageKey, string> = {
   "artifactDoc.direct.saved": "Disimpan sebagai v{v}",
   "artifactDoc.direct.noChange": "Tidak ada yang berubah",
   "artifactDoc.direct.discarded": "Teks yang Anda ubah dibuang",
+  "artifactDoc.direct.holdEnded": "Waktu mengedit Anda sudah habis (15 menit). Edit AI orang lain kini bisa tersimpan lebih dulu. Teks Anda masih ada: simpan sekarang atau salin.",
   "artifactDoc.direct.problems": "Tidak disimpan. Perbaiki kolom yang ditandai.",
   "artifactDoc.direct.problemsDoc": "Tidak disimpan: dokumen tidak lagi mengikuti aturan templatenya.",
   "artifactDoc.direct.stale": "v{v} disimpan sementara itu, jadi perubahan Anda tidak disimpan. Salin teks Anda, lalu muat versi baru.",

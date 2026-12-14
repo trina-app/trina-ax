@@ -9,8 +9,9 @@
 //   the hold     a person typing in the viewer's edit mode (direct-edit.ts, phase 2) holds the artifact too: while
 //                they hold it a request waits in the queue (it never starts under them), and a chat's artifact_doc edit
 //                or someone's restore is refused as busy. Their own Save takes the lock like a restore (withDirectSaveLock).
-//                A hold is renewed by the page every 20 s, ends 60 s after the last renew and lasts at most 15 minutes,
-//                so a closed tab never holds the queue for long
+//                A hold is renewed by the page every 20 s and ends 60 s after the last renew; holds of one artifact
+//                block for at most 15 minutes together (a release does not restart that), and a waiting request waits
+//                behind them at most 5 minutes (DIRECT_HOLD)
 //   the limits   per person per artifact, per person per day and per artifact, counted from the rows (§7.4)
 //   the session  each request is a turn in a new private chat of the editor, marked by its row, hidden from the chat
 //                list (chat/internal-chats.ts) and restricted (chat/turn.ts artifactEdit): its only tool is artifact_doc,
@@ -109,47 +110,53 @@ const retry = (oldest: string | null, window: number, now: number) => Math.max(1
 /** artifacts with a person's restore being saved now (process-wide: one server writes the files) */
 const restoring = new Set<string>()
 
-/** A person's edit hold (direct editing, see the header): renewed by the page, never longer than `maxMs` in all. */
-export const DIRECT_HOLD = { ttlMs: 60_000, maxMs: 15 * 60_000 } as const
-/** doc id → person → the hold (process-wide, like `restoring`) */
-const holds = new Map<string, Map<string, { since: number; until: number }>>()
-/** the holds of `docId`, live or ended. An ended one is kept a while (it remembers when it began, so renewing it never
- * restarts the 15 minutes) and dropped once it ended longer ago than that; Cancel and Save drop it at once. */
-function holdsOf(docId: string, now = Date.now()): Map<string, { since: number; until: number }> | null {
-  const m = holds.get(docId)
-  if (!m) return null
-  for (const [u, h] of m) if (now - h.until > DIRECT_HOLD.maxMs) m.delete(u)
-  if (!m.size) { holds.delete(docId); return null }
-  return m
+/** People's edit holds (direct editing, see the header). A hold is renewed by the page every 20 s and ends `ttlMs` after
+ * the last renew. Holds of one artifact share one window (review of #1488): it starts with the first hold, and holds of
+ * anyone together block for at most `maxMs`; a release does not end the window, and a new one starts only once the
+ * artifact went `coolMs` with no hold blocking. Whatever the holds, a request waiting in the queue waits behind them at
+ * most `queueWaitMs`, then it runs (the holder's Save is then busy, then stale). */
+export const DIRECT_HOLD = { ttlMs: 60_000, maxMs: 15 * 60_000, coolMs: 5 * 60_000, queueWaitMs: 5 * 60_000 } as const
+interface HoldWindow { since: number; /** the last time a hold of it was taken, renewed or released */ last: number; people: Map<string, number> }
+/** doc id → its window and each person's hold (until, ms); process-wide, like `restoring` */
+const holds = new Map<string, HoldWindow>()
+/** the window of `docId` while it counts (a window gone cool is dropped here) */
+function windowOf(docId: string, now = Date.now()): HoldWindow | null {
+  const w = holds.get(docId)
+  if (!w) return null
+  for (const [u, until] of w.people) if (until <= now) w.people.delete(u)
+  // when it last blocked: its last hold, never past the end of its 15 minutes
+  const end = Math.min(w.since + DIRECT_HOLD.maxMs, w.last + DIRECT_HOLD.ttlMs)
+  if (!w.people.size && now - end > DIRECT_HOLD.coolMs) { holds.delete(docId); return null }
+  return w
 }
-/** Someone holds `docId` in the viewer's edit mode now (optionally: someone other than `except`). */
-export const heldNow = (docId: string, except?: string) => {
-  const now = Date.now()
-  const m = holdsOf(docId, now)
-  return !!m && [...m].some(([u, h]) => u !== except && h.until > now)
+/** Someone holds `docId` in the viewer's edit mode now and its window still blocks (optionally: someone other than
+ * `except`, so a holder's own chat edit or restore is not refused by their own hold). */
+export const heldNow = (docId: string, except?: string, now = Date.now()) => {
+  const w = windowOf(docId, now)
+  if (!w || now - w.since >= DIRECT_HOLD.maxMs) return false
+  return [...w.people.keys()].some((u) => u !== except)
 }
-/** Take or renew `userId`'s hold of `docId`; null once it has lasted DIRECT_HOLD.maxMs (it is not renewed past that:
- * the queue's requests then run, and the person's Save still works while no AI edit runs). */
+/** Take or renew `userId`'s hold of `docId`; null once the artifact's window has lasted DIRECT_HOLD.maxMs (no hold then
+ * until it cooled down: the queue's requests run, and the person's Save still works while no AI edit runs). */
 export function holdDoc(ctx: AppContext, docId: string, userId: string, now = Date.now()): { until: number } | null {
-  let m = holdsOf(docId, now)
-  const h = m?.get(userId)
-  const since = h?.since ?? now
-  if (!m) { m = new Map(); holds.set(docId, m) }
-  if (now - since >= DIRECT_HOLD.maxMs) {
-    m.set(userId, { since, until: Math.min(h?.until ?? now, now) })
+  let w = windowOf(docId, now)
+  if (!w) { w = { since: now, last: now, people: new Map() }; holds.set(docId, w) }
+  if (now - w.since >= DIRECT_HOLD.maxMs) {
+    w.people.delete(userId)
     try { pump(ctx, docId) } catch {}
     return null
   }
-  const until = Math.min(now + DIRECT_HOLD.ttlMs, since + DIRECT_HOLD.maxMs)
-  m.set(userId, { since, until })
+  const until = Math.min(now + DIRECT_HOLD.ttlMs, w.since + DIRECT_HOLD.maxMs)
+  w.people.set(userId, until)
+  w.last = now
   // something waiting meanwhile: the timer keeps looking, so it starts once the hold ends (renewed or not)
   if (ctx.db.query("SELECT 1 FROM artifact_edit_requests WHERE doc_id = ? AND status = 'queued' LIMIT 1").get(docId)) tick(ctx)
   return { until }
 }
-/** The person left the edit mode (Save, Cancel, the page closed): their hold ends and the next request may start. */
+/** The person left the edit mode (Save, Cancel, the page closed): their hold ends and the next request may start. The
+ * artifact's window stays (a new hold right after does not start a new 15 minutes). */
 export function releaseHold(ctx: AppContext, docId: string, userId: string): void {
-  const m = holds.get(docId)
-  if (m) { m.delete(userId); if (!m.size) holds.delete(docId) }
+  holds.get(docId)?.people.delete(userId)
   try { pump(ctx, docId) } catch {}
 }
 /** An AI edit of `docId` is running now (its turn, not one waiting). */
@@ -168,14 +175,14 @@ export async function withDirectSaveLock<T>(ctx: AppContext, docId: string, busy
 /** A person's restore of `docId` is being saved now (it holds the lock like a running edit: artifacts/http.ts counts it
  * as one for the queue's room) */
 export const restoringNow = (docId: string) => restoring.has(docId)
-/** Whether a new restore of `docId` must wait: an edit runs or waits (§7.2: a restore goes through the same lock), or a
- * person holds it in the viewer's edit mode. */
-export const editBusy = (db: Database, docId: string) => restoring.has(docId) || heldNow(docId) || !!db.query("SELECT 1 FROM artifact_edit_requests WHERE doc_id = ? AND status IN ('running','queued') LIMIT 1").get(docId)
+/** Whether a new restore of `docId` must wait: an edit runs or waits (§7.2: a restore goes through the same lock), or
+ * another person holds it in the viewer's edit mode (`who`'s own hold never refuses their own change). */
+export const editBusy = (db: Database, docId: string, who?: string) => restoring.has(docId) || heldNow(docId, who) || !!db.query("SELECT 1 FROM artifact_edit_requests WHERE doc_id = ? AND status IN ('running','queued') LIMIT 1").get(docId)
 /** Run a person's restore holding the artifact's lock: `busy()` (the caller's refusal) when an edit runs or waits or
  * another restore is being saved; no edit starts until it is done. */
-export async function withRestoreLock<T>(ctx: AppContext, docId: string, busy: () => Error, fn: () => Promise<T>): Promise<T> {
+export async function withRestoreLock<T>(ctx: AppContext, docId: string, busy: () => Error, fn: () => Promise<T>, who?: string): Promise<T> {
   try { settleDoc(ctx, docId) } catch {}
-  if (editBusy(ctx.db, docId)) throw busy()
+  if (editBusy(ctx.db, docId, who)) throw busy()
   restoring.add(docId)
   try { return await fn() } finally {
     restoring.delete(docId)
@@ -213,12 +220,14 @@ export function setEditCheck(f: MayEdit) { mayEditNow = f }
 export function pump(ctx: AppContext, docId: string): void {
   for (;;) {
     if (restoring.has(docId)) return
-    // a person typing in the edit mode: the request waits (the timer looks again; holdDoc started it)
-    if (heldNow(docId)) return
     if (ctx.db.query("SELECT 1 FROM artifact_edit_requests WHERE doc_id = ? AND status = 'running' LIMIT 1").get(docId)) return
     const next = ctx.db.query("SELECT * FROM artifact_edit_requests WHERE doc_id = ? AND status = 'queued' ORDER BY created_at, rowid LIMIT 1").get(docId) as EditRow | null
     if (!next) return
-    if (Date.now() - Date.parse(next.created_at) > ARTIFACT_EDIT.queuedMaxMs) { fail(ctx.db, next.id, 'timeout'); continue }
+    // a person typing in the edit mode: the request waits, at most DIRECT_HOLD.queueWaitMs from when it was asked; the
+    // timer looks again meanwhile, so a tab closed without a release never strands it
+    if (heldNow(docId) && Date.now() - Date.parse(next.created_at) < DIRECT_HOLD.queueWaitMs) { tick(ctx); return }
+    // it never got a turn: refunded, whatever kept it waiting
+    if (Date.now() - Date.parse(next.created_at) > ARTIFACT_EDIT.queuedMaxMs) { fail(ctx.db, next.id, 'timeout', { refund: true }); continue }
     if (!mayEditNow(ctx, next.user_id, docId)) { fail(ctx.db, next.id, 'gone', { refund: true }); continue }
     if (start(ctx, next)) { tick(ctx); return }
   }

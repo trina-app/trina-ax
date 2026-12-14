@@ -71,3 +71,8 @@ Out: slides and dashboards, structure edits, live co-editing (phase 3), a merge 
   decision 20261123-do-then-undo); the browser's leave warning stays (ASKS `ui.artifact.directEdit.leave`).
 - Tests: `tests/unit/artifacts-direct-edit-api.test.ts` (18), `web/test/unit/artifact-direct-edit.test.ts`,
   `web/test/e2e/artifact-direct-edit.spec.ts` (3), security matrix cases for the four routes, AI scenario CHT-26.
+- Review of #1488: holds of one artifact share one 15-minute window that a release or another editor does not restart
+  (5-minute cool-down before a new one); a waiting AI request runs after at most 5 minutes whatever the holds, and a
+  timed-out one is refunded; the holder's own chat edit or restore is not refused by their own hold; any in-app
+  navigation with typed text leaves with Undo; the client shows when the hold ran out and keeps the text; a reload in the
+  renew timer never overwrites typing.

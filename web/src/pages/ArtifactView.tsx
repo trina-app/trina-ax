@@ -710,6 +710,8 @@ interface DirectState {
   saving: boolean
   /** bumped to move the focus to the first field with a problem */
   focus: number
+  /** the hold's 15 minutes are over (renew answered held: false): AI edits may run, so a Save may come back stale */
+  holdEnded: boolean
 }
 type DirectEdit = ReturnType<typeof useDirectEdit>
 
@@ -737,7 +739,7 @@ function useDirectEdit(id: string, refresh: () => Promise<void>) {
   const fetchFields = useCallback(async () => {
     const [text, hold] = await Promise.all([api.call(API.getArtifactDocText, { params: { id } }), api.call(API.holdArtifactDocText, { params: { id }, body: {} })])
     const read = fieldValues(text.blocks)
-    return { base: text.version, blocks: text.blocks, read, draft: { ...read }, problems: {}, docProblem: false, stale: null, aiRunning: text.aiRunning || hold.aiRunning, saving: false, focus: 0 } satisfies DirectState
+    return { base: text.version, blocks: text.blocks, read, draft: { ...read }, problems: {}, docProblem: false, stale: null, aiRunning: text.aiRunning || hold.aiRunning, saving: false, focus: 0, holdEnded: !hold.held } satisfies DirectState
   }, [id])
 
   /** `restore`: Undo of a Cancel or Back: the left text comes back on the version it was typed on; a newer version
@@ -749,7 +751,7 @@ function useDirectEdit(id: string, refresh: () => Promise<void>) {
       const fresh = await fetchFields()
       const left = restore && leftDraft?.id === id ? leftDraft.state : null
       leftDraft = null
-      setState(left ? { ...left, saving: false, aiRunning: fresh.aiRunning, stale: fresh.base !== left.base ? fresh.base : left.stale } : fresh)
+      setState(left ? { ...left, saving: false, aiRunning: fresh.aiRunning, holdEnded: fresh.holdEnded, stale: fresh.base !== left.base ? fresh.base : left.stale } : fresh)
     } catch (e) {
       const reason = isApiError(e) ? e.body.params?.reason : undefined
       toast({ level: 'error', text: reason === 'outside' ? t('artifactDoc.outside') : errorText(e, locale, t('artifactDoc.direct.loadFailed')) })
@@ -771,15 +773,19 @@ function useDirectEdit(id: string, refresh: () => Promise<void>) {
         const cur = ref.current
         if (!cur) return
         if (h.latest > cur.base && !h.aiRunning) {
-          if (changedFields(cur.read, cur.draft).length) setState({ ...cur, aiRunning: false, stale: h.latest })
-          else { setState(await fetchFields()); await refresh() }
-        } else if (h.aiRunning !== cur.aiRunning) setState({ ...cur, aiRunning: h.aiRunning })
+          if (changedFields(cur.read, cur.draft).length) setState({ ...cur, aiRunning: false, stale: h.latest, holdEnded: !h.held })
+          else {
+            const fresh = await fetchFields()
+            // typed while the fields came: keep the typing (the next look says the version is newer, as stale)
+            if (ref.current !== cur) return
+            setState(fresh)
+            await refresh()
+          }
+        } else if (h.aiRunning !== cur.aiRunning || !h.held !== cur.holdEnded) setState({ ...cur, aiRunning: h.aiRunning, holdEnded: !h.held })
       } catch {} finally { busy = false }
     }, aiRunning ? 3000 : 20_000)
     return () => window.clearInterval(timer)
   }, [editing, aiRunning, fetchFields, id, refresh])
-  // the hold ends with the page
-  useEffect(() => () => { if (ref.current) release() }, [release])
   // Undo of a Cancel (this page) or of a Back (the page opened again): the edit mode comes back with the left text
   useEffect(() => {
     const take = () => { if (undoFor === id) { undoFor = null; void start(true) } }
@@ -804,15 +810,11 @@ function useDirectEdit(id: string, refresh: () => Promise<void>) {
     })
   }, [])
 
-  // leaving the edit mode shows the newest version (another one may have been saved meanwhile)
-  const close = useCallback(() => { setState(null); release(); void refresh() }, [refresh, release])
-
-  /** Leave the edit mode (Cancel, or the page's Back): at once; typed text goes with Undo in the toast, which opens the
-   * artifact again if needed and brings the edit mode back with it. */
-  const leave = useCallback(() => {
-    const cur = ref.current
-    if (!cur) return
-    close()
+  // leaving the edit mode shows the newest version (another one may have been saved meanwhile); the ref at once, so the
+  // page going away right after (Back) does not leave it again
+  const close = useCallback(() => { ref.current = null; setState(null); release(); void refresh() }, [refresh, release])
+  /** typed text left behind: kept for Undo in the toast, which opens the artifact again (if needed) in the edit mode */
+  const stash = useCallback((cur: DirectState) => {
     if (!changedFields(cur.read, cur.draft).length) return
     leftDraft = { id, state: cur }
     toast({ level: 'info', text: t('artifactDoc.direct.discarded'), ms: 10_000, action: { label: t('common.undo'), run: () => {
@@ -820,7 +822,23 @@ function useDirectEdit(id: string, refresh: () => Promise<void>) {
       if (location.pathname === artifactDocUrl(id)) window.dispatchEvent(new Event(UNDO_EVENT))
       else navigate(artifactDocUrl(id))
     } } })
-  }, [close, id, navigate, t])
+  }, [id, navigate, t])
+  // the page goes away with the edit mode open (the side bar, the browser's Back, another artifact): the hold ends and
+  // typed text goes with Undo, as Cancel
+  const stashRef = useRef(stash)
+  stashRef.current = stash
+  useEffect(() => () => { const cur = ref.current; if (cur) { ref.current = null; release(); stashRef.current(cur) } }, [release])
+  // another artifact in the same page (/a/x → /a/y): the edit mode was the other one's (left above)
+  useEffect(() => { setState(null) }, [id])
+
+  /** Leave the edit mode (Cancel, or the page's Back): at once; typed text goes with Undo in the toast, which opens the
+   * artifact again if needed and brings the edit mode back with it. */
+  const leave = useCallback(() => {
+    const cur = ref.current
+    if (!cur) return
+    close()
+    stash(cur)
+  }, [close, stash])
 
   const save = useCallback(async () => {
     const cur = ref.current
@@ -915,6 +933,12 @@ function DirectEditNotes({ direct }: { direct: DirectEdit }) {
           <span className="min-w-0 flex-1">{t('artifactDoc.direct.stale', { v: s.stale })}</span>
           <Button size="sm" onClick={() => void direct.copyMine()} data-testid="artifact-direct-copy"><Copy size={14} aria-hidden />{t('artifactDoc.direct.copyMine')}</Button>
           <Button size="sm" onClick={() => void direct.reload()} data-testid="artifact-direct-reload">{t('artifactDoc.direct.reload')}</Button>
+        </div>
+      )}
+      {s.holdEnded && s.stale === null && (
+        <div className="flex flex-wrap items-center gap-2 border-b border-line-soft bg-warn-soft px-4 py-2 text-xs text-warn" role="status" data-testid="artifact-direct-hold-ended">
+          <span className="min-w-0 flex-1">{t('artifactDoc.direct.holdEnded')}</span>
+          <Button size="sm" onClick={() => void direct.copyMine()} data-testid="artifact-direct-hold-copy"><Copy size={14} aria-hidden />{t('artifactDoc.direct.copyMine')}</Button>
         </div>
       )}
       {s.docProblem && <p className="border-b border-line-soft bg-danger-soft px-4 py-2 text-xs text-danger" role="alert" data-testid="artifact-direct-doc-problem">{t('artifactDoc.direct.problemsDoc')}</p>}

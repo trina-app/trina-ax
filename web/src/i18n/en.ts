@@ -8883,6 +8883,7 @@ export const en: Record<MessageKey, string> = {
   "artifactDoc.direct.saved": "Saved as v{v}",
   "artifactDoc.direct.noChange": "Nothing changed",
   "artifactDoc.direct.discarded": "Your changed text was discarded",
+  "artifactDoc.direct.holdEnded": "Your editing time is over (15 minutes). Others' AI edits may now be saved first. Your text is still here: save it now or copy it.",
   "artifactDoc.direct.problems": "Not saved. Fix the marked fields.",
   "artifactDoc.direct.problemsDoc": "Not saved: the document no longer follows its template's rules.",
   "artifactDoc.direct.stale": "v{v} was saved in the meantime, so your changes were not saved. Copy your text, then load the new version.",

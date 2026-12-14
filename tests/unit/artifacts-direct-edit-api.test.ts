@@ -9,7 +9,7 @@ import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { createDoc, versionsOf } from '../../server/src/artifacts/store'
 import { applyTextEdits, DIRECT_EDIT, directSaveLimit, resetDirectTries, textFields } from '../../server/src/artifacts/direct-edit'
-import { _holds, DIRECT_HOLD, editBusy, heldNow, holdDoc, releaseHold, stopEditTimer } from '../../server/src/artifacts/edit-session'
+import { _holds, DIRECT_HOLD, editBusy, heldNow, holdDoc, pump, releaseHold, stopEditTimer } from '../../server/src/artifacts/edit-session'
 import { runArtifactDoc } from '../../server/src/artifacts/tool'
 import { artifactTemplate } from '../../server/src/artifacts/catalogue'
 import { registerBuiltInTemplates } from '../../server/src/artifacts/templates'
@@ -287,16 +287,75 @@ describe('the lock', () => {
     expect(s.body.error.params).toMatchObject({ reason: 'stale', latest: base + 1 })
     await release('alice', team)
   })
-  test('a hold ends 60 s after the last renew and never lasts past 15 minutes in all', () => {
+  test('a hold ends 60 s after the last renew; holds of one artifact block 15 minutes in all, a release does not restart it', () => {
     const t0 = Date.now()
     expect(holdDoc(h.ctx, 'hx', 'alice', t0)).toEqual({ until: t0 + DIRECT_HOLD.ttlMs })
+    expect(heldNow('hx', undefined, t0 + 1000)).toBe(true)
+    // her own hold never refuses her own change
+    expect(heldNow('hx', 'alice', t0 + 1000)).toBe(false)
+    expect(heldNow('hx', undefined, t0 + DIRECT_HOLD.ttlMs + 1)).toBe(false)
+    // release, then hold again at once: the same window, not a new 15 minutes
+    releaseHold(h.ctx, 'hx', 'alice')
+    expect(holdDoc(h.ctx, 'hx', 'alice', t0 + 60_000)).toEqual({ until: t0 + 120_000 })
+    // renewed as the page does, then released and taken again near the end: still the first window's end
+    for (let at = t0 + 90_000; at < t0 + DIRECT_HOLD.maxMs - 60_000; at += 30_000) holdDoc(h.ctx, 'hx', 'alice', at)
+    releaseHold(h.ctx, 'hx', 'alice')
     expect(holdDoc(h.ctx, 'hx', 'alice', t0 + DIRECT_HOLD.maxMs - 10_000)).toEqual({ until: t0 + DIRECT_HOLD.maxMs })
     expect(holdDoc(h.ctx, 'hx', 'alice', t0 + DIRECT_HOLD.maxMs)).toBeNull()
-    // renewing again after the cap does not start a new 15 minutes; Cancel (release) does
+    releaseHold(h.ctx, 'hx', 'alice')
     expect(holdDoc(h.ctx, 'hx', 'alice', t0 + DIRECT_HOLD.maxMs + 1000)).toBeNull()
+    expect(heldNow('hx', undefined, t0 + DIRECT_HOLD.maxMs + 1000)).toBe(false)
+    // only once nothing blocked for the cool-down does a new window start
+    expect(holdDoc(h.ctx, 'hx', 'alice', t0 + DIRECT_HOLD.maxMs + DIRECT_HOLD.coolMs + 1000)).not.toBeNull()
     releaseHold(h.ctx, 'hx', 'alice')
-    expect(holdDoc(h.ctx, 'hx', 'alice')).not.toBeNull()
-    releaseHold(h.ctx, 'hx', 'alice')
+    _holds.clear()
+  })
+  test('two editors chaining their holds share one window: no 15 more minutes for the second', () => {
+    const t0 = Date.now()
+    // alice edits for 10 minutes, renewing as the page does
+    for (let at = t0; at < t0 + 10 * 60_000; at += 30_000) expect(holdDoc(h.ctx, 'hy', 'alice', at)).not.toBeNull()
+    // bob takes over at 10 minutes, alice leaves
+    expect(holdDoc(h.ctx, 'hy', 'bob', t0 + 10 * 60_000)).toEqual({ until: t0 + 11 * 60_000 })
+    releaseHold(h.ctx, 'hy', 'alice')
+    for (let at = t0 + 10.5 * 60_000; at < t0 + 14.5 * 60_000; at += 30_000) holdDoc(h.ctx, 'hy', 'bob', at)
+    expect(holdDoc(h.ctx, 'hy', 'bob', t0 + 14.5 * 60_000)).toEqual({ until: t0 + DIRECT_HOLD.maxMs })
+    // past the window: neither may hold, and nothing is held any more
+    expect(holdDoc(h.ctx, 'hy', 'bob', t0 + DIRECT_HOLD.maxMs + 1)).toBeNull()
+    expect(holdDoc(h.ctx, 'hy', 'alice', t0 + DIRECT_HOLD.maxMs + 60_000)).toBeNull()
+    expect(heldNow('hy', undefined, t0 + DIRECT_HOLD.maxMs + 60_000)).toBe(false)
+    _holds.clear()
+  })
+  test('a waiting request gets its turn after DIRECT_HOLD.queueWaitMs even while someone holds; the holder\'s Save is then stale', async () => {
+    resetDirectTries()
+    const base = latest(team).version
+    expect((await hold('alice', team)).body.held).toBe(true)
+    const q = await send('bob', 'POST', `/api/artifact-docs/${team}/edits`, { request: aiHeading(team, '요약 (기다림 끝)') })
+    expect(q.status, JSON.stringify(q.body)).toBe(200)
+    expect(q.body.edit.status).toBe('queued')
+    // asked longer ago than the bound
+    h.ctx.db.query('UPDATE artifact_edit_requests SET created_at = ? WHERE id = ?').run(new Date(Date.now() - DIRECT_HOLD.queueWaitMs - 1000).toISOString(), q.body.edit.id)
+    expect((await hold('alice', team)).body.held).toBe(true)
+    // (backdated, it is older than bob's last three in the list: read from its row)
+    const row = () => h.ctx.db.query('SELECT status, result_version FROM artifact_edit_requests WHERE id = ?').get(q.body.edit.id) as { status: string; result_version: number | null }
+    for (let end = Date.now() + 45_000; !['done', 'failed'].includes(row().status) && Date.now() < end;) await Bun.sleep(150)
+    expect(row()).toEqual({ status: 'done', result_version: base + 1 })
+    const s = await save('alice', team, base, [{ path: 'blocks[3].text', value: '늦음' }])
+    expect(s.body.error.params).toMatchObject({ reason: 'stale', latest: base + 1 })
+    await release('alice', team)
+  })
+  test('a request that waited past its time never got a turn: it fails as timeout and is refunded', async () => {
+    const id = crypto.randomUUID()
+    h.ctx.db.query("INSERT INTO artifact_edit_requests (id, doc_id, user_id, request, status, created_at) VALUES (?,?,?,?,'queued',?)").run(id, team, 'bob', 'x', new Date(Date.now() - 30 * 60_000).toISOString())
+    pump(h.ctx, team)
+    expect(h.ctx.db.query('SELECT status, error, counted FROM artifact_edit_requests WHERE id = ?').get(id)).toEqual({ status: 'failed', error: 'timeout', counted: 0 })
+  })
+  test('a holder\'s own chat edit is not refused by their own hold; another person\'s is', async () => {
+    const base = latest(team).version
+    await hold('alice', team)
+    await expect(runArtifactDoc(h.ctx, { action: 'edit', id: team, base, patch: [{ op: 'set', path: '/blocks/3/text', value: 'bob' }] }, tc('bob'))).rejects.toThrow(/busy/)
+    const r = await runArtifactDoc(h.ctx, { action: 'edit', id: team, base, patch: [{ op: 'set', path: '/blocks/3/text', value: '앨리스 채팅' }] }, tc('alice'))
+    expect(r.isError).toBeFalsy()
+    await release('alice', team)
   })
 })
 
