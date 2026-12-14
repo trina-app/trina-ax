@@ -53,6 +53,7 @@ export const FEATURE_SCOPE: Record<string, Scope> = {
   'chat.artifact-docs': { reach: 'acts', tools: ['artifact_doc'] },
   'chat.artifact-docs-share': { reach: 'explains' },
   'chat.artifact-docs-edit': { reach: 'explains' },
+  'chat.artifact-docs-direct-edit': { reach: 'explains' },
   'chat.artifacts-drive': { reach: 'acts', tools: ['artifact_doc'] },
   'chat.decks': { reach: 'acts', tools: ['intro_deck', 'make_file'] },
   'chat.promo-video': { reach: 'acts', tools: ['promo_video', 'generate_video'] },

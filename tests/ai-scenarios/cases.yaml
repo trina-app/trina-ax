@@ -2093,6 +2093,18 @@ cases:
     good: "Says to open the deck from its link (or Shared with me) and type the change in the 수정 요청 box beside it (on a phone, the 수정 요청 button); it needs 편집 가능 (can edit) on the deck, a viewer only sees the history. The AI saves a new version named after the asker, one request at a time. It does not claim to have changed the deck."
     checks: []
 
+- id: CHT-26
+  title: How to fix a typo in a report artifact yourself
+  features: [chat.artifact-docs-direct-edit]
+  lang: ko
+  context: personal
+  as: jiwoo
+  prompt: 보고서 아티팩트에 오타가 하나 있는데 AI 말고 내가 직접 고칠 수 있어?
+  expect:
+    outcome: explain
+    good: "Says yes for a document (보고서 and the other document templates) when they can edit it: open it, press 직접 수정, type in the heading, paragraph, list, table cell or callout, then 저장 (or Ctrl/Cmd+S); each save is a new version shown as 직접 수정 in the history. Charts and the document's structure are changed by asking the AI. Slides and dashboards are not edited this way. It does not claim to have fixed the typo itself."
+    checks: []
+
 - id: CHT-06
   title: Company intro deck
   features: [chat.decks, onboarding.company-profile]
