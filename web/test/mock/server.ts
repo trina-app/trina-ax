@@ -263,8 +263,8 @@ interface Ctx { user: User; params: Record<string, string>; query: Record<string
   quiet?: Set<string> }
 type Handler = (c: Ctx) => unknown | Promise<unknown>
 /** `free`: a free-form artifact's version (kind page, PR 13): its source and type, which the viewer runs in the sandbox */
-interface MockArtifactDocVersion { version: number; messageId: string | null; askedBy: { id: string; name: string } | null; request: string | null; restoredFrom: number | null; createdAt: string; slides: string[]; /** asked in the request box: its words are everyone's who opens it (request_scope 'all') */ all?: true; free?: MockFree }
-interface MockArtifactEdit { id: string; userId: string; request: string; status: 'queued' | 'running' | 'done' | 'failed'; version: number | null; reply: string | null; error: string | null; createdAt: string }
+interface MockArtifactDocVersion { version: number; messageId: string | null; askedBy: { id: string; name: string } | null; request: string | null; restoredFrom: number | null; createdAt: string; slides: string[]; /** asked in the request box: its words are everyone's who opens it (request_scope 'all') */ all?: true; fromComment?: { id: string; name: string }; free?: MockFree }
+interface MockArtifactEdit { id: string; userId: string; request: string; commentBy?: string; status: 'queued' | 'running' | 'done' | 'failed'; version: number | null; reply: string | null; error: string | null; createdAt: string }
 type MockFree = { type: 'html' | 'react' | 'svg' | 'mermaid' | 'markdown' | 'code'; source: string; language: string | null }
 /** the brand kit's base a free-form page gets (server/src/artifacts/page.ts brandVars): colours and the font */
 const MOCK_BRAND_VARS = { '--brand': '#1f6feb', '--brand-2': '#f2b705', '--font': '"Pretendard", -apple-system, "Apple SD Gothic Neo", sans-serif' }
@@ -2063,7 +2063,7 @@ export class MockServer {
     const person = (id: string | null) => { const u = id ? this.users.find((y) => y.id === id) : null; return u ? { id: u.id, name: u.name } : null }
     const editor = d.userId === viewer.id || this.editGrant(d.path, viewer)
     const e = x.editId ? d.edits?.find((y) => y.id === x.editId) : null
-    return { id: x.id, version: x.version, page: x.page, slot: x.slot, slotLabel: x.slotLabel, author: person(x.authorId), body: x.body, mentions: x.mentions.map(person).filter((y): y is { id: string; name: string } => !!y), resolved: x.resolved ? { by: person(x.resolved.by), at: x.resolved.at } : null, applied: e ? { editId: e.id, status: e.status, version: e.version } : null, mine: x.authorId === viewer.id, canResolve: x.authorId === viewer.id || editor, canDelete: x.authorId === viewer.id, createdAt: x.createdAt }
+    return { id: x.id, version: x.version, page: x.page, slot: x.slot, slotLabel: x.slotLabel, author: person(x.authorId), body: x.body, mentions: x.mentions.map(person).filter((y): y is { id: string; name: string } => !!y), resolved: x.resolved ? { by: person(x.resolved.by), at: x.resolved.at } : null, applied: e ? { editId: e.id, status: e.status, version: e.version } : null, mine: x.authorId === viewer.id, canResolve: x.authorId === viewer.id || editor, canDelete: x.authorId === viewer.id || editor, createdAt: x.createdAt }
   }
   /** the blocks of a version: each slide's title (the mock's slides carry one) */
   commentBlocks(d: MockArtifactDoc, version: number) {
@@ -2086,8 +2086,10 @@ export class MockServer {
       const u = this.users.find((x) => x.id === next.userId)
       const last = d.versions[d.versions.length - 1]!
       // (an applied comment's request: its words after the line that says where it points)
-      const title = next.request.replace(/^From a comment[^\n]*\n/, '').replace(/[<>&"]/g, ' ').slice(0, 60)
-      d.versions.push({ version: d.versions.length + 1, messageId: null, askedBy: u ? { id: u.id, name: u.name } : null, request: next.request, restoredFrom: null, createdAt: now(), slides: [mockSlidePage(d.title, title, 0), ...last.slides.slice(1)], all: true })
+      const quoted = /\n---\n([\s\S]*)\n---$/.exec(next.request)?.[1]
+      const title = (quoted ?? next.request).replace(/[<>&"]/g, ' ').slice(0, 60)
+      const fromComment = next.commentBy ? this.users.find((x) => x.id === next.commentBy) : null
+      d.versions.push({ version: d.versions.length + 1, messageId: null, askedBy: u ? { id: u.id, name: u.name } : null, request: quoted ?? next.request, restoredFrom: null, createdAt: now(), slides: [mockSlidePage(d.title, title, 0), ...last.slides.slice(1)], all: true, ...(fromComment ? { fromComment: { id: fromComment.id, name: fromComment.name } } : {}) })
       next.status = 'done'
       next.version = d.versions.length
       // in the language of the request, as the real edit turn answers (artifacts/edit-session.ts)
@@ -5163,7 +5165,8 @@ export class MockServer {
     deleteArtifactDocComment: (c) => {
       const d = this.mockDoc(c)
       const x = d.comments?.find((y) => y.id === c.params.commentId) ?? fail('not_found', 404)
-      if (x.authorId !== c.user.id) fail('forbidden', 403, undefined, undefined, { reason: 'not_author' })
+      const me = this.users.find((u) => u.id === c.user.id)!
+      if (x.authorId !== me.id && d.userId !== me.id && !this.editGrant(d.path, me)) fail('forbidden', 403, undefined, undefined, { reason: 'not_author' })
       d.comments = d.comments!.filter((y) => y !== x)
       return { ok: true as const }
     },
@@ -5178,7 +5181,8 @@ export class MockServer {
       const edits = (d.edits ??= [])
       if (edits.filter((e) => e.status === 'queued').length >= 3) fail('conflict', 409, undefined, undefined, { reason: 'queue_full' })
       const where = x.page === null ? 'the whole artifact' : `slide ${x.page + 1}`
-      const e: MockArtifactEdit = { id: uuidv7(), userId: me.id, request: `From a comment on ${where}${x.slot ? `, block ${x.slot}` : ''}:\n${x.body}`.slice(0, 500), status: 'queued', version: null, reply: null, error: null, createdAt: now() }
+      const author = this.users.find((u) => u.id === x.authorId)
+      const e: MockArtifactEdit = { id: uuidv7(), userId: me.id, request: `${author?.name ?? 'Someone'} left this comment on ${where}${x.slot ? `, block ${x.slot}` : ''}. ${me.name} read it and chose to send it as their change request. The comment, as written:\n---\n${x.body.slice(0, 300)}\n---`, commentBy: x.authorId, status: 'queued', version: null, reply: null, error: null, createdAt: now() }
       edits.push(e)
       x.editId = e.id
       this.pumpEdits(d)

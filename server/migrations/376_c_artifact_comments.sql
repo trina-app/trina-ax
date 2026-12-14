@@ -46,3 +46,10 @@ CREATE TABLE artifact_comment_notices (
 CREATE INDEX artifact_comment_notices_user_page ON artifact_comment_notices(user_id,suppressed,created_at DESC,id DESC);
 CREATE INDEX artifact_comment_notices_retention ON artifact_comment_notices(created_at);
 CREATE INDEX artifact_comment_notices_doc ON artifact_comment_notices(doc_id);
+-- An AI edit an editor made from a comment ("Apply with AI"): which comment and whose it was, so the edit session tells
+-- the AI the words are that person's suggestion (artifacts/edit-session.ts) and the history says "from <name>'s
+-- comment". artifact_doc_versions.comment_by: the comment's author for a version such an edit saved (NULL: none). Plain
+-- ids, like asked_by.
+ALTER TABLE artifact_edit_requests ADD COLUMN comment_id TEXT;
+ALTER TABLE artifact_edit_requests ADD COLUMN comment_by TEXT;
+ALTER TABLE artifact_doc_versions ADD COLUMN comment_by TEXT;

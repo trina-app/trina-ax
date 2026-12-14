@@ -114,6 +114,8 @@ export function artifactDocVersions(ctx: AppContext, userId: string, id: string)
     askedBy: nameOf(v.asked_by),
     request: requestVisible(o.doc, v, userId) ? v.request : null,
     restoredFrom: v.restored_from,
+    // an applied comment's author (migration 376): "from <name>'s comment"
+    fromComment: nameOf(v.comment_by ?? null),
     kept: versionKept(ctx.db, o.doc, v, o.latest),
     createdAt: v.created_at,
   }))
@@ -343,7 +345,7 @@ export function artifactDocEdits(ctx: AppContext, userId: string, id: string): A
 /** POST /api/artifact-docs/:id/edits: ask the AI to change the artifact (§7). Who: edit on it (403 read_only for a
  * reader or view grant, 403 guest; 404 for someone who cannot open it); 409 artifact_confidential, outside,
  * no_template, queue_full or no_ai; 429 by the limits (§7.4). Queued, and started at once when nothing runs. */
-export function startArtifactDocEdit(ctx: AppContext, userId: string, id: string, request: string, locale: Locale): { edit: ArtifactDocEdit } {
+export function startArtifactDocEdit(ctx: AppContext, userId: string, id: string, request: string, locale: Locale, comment?: { id: string; by: string }): { edit: ArtifactDocEdit } {
   const e = editorOf(ctx, userId, id)
   if (e === 'guest') throw new HttpError('forbidden', undefined, { params: { reason: 'guest' } })
   if (e === 'read_only') throw new HttpError('forbidden', undefined, { params: { reason: 'read_only' } })
@@ -363,7 +365,7 @@ export function startArtifactDocEdit(ctx: AppContext, userId: string, id: string
   if (running && waiting >= ARTIFACT_EDIT.queueMax) throw new HttpError('conflict', undefined, { params: { reason: 'queue_full' } })
   const rt = getChatRuntime(ctx)
   if (!aiAnswersFor(ctx, rt, ctx.files.principal(userId), locale)) throw new HttpError('conflict', undefined, { params: { reason: 'no_ai' } })
-  const row = queueEdit(ctx, id, userId, words)
+  const row = queueEdit(ctx, id, userId, words, comment)
   const after = activeEdits(ctx.db, id)
   const pos = row.status === 'queued' ? after.filter((r) => r.status === 'queued').findIndex((r) => r.id === row.id) + 1 : null
   const now = after.find((r) => r.id === row.id) ?? row

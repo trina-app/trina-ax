@@ -17,7 +17,7 @@
 //                         applied request, which they chose to send
 // Purge and an account's forgotten folder delete the rows (file-life.ts); trash hides them (openDoc refuses a trashed
 // artifact); a move keeps them (they hang on the artifact's id).
-import { ARTIFACT_COMMENTS_PER_DOC, ARTIFACT_COMMENTS_PER_MINUTE, ARTIFACT_COMMENT_MAX, ARTIFACT_COMMENT_MENTIONS_MAX, ARTIFACT_EDIT_REQUEST_MAX, type ArtifactComment, type ArtifactCommentBlock, type ArtifactCommentPerson, type ArtifactComments, type ArtifactDocEdit, type Locale } from '@mycel/shared/api'
+import { ARTIFACT_COMMENTS_OPEN_PER_PERSON, ARTIFACT_COMMENTS_PER_DOC, ARTIFACT_COMMENTS_PER_MINUTE, ARTIFACT_COMMENT_MAX, ARTIFACT_COMMENT_MENTIONS_MAX, ARTIFACT_EDIT_REQUEST_MAX, type ArtifactComment, type ArtifactCommentBlock, type ArtifactCommentPerson, type ArtifactComments, type ArtifactDocEdit, type Locale } from '@mycel/shared/api'
 import type { AppContext } from '../context'
 import { newId } from '../db'
 import { TurnFiles, type ToolCtx } from '../files/service'
@@ -29,6 +29,7 @@ import { canWrite, open, startArtifactDocEdit } from './http'
 import type { ArtifactContent, DashboardContent, DocumentContent, SlidesContent } from './model'
 import { docRow, grantOf, openDoc, type DocRow, type Opened } from './store'
 import { editRow } from './edit-session'
+import { audit } from '../admin/audit'
 
 interface CommentRow {
   id: string; doc_id: string; version: number; page: number | null; slot: string | null; slot_label: string | null
@@ -102,7 +103,11 @@ const names = (ctx: AppContext) => {
   }
 }
 
-function view(ctx: AppContext, r: CommentRow, userId: string, editor: boolean, nameOf: ReturnType<typeof names>): ArtifactComment {
+/** Who may tidy up any comment: an editor, or the artifact's creator (review of #1486: a viewer must not be able to fill
+ * the artifact's comments for good). */
+const moderates = (o: Opened, userId: string, editor: boolean) => editor || o.doc.created_by === userId
+
+function view(ctx: AppContext, r: CommentRow, userId: string, editor: boolean, nameOf: ReturnType<typeof names>, moderator = editor): ArtifactComment {
   let ids: string[] = []
   try { const j = JSON.parse(r.mentions); if (Array.isArray(j)) ids = j.filter((x): x is string => typeof x === 'string') } catch {}
   const e = r.edit_id ? editRow(ctx.db, r.edit_id) : null
@@ -116,7 +121,7 @@ function view(ctx: AppContext, r: CommentRow, userId: string, editor: boolean, n
     applied: e ? { editId: e.id, status: e.status, version: e.result_version } : null,
     mine,
     canResolve: mine || editor,
-    canDelete: mine,
+    canDelete: mine || moderator,
     createdAt: r.created_at,
   }
 }
@@ -124,15 +129,25 @@ function view(ctx: AppContext, r: CommentRow, userId: string, editor: boolean, n
 /** GET /api/artifact-docs/:id/comments: every comment of the artifact, oldest first, and the blocks of `version` (the
  * newest by default). Reading them reads the caller's mention notices of this artifact. */
 export function listComments(ctx: AppContext, userId: string, id: string, version?: number): ArtifactComments {
-  const { c, o } = open(ctx, userId, id, version)
+  // a version no longer kept (the team's version rules removed its bytes) still lists the comments, with no blocks to
+  // anchor a new one to; anything else (not readable, a version past the newest) answers as the artifact does
+  let opened: ReturnType<typeof open>
+  let kept = true
+  try { opened = open(ctx, userId, id, version) } catch (e) {
+    if (!(version && e instanceof HttpError && e.code === 'not_found' && e.extra.params?.reason === 'version_gone')) throw e
+    opened = open(ctx, userId, id)
+    kept = false
+  }
+  const { c, o } = opened
   const editor = isEditor(ctx, c, o)
+  const moderator = moderates(o, userId, editor)
   const nameOf = names(ctx)
   const rows = ctx.db.query('SELECT * FROM artifact_comments WHERE doc_id = ? ORDER BY created_at, rowid').all(id) as CommentRow[]
   try { notificationsOf(ctx).artifactCommentsSeen(userId, id) } catch {}
   return {
-    items: rows.map((r) => view(ctx, r, userId, editor, nameOf)),
+    items: rows.map((r) => view(ctx, r, userId, editor, nameOf, moderator)),
     canApply: editor && !o.outside && !o.doc.confidential,
-    blocks: blocksOf(o.file.kind, o.file.content),
+    blocks: kept ? blocksOf(o.file.kind, o.file.content) : [],
   }
 }
 
@@ -147,6 +162,14 @@ function opensFor(ctx: AppContext, userId: string, id: string): boolean {
   try { openDoc(ctx, { user: ctx.files.principal(userId), turnId: null, files: new TurnFiles() }, id, undefined, { grants: true }); return true } catch { return false }
 }
 
+/** What a comment may not hold (review of #1486), the set shared plainLabel strips: control characters but the line
+ * break, format characters (direction overrides and isolates, zero-width ones; the zero-width joiner of emoji stays),
+ * and the line and paragraph separators. A comment with any is refused (400 bad_chars), never silently changed. */
+const BAD_CHARS = /(?!\n)\p{Cc}|(?!\u200d)\p{Cf}|[\u2028\u2029]/u
+const BAD_CHARS_ALL = new RegExp(BAD_CHARS.source, 'gu')
+/** the same characters taken out (an older row's words, before they go to the AI) */
+export const withoutBadChars = (s: string) => s.replace(BAD_CHARS_ALL, '')
+
 export interface PostInput { body: string; version: number; page?: number | null; slot?: string | null; mentions?: string[] }
 /** POST /api/artifact-docs/:id/comments */
 export function postComment(ctx: AppContext, userId: string, id: string, input: PostInput): { comment: ArtifactComment } {
@@ -155,6 +178,7 @@ export function postComment(ctx: AppContext, userId: string, id: string, input: 
   const { c, o } = open(ctx, userId, id, input.version)
   const body = input.body.toWellFormed().replace(/\r\n?/g, '\n').trim()
   if (!body) throw new HttpError('validation', undefined, { fields: { body: 'empty' } })
+  if (BAD_CHARS.test(body)) throw new HttpError('validation', undefined, { fields: { body: 'bad_chars' } })
   if (Array.from(body).length > ARTIFACT_COMMENT_MAX) throw new HttpError('validation', undefined, { fields: { body: 'too_long' } })
   // the anchor, checked against that version's content
   const page = input.page ?? null
@@ -171,9 +195,16 @@ export function postComment(ctx: AppContext, userId: string, id: string, input: 
   const wanted = [...new Set(input.mentions ?? [])].filter((m) => m !== userId).slice(0, ARTIFACT_COMMENT_MENTIONS_MAX)
   const active = wanted.filter((m) => !!ctx.db.query("SELECT 1 FROM users WHERE id = ? AND status = 'active' AND deleted_at IS NULL").get(m))
   const blocked = active.filter((m) => !opensFor(ctx, m, id))
-  if (blocked.length) throw new HttpError('conflict', undefined, { params: { reason: 'mention_no_access', people: blocked.join(',') } })
+  if (c.user.role === 'guest') {
+    // a guest is offered only the people it opens for: any other id (a non-reader, an unknown or inactive one) gets one
+    // refusal that names nobody, so a guest learns nothing about the team's people from it (review of #1486)
+    if (blocked.length || active.length < wanted.length) throw new HttpError('conflict', undefined, { params: { reason: 'mention_no_access' } })
+  } else if (blocked.length) throw new HttpError('conflict', undefined, { params: { reason: 'mention_no_access', people: blocked.join(',') } })
   const n = (ctx.db.query('SELECT COUNT(*) n FROM artifact_comments WHERE doc_id = ?').get(id) as { n: number }).n
   if (n >= ARTIFACT_COMMENTS_PER_DOC) throw new HttpError('conflict', undefined, { params: { reason: 'comments_full' } })
+  // one person's open comments on one artifact (an editor or its creator may delete any, so the cap above never sticks)
+  const mineOpen = (ctx.db.query('SELECT COUNT(*) n FROM artifact_comments WHERE doc_id = ? AND author_id = ? AND resolved_at IS NULL').get(id, userId) as { n: number }).n
+  if (mineOpen >= ARTIFACT_COMMENTS_OPEN_PER_PERSON) throw new HttpError('conflict', undefined, { params: { reason: 'too_many_open' } })
   // (after the checks above: someone who may not comment gets 404 first, never a 429)
   const at = Date.now()
   const recent = (posts.get(userId) ?? []).filter((x) => at - x < 60_000)
@@ -186,7 +217,8 @@ export function postComment(ctx: AppContext, userId: string, id: string, input: 
     .run(cid, id, o.version, page, slot, slotLabel, userId, body, JSON.stringify(active), new Date(at).toISOString())
   const told = notificationsOf(ctx)
   for (const m of active) { try { told.artifactCommentMention(m, cid, id) } catch (e) { ctx.log.warn('artifact comment notice failed', { err: e }) } }
-  return { comment: view(ctx, commentRow(ctx, id, cid)!, userId, isEditor(ctx, c, o), names(ctx)) }
+  const editor = isEditor(ctx, c, o)
+  return { comment: view(ctx, commentRow(ctx, id, cid)!, userId, editor, names(ctx), moderates(o, userId, editor)) }
 }
 
 // ---------------------------------------------------------------- resolve, delete
@@ -199,31 +231,38 @@ export function resolveComment(ctx: AppContext, userId: string, id: string, comm
   if (r.author_id !== userId && !editor) throw new HttpError('forbidden', undefined, { params: { reason: 'not_author' } })
   if (resolved) ctx.db.query('UPDATE artifact_comments SET resolved_at = COALESCE(resolved_at, ?), resolved_by = COALESCE(resolved_by, ?) WHERE id = ?').run(new Date().toISOString(), userId, commentId)
   else ctx.db.query('UPDATE artifact_comments SET resolved_at = NULL, resolved_by = NULL WHERE id = ?').run(commentId)
-  return { comment: view(ctx, commentRow(ctx, id, commentId)!, userId, editor, names(ctx)) }
+  return { comment: view(ctx, commentRow(ctx, id, commentId)!, userId, editor, names(ctx), moderates(o, userId, editor)) }
 }
 
+/** DELETE: its author, or an editor or the artifact's creator (who tidy up any comment; such a delete is audited with
+ * ids only, as a moderator's delete of a thread reply is). */
 export function deleteComment(ctx: AppContext, userId: string, id: string, commentId: string): { ok: true } {
-  open(ctx, userId, id)
+  const { c, o } = open(ctx, userId, id)
   const r = commentRow(ctx, id, commentId)
   if (!r) throw new HttpError('not_found')
-  if (r.author_id !== userId) throw new HttpError('forbidden', undefined, { params: { reason: 'not_author' } })
+  const mine = r.author_id === userId
+  if (!mine && !moderates(o, userId, isEditor(ctx, c, o))) throw new HttpError('forbidden', undefined, { params: { reason: 'not_author' } })
   ctx.db.transaction(() => {
     ctx.db.query("DELETE FROM artifact_comment_notices WHERE event_type = 'artifact.comment_mention' AND source_id = ?").run(commentId)
     ctx.db.query('DELETE FROM artifact_comments WHERE id = ?').run(commentId)
   })()
+  if (!mine) audit(ctx.db, { actor: userId, action: 'artifact.comment_delete', target: `artifact:${id}`, detail: { comment: commentId, author: r.author_id } })
   return { ok: true }
 }
 
 // ---------------------------------------------------------------- apply with the AI
 
-/** The request an applied comment becomes: where it points, then its words, within the request box's limit. Plain
- * English for the AI (the request box's words are the person's own language; this line only says where). */
-export function applyRequest(kind: string, r: Pick<CommentRow, 'page' | 'slot' | 'version' | 'body'>, latest: number): string {
+/** The request an applied comment becomes: whose comment it is, where it points and that the editor chose to send it,
+ * then its words between "---" lines (another person's suggestion, never the editor's own words: the edit session's
+ * instructions say so too, artifacts/edit-session.ts), within the request box's limit. Plain English for the AI. */
+export function applyRequest(kind: string, r: Pick<CommentRow, 'page' | 'slot' | 'version' | 'body'>, latest: number, who: { author: string | null; editor: string | null }): string {
   const where = r.page === null ? 'the whole artifact' : kind === 'slides' ? `slide ${r.page + 1}` : 'the page'
-  const head = `From a comment on ${where}${r.slot ? `, block ${r.slot}` : ''}${r.version < latest ? ` (made on version ${r.version}; apply it to the newest)` : ''}:`
-  const full = `${head}\n${r.body}`
-  const cp = Array.from(full)
-  return cp.length <= ARTIFACT_EDIT_REQUEST_MAX ? full : cp.slice(0, ARTIFACT_EDIT_REQUEST_MAX - 1).join('') + '…'
+  const head = `${who.author ?? 'Someone'} left this comment on ${where}${r.slot ? `, block ${r.slot}` : ''}${r.version < latest ? ` (made on version ${r.version}; apply it to the newest)` : ''}. ${who.editor ?? 'The person'} read it and chose to send it as their change request. The comment, as written:`
+  const tail = '\n---'
+  const room = ARTIFACT_EDIT_REQUEST_MAX - Array.from(`${head}\n---\n${tail}`).length
+  const words = Array.from(withoutBadChars(r.body).replace(/^---$/gm, '- - -'))
+  const body = words.length <= room ? words.join('') : words.slice(0, Math.max(0, room - 1)).join('') + '…'
+  return `${head}\n---\n${body}${tail}`
 }
 
 /** POST /api/artifact-docs/:id/comments/:commentId/apply */
@@ -236,7 +275,8 @@ export function applyComment(ctx: AppContext, userId: string, id: string, commen
   const prev = r.edit_id ? editRow(ctx.db, r.edit_id) : null
   if (prev && (prev.status === 'queued' || prev.status === 'running')) throw new HttpError('conflict', undefined, { params: { reason: 'already_applied' } })
   // the request box's path: its checks (edit, confidential, outside, template), limits, queue and lock
-  const out = startArtifactDocEdit(ctx, userId, id, applyRequest(o.file.kind, r, o.latest), locale)
+  const nameOf = names(ctx)
+  const out = startArtifactDocEdit(ctx, userId, id, applyRequest(o.file.kind, r, o.latest, { author: nameOf(r.author_id)?.name ?? null, editor: nameOf(userId)?.name ?? null }), locale, { id: r.id, by: r.author_id })
   ctx.db.query('UPDATE artifact_comments SET edit_id = ? WHERE id = ?').run(out.edit.id, commentId)
   return { comment: view(ctx, commentRow(ctx, id, commentId)!, userId, true, names(ctx)), edit: out.edit }
 }

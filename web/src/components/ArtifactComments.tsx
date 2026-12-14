@@ -219,7 +219,10 @@ function CommentBox({ id, kind, shown, page, latest, blocks, meId, canShare, can
     } catch (err) {
       const p = isApiError(err, 'conflict') ? err.body.params : undefined
       if (p?.reason === 'mention_no_access') setRefused(String(p.people ?? '').split(',').filter(Boolean))
-      else toast({ level: 'error', text: isApiError(err, 'rate_limited') ? t('artifactDoc.comments.limited') : p?.reason === 'comments_full' ? t('artifactDoc.comments.full') : errorText(err, locale, t('error.network')) })
+      else {
+        const bad = isApiError(err, 'validation') && err.body.fields?.body === 'bad_chars'
+        toast({ level: 'error', text: isApiError(err, 'rate_limited') ? t('artifactDoc.comments.limited') : p?.reason === 'comments_full' ? t('artifactDoc.comments.full') : p?.reason === 'too_many_open' ? t('artifactDoc.comments.tooManyOpen') : bad ? t('artifactDoc.comments.badChars') : errorText(err, locale, t('error.network')) })
+      }
     } finally {
       setSending(false)
     }

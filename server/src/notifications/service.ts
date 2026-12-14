@@ -360,6 +360,8 @@ export class Notifications {
   }
   /** The person opened the artifact's comments: its mention lines are read. */
   artifactCommentsSeen(userId: string, docId: string) {
+    // nothing unread (the usual case on every look at the comments): no write
+    if (!this.ctx.db.query('SELECT 1 FROM artifact_comment_notices WHERE user_id=? AND doc_id=? AND read_at IS NULL LIMIT 1').get(userId, docId)) return
     const r = this.ctx.db.query('UPDATE artifact_comment_notices SET read_at=? WHERE user_id=? AND doc_id=? AND read_at IS NULL').run(new Date().toISOString(), userId, docId)
     if (r.changes) this.signal(userId)
   }

@@ -191,7 +191,8 @@ export default function ArtifactView() {
   // while they are in sight: again every 15 s (someone else's comment, an applied one's outcome)
   useEffect(() => {
     if (!commentsShown) return
-    const timer = window.setInterval(() => void loadComments(), 15_000)
+    // not while the tab is hidden (a background tab asks for nothing)
+    const timer = window.setInterval(() => { if (!document.hidden) void loadComments() }, 15_000)
     return () => window.clearInterval(timer)
   }, [commentsShown, loadComments])
   // an Activity link to one comment: its version and slide once the comments are here (then the link is spent)
@@ -751,6 +752,7 @@ function HistoryList({ versions, latest, shown, canEdit, restoring, onShow, onRe
                 <span className={clsx('mt-0.5 inline-flex h-5 min-w-8 shrink-0 items-center justify-center rounded-md px-1 text-nano font-semibold tabular-nums', current ? 'bg-accent text-accent-ink' : 'bg-subtle text-muted')}>v{v.version}</span>
                 <span className="min-w-0 flex-1">
                   <span className="block text-row text-ink" data-testid="artifact-history-what">{historyWhat(v, t)}</span>
+                  {v.fromComment && <span className="block text-xs text-muted" data-testid="artifact-history-from-comment">{t('artifactDoc.comments.fromComment', { who: v.fromComment.name })}</span>}
                   <span className="block text-xs text-muted">
                     {formatRelative(v.createdAt, locale)}
                     {v.version === latest ? ` · ${t('artifactDoc.newest')}` : ''}
