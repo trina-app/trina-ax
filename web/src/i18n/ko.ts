@@ -9136,7 +9136,7 @@ export const ko = {
   "brand.tab.kit": "브랜드",
   "brand.tab.templates": "템플릿",
   "projectBrand.title": "브랜드",
-  "projectBrand.intro": "이 프로젝트에 저장되는 슬라이드·문서·대시보드와 내려받는 파일에 이 브랜드가 쓰여요.",
+  "projectBrand.intro": "이 프로젝트에 저장되는 슬라이드·문서·대시보드와 다운로드하는 파일에 이 브랜드가 쓰여요.",
   "projectBrand.choice": "이 프로젝트의 브랜드",
   "projectBrand.useTeam": "팀 브랜드 쓰기",
   "projectBrand.useTeam.desc": "관리 › 브랜드에서 정한 브랜드예요.",
