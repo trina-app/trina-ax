@@ -36,7 +36,7 @@ import { authorize } from '../policy/authorize'
 import type { Principal } from '../policy/access'
 import { typstJobs } from '../system/limits'
 import { makeWorkDir, readOutput, runIsolated } from '../tools/isolate'
-import { artifactTemplate } from './catalogue'
+import { resolveTemplate } from './team-templates'
 import { flat, type ImageItem, type Item, type Rendered } from './engine/display'
 import { pretendardDir } from './engine/fonts'
 import { buildPptx, extOf } from './engine/pptx'
@@ -305,7 +305,7 @@ function kept(abs: string): boolean {
  * with the requester's rights as they are now, a file another tab built meanwhile is sent, and only then a build counts
  * and runs. */
 export async function exportArtifactDoc(ctx: AppContext, user: Principal, opened: Opened, format: ArtifactDocExport, o: ExportOptions): Promise<{ abs: string; name: string; cached: boolean }> {
-  const t = artifactTemplate(opened.doc.template_id)
+  const t = resolveTemplate(ctx.db, opened.doc.template_id, opened.doc.template_version)
   if (!t || !exportFormats(t, opened.doc.kind).includes(format) || !DOC_ID.test(opened.doc.id)) throw new HttpError('not_found', undefined, { params: { reason: 'no_export' } })
   requests.take(user.id)
   const done = (op: Opened, abs: string, cached: boolean) => {

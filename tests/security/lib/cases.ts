@@ -23,6 +23,7 @@ import { SLACK_SPECS } from './slack-cases'
 import { PROMO_VIDEO_SPECS } from './promo-video-cases'
 import { INTRO_DECK_SPECS } from './intro-deck-cases'
 import { ARTIFACT_DOC_SPECS, thumbOfAliceDoc } from './artifact-docs-cases'
+import { ARTIFACT_TEMPLATE_SPECS } from './artifact-templates-cases'
 import { renderAvailable } from '../../../server/src/artifacts/engine/raster'
 import { SKILL_SHARE_SPECS } from './skill-share-cases'
 import { ONBOARDING_FILES_SPECS } from './onboarding-files-cases'
@@ -154,6 +155,7 @@ export const SPECS: Record<string, Spec> = {
   ...PROMO_VIDEO_SPECS,
   ...INTRO_DECK_SPECS,
   ...ARTIFACT_DOC_SPECS,
+  ...ARTIFACT_TEMPLATE_SPECS,
   ...SKILL_SHARE_SPECS,
   ...ONBOARDING_FILES_SPECS,
   ...FILE_LIST_SPECS,

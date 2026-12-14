@@ -27,7 +27,7 @@ export async function withTemplates<T>(run: () => Promise<T>): Promise<T> {
 
 let made: Promise<string> | null = null
 /** alice's artifact (made once, on the first case that needs it): its id */
-function aliceDoc(w: World): Promise<string> {
+export function aliceDoc(w: World): Promise<string> {
   made ??= (async () => {
     const ctx = w.inst.ctx
     const c = { user: ctx.files.principal('alice'), turnId: null, files: new TurnFiles() }

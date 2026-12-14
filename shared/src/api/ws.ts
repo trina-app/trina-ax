@@ -227,6 +227,8 @@ export const AskUserRequest = z.object({
     name: z.string().max(120),
     /** the template's layout names (slides and dashboards; a document's blocks are the same for every template) */
     layouts: z.array(z.string().max(60)).max(40),
+    /** a team template (`team:<uuid>`, saved from an artifact): the app shows these first, under "우리 팀" */
+    team: z.boolean().optional(),
   })).max(12).optional(),
   /** when the card closes by itself (the AI then continues without an answer) */
   expiresAt: z.string().optional(),

@@ -243,6 +243,7 @@ const KOREAN_ALLOWED: Record<string, { why: string; also?: RegExp }> = {
   'server/src/skills/version-note.ts': { why: 'a skill version\'s "what changed" turn: its chat title and request (ko next to en/id/ja/es/zh)' },
   'server/src/onboarding/file-rank.ts': { why: '팀 파일\'s AI picks: the pick chat\'s title and request (ko next to en/id/ja/es)' },
   'server/src/onboarding/welcome-result.ts': { why: 'the first result\'s chat title, messages, file names and the company intro file\'s words (ko next to en/id/ja/es)', also: /^\s*ko: \{ head: \(n\) => / },
+  'server/src/artifacts/team-templates.ts': { why: 'the table headers that name people (담당, 이름, …), matched to blank their cells in a team template\'s sample (not screen text)', also: /^export const PERSON_COLUMN = / },
   'shared/src/api/onboarding-packs.ts': { why: 'the marketing pack\'s team folder names (ko next to en/id/ja/es)' },
   'server/src/onboarding/company-words.ts': { why: 'the legal forms left out of a company name (주식회사, (주)), matched in names (not screen text)', also: /^const LEGAL = / },
   'shared/src/file-scan.ts': { why: 'the Korean words for brand and logo folders, screenshots, saved pages, untitled files, chat exports and copies, matched in file names (not screen text)', also: /^const (brandFolder|SCREENSHOT|SAVED_PAGE|SAVED_PAGE_SUFFIX|AUTO_NAME|CHAT_EXPORT|COPY_MARK) = / },

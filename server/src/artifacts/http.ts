@@ -17,7 +17,7 @@
 // restore. The chat cards stay on the folder rules (a chat's own artifacts).
 //   export    one version as PowerPoint, PDF or Word (export.ts: built from the content with the requester's pictures,
 //             kept per version), opened like the pages; the formats this server can build are meta's `exports`
-import { ArtifactDocExport, FILE_REQUESTS_PER_HOUR, type ArtifactDocCard, type ArtifactDocEdit, type ArtifactDocEdits, type ArtifactDocMeta, type ArtifactDocPages, type ArtifactDocVersions, type Locale } from '@mycel/shared/api'
+import { ArtifactDocExport, FILE_REQUESTS_PER_HOUR, isTeamTemplateId, type AdminTeamTemplatePreview, type ArtifactDocCard, type ArtifactDocEdit, type ArtifactDocEdits, type ArtifactDocMeta, type ArtifactDocPages, type ArtifactDocVersions, type Locale } from '@mycel/shared/api'
 import type { AppContext } from '../context'
 import { TurnFiles, type ToolCtx } from '../files/service'
 import { HttpError } from '../http/errors'
@@ -25,7 +25,7 @@ import { authorize } from '../policy/authorize'
 import { Denied, ToolError } from '../policy/errors'
 import { DECK_FONT_CSS } from '../intro-deck/theme'
 import { componentC } from '../team-files/component'
-import { artifactTemplate } from './catalogue'
+import { displaySample, resolveTemplate, saveTeamTemplate, teamRow, teamVersion } from './team-templates'
 import { pageHtml } from './engine/html'
 import { exportArtifactDoc, exportFormats } from './export'
 import type { PageContent, SlidesContent } from './model'
@@ -78,16 +78,17 @@ export const canWrite = (ctx: AppContext, c: ToolCtx, rel: string) => {
   try { const r = authorize(ctx.files.fx, ctx.files.rules(), c.user, rel, 'write'); return !!r.exists } catch { return false }
 }
 
-export function artifactDocMeta(ctx: AppContext, userId: string, id: string, locale: Locale): ArtifactDocMeta {
+export function artifactDocMeta(ctx: AppContext, userId: string, id: string, locale: Locale, o2: { manager?: boolean } = {}): ArtifactDocMeta {
   const { c, o } = open(ctx, userId, id)
-  const t = artifactTemplate(o.doc.template_id)
+  const t = resolveTemplate(ctx.db, o.doc.template_id, o.doc.template_version)
+  const canEdit = !!o.writer || (o.via === 'rules' && canWrite(ctx, c, o.doc.path))
   return {
     id, title: o.file.title, kind: o.doc.kind,
     template: { id: o.doc.template_id, version: o.doc.template_version, name: t ? (t.name[locale] ?? t.name.en) : null },
     latest: o.latest,
     // a grant never shows where the file is (files/shares.ts: the id routes serve no path or folder)
     path: o.via === 'rules' ? o.doc.path : null,
-    canEdit: !!o.writer || (o.via === 'rules' && canWrite(ctx, c, o.doc.path)),
+    canEdit,
     via: o.via,
     // the Share dialog works on the file's path: for someone the folder rules let read it (it then says what they may do)
     canShare: o.via === 'rules' && c.user.role !== 'guest',
@@ -96,6 +97,9 @@ export function artifactDocMeta(ctx: AppContext, userId: string, id: string, loc
     // §6.4: the chat behind it is its creator's only
     sourceChatId: o.doc.created_by === userId ? o.doc.source_chat_id : null,
     exports: exportFormats(t, o.doc.kind),
+    // "템플릿으로 저장" (team-templates.ts): edit on it, never a guest, a confidential artifact, a free-form page or one
+    // changed outside the app; an owner or admin past their step-up publishes, anyone else proposes a draft
+    saveAsTemplate: canEdit && c.user.role !== 'guest' && !o.doc.confidential && o.doc.kind !== 'page' && !o.outside && !!t ? (o2.manager ? 'publish' : 'propose') : null,
     createdAt: o.doc.created_at, updatedAt: o.doc.updated_at,
   }
 }
@@ -124,7 +128,7 @@ export function artifactDocVersions(ctx: AppContext, userId: string, id: string)
 
 export function artifactDocPages(ctx: AppContext, userId: string, id: string, version: number | undefined, lang: Locale): ArtifactDocPages {
   const { o } = open(ctx, userId, id, version)
-  const t = artifactTemplate(o.doc.template_id)
+  const t = resolveTemplate(ctx.db, o.doc.template_id, o.doc.template_version)
   // the template drew this version's content when it was saved; laying it out again gives the same pages (pure)
   // through a grant: a picture the reader cannot open themselves is drawn from a placeholder, so no path of the owner's
   // folders reaches the page (the frame fails closed either way; review of #1323)
@@ -352,7 +356,7 @@ export function startArtifactDocEdit(ctx: AppContext, userId: string, id: string
   if (e === 'confidential') throw new HttpError('conflict', undefined, { params: { reason: 'artifact_confidential' } })
   const { o } = e
   if (o.outside) throw new HttpError('conflict', undefined, { params: { reason: 'outside' } })
-  if (!artifactTemplate(o.doc.template_id)) throw new HttpError('conflict', undefined, { params: { reason: 'no_template' } })
+  if (!resolveTemplate(ctx.db, o.doc.template_id, o.doc.template_version)) throw new HttpError('conflict', undefined, { params: { reason: 'no_template' } })
   const words = request.trim()
   if (!words) throw new HttpError('validation', undefined, { fields: { request: 'empty' } })
   // (after the checks above: someone who may not edit gets 404 or 403 first, never a 429)
@@ -370,4 +374,64 @@ export function startArtifactDocEdit(ctx: AppContext, userId: string, id: string
   const pos = row.status === 'queued' ? after.filter((r) => r.status === 'queued').findIndex((r) => r.id === row.id) + 1 : null
   const now = after.find((r) => r.id === row.id) ?? row
   return { edit: editView(ctx, now, userId, pos && pos > 0 ? pos : null) }
+}
+
+// ---------------------------------------------------------------- 템플릿으로 저장 (team templates, phase 2)
+
+/** saves as a template a person may make in a minute */
+export const TEAM_TEMPLATE_SAVES_PER_MINUTE = 20
+const templateSaves = new Map<string, number[]>()
+/** Tests only: forget the save counts. */
+export const resetTeamTemplateSaves = () => templateSaves.clear()
+
+/** POST /api/artifact-docs/:id/template: the newest version's content of an artifact the caller may edit becomes a team template (team-templates.ts saveTeamTemplate). Who: edit on it as for an AI edit (editorOf: 404 for
+ * someone who cannot open it, 403 read_only or guest, 409 artifact_confidential); 409 page, outside, no_template.
+ * `manager`: an owner or admin past their step-up (auth/mfa.ts canManage) publishes; anyone else proposes a draft. */
+export function saveArtifactDocTemplate(ctx: AppContext, userId: string, id: string, body: { name: string; description?: string; replace?: string }, manager: boolean): { template: { id: string; status: 'draft' | 'published'; version: number; placeholders: number } } {
+  const e = editorOf(ctx, userId, id)
+  if (e === 'guest') throw new HttpError('forbidden', undefined, { params: { reason: 'guest' } })
+  if (e === 'read_only') throw new HttpError('forbidden', undefined, { params: { reason: 'read_only' } })
+  if (e === 'confidential') throw new HttpError('conflict', undefined, { params: { reason: 'artifact_confidential' } })
+  const { o } = e
+  if (o.doc.kind === 'page') throw new HttpError('conflict', undefined, { params: { reason: 'page' } })
+  if (o.outside) throw new HttpError('conflict', undefined, { params: { reason: 'outside' } })
+  // the built-in template it is drawn by: an artifact made from a team template is saved on that template's base
+  const t = resolveTemplate(ctx.db, o.doc.template_id, o.doc.template_version)
+  const base = t ? resolveTemplate(ctx.db, baseIdOf(ctx, o.doc.template_id)) : null
+  if (!t || !base) throw new HttpError('conflict', undefined, { params: { reason: 'no_template' } })
+  // (after the checks above: someone who may not save gets 404 or 403 first, never a 429)
+  const at = Date.now()
+  const recent = (templateSaves.get(userId) ?? []).filter((x) => at - x < 60_000)
+  if (recent.length >= TEAM_TEMPLATE_SAVES_PER_MINUTE) throw new HttpError('rate_limited', undefined, { retryAfter: Math.max(1, Math.ceil((60_000 - (at - recent[0]!)) / 1000)) })
+  recent.push(at)
+  templateSaves.set(userId, recent)
+  if (templateSaves.size > 10_000) for (const [k, ts] of templateSaves) if (!ts.some((x) => at - x < 60_000)) templateSaves.delete(k)
+  const saved = saveTeamTemplate(ctx, { userId, manager, base, content: o.file.content, name: body.name, description: body.description, replace: body.replace, docId: id })
+  return { template: saved }
+}
+/** the built-in template an artifact's template is drawn by: itself, or a team template's base */
+function baseIdOf(ctx: AppContext, templateId: string): string {
+  if (!isTeamTemplateId(templateId)) return templateId
+  return teamRow(ctx.db, templateId)?.base_id ?? templateId
+}
+
+/** GET /api/admin/artifact-templates/:id/preview (the route is the admins'): the newest version's sample drawn by its
+ * base template, as the viewer draws an artifact's pages, with its pictures looked at again (displaySample); and the
+ * artifact it was saved from when this admin can open it themselves (openDoc: the folder rules or a grant). */
+export function previewTeamTemplate(ctx: AppContext, userId: string, id: string, lang: Locale): AdminTeamTemplatePreview {
+  const row = teamRow(ctx.db, id)
+  if (!row || row.deleted_at) throw new HttpError('not_found')
+  const t = resolveTemplate(ctx.db, id)
+  const ver = teamVersion(ctx.db, id)
+  if (!t || !ver) throw new HttpError('conflict', undefined, { params: { reason: 'no_template' } })
+  const content = displaySample(ctx, t, ver.sample)
+  let sourceDocId: string | null = null
+  if (ver.source_doc_id) { try { openDoc(ctx, ctxOf(ctx, userId), ver.source_doc_id, undefined, { grants: true }); sourceDocId = ver.source_doc_id } catch {} }
+  const title = row.name
+  if (t.engine && t.kind === 'slides') {
+    const out = t.engine.layout(content as SlidesContent)
+    return { version: row.version, layout: 'fit', pages: out.slides.map((s) => ({ label: s.label, html: pageHtml(s, { fontCss: DECK_FONT_CSS, lang, title }) })), sourceDocId }
+  }
+  if (t.print) return { version: row.version, layout: 'scroll', pages: [{ label: title, html: t.print.html(content, { lang, title, fontCss: DECK_FONT_CSS }) }], sourceDocId }
+  return { version: row.version, layout: t.kind === 'slides' ? 'fit' : 'scroll', pages: [], sourceDocId }
 }
