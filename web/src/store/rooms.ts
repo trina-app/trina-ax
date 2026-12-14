@@ -81,6 +81,8 @@ export interface PendingSend {
   alsoInRoom: boolean
   /** "Show message" for these linked messages (SendRoomMessageBody.showMessages) */
   showMessages?: string[]
+  /** the link question answered (SendRoomMessageBody.linkOnly) */
+  linkOnly?: boolean
   state: 'sending' | 'failed'
   error?: string
   /** on its way, waiting while Trina is updating: it goes once the server is back */
@@ -386,7 +388,7 @@ const myRef = () => {
   return s.kind === 'signed-in' ? { id: s.me.user.id, name: s.me.user.name } : null
 }
 
-export interface SendInput { body: string; mentions: string[]; mentionsAll?: boolean; files: RoomFile[]; threadRootId?: string | null; alsoInRoom?: boolean; showMessages?: string[] }
+export interface SendInput { body: string; mentions: string[]; mentionsAll?: boolean; files: RoomFile[]; threadRootId?: string | null; alsoInRoom?: boolean; showMessages?: string[]; linkOnly?: boolean }
 
 interface RoomsState extends RoomsData {
   kept: Record<string, KeptTimeline>
@@ -856,7 +858,7 @@ export const useRooms = create<RoomsState>((set, get) => {
 
   const post = async (roomId: string, p: PendingSend) => {
     try {
-      const m = await api.call(API.sendRoomMessage, { params: { id: roomId }, body: { body: p.body, mentions: p.mentions, ...(p.mentionsAll ? { mentionsAll: true } : {}), fileIds: p.files.map((f) => f.id), clientMessageId: p.clientMessageId, ...(p.threadRootId ? { threadRootId: p.threadRootId, alsoInRoom: p.alsoInRoom } : {}), ...(p.showMessages?.length ? { showMessages: p.showMessages } : {}) } })
+      const m = await api.call(API.sendRoomMessage, { params: { id: roomId }, body: { body: p.body, mentions: p.mentions, ...(p.mentionsAll ? { mentionsAll: true } : {}), fileIds: p.files.map((f) => f.id), clientMessageId: p.clientMessageId, ...(p.threadRootId ? { threadRootId: p.threadRootId, alsoInRoom: p.alsoInRoom } : {}), ...(p.showMessages?.length ? { showMessages: p.showMessages } : {}), ...(p.linkOnly ? { linkOnly: true } : {}) } })
       goneElsewhere.delete(p.clientMessageId)
       patchMessages((s) => withMessage(s, roomId, m, myId()))
       setPending(roomId, (list) => list.filter((x) => x.clientMessageId !== p.clientMessageId))
@@ -1227,7 +1229,7 @@ export const useRooms = create<RoomsState>((set, get) => {
     },
 
     send(roomId, input) {
-      const p: PendingSend = { clientMessageId: uuidv7(), body: input.body, mentions: input.mentions, ...(input.mentionsAll ? { mentionsAll: true } : {}), files: input.files, threadRootId: input.threadRootId ?? null, alsoInRoom: !!input.threadRootId && !!input.alsoInRoom, ...(input.showMessages?.length ? { showMessages: input.showMessages } : {}), state: 'sending', createdAt: new Date().toISOString() }
+      const p: PendingSend = { clientMessageId: uuidv7(), body: input.body, mentions: input.mentions, ...(input.mentionsAll ? { mentionsAll: true } : {}), files: input.files, threadRootId: input.threadRootId ?? null, alsoInRoom: !!input.threadRootId && !!input.alsoInRoom, ...(input.showMessages?.length ? { showMessages: input.showMessages } : {}), ...(input.linkOnly ? { linkOnly: true } : {}), state: 'sending', createdAt: new Date().toISOString() }
       setPending(roomId, (list) => [...list, p])
       void post(roomId, p)
       // sent from a window around an older message: back to the newest, where it goes

@@ -33,7 +33,7 @@
 // everywhere (canSee / SEE_SQL) and makes no notice (notify()).
 import type { Database } from 'bun:sqlite'
 import { DEFAULT_LOCALE, inQuietHours, roomAlert, roomLevel, ROOM_GROUP_MAX, ROOM_REACTION_EMOJI_MAX, type Locale, type RoomAlertSettings, type RoomNotifyLevel, type Room, type RoomMember, type RoomMessage, type RoomMessagesPage, type RoomReaction, type RoomReactionEmoji, type RoomReadState, type RoomFileSearchPage, type MyRoomFilesPage, type RecentRoomFiles, type RoomFilesPage, type RoomSearchPage, type RoomThreadPage, type RoomThreadReadState, type ServerEventInput, type MessageLinkAudience } from '@mycel/shared/api'
-import { cardLinks, keptAfterEdit, snapshotOf, snapshotOut, prepareLinkPreviews, readStored, seesLinked, snapshotAllowed, snapshotsAtSend, wipeSnapshotsOf, writeStored } from './link-previews'
+import { keptAfterEdit, shareLinks, snapshotOf, snapshotOut, prepareLinkPreviews, readStored, seesLinked, snapshotAllowed, snapshotsAtSend, wipeSnapshotsOf, writeStored } from './link-previews'
 import { decodeCursor, encodeCursor } from '../chat/store'
 import type { AppContext } from '../context'
 import { newId, nowIso } from '../db'
@@ -61,7 +61,7 @@ import { searchRoomFiles, searchRoomMessages, type SearchInput, listMyRoomFiles,
 import { tr } from '../chat/i18n'
 import { sideChatsAfterRoomDrop } from '../chat/side-share'
 import { unshareRoomSideChatsWithFolders } from '../sync/chat-folder-at'
-import { roomMentionAllIn } from '@mycel/shared/api'
+import { MESSAGE_LINK_CHECK_MAX, MESSAGE_LINK_PREVIEWS_MAX, parseMessageLinks, roomMentionAllIn } from '@mycel/shared/api'
 import { loadPrincipal, RuleSet, type Principal } from '../policy/access'
 import { dropLinksInTx, linkedRoomSeats, linkedRoomsOf, linkedSightFlips } from './project-link'
 import { activePeople, isHeld, isProjectRoom, followNames, linkedRows, NOT_HELD_SQL, openInTx, plan, refuseInProjectRoom, settleLinkedInTx, type ProjectRoomScope } from './project-room'
@@ -108,7 +108,16 @@ export interface SharedAnswerMark {
 const NOBODY: MemberRow = { room_id: '', user_id: '', joined_at: '', last_read_seq: 0, visible_from_seq: 0, history_from_seq: 0, muted: 0, notify_level: null, hidden_at: null }
 
 /** what send() takes from the request besides its body: the person's language for its refusals */
-export interface SendOptions { locale?: Locale; /** the web app's "Show message" (SendRoomMessageBody.showMessages, the send route only: never an AI, app or connector send) */ showMessages?: string[] }
+export interface SendOptions {
+  locale?: Locale
+  /** the web app's "Show message" (SendRoomMessageBody.showMessages, the send route only: never an AI, app or connector send) */
+  showMessages?: string[]
+  /** a person's own send (the send route): a link to a message someone here cannot see goes with its snapshot, or as a
+   * link only when the person said so (`linkOnly`) */
+  linkGate?: boolean
+  /** SendRoomMessageBody.linkOnly: the person answered the question; links not shown go as links */
+  linkOnly?: boolean
+}
 /** "Who here cannot see that message?" (POST …/message-links/audience): a burst of LINK_AUDIENCE_BURST, then one a second
  * (per person; the composer asks once per changed set of links). */
 export const LINK_AUDIENCE_BURST = 30
@@ -857,6 +866,8 @@ export class Rooms {
     }
     // "Show message" (the web app's send only): snapshots built now from the originals with my own access
     const snapshots = answer ? [] : snapshotsAtSend(this.db, b.body, o.showMessages, userId)
+    // (a reply that also goes to the room is read by the whole room)
+    if (o.linkGate && !o.linkOnly && !answer) this.gateLinks(userId, roomId, b.body, root && !b.alsoInRoom ? root : null, new Set(snapshots.map((x) => x.messageId)), o.locale ?? DEFAULT_LOCALE)
     const now = nowIso(), id = newId()
     // a reply that stays in its thread does not bring the room to the top of the list
     const inTimeline = !root || !!b.alsoInRoom
@@ -938,10 +949,19 @@ export class Rooms {
 
   /** A message that carries an answer of my own AI chat (sharedAnswer) is not edited: its answer part is the AI's
    * words (409; the app offers no edit there). It can be deleted. */
-  edit(userId: string, roomId: string, messageId: string, b: { body: string; mentions: string[]; mentionsAll?: boolean }, locale: Locale = 'en'): RoomMessage {
+  edit(userId: string, roomId: string, messageId: string, b: { body: string; mentions: string[]; mentionsAll?: boolean }, locale: Locale = 'en', o: { linkGate?: boolean } = {}): RoomMessage {
     const { me } = this.mine(userId, roomId)
     const m = this.own(roomId, messageId, userId, me)
     if (sharedAnswerOf(m)) fail('conflict', tr('roomSharedAnswerEdit', locale), { params: { reason: 'shared_answer' } })
+    // a link the edit adds to a message someone here cannot see: refused (an edit makes no snapshot; a new message can)
+    if (o.linkGate) {
+      const before = new Set(parseMessageLinks(m.body).map((l) => l.messageId))
+      const added = new Set(parseMessageLinks(b.body).map((l) => l.messageId).filter((id) => !before.has(id)))
+      if (added.size) {
+        const root = m.thread_root_id && !m.also_in_room ? messageRow(this.db, roomId, m.thread_root_id) : null
+        this.gateLinks(userId, roomId, b.body, root, new Set(), locale, { edit: true, only: added })
+      }
+    }
     const mentions = this.validMentions(roomId, userId, b.mentions)
     // "@전체" may be kept or taken out; it is added only by a send, which notifies (an edit notifies nobody)
     if (b.mentionsAll && !m.mentions_all) fail('validation', undefined, { fields: { 'body.mentionsAll': 'only a new message can mention everyone' } })
@@ -1078,36 +1098,66 @@ export class Rooms {
   /** The composer's question before a send with message links into this room (or a thread of it): which links I can
    * see that someone who would read my message cannot. Only yes per link, never who or how many; a link I cannot see,
    * one that is not there and one everyone here sees are all left out alike. */
-  linkAudience(userId: string, roomId: string, b: { links: { roomId: string; messageId: string }[]; threadRootId?: string }): MessageLinkAudience {
+  linkAudience(userId: string, roomId: string, b: { links: { roomId: string; messageId: string; rootId?: string | null }[]; threadRootId?: string }): MessageLinkAudience {
     const { me } = this.mine(userId, roomId)
     this.takeAudienceToken(userId)
-    let readers = members(this.db, roomId).filter((m) => m.user_id !== userId)
+    let root: MessageRow | null = null
     if (b.threadRootId) {
-      const root = this.threadRootOf(roomId, b.threadRootId, me)
+      root = this.threadRootOf(roomId, b.threadRootId, me)
       if (!root) return { items: [] }
-      readers = readers.filter((m) => canSee(this.db, root, m))
     }
     const items: MessageLinkAudience['items'] = []
+    for (const { m, nth } of this.unseenLinks(userId, roomId, b.links.map((l) => ({ roomId: l.roomId, messageId: l.messageId, rootId: l.rootId ?? null })), root)) {
+      if (nth >= MESSAGE_LINK_PREVIEWS_MAX) { items.push({ messageId: m.id, someoneCannotSee: true, snapshotAllowed: false, why: 'many' }); continue }
+      // what "Show message" would store, built as the send would (my own access now)
+      const snap = snapshotAllowed(m) ? snapshotOf(this.db, { roomId: m.room_id, messageId: m.id, rootId: null }, userId) : undefined
+      items.push({ messageId: m.id, someoneCannotSee: true, snapshotAllowed: !!snap, ...(snap ? { preview: snapshotOut(snap, refsOf(this.db, [snap.authorId, userId]), userId) } : { why: 'kind' as const }) })
+    }
+    return { items }
+  }
+
+  /** The linked messages (of `links`, in order, each once: `nth` its place among them) that I can see and someone who
+   * would read my message cannot: the room's other members, or with `root` those who see that thread. A link I cannot
+   * see and one that is not there are left out alike. */
+  private unseenLinks(userId: string, roomId: string, links: readonly { roomId: string; messageId: string; rootId?: string | null }[], root: MessageRow | null): { m: MessageRow; nth: number }[] {
+    let readers = members(this.db, roomId).filter((m) => m.user_id !== userId)
+    if (root) readers = readers.filter((m) => canSee(this.db, root, m))
+    const out: { m: MessageRow; nth: number }[] = []
     const seen = new Set<string>()
-    for (const link of b.links) {
+    for (const link of links) {
       const id = link.messageId.toLowerCase()
       if (seen.has(id)) continue
+      const nth = seen.size
       seen.add(id)
       const m = messageRow(this.db, link.roomId.toLowerCase(), id)
       const room = m ? roomRow(this.db, m.room_id) : null
       const mine = m ? memberRow(this.db, m.room_id, userId) : null
-      if (!m || !room || !seesLinked(this.db, { roomId: link.roomId.toLowerCase(), rootId: null }, m, room, mine ?? undefined)) continue
+      // (a link naming the wrong thread shows nothing to anyone; a deleted original shows nothing but that it was deleted)
+      if (!m || !room || m.deleted_at || !seesLinked(this.db, { roomId: link.roomId.toLowerCase(), rootId: link.rootId?.toLowerCase() ?? null }, m, room, mine ?? undefined)) continue
       // (the DM's pair check once for every reader: it is the same for each)
       const there = new Map(members(this.db, m.room_id).map((x) => [x.user_id, x]))
       const dmOk = new Map<string, boolean>()
       if (readers.every((r) => seesLinked(this.db, { roomId: m.room_id, rootId: null }, m, room, there.get(r.user_id), dmOk))) continue
-      const allowed = snapshotAllowed(m)
-      // what "Show message" would store, built as the send would (my own access now)
-      const snap = allowed ? snapshotOf(this.db, { roomId: m.room_id, messageId: m.id, rootId: null }, userId) : undefined
-      items.push({ messageId: m.id, someoneCannotSee: true, snapshotAllowed: !!snap, ...(snap ? { preview: snapshotOut(snap, refsOf(this.db, [snap.authorId, userId]), userId) } : {}) })
+      out.push({ m, nth })
     }
-    return { items }
+    return out
   }
+
+  /** A person's own send or edit (`linkGate`, the send and edit routes; never an AI, app or connector send) without
+   * an answer to the box's question: every linked message I can see that someone who reads this message cannot must go
+   * with its snapshot (`shown`), else nothing is sent (409 link_not_shared: the app asks, "Show to everyone" or "Send
+   * link only"; the owner, 2026-12-14). `only`: an edit checks only the links it adds (it cannot make a snapshot). */
+  private gateLinks(userId: string, roomId: string, body: string, root: MessageRow | null, shown: ReadonlySet<string>, locale: Locale, o: { edit?: boolean; only?: ReadonlySet<string> } = {}) {
+    if (!body.includes('/rooms/')) return
+    const all = parseMessageLinks(body)
+    const links = o.only ? all.filter((l) => o.only!.has(l.messageId)) : all
+    if (!links.length) return
+    const refuse = () => fail('conflict', tr(o.edit ? 'roomLinkEditNotShared' : 'roomLinkNotShared', locale), { params: { reason: 'link_not_shared' } })
+    // (more than can be checked: the question is answered with links only; an edit counts the links it adds)
+    if (links.length > MESSAGE_LINK_CHECK_MAX) refuse()
+    for (const { m } of this.unseenLinks(userId, roomId, links, root)) if (!shown.has(m.id)) refuse()
+  }
+
 
   /** "Remove preview" on my own message: that link's card goes for everyone (its snapshot's words are deleted). The
    * message is not edited (no "edited" mark). A message that is not mine, an AI answer, an app's card, a shared answer, or
@@ -1117,7 +1167,7 @@ export class Rooms {
     const m = messageRow(this.db, roomId, messageId)
     if (!m || !canSee(this.db, m, me) || m.author_kind !== 'user' || m.author_id !== userId || m.event || m.app_card || m.deleted_at || sharedAnswerOf(m)) return fail('not_found')
     const id = linkedId.toLowerCase()
-    if (!cardLinks(m.body).some((l) => l.messageId === id)) return fail('not_found')
+    if (!shareLinks(m.body).some((l) => l.messageId === id)) return fail('not_found')
     const s = readStored(m.link_previews)
     const next = writeStored({ hidden: [...new Set([...(s.hidden ?? []), id])], snapshots: (s.snapshots ?? []).filter((x) => x.messageId !== id) })
     this.db.query('UPDATE room_messages SET link_previews = ? WHERE id = ?').run(next, m.id)
