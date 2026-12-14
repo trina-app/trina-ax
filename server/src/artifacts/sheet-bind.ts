@@ -559,8 +559,10 @@ export async function freshAtOpen(ctx: AppContext, user: Principal, t: ArtifactT
 // ── what readers and the AI see of a binding ──────────────────────────────────────────────────────────────────────
 /** The content's bindings as `keep` lets a reader see them (artifact_doc read, an edit session: tool.ts): never the
  * link (the server's pin), a sheet they can open as its path now, sheet and range, any other as hiddenSheet(n) with no
- * sheet and range (kept as it was when the AI leaves it so: fillAtSave). `hidden`: the paths masked. */
-export function maskBindings(ctx: AppContext, t: ArtifactTemplate, content: ArtifactContent, keep: (path: string) => boolean, hidden: string[]): ArtifactContent {
+ * sheet and range (kept as it was when the AI leaves it so: fillAtSave). `older`: a version before the newest: its
+ * placeholders are HIDDEN_SHEET, with no index (its bindings are not the newest version's, which an index names; an
+ * edit refuses them). `hidden`: the paths masked. */
+export function maskBindings(ctx: AppContext, t: ArtifactTemplate, content: ArtifactContent, keep: (path: string) => boolean, hidden: string[], o: { older?: boolean } = {}): ArtifactContent {
   if (t.kind !== 'dashboard') return content
   const all = boundTiles(t, content)
   if (!all.length) return content
@@ -573,7 +575,7 @@ export function maskBindings(ctx: AppContext, t: ArtifactTemplate, content: Arti
     hidden.push(b.bind.file)
     if (file !== b.bind.file) hidden.push(file)
     const n = linked.indexOf(b)
-    tile.bind = { ...(b.bind.slot ? { slot: b.bind.slot } : {}), file: n >= 0 ? hiddenSheet(n) : HIDDEN_SHEET, range: 'A1' }
+    tile.bind = { ...(b.bind.slot ? { slot: b.bind.slot } : {}), file: n >= 0 && !o.older ? hiddenSheet(n) : HIDDEN_SHEET, range: 'A1' }
   }
   return out
 }

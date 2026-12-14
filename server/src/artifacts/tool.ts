@@ -165,7 +165,8 @@ function sessionView(ctx: AppContext, c: ToolCtx, o: Opened): { content: unknown
  * than the sheet's, never the pin, a sheet they cannot open as a placeholder (its path added to `hidden`). */
 function bindingsFor(ctx: AppContext, c: ToolCtx, t: ArtifactTemplate, o: Opened, content: ArtifactContent, hidden: string[]): ArtifactContent {
   if (t.kind !== 'dashboard') return content
-  return maskBindings(ctx, t, hideNarrower(ctx, t, content, o.doc.path).content, (p) => readableBy(ctx, c, p), hidden)
+  // an older version's placeholders name no binding (an edit refuses them): its indexes are not the newest version's
+  return maskBindings(ctx, t, hideNarrower(ctx, t, content, o.doc.path).content, (p) => readableBy(ctx, c, p), hidden, { older: o.version !== o.latest })
 }
 const readableBy = (ctx: AppContext, c: ToolCtx, p: string) => {
   try { const r = authorize(ctx.files.fx, ctx.files.rules(), c.user, p, 'read'); return !!r.exists && r.st!.isFile() } catch { return false }

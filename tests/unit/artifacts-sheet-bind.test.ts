@@ -342,6 +342,31 @@ describe('5. copies and edit sessions', () => {
     expect(mine.tiles.every((t) => t.bind!.file === SHEET && !t.bind!.link)).toBe(true)
   })
 
+  test('an older version\'s placeholders carry no index, and an edit refuses them', async () => {
+    const hidden: string[] = []
+    const o = openDoc(A.ctx, A.toolCtx('alice'), board)
+    const m = maskBindings(A.ctx, B1, o.file.content, () => false, hidden, { older: true }) as DashboardContent
+    expect(m.tiles.map((t) => t.bind?.file)).toEqual([HIDDEN_SHEET, HIDDEN_SHEET, HIDDEN_SHEET])
+    // carol's AI reading version 1 in an edit session (the board shared with her) sees no indexed placeholder
+    await share('alice', docRow(A.ctx.db, board)!.path, { add: [{ subjectType: 'user', subjectId: 'carol', edit: true }] })
+    const chat = A.chat('carol'), turn = A.turn('carol', chat), now = new Date().toISOString()
+    A.ctx.db.query("INSERT INTO artifact_edit_requests (id, doc_id, user_id, request, status, chat_id, turn_id, created_at, started_at) VALUES (?,?,?,?,'running',?,?,?,?)").run(crypto.randomUUID(), board, 'carol', 'typed', chat, turn, now, now)
+    try {
+      const rd = await runArtifactDoc(A.ctx, { action: 'read', id: board, version: 1 } as never, A.toolCtx('carol', turn))
+      expect(rd.isError ? rd.text : '').toBe('')
+      expect(rd.text).toContain(HIDDEN_SHEET)
+      expect(rd.text).not.toMatch(/sheet-\d+\.xlsx/)
+    } finally {
+      A.ctx.db.query("UPDATE artifact_edit_requests SET status = 'done' WHERE turn_id = ?").run(turn)
+      await share('alice', docRow(A.ctx.db, board)!.path, { remove: [{ subjectType: 'user', subjectId: 'carol' }] })
+    }
+    // an edit that writes that placeholder back is refused: nothing saved
+    const bad = await call({ action: 'edit', id: board, base: o.latest, patch: [{ op: 'set', path: '/tiles/0/bind', value: { file: HIDDEN_SHEET, range: 'A1' } }] })
+    expect(bad.isError).toBe(true)
+    expect(bad.text).toContain('placeholder')
+    expect(openDoc(A.ctx, A.toolCtx('alice'), board).latest).toBe(o.latest)
+  })
+
   test('an edit that leaves a placeholder keeps that binding; a stray placeholder is a problem', async () => {
     const o = openDoc(A.ctx, A.toolCtx('alice'), board)
     const before = (o.file.content as DashboardContent).tiles.map((t) => t.bind!.link)
