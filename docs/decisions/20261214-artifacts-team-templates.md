@@ -38,6 +38,13 @@
     slots are dropped when optional, or a stand-in when required, and a dashboard's `filters` are dropped. A hidden
     picture loses its alt text too. This is done in `validate.ts maskPictures`, so a shared artifact's pages drop it as
     well; a kept picture keeps its alt text. The rest of the content is the example by design.
+  - **Facts, dates and people columns too (second review of #1487).** A document's `facts` rows keep their labels and
+    their values become "—" (D3's 일시 / 장소 / 참석자, D2's client and contact, D4's owner, for every document).
+    Revision dates, action dues and timeline times become "YYYY-MM-DD". S3's cover `week` becomes "Week N". In every
+    table (slides, dashboards, documents, budgets) a column whose header names people (담당, 담당자, 이름, 성명, 참석자,
+    작성자, 책임자, owner, assignee, name, person) loses its cells. Narrative text and other cells stay, and the save
+    dialog says so, naming names typed in body text or other table cells. Each scrub has a canary test that fails when
+    the scrub is taken out (checked by reverting each one).
   - **Looked at again when shown.** The `templates` action and the admin's preview mask a sample's pictures again
     (`displaySample`). A picture whose folder narrowed after the save shows as the placeholder, with no path and no alt
     text. The members' list never carries a sample.

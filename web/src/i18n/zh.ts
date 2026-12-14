@@ -8960,7 +8960,7 @@ export const zh: Record<MessageKey, string> = {
   "teamTemplates.save.target": "保存方式",
   "teamTemplates.save.asNew": "新的团队模板",
   "teamTemplates.save.replaceOne": "替换“{name}”（当前 v{version}）",
-  "teamTemplates.save.teamSees": "模板发布后，团队所有人都能看到示例内容。演讲者备注、标题和请求内容不会保存。",
+  "teamTemplates.save.teamSees": "模板发布后，团队所有人都能看到示例内容。演讲者备注、标题、请求内容、文档的基本信息、人员和日期，以及表格中姓名或负责人列的内容不会保存；其余内容（包括正文或其他单元格中写的姓名）会原样显示。",
   "teamTemplates.save.pictures": "团队中并非人人都能打开的图片会变成空白占位。",
   "teamTemplates.save.draftNote": "所有者或管理员发布后，团队才能使用。",
   "teamTemplates.save.propose": "提议",

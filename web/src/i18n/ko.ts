@@ -9034,7 +9034,7 @@ export const ko = {
   "teamTemplates.save.target": "저장 방식",
   "teamTemplates.save.asNew": "새 팀 템플릿",
   "teamTemplates.save.replaceOne": "\"{name}\" 바꾸기 (지금 v{version})",
-  "teamTemplates.save.teamSees": "템플릿이 게시되면 팀 모두가 예시 내용을 봐요. 발표자 노트, 제목, 요청한 말은 저장하지 않아요.",
+  "teamTemplates.save.teamSees": "템플릿이 게시되면 팀 모두가 예시 내용을 봐요. 발표자 노트, 제목, 요청한 말, 문서의 기본 정보·사람·날짜, 표의 이름·담당자 열은 저장하지 않아요. 본문이나 표의 다른 칸에 적은 이름 같은 나머지 내용은 그대로 보여요.",
   "teamTemplates.save.pictures": "팀 모두가 열 수 없는 사진은 빈 자리로 바뀌어요.",
   "teamTemplates.save.draftNote": "소유자나 관리자가 게시해야 팀이 쓸 수 있어요.",
   "teamTemplates.save.propose": "제안하기",

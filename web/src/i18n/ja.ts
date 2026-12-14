@@ -8988,7 +8988,7 @@ export const ja: Record<MessageKey, string> = {
   "teamTemplates.save.target": "保存のしかた",
   "teamTemplates.save.asNew": "新しいチームのテンプレート",
   "teamTemplates.save.replaceOne": "「{name}」を置き換える（現在 v{version}）",
-  "teamTemplates.save.teamSees": "テンプレートが公開されると、チーム全員が見本の内容を見られます。発表者ノート、タイトル、依頼の文は保存しません。",
+  "teamTemplates.save.teamSees": "テンプレートが公開されると、チーム全員が見本の内容を見られます。発表者ノート、タイトル、依頼の文、文書の基本情報・人・日付、表の名前・担当者の列は保存しません。本文や表のほかのセルに書いた名前など、残りの内容はそのまま表示されます。",
   "teamTemplates.save.pictures": "チーム全員が開けない写真は空の枠になります。",
   "teamTemplates.save.draftNote": "オーナーか管理者が公開すると、チームで使えるようになります。",
   "teamTemplates.save.propose": "提案する",

@@ -9037,7 +9037,7 @@ export const en: Record<MessageKey, string> = {
   "teamTemplates.save.target": "Save as",
   "teamTemplates.save.asNew": "A new team template",
   "teamTemplates.save.replaceOne": "Replace \"{name}\" (now v{version})",
-  "teamTemplates.save.teamSees": "Everyone in the team sees the example content once the template is published. Speaker notes, the title and what was asked are not kept.",
+  "teamTemplates.save.teamSees": "Everyone in the team sees the example content once the template is published. Speaker notes, the title, what was asked, a document's facts, people and dates, and the cells of name or owner columns are not kept; other text, including names typed in body text or other table cells, is shown as it is.",
   "teamTemplates.save.pictures": "A picture not everyone in the team can open becomes an empty placeholder.",
   "teamTemplates.save.draftNote": "An owner or admin publishes it before the team can use it.",
   "teamTemplates.save.propose": "Propose",

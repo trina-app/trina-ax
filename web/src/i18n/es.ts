@@ -8988,7 +8988,7 @@ export const es: Record<MessageKey, string> = {
   "teamTemplates.save.target": "Guardar como",
   "teamTemplates.save.asNew": "Una plantilla nueva del equipo",
   "teamTemplates.save.replaceOne": "Reemplazar \"{name}\" (ahora v{version})",
-  "teamTemplates.save.teamSees": "Todo el equipo ve el contenido de ejemplo cuando se publica la plantilla. No se guardan las notas del orador, el título ni lo que se pidió.",
+  "teamTemplates.save.teamSees": "Todo el equipo ve el contenido de ejemplo cuando se publica la plantilla. No se guardan las notas del orador, el título, lo que se pidió, los datos, personas y fechas de un documento, ni las celdas de las columnas de nombre o responsable; el resto del texto, incluidos los nombres escritos en el cuerpo u otras celdas, se muestra tal cual.",
   "teamTemplates.save.pictures": "Una imagen que no todo el equipo puede abrir se convierte en un hueco vacío.",
   "teamTemplates.save.draftNote": "Un propietario o administrador la publica antes de que el equipo pueda usarla.",
   "teamTemplates.save.propose": "Proponer",

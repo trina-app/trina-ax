@@ -9,13 +9,13 @@ import path from 'node:path'
 import { createDoc, docRow } from '../../server/src/artifacts/store'
 import { resetTeamTemplateSaves } from '../../server/src/artifacts/http'
 import { runArtifactDoc } from '../../server/src/artifacts/tool'
-import { catalogueListing, fullCatalogueText, layoutsUsed, SAMPLE_DOC_META, resolveTemplate, teamRow, usableTemplate } from '../../server/src/artifacts/team-templates'
+import { catalogueListing, fullCatalogueText, layoutsUsed, SAMPLE_DOC_META, scrubSample, resolveTemplate, teamRow, usableTemplate } from '../../server/src/artifacts/team-templates'
 import { HIDDEN_PICTURE } from '../../server/src/artifacts/validate'
 import type { SlidesContent } from '../../server/src/artifacts/model'
 import { makeCApp, jsonBody, type CApp, type Person } from '../lib/c-app'
 import { makePng } from '../lib/images'
 import { deck, dropTestTemplates, TEST_DOC, TEST_SLIDES, useTestTemplates } from '../lib/artifact-test-template'
-import { catalogueText, templatePicker as picker } from '../../server/src/artifacts/catalogue'
+import { artifactTemplate, catalogueText, templatePicker as picker } from '../../server/src/artifacts/catalogue'
 import type { DocumentContent } from '../../server/src/artifacts/model'
 
 let A: CApp
@@ -359,5 +359,77 @@ describe('review of #1487: what the sample never carries, and what is looked at 
     expect((await get(`/api/admin/artifact-templates/${encodeURIComponent(fromDana)}/preview`, 'dana')).body.sourceDocId).toBe(danaDoc)
     expect((await get(`/api/admin/artifact-templates/${encodeURIComponent(fromDana)}/preview`, 'alice')).status).toBe(403)
     expect((await get(`/api/admin/artifact-templates/${encodeURIComponent('team:00000000-0000-4000-8000-000000000000')}/preview`, 'carol')).status).toBe(404)
+  })
+})
+
+describe('review of #1487 (2): facts, dates, people columns and meta lines never reach a sample', () => {
+  const T = (id: string) => artifactTemplate(id)!
+  const leaks = (x: unknown, canaries: string[]) => canaries.filter((c) => JSON.stringify(x).includes(c))
+
+  test('documents: facts values, revision dates and authors, action owners and dues, timeline times, person columns', () => {
+    const doc = {
+      meta: { title: 'Q4 회의', date: '2026-12-01', author: '기록자' },
+      blocks: [
+        { t: 'facts', rows: [{ label: '일시', value: 'FACT-WHEN 12월 3일 10시' }, { label: '장소', value: 'FACT-WHERE 본사 7층' }, { label: '참석자', value: 'FACT-WHO 김철수, 이영희' }] },
+        { t: 'heading', level: 1, text: '안건' },
+        { t: 'table', columns: ['항목', '담당자', 'Owner'], rows: [['예산', 'COL-KO 박과장', 'COL-EN Kim'], ['일정', 'COL-KO2 최대리', 'COL-EN2 Lee']] },
+        { t: 'timeline', items: [{ when: 'TL-WHEN 2027-01-15', what: '착수' }] },
+        { t: 'actions', items: [{ task: '견적 받기', owner: 'ACT-OWNER 정사원', due: 'ACT-DUE 12/20', status: 'todo' }] },
+        { t: 'revisions', items: [{ version: '1.0', date: 'REV-DATE 2026-11-30', author: 'REV-AUTHOR 한팀장', change: '최초 작성' }] },
+      ],
+    }
+    const out = scrubSample(T('D3'), doc as never)
+    expect(leaks(out, ['FACT-WHEN', 'FACT-WHERE', 'FACT-WHO', 'COL-KO', 'COL-EN', 'TL-WHEN', 'ACT-OWNER', 'ACT-DUE', 'REV-DATE', 'REV-AUTHOR', '2026-12-01', '기록자'])).toEqual([])
+    // the labels, the task and the rest of the table stay: the shape is the example
+    const facts = (out as { blocks: { t: string; rows?: { label: string }[] }[] }).blocks[0]!
+    expect(facts.rows!.map((r) => r.label)).toEqual(['일시', '장소', '참석자'])
+    expect(JSON.stringify(out)).toContain('예산')
+    expect(JSON.stringify(out)).toContain('견적 받기')
+  })
+
+  test('slides: S3\'s week, meta and contact; S1\'s source; a status table\'s owner column', () => {
+    const s3 = { slides: [
+      { layout: 'cover', slots: { week: 'WEEK-CANARY 12월 2주차', title: '주간 보고', meta: 'META-LINE 영업팀 김철수' } },
+      { layout: 'status', slots: { title: '현황', table: { columns: ['업무', '담당', '상태'], rows: [['계약', 'OWNER-CELL 박과장', 'on-track']] } } },
+      { layout: 'closing', slots: { title: '감사합니다', contact: 'CONTACT-LINE kim@example.com' } },
+    ] }
+    const out = scrubSample(T('S3'), s3 as never) as SlidesContent
+    expect(leaks(out, ['WEEK-CANARY', 'META-LINE', 'CONTACT-LINE', 'OWNER-CELL'])).toEqual([])
+    expect(out.slides[0]!.slots.week).toBe('Week N')
+    expect(JSON.stringify(out)).toContain('계약')
+    const s1 = { slides: [
+      { layout: 'cover', slots: { title: '보고' } },
+      { layout: 'chart', slots: { title: '매출', chart: { type: 'bar', labels: ['1월', '2월'], series: [{ name: '매출', values: [1, 2] }] }, takeaway: '증가', source: 'SOURCE-LINE 내부 ERP' } },
+      { layout: 'closing', slots: { title: '끝' } },
+    ] }
+    expect(leaks(scrubSample(T('S1'), s1 as never), ['SOURCE-LINE'])).toEqual([])
+  })
+
+  test('dashboards: the filters, and a table\'s person column (B1, B2)', () => {
+    const b1 = { filters: ['FILTER-CANARY 고객사 A', '전 지역'], tiles: [{ layout: 'table', w: 2, slots: { title: '상위', table: { columns: ['거래처', 'Name'], rows: [['A사', 'B1-NAME 홍길동']] } } }] }
+    expect(leaks(scrubSample(T('B1'), b1 as never), ['FILTER-CANARY', 'B1-NAME'])).toEqual([])
+    const b2 = { tiles: [{ layout: 'tasks', w: 4, slots: { title: '작업', table: { columns: ['작업', 'Assignee', '상태'], rows: [['디자인', 'B2-ASSIGNEE 이디자이너', '진행 중']] } } }] }
+    expect(leaks(scrubSample(T('B2'), b2 as never), ['B2-ASSIGNEE'])).toEqual([])
+  })
+
+  test('end to end: a D3 meeting note saved as a template keeps none of its facts in the sample or any list', async () => {
+    const c = A.toolCtx('alice', A.turn('alice', A.chat('alice')))
+    const content = {
+      meta: { title: '주간 회의', date: '2026-12-02', author: '김기록' },
+      blocks: [
+        { t: 'facts', rows: [{ label: '참석자', value: 'E2E-WHO 김철수 이영희' }, { label: '장소', value: 'E2E-WHERE 본사' }] },
+        { t: 'heading', level: 1, text: '안건' },
+        { t: 'actions', items: [{ task: '정리', owner: 'E2E-OWNER 박과장', due: 'E2E-DUE 12/9', status: 'todo' }] },
+      ],
+    }
+    const made = await createDoc(A.ctx, c, { template: T('D3'), title: '회의록', content: content as never, chatId: null })
+    resetTeamTemplateSaves()
+    const r = await save(made.doc.id, 'alice', { name: '회의록 양식' })
+    expect(r.status).toBe(200)
+    const id = r.body.template.id as string
+    expect((await post(`/api/admin/artifact-templates/${encodeURIComponent(id)}/publish`, 'carol', {})).status).toBe(200)
+    const stored = (A.ctx.db.query('SELECT sample FROM team_template_versions WHERE template_id = ?').get(id.slice(5)) as { sample: string }).sample
+    const shown = [stored, JSON.stringify((await members('bob')).body), (await tool('bob', { action: 'templates', template: id })).text, JSON.stringify((await get(`/api/admin/artifact-templates/${encodeURIComponent(id)}/preview`, 'carol')).body)].join('\n')
+    for (const k of ['E2E-WHO', 'E2E-WHERE', 'E2E-OWNER', 'E2E-DUE']) expect(shown).not.toContain(k)
   })
 })

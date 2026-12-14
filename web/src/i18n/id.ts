@@ -9032,7 +9032,7 @@ export const id: Record<MessageKey, string> = {
   "teamTemplates.save.target": "Simpan sebagai",
   "teamTemplates.save.asNew": "Templat tim baru",
   "teamTemplates.save.replaceOne": "Ganti \"{name}\" (sekarang v{version})",
-  "teamTemplates.save.teamSees": "Semua orang di tim melihat isi contoh setelah templat diterbitkan. Catatan pembicara, judul, dan permintaan tidak disimpan.",
+  "teamTemplates.save.teamSees": "Semua orang di tim melihat isi contoh setelah templat diterbitkan. Catatan pembicara, judul, permintaan, info dasar dokumen, orang dan tanggal, serta sel kolom nama atau penanggung jawab tidak disimpan; teks lain, termasuk nama di isi atau sel tabel lain, ditampilkan apa adanya.",
   "teamTemplates.save.pictures": "Gambar yang tidak bisa dibuka semua orang di tim menjadi tempat kosong.",
   "teamTemplates.save.draftNote": "Pemilik atau admin menerbitkannya sebelum tim bisa memakainya.",
   "teamTemplates.save.propose": "Usulkan",

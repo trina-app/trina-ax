@@ -175,23 +175,46 @@ export function displaySample(ctx: AppContext, base: ArtifactTemplate, sample: s
 /** What stands in for a document's own facts in a sample (its title, date, author and number name the source:
  * d1-typst.ts prints them on the cover): the AI writes the real ones */
 export const SAMPLE_DOC_META = { title: 'Document title', date: 'YYYY-MM-DD', author: 'Author' } as const
-/** text slots of slides and dashboards that say who made it, for whom or from where, not what it shows: dropped when
- * optional, a stand-in when the layout needs them */
-const META_SLOTS = new Set(['meta', 'contact', 'source'])
+/** text slots of slides and dashboards that say who made it, for whom, from where or when, not what it shows: dropped
+ * when optional, their stand-in when the layout needs them (S3's cover `week`) */
+const META_SLOTS: Record<string, string> = { meta: 'Meta', contact: 'Contact', source: 'Source', week: 'Week N' }
+/** a value that names a person, a place, a client or a time (a facts row's value, a date or due): its stand-in */
+export const SAMPLE_BLANK = '—'
+export const SAMPLE_DATE = 'YYYY-MM-DD'
+/** a table column whose header says it holds people (owner, assignee, name; 담당, 담당자, 이름, 성명, 참석자, 작성자,
+ * 책임자): its cells are blanked (review of #1487) */
+export const PERSON_COLUMN = /(담당|이름|성명|참석|작성자|책임자|owner|assignee|name|person|people|who)/i
 
-/** The people and facts of a sample that name its source, not its shape (review of #1487): a document's meta, signers,
- * revision authors and action owners; a slide's or tile's meta, contact and source lines; a dashboard's filters. The
- * rest of the content is the example by design: the save dialog says the team sees it. */
+/** A table value with every person column's cells blanked. */
+function blankPeople<T extends { columns: string[]; rows: (string | number)[][] }>(v: T): T {
+  if (!v || !Array.isArray(v.columns) || !Array.isArray(v.rows)) return v
+  const cols = v.columns.map((h, i) => (typeof h === 'string' && PERSON_COLUMN.test(h) ? i : -1)).filter((i) => i >= 0)
+  if (!cols.length) return v
+  return { ...v, rows: v.rows.map((r) => r.map((cell, i) => (cols.includes(i) ? '' : cell))) }
+}
+
+/** The people, places and times of a sample that name its source, not its shape (review of #1487):
+ *   documents: meta (title, date, author, number) becomes SAMPLE_DOC_META; a facts row keeps its label and its value
+ *     becomes "—" (D3's 일시 / 장소 / 참석자, D2's client and contact, D4's owner); signers, revision authors and dates,
+ *     action owners and dues, timeline times become stand-ins; tables and budgets lose their person columns' cells;
+ *   slides and dashboards: speaker notes go; meta, contact, source and week text slots are dropped or a stand-in;
+ *     tables lose their person columns' cells; a dashboard's filters go.
+ * The rest of the content is the example by design: the save dialog says the team sees it. */
 export function scrubSample(base: ArtifactTemplate, content: ArtifactContent): ArtifactContent {
   const c = structuredClone(content)
   if (base.kind === 'document') {
     const d = c as DocumentContent
     d.meta = { ...SAMPLE_DOC_META }
     d.blocks = d.blocks.map((b) => {
-      if (b.t === 'signature') return { ...b, names: b.names.map((_, i) => `Approver ${i + 1}`) }
-      if (b.t === 'revisions') return { ...b, items: b.items.map((x) => ({ ...x, author: 'Author' })) }
-      if (b.t === 'actions') return { ...b, items: b.items.map((x) => ({ ...x, owner: 'Owner' })) }
-      return b
+      switch (b.t) {
+        case 'facts': return { ...b, rows: b.rows.map((r) => ({ ...r, value: SAMPLE_BLANK })) }
+        case 'signature': return { ...b, names: b.names.map((_, i) => `Approver ${i + 1}`) }
+        case 'revisions': return { ...b, items: b.items.map((x) => ({ ...x, author: 'Author', date: SAMPLE_DATE })) }
+        case 'actions': return { ...b, items: b.items.map((x) => ({ ...x, owner: 'Owner', due: SAMPLE_DATE })) }
+        case 'timeline': return { ...b, items: b.items.map((x) => ({ ...x, when: SAMPLE_DATE })) }
+        case 'table': case 'budget': return blankPeople(b)
+        default: return b
+      }
     })
     return d
   }
@@ -201,9 +224,11 @@ export function scrubSample(base: ArtifactTemplate, content: ArtifactContent): A
     const l = base.layouts[r.layout]
     if (!l) continue
     for (const [name, slot] of Object.entries(l.slots)) {
-      if (!META_SLOTS.has(name) || slot.t !== 'text' || r.slots[name] === undefined) continue
+      if (r.slots[name] === undefined) continue
+      if (slot.t === 'table') { r.slots[name] = blankPeople(r.slots[name] as { columns: string[]; rows: (string | number)[][] }); continue }
+      if (slot.t !== 'text' || !Object.hasOwn(META_SLOTS, name)) continue
       if (slot.optional) delete r.slots[name]
-      else r.slots[name] = name.slice(0, slot.max)
+      else r.slots[name] = META_SLOTS[name]!.slice(0, slot.max)
     }
   }
   if (base.kind === 'dashboard') delete (c as DashboardContent).filters
