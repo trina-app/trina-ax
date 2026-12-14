@@ -24,6 +24,7 @@ This file summarizes user-visible changes; it is not a list of every commit.
 - Direct edit: a save that works now replaces the red "저장하지 못했어요" notice from the previous attempt.
 - The template picker now shows a word for every layout ("큰 숫자", "비교" and others) instead of names like "big-number".
 - The message after proposing a team template is plainer and no longer repeats "관리자".
+- **Chrome extension: keys are always caught.** The extension's guard against sending a secret it saw on one site to another now recognizes every key with a known prefix (such as `sk-…` or `…_live_…`), including the rare random ones it missed before (about 3 in a million). Extension 0.16.31.
 
 ## 0.52.0 — 2026-12-14 (tagged, not published: its changes reached teams in 0.53.0)
 
