@@ -23,14 +23,20 @@
 // - A free-form artifact (kind page, PR 13; docs/decisions/20261209-artifacts-freeform.md): /pages gives its source,
 //   which components/FreeFormFrame.tsx runs in the sandbox frame as the chat panel runs a page, with the brand's base
 //   colours and font; Download gives the version shown as an HTML file. History, restore, Share and copy as above.
+// - 직접 수정 (phase 2; docs/decisions/20261214-artifacts-direct-edit.md): on a document, for someone who may change it,
+//   Edit in the header turns the page into its text fields (components/DocTextEditor.tsx) on the newest version; Save
+//   (or Ctrl/Cmd+S) makes the next version, Cancel leaves. While in it the page holds the artifact (renewed every 20 s):
+//   AI edits wait, an AI edit already running shows and Save waits for it. A Save on an old version is refused
+//   ("changed meanwhile") and the person copies their text before loading the new one. Leaving with typed text asks
+//   first (the page's Back, and the browser's leave).
 // Someone who cannot open it, and an unknown id, get one "not found" card (the server's 404 says nothing more), with
 // Request access: the server answers it the same for both, and the request names only the link. One in the trash says
 // so, with the way to Files › Trash, only to someone the server says may see it there.
 import clsx from 'clsx'
-import { ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, CodeXml, Copy, Download, FileText, History, LayoutDashboard, Link2, Presentation, RotateCcw, Share2, Sparkles, Trash2, X } from 'lucide-react'
+import { ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, CodeXml, Copy, Download, FileText, History, LayoutDashboard, Link2, PencilLine, Presentation, RotateCcw, Share2, Sparkles, Trash2, X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { artifactDocUrl, type ArtifactDocEdit, type ArtifactDocExport, type ArtifactDocKind, type ArtifactDocMeta, type ArtifactDocPages, type ArtifactDocVersion } from '@mycel/shared/api'
+import { artifactDocUrl, type ArtifactDocEdit, type ArtifactDocTextBlock, type ArtifactDocTextProblem, type ArtifactDocExport, type ArtifactDocKind, type ArtifactDocMeta, type ArtifactDocPages, type ArtifactDocVersion } from '@mycel/shared/api'
 import { api, API, errorText, isApiError, saveBlob } from '../lib/api'
 import { DownloadNotice, readWithProgress } from '../lib/downloadNotice'
 import { wrapHtml, frameRunsScripts } from '../lib/artifacts'
@@ -38,7 +44,7 @@ import { isDesktop } from '../lib/desktop'
 import { useFrameFiles } from '../lib/useFrameFiles'
 import { formatRelative } from '../lib/format'
 import { useGoBack } from '../lib/back'
-import { EXPORT_LABEL, exportErrorKey, exportFileName, exportItems, historyWhat, KIND_LABEL, pageForKey } from '../lib/artifactDocs'
+import { changedFields, changedText, EXPORT_LABEL, exportErrorKey, exportFileName, exportItems, fieldValues, historyWhat, KIND_LABEL, pageForKey } from '../lib/artifactDocs'
 import { useLocale, useT } from '../i18n'
 import { toast } from '../store/ui'
 import SandboxFrame, { StaticFrame } from '../components/SandboxFrame'
@@ -47,8 +53,9 @@ import { Tooltip } from '../components/Tooltip'
 import { openFileShare } from '../components/FileShareDialog'
 import { useCopyLink, useTeamOrigin } from '../components/ShareCopyLink'
 import { ArtifactEditBox } from '../components/ArtifactEditBox'
+import { DocTextEditor } from '../components/DocTextEditor'
 import { MenuButton, type MenuItem } from '../components/rooms/MenuButton'
-import { Button, buttonClass, EmptyState, IconButton, PreviewLoading, useFocusTrap, useMediaQuery, WaitLine } from '../components/ui'
+import { Button, buttonClass, confirmDialog, EmptyState, IconButton, PreviewLoading, useFocusTrap, useMediaQuery, WaitLine } from '../components/ui'
 
 const KIND_ICON: Record<ArtifactDocKind, typeof Presentation> = { slides: Presentation, document: FileText, dashboard: LayoutDashboard, page: CodeXml }
 
@@ -57,7 +64,7 @@ export default function ArtifactView() {
   const t = useT()
   const locale = useLocale()
   const wide = useMediaQuery('(min-width: 768px)')
-  const goBack = useGoBack('/files')
+  const goBackNow = useGoBack('/files')
   const [meta, setMeta] = useState<ArtifactDocMeta | null>(null)
   const [versions, setVersions] = useState<ArtifactDocVersion[] | null>(null)
   // not found; 'trashed': it is in the trash, and this person may see it there (the server says so only to them)
@@ -104,6 +111,11 @@ export default function ArtifactView() {
     }
   }, [id, locale, t])
   useEffect(() => { setMeta(null); setVersions(null); setMissing(false); setFailed(null); setPicked(null); setAsked(null); setEdits([]); setEditOpen(false); void load() }, [load])
+
+  // 직접 수정: the edit mode of a document (see the header)
+  const refreshAfterEdit = useCallback(async () => { setPicked(null); await load() }, [load])
+  const direct = useDirectEdit(id, refreshAfterEdit)
+  const goBack = () => { void direct.leave().then((ok) => { if (ok) goBackNow() }) }
 
   // while a request runs or waits: ask again every 1.5 s; one that ended brings the newest version (and my own says so)
   const active = edits.filter((e) => e.status === 'running' || e.status === 'queued')
@@ -270,8 +282,11 @@ export default function ArtifactView() {
   const canAsk = !!meta && meta.canEdit && !meta.outside && !meta.confidential
   const editBox = meta && canAsk ? <ArtifactEditBox edits={edits} latest={meta.latest} sending={sending} onSend={sendEdit} autoFocus={!wide} titled={wide} /> : null
   const runningEdit = active.find((e) => e.status === 'running') ?? null
+  // 직접 수정: a document of a template this server has, for someone who may change it, while the file is the app's
+  const canDirect = !!meta && meta.kind === 'document' && meta.canEdit && !meta.outside && meta.template.name !== null
   // the phone's ⋯: the downloads (the formats offered, or a free-form page's HTML), 사본 만들기, then Share or Copy link
   const phoneItems: MenuItem[] = !meta ? [] : [
+    ...(canDirect ? [{ label: t('artifactDoc.direct.edit'), icon: <PencilLine size={16} aria-hidden />, onSelect: () => void direct.start(), disabled: direct.starting, testId: 'artifact-direct-edit' }] : []),
     ...(meta.kind === 'page'
       ? [{ label: t('artifactDoc.downloadHtml'), icon: <Download size={16} aria-hidden />, onSelect: () => void downloadHtml(), disabled: downloading, testId: 'artifact-download' }]
       : exportItems(meta.exports).length
@@ -298,29 +313,35 @@ export default function ArtifactView() {
             </p>
           )}
         </div>
-        {wide && meta && shown !== null && (
+        {direct.state && meta && <DirectEditActions direct={direct} wide={wide} />}
+        {!direct.state && wide && meta && canDirect && (
+          <Tooltip label={t('artifactDoc.direct.editTip')} description>
+            <Button size="sm" busy={direct.starting} onClick={() => void direct.start()} data-testid="artifact-direct-edit"><PencilLine size={15} aria-hidden /><span className="max-lg:sr-only">{t('artifactDoc.direct.edit')}</span></Button>
+          </Tooltip>
+        )}
+        {!direct.state && wide && meta && shown !== null && (
           <div className="flex items-center gap-0.5" role="group" aria-label={t('artifactDoc.versions')}>
             <IconButton label={t('artifactDoc.olderVersion')} disabled={shown <= 1} onClick={() => setPicked(shown - 1)} data-testid="artifact-version-prev"><ChevronLeft size={16} aria-hidden /></IconButton>
             <span className="min-w-14 text-center text-xs font-medium tabular-nums text-muted" aria-live="polite" data-testid="artifact-version">v{shown} / {meta.latest}</span>
             <IconButton label={t('artifactDoc.newerVersion')} disabled={shown >= meta.latest} onClick={() => setPicked(shown + 1 >= meta.latest ? null : shown + 1)} data-testid="artifact-version-next"><ChevronRight size={16} aria-hidden /></IconButton>
           </div>
         )}
-        {wide && meta?.kind === 'page' && (
+        {!direct.state && wide && meta?.kind === 'page' && (
           <Tooltip label={t('artifactDoc.downloadHtml')} description>
             <Button size="sm" busy={downloading} onClick={() => void downloadHtml()} aria-label={t('artifactDoc.downloadHtml')} data-testid="artifact-download"><Download size={15} aria-hidden />{t('artifactDoc.download')}</Button>
           </Tooltip>
         )}
-        {wide && meta && meta.kind !== 'page' && shown !== null && <DownloadMenu id={id} meta={meta} version={shown} />}
-        {wide && meta && (
+        {!direct.state && wide && meta && meta.kind !== 'page' && shown !== null && <DownloadMenu id={id} meta={meta} version={shown} />}
+        {!direct.state && wide && meta && (
           <Tooltip label={t('artifactDoc.copyTip')} description>
             <Button size="sm" busy={copying} onClick={() => void makeCopy()} aria-label={t('artifactDoc.copy')} data-testid="artifact-copy"><Copy size={15} aria-hidden /><span className="max-lg:sr-only">{t('artifactDoc.copy')}</span></Button>
           </Tooltip>
         )}
-        {wide && meta && (meta.canShare && meta.path
+        {!direct.state && wide && meta && (meta.canShare && meta.path
           ? <Tooltip label={t('artifactDoc.share')}><Button size="sm" variant="primary" onClick={() => openFileShare(meta.path!)} data-testid="artifact-share"><Share2 size={15} aria-hidden /><span>{t('artifactDoc.share')}</span></Button></Tooltip>
           : <Tooltip label={t('rooms.menu.copyLink')}><Button size="sm" onClick={() => void copyLink()} data-testid="artifact-copy-link"><Link2 size={15} aria-hidden /><span>{t('rooms.menu.copyLink')}</span></Button></Tooltip>)}
         {/* a phone: download, copy and share in one ⋯ (a bottom sheet), so the title is never squeezed */}
-        {!wide && meta && shown !== null && (
+        {!direct.state && !wide && meta && shown !== null && (
           <>
             <MenuButton
               label={t('common.more')}
@@ -333,7 +354,7 @@ export default function ArtifactView() {
             <span className="sr-only" role="status" aria-live="polite" data-testid="artifact-download-status">{exporter.busy ? t('artifactDoc.preparing', { format: t(EXPORT_LABEL[exporter.busy]) }) : ''}</span>
           </>
         )}
-        {wide && (
+        {!direct.state && wide && (
           <Tooltip label={t('artifactDoc.history')}>
             <Button size="sm" aria-pressed={showHistory} onClick={() => setHistoryOpen(!showHistory)} className="aria-pressed:border-accent/40 aria-pressed:bg-accent-soft aria-pressed:text-accent-text" data-testid="artifact-history-toggle">
               <History size={15} aria-hidden /><span>{t('artifactDoc.history')}</span>{nVersions > 0 && <span className="tabular-nums opacity-70">{nVersions}</span>}
@@ -341,9 +362,10 @@ export default function ArtifactView() {
           </Tooltip>
         )}
       </header>
+      {direct.state && <DirectEditNotes direct={direct} />}
       {meta?.outside && <p className="border-b border-line-soft bg-warn-soft px-4 py-2 text-xs text-warn" data-testid="artifact-outside">{t('artifactDoc.outside')}</p>}
       {failed && <p className="px-4 py-3 text-sm text-danger" role="alert">{failed}</p>}
-      {!wide && runningEdit && !editOpen && (() => {
+      {!direct.state && !wide && runningEdit && !editOpen && (() => {
         const line = <WaitLine text={runningEdit.mine ? t('artifactDoc.edit.running', { v: (meta?.latest ?? 0) + 1 }) : t('artifactDoc.edit.runningOther', { who: runningEdit.askedBy?.name ?? t('artifactDoc.someone') })} />
         const cls = 'flex w-full items-center border-b border-line-soft bg-accent-soft px-4 py-2 text-left text-xs text-ink'
         // a button only for someone who may ask (it opens the box); for a viewer it is a line that says what runs
@@ -353,9 +375,11 @@ export default function ArtifactView() {
       })()}
       <div className="flex min-h-0 flex-1">
         <main className="min-w-0 flex-1">
-          {meta && shown !== null ? <Pages id={id} meta={meta} version={shown} /> : <PreviewLoading label={t('artifactDoc.loading')} />}
+          {direct.state
+            ? <DocTextEditor blocks={direct.state.blocks} draft={direct.state.draft} onChange={direct.change} problems={direct.state.problems} readOnly={direct.state.saving || direct.state.aiRunning} focusProblem={direct.state.focus} />
+            : meta && shown !== null ? <Pages id={id} meta={meta} version={shown} /> : <PreviewLoading label={t('artifactDoc.loading')} />}
         </main>
-        {wide && showHistory && (
+        {!direct.state && wide && showHistory && (
           <aside className="flex w-80 shrink-0 flex-col border-l border-line-soft bg-surface" aria-label={t('artifactDoc.history')} data-testid="artifact-history">
             {editBox && <div className="border-b border-line-soft p-4">{editBox}</div>}
             <h2 className="px-4 pt-4 pb-2 text-list-head font-list-head text-list-head-ink">{t('artifactDoc.history')}</h2>
@@ -364,7 +388,7 @@ export default function ArtifactView() {
         )}
       </div>
       {/* a phone: the side column's two parts as a bottom bar (§10.5: [수정 요청] [기록]) */}
-      {!wide && meta && (
+      {!direct.state && !wide && meta && (
         <nav className="flex shrink-0 gap-2 border-t border-line-soft bg-surface px-3 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]" aria-label={t('artifactDoc.versions')} data-testid="artifact-phone-bar">
           {canAsk && (
             <Button variant="primary" className="flex-1" onClick={() => setEditOpen(true)} data-testid="artifact-edit-open"><Sparkles size={15} aria-hidden />{t('artifactDoc.edit.title')}</Button>
@@ -374,7 +398,13 @@ export default function ArtifactView() {
           </Button>
         </nav>
       )}
-      {!wide && showHistory && <HistorySheet onClose={() => setHistoryOpen(false)} returnTo={document.querySelector<HTMLElement>('[data-testid="artifact-history-toggle"]')}>{history}</HistorySheet>}
+      {direct.state && !wide && (
+        <nav className="flex shrink-0 gap-2 border-t border-line-soft bg-surface px-3 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]" aria-label={t('artifactDoc.direct.edit')} data-testid="artifact-direct-bar">
+          <Button className="flex-1" disabled={direct.state.saving} onClick={() => void direct.cancel()} data-testid="artifact-direct-cancel">{t('artifactDoc.direct.cancel')}</Button>
+          <Button variant="primary" className="flex-1" busy={direct.state.saving} disabled={direct.state.aiRunning || direct.state.stale !== null} onClick={() => void direct.save()} data-testid="artifact-direct-save">{t('artifactDoc.direct.save')}</Button>
+        </nav>
+      )}
+      {!direct.state && !wide && showHistory && <HistorySheet onClose={() => setHistoryOpen(false)} returnTo={document.querySelector<HTMLElement>('[data-testid="artifact-history-toggle"]')}>{history}</HistorySheet>}
       {!wide && editOpen && editBox && <HistorySheet title={t('artifactDoc.edit.title')} testId="artifact-edit-sheet" onClose={() => setEditOpen(false)} returnTo={document.querySelector<HTMLElement>('[data-testid="artifact-edit-open"]')}><div className="px-2">{editBox}</div></HistorySheet>}
     </div>
   )
@@ -660,3 +690,205 @@ function HistoryList({ versions, latest, shown, canEdit, restoring, onShow, onRe
 
 /** the request box's order: running, waiting (in order), then ended (newest first, as the server sends them) */
 const rank = (e: ArtifactDocEdit) => (e.status === 'running' ? 0 : e.status === 'queued' ? 1 + (e.position ?? 0) / 100 : 2)
+
+// ---------------------------------------------------------------- 직접 수정 (direct text editing of a document)
+
+interface DirectState {
+  /** the version the fields are from (the Save's base) */
+  base: number
+  blocks: ArtifactDocTextBlock[]
+  /** the fields as read, and as typed */
+  read: Record<string, string>
+  draft: Record<string, string>
+  problems: Record<string, ArtifactDocTextProblem>
+  /** a problem of the whole document (not one field's) */
+  docProblem: boolean
+  /** a newer version was saved meanwhile: its number (Save refused; copy, then load it) */
+  stale: number | null
+  aiRunning: boolean
+  saving: boolean
+  /** bumped to move the focus to the first field with a problem */
+  focus: number
+}
+type DirectEdit = ReturnType<typeof useDirectEdit>
+
+/** The edit mode's state and calls: start (the newest version's fields and the hold), the hold renewed every 20 s (every
+ * 3 s while an AI edit runs, to see it end), change, save, cancel, leave (asks when something is typed), Ctrl/Cmd+S,
+ * and the browser's leave warning while something is typed. */
+function useDirectEdit(id: string, refresh: () => Promise<void>) {
+  const t = useT()
+  const locale = useLocale()
+  const [state, setState] = useState<DirectState | null>(null)
+  const [starting, setStarting] = useState(false)
+  const ref = useRef(state)
+  ref.current = state
+  const dirty = !!state && changedFields(state.read, state.draft).length > 0
+  const release = useCallback(() => { void api.call(API.releaseArtifactDocText, { params: { id } }).catch(() => {}) }, [id])
+
+  const fetchFields = useCallback(async () => {
+    const [text, hold] = await Promise.all([api.call(API.getArtifactDocText, { params: { id } }), api.call(API.holdArtifactDocText, { params: { id }, body: {} })])
+    const read = fieldValues(text.blocks)
+    return { base: text.version, blocks: text.blocks, read, draft: { ...read }, problems: {}, docProblem: false, stale: null, aiRunning: text.aiRunning || hold.aiRunning, saving: false, focus: 0 } satisfies DirectState
+  }, [id])
+
+  const start = useCallback(async () => {
+    if (starting || ref.current) return
+    setStarting(true)
+    try { setState(await fetchFields()) } catch (e) {
+      const reason = isApiError(e) ? e.body.params?.reason : undefined
+      toast({ level: 'error', text: reason === 'outside' ? t('artifactDoc.outside') : errorText(e, locale, t('artifactDoc.direct.loadFailed')) })
+    } finally { setStarting(false) }
+  }, [fetchFields, locale, starting, t])
+
+  // the hold, renewed while the edit mode is open; an AI edit that ended brings its version (silently when nothing is
+  // typed yet, else as the stale note)
+  const editing = !!state
+  const aiRunning = state?.aiRunning ?? false
+  useEffect(() => {
+    if (!editing) return
+    let busy = false
+    const timer = window.setInterval(async () => {
+      if (busy) return
+      busy = true
+      try {
+        const h = await api.call(API.holdArtifactDocText, { params: { id }, body: {} })
+        const cur = ref.current
+        if (!cur) return
+        if (h.latest > cur.base && !h.aiRunning) {
+          if (changedFields(cur.read, cur.draft).length) setState({ ...cur, aiRunning: false, stale: h.latest })
+          else { setState(await fetchFields()); await refresh() }
+        } else if (h.aiRunning !== cur.aiRunning) setState({ ...cur, aiRunning: h.aiRunning })
+      } catch {} finally { busy = false }
+    }, aiRunning ? 3000 : 20_000)
+    return () => window.clearInterval(timer)
+  }, [editing, aiRunning, fetchFields, id, refresh])
+  // the hold ends with the page
+  useEffect(() => () => { if (ref.current) release() }, [release])
+  // the browser's own "leave this page?" while something is typed
+  useEffect(() => {
+    if (!dirty) return
+    const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = '' }
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [dirty])
+
+  const change = useCallback((path: string, value: string) => {
+    setState((s) => {
+      if (!s) return s
+      const problems = { ...s.problems }
+      delete problems[path]
+      return { ...s, draft: { ...s.draft, [path]: value }, problems }
+    })
+  }, [])
+
+  // leaving the edit mode shows the newest version (another one may have been saved meanwhile)
+  const close = useCallback(() => { setState(null); release(); void refresh() }, [refresh, release])
+
+  /** Leave the edit mode (or the page): asks first when something is typed. true: left (or nothing to leave). */
+  const leave = useCallback(async (): Promise<boolean> => {
+    const cur = ref.current
+    if (!cur) return true
+    if (changedFields(cur.read, cur.draft).length && !(await confirmDialog({ title: t('artifactDoc.direct.leaveTitle'), body: t('artifactDoc.direct.leaveBody'), confirm: t('artifactDoc.direct.discard'), cancel: t('artifactDoc.direct.keep'), danger: true }))) return false
+    close()
+    return true
+  }, [close, t])
+
+  const save = useCallback(async () => {
+    const cur = ref.current
+    if (!cur || cur.saving || cur.aiRunning || cur.stale !== null) return
+    const fields = changedFields(cur.read, cur.draft)
+    if (!fields.length) { toast({ level: 'info', text: t('artifactDoc.direct.noChange') }); close(); return }
+    setState({ ...cur, saving: true })
+    try {
+      const r = await api.call(API.saveArtifactDocText, { params: { id }, body: { base: cur.base, fields } })
+      if (r.saved) {
+        setState(null)
+        toast({ level: 'success', text: t('artifactDoc.direct.saved', { v: r.version }) })
+        await refresh()
+        return
+      }
+      const problems = Object.fromEntries(r.problems.filter((p) => p.path in cur.read).map((p) => [p.path, p]))
+      const docProblem = r.problems.some((p) => !(p.path in cur.read))
+      setState((s) => (s ? { ...s, saving: false, problems, docProblem, focus: s.focus + 1 } : s))
+      toast({ level: 'error', text: Object.keys(problems).length ? t('artifactDoc.direct.problems') : t('artifactDoc.direct.problemsDoc') })
+    } catch (e) {
+      const p = isApiError(e) ? e.body.params : undefined
+      if (isApiError(e, 'conflict') && p?.reason === 'stale') {
+        setState((s) => (s ? { ...s, saving: false, stale: typeof p.latest === 'number' ? p.latest : s.base + 1 } : s))
+        return
+      }
+      setState((s) => (s ? { ...s, saving: false, ...(p?.reason === 'busy' ? { aiRunning: true } : {}) } : s))
+      const text = isApiError(e, 'rate_limited') ? t('artifactDoc.direct.limited')
+        : p?.reason === 'busy' ? t('artifactDoc.direct.busy')
+        : p?.reason === 'outside' ? t('artifactDoc.outside')
+        : errorText(e, locale, t('error.network'))
+      toast({ level: 'error', text })
+    }
+  }, [close, id, locale, refresh, t])
+
+  // Ctrl/Cmd+S saves while the edit mode is open (never the browser's Save page)
+  useEffect(() => {
+    if (!editing) return
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 's') { e.preventDefault(); void save() }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [editing, save])
+
+  /** Cancel: as leave, staying on the page */
+  const cancel = useCallback(async () => { await leave() }, [leave])
+  /** the stale note: the typed text to the clipboard */
+  const copyMine = useCallback(async () => {
+    const cur = ref.current
+    if (!cur) return
+    try {
+      await navigator.clipboard.writeText(changedText(cur.blocks, cur.read, cur.draft, t))
+      toast({ level: 'success', text: t('artifactDoc.direct.copiedMine') })
+    } catch { toast({ level: 'error', text: t('error.network') }) }
+  }, [t])
+  /** the stale note: drop the typed text and load the newest version's fields */
+  const reload = useCallback(async () => {
+    try { setState(await fetchFields()); await refresh() } catch (e) { toast({ level: 'error', text: errorText(e, locale, t('artifactDoc.direct.loadFailed')) }) }
+  }, [fetchFields, locale, refresh, t])
+
+  return { state, starting, dirty, start, change, save, cancel, leave, copyMine, reload }
+}
+
+/** The header's part in the edit mode: what is being edited, Cancel and Save (on a phone they are in the bottom bar). */
+function DirectEditActions({ direct, wide }: { direct: DirectEdit; wide: boolean }) {
+  const t = useT()
+  const s = direct.state!
+  return (
+    <>
+      <span className="truncate text-xs text-muted max-sm:hidden" data-testid="artifact-direct-editing">{t('artifactDoc.direct.editing', { v: s.base })}</span>
+      {wide && (
+        <>
+          <Button size="sm" disabled={s.saving} onClick={() => void direct.cancel()} data-testid="artifact-direct-cancel">{t('artifactDoc.direct.cancel')}</Button>
+          <Tooltip label={t('artifactDoc.direct.saveTip')}>
+            <Button size="sm" variant="primary" busy={s.saving} disabled={s.aiRunning || s.stale !== null} onClick={() => void direct.save()} data-testid="artifact-direct-save">{t('artifactDoc.direct.save')}</Button>
+          </Tooltip>
+        </>
+      )}
+    </>
+  )
+}
+
+/** Notes over the fields: an AI edit running, a newer version saved meanwhile (copy, then load), a whole-document problem. */
+function DirectEditNotes({ direct }: { direct: DirectEdit }) {
+  const t = useT()
+  const s = direct.state!
+  return (
+    <>
+      {s.aiRunning && s.stale === null && <div className="border-b border-line-soft bg-accent-soft px-4 py-2 text-xs text-ink" role="status" data-testid="artifact-direct-ai"><WaitLine text={t('artifactDoc.direct.aiRunning')} /></div>}
+      {s.stale !== null && (
+        <div className="flex flex-wrap items-center gap-2 border-b border-line-soft bg-warn-soft px-4 py-2 text-xs text-warn" role="alert" data-testid="artifact-direct-stale">
+          <span className="min-w-0 flex-1">{t('artifactDoc.direct.stale', { v: s.stale })}</span>
+          <Button size="sm" onClick={() => void direct.copyMine()} data-testid="artifact-direct-copy"><Copy size={14} aria-hidden />{t('artifactDoc.direct.copyMine')}</Button>
+          <Button size="sm" onClick={() => void direct.reload()} data-testid="artifact-direct-reload">{t('artifactDoc.direct.reload')}</Button>
+        </div>
+      )}
+      {s.docProblem && <p className="border-b border-line-soft bg-danger-soft px-4 py-2 text-xs text-danger" role="alert" data-testid="artifact-direct-doc-problem">{t('artifactDoc.direct.problemsDoc')}</p>}
+    </>
+  )
+}

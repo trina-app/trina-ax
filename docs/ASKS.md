@@ -70,10 +70,10 @@ switch); "ask every time" counts the rest (most are one-off confirms of the pers
 | Rooms (대화방) | 5 | 4 | 1 | 0 | 0 |
 | AI questions (AI의 질문) | 2 | 0 | 2 | 0 | 0 |
 | When guests are there (게스트가 있을 때) | 4 | 0 | 4 | 0 | 0 |
-| Screen confirm dialogs (화면 확인창) | 107 | 4 | 103 | 0 | 0 |
+| Screen confirm dialogs (화면 확인창) | 108 | 4 | 104 | 0 | 0 |
 | Sign-in, setup and updates (로그인·설정·업데이트) | 17 | 8 | 9 | 0 | 0 |
 | System permissions (시스템 권한) | 22 | 19 | 3 | 0 | 0 |
-| **all** | 223 | 75 | 148 | 0 | 0 |
+| **all** | 224 | 75 | 149 | 0 | 0 |
 
 ## Registry
 
@@ -222,6 +222,7 @@ step the person starts; scheduled runs never reach them. "hidden for guests" mea
 | `ui.chat.delete` | `web/src/components/chat/chatActions.ts` (through `web/src/lib/destructive.ts`) | Delete a chat. | Delete this chat? / 채팅을 삭제할까요? (`chat.deleteTitle`) | Cancel / Delete | none | n/a | n/a | own chats only | irreversible | OK |
 | `ui.chat.leave` | `web/src/components/chat/chatActions.ts` (through `web/src/lib/destructive.ts`) | Leave a chat shared with me. | Leave "{title}"? / "{title}"에서 나갈까요? (`chat.leaveTitle`) | Cancel / Leave | none | n/a | n/a | same | irreversible | OK |
 | `ui.chat.shareDiscard` | `web/src/components/chat/ChatShareDialog.tsx:154` | Closing the chat Share dialog with unsaved picks. | Discard changes? / 변경 사항을 버릴까요? (`chat.share.discardTitle`) | Keep editing / Discard | none | n/a | n/a | n/a | other:unsaved | OK |
+| `ui.artifact.directEdit.discard` | `web/src/pages/ArtifactView.tsx` (useDirectEdit: leave, and the browser's leave warning) | A document artifact's edit mode (직접 수정) with typed text not saved: Cancel or the page's Back asks; closing or reloading the tab gets the browser's own "leave this page?" (beforeunload). Skipped when nothing is typed. | You have unsaved changes / 저장하지 않은 수정이 있어요 (`artifactDoc.direct.leaveTitle`) | Keep editing / Discard | none | n/a | n/a | n/a (guests never edit an artifact) | other:unsaved | OK |
 | `ui.chat.threadDelete` | `web/src/components/chat/ChatThreadPanel.tsx:300` | Delete my reply in a chat thread. | Delete this reply? / 이 답글을 삭제할까요? (`chat.thread.deleteTitle`) | Cancel / Delete | none | n/a | n/a | same | irreversible | OK |
 | `ui.auto_mode.intro` | `web/src/components/chat/AutoModePill.tsx:13` | The first tap on the composer's auto mode pill that turns it on, once per browser (docs/decisions/20261125-auto-mode.md). Later taps change it at once; turning it off never asks. | Turn on auto mode? / 자동 모드를 켤까요? (`autoMode.intro.title`) | Turn on auto mode / Cancel | none (a one-off notice; the browser keeps that it was shown) | the pill or Settings › 고급 › 트리나에게 허용한 것 turns auto mode off | n/a | hidden for guests (no auto mode) | other:mode-switch | OK |
 | `ui.file.discardEdit` | `web/src/components/FilePanel.tsx:309` | Closing the file panel with unsaved edits. | Discard your changes? / 고친 내용을 버릴까요? (`preview.discardTitle`) | Cancel / Discard | none | n/a | n/a | n/a | other:unsaved | OK |
@@ -595,6 +596,7 @@ lines than the row fails the test; fewer passes.
 | `web/src/lib/sendUploads.ts` | 1 | `ui.leave.uploads` |
 | `web/src/lib/useVoiceInput.ts` | 1 | `ui.leave.recording` |
 | `web/src/pages/AiApps.tsx` | 1 | `ui.settings.aiApps.disconnect` |
+| `web/src/pages/ArtifactView.tsx` | 2 | `ui.artifact.directEdit.discard` |
 | `web/src/pages/BrowserSettings.tsx` | 3 | `ui.settings.browser.allowAll`, `ui.settings.browser.clearSites` |
 | `web/src/pages/Files.tsx` | 14 | `ui.files.bulkMove.narrow`, `ui.files.bulkMove.widen`, `ui.files.bulkShare`, `ui.files.uploadClash`, `ui.files.move.widen`, `ui.files.move.narrow`, `ui.files.share`, `ui.files.trashUndo.widen`, `ui.files.restoreVersion`, `ui.files.restoreVersion.widen`, `ui.files.trash.restore.widen` |
 | `web/src/pages/Projects.tsx` | 1 | `not-an-ask` |

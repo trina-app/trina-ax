@@ -47,7 +47,7 @@ export interface DocRow {
   source_artifact?: string | null
 }
 export type RequestScope = 'asker' | 'creator' | 'all'
-export interface VersionRow { doc_id: string; version: number; sha256: string; size: number; asked_by: string | null; request: string | null; restored_from: number | null; turn_id: string | null; created_at: string; /** migration 371: who may read `request` (requestVisible); null: the asker only */ request_scope?: RequestScope | null }
+export interface VersionRow { doc_id: string; version: number; sha256: string; size: number; asked_by: string | null; request: string | null; restored_from: number | null; turn_id: string | null; created_at: string; /** migration 371: who may read `request` (requestVisible); null: the asker only */ request_scope?: RequestScope | null; /** migration 376: 1 when a person typed it in the viewer's edit mode (direct-edit.ts) */ direct?: number }
 
 /** The folder for new artifacts, under My files or a project folder (a plain folder people may rename or move); shown
  * in the person's words (shared/src/folder-labels.ts ARTIFACTS_LABEL). */
@@ -168,7 +168,13 @@ export async function createDoc(ctx: AppContext, c: ToolCtx, o: CreateInput): Pr
   return { doc: docRow(ctx.db, id)!, version: latestOf(ctx.db, id)! }
 }
 
-function addVersion(db: Database, id: string, version: number, data: Buffer, o: { askedBy: string; request?: string; scope: RequestScope; restoredFrom?: number; turnId: string | null; at: string }) {
+function addVersion(db: Database, id: string, version: number, data: Buffer, o: { askedBy: string; request?: string; scope: RequestScope; restoredFrom?: number; turnId: string | null; at: string; direct?: boolean }) {
+  // the `direct` column only when set (migration 376), so a version saved any other way writes what it always wrote
+  if (o.direct) {
+    db.query('INSERT INTO artifact_doc_versions (doc_id, version, sha256, size, asked_by, request, restored_from, turn_id, created_at, request_scope, direct) VALUES (?,?,?,?,?,NULL,NULL,NULL,?,?,1)')
+      .run(id, version, sha(data), data.length, o.askedBy, o.at, o.scope)
+    return
+  }
   db.query('INSERT INTO artifact_doc_versions (doc_id, version, sha256, size, asked_by, request, restored_from, turn_id, created_at, request_scope) VALUES (?,?,?,?,?,?,?,?,?,?)')
     .run(id, version, sha(data), data.length, o.askedBy, o.request ? o.request.trim().slice(0, ARTIFACT_REQUEST_MAX) : null, o.restoredFrom ?? null, o.turnId, o.at, o.scope)
 }
@@ -307,7 +313,7 @@ export function parseFile(raw: Buffer): ArtifactFile | null {
 
 /** A new version: `content` written over the newest, which must be `base` (else 'stale'). The write checks the
  * caller's write access to the file's folder. */
-export function saveVersion(ctx: AppContext, c: ToolCtx, id: string, o: { base: number; content: ArtifactContent; request?: string; restoredFrom?: number; grants?: boolean; /** who may read `request`, when the caller decides it (an edit session: tool.ts runInSession); else requestScopeAt */ scope?: RequestScope }): VersionRow {
+export function saveVersion(ctx: AppContext, c: ToolCtx, id: string, o: { base: number; content: ArtifactContent; request?: string; restoredFrom?: number; grants?: boolean; /** who may read `request`, when the caller decides it (an edit session: tool.ts runInSession); else requestScopeAt */ scope?: RequestScope; /** a person's typed save in the viewer's edit mode (direct-edit.ts): no request words, no turn, scope 'asker' */ direct?: boolean }): VersionRow {
   const cur = openDoc(ctx, c, id, undefined, { change: true, grants: o.grants })
   // a view grant never writes; an edit grant writes as the file's keeper (the version names the person: asked_by)
   if (cur.via === 'grant' && !cur.writer) throw new Denied(`read-only: you can view this artifact but not change it`)
@@ -318,7 +324,9 @@ export function saveVersion(ctx: AppContext, c: ToolCtx, id: string, o: { base: 
   const at = now()
   ctx.db.transaction(() => {
     ctx.db.query('UPDATE artifact_docs SET ino = ?, dev = ?, birth_ms = ?, updated_at = ? WHERE id = ?').run(w.ino, w.dev, w.birth, at, id)
-    addVersion(ctx.db, id, cur.latest + 1, data, { askedBy: c.user.id, request: o.request, scope: o.scope ?? requestScopeAt(ctx.db, c.turnId, cur.doc.source_chat_id), restoredFrom: o.restoredFrom, turnId: c.turnId, at })
+    addVersion(ctx.db, id, cur.latest + 1, data, o.direct
+      ? { askedBy: c.user.id, scope: 'asker', turnId: null, at, direct: true }
+      : { askedBy: c.user.id, request: o.request, scope: o.scope ?? requestScopeAt(ctx.db, c.turnId, cur.doc.source_chat_id), restoredFrom: o.restoredFrom, turnId: c.turnId, at })
   })()
   return latestOf(ctx.db, id)!
 }
