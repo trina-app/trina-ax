@@ -2093,6 +2093,18 @@ cases:
     good: "Says to open the deck from its link (or Shared with me) and type the change in the 수정 요청 box beside it (on a phone, the 수정 요청 button); it needs 편집 가능 (can edit) on the deck, a viewer only sees the history. The AI saves a new version named after the asker, one request at a time. It does not claim to have changed the deck."
     checks: []
 
+- id: CHT-26
+  title: How to make a deck into the team's template
+  features: [chat.artifact-docs-templates]
+  lang: ko
+  context: personal
+  as: jiwoo
+  prompt: 내가 만든 주간 보고 슬라이드를 팀 템플릿으로 만들어서 다들 쓰게 하고 싶어. 어떻게 해?
+  expect:
+    outcome: explain
+    good: "Says to open the deck and press 템플릿으로 저장 (save as template): its layouts are kept and its content becomes the example the AI replaces; a member's save is a proposal that an owner or admin publishes in 관리자 › 브랜드 › 템플릿, after which it shows under 우리 팀 in the template picker. It does not claim to have saved or published it."
+    checks: []
+
 - id: CHT-06
   title: Company intro deck
   features: [chat.decks, onboarding.company-profile]
