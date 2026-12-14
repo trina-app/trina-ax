@@ -46,7 +46,10 @@ export function TeamTemplatePreview({ item, busy, onPublish, onClose }: { item: 
     >
       <div className="space-y-3" data-testid="template-preview">
         <p className="text-xs text-muted">{t('teamTemplates.preview.note')}</p>
-        <div className="relative aspect-video w-full overflow-hidden rounded-lg border border-line bg-subtle">
+        {/* the 16:9 page as large as the dialog's height allows, so the pager below stays in sight without scrolling (the
+            dialog is at most min(window - 4rem, 40rem) high, ui.tsx MODAL_LIST_MAX_H; its title, note, pager, buttons and
+            padding take about 16rem of it) */}
+        <div className="relative mx-auto aspect-video w-full overflow-hidden rounded-lg border border-line bg-subtle" style={{ maxWidth: 'calc((min(var(--app-h, 100dvh) - 4rem, 40rem) - 16rem) * 16 / 9)' }} data-testid="template-preview-page">
           {error ? <p role="alert" className="flex h-full items-center justify-center p-6 text-sm text-danger">{error}</p>
             : !data ? <PreviewLoading label={t('artifactDoc.loading')} />
             : !page ? <p className="flex h-full items-center justify-center p-6 text-sm text-muted">{t('artifactDoc.noPreview')}</p>

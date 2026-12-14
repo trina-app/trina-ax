@@ -71,6 +71,16 @@ test('a member proposes, the owner publishes in Admin › Brand › Templates, t
   await expect(preview.getByTestId('template-preview-pager')).toContainText('1 / 3')
   await expect(page.frameLocator('[data-testid="template-preview"] iframe').locator('h1')).toBeVisible()
   await expect(page.getByTestId('template-preview-source')).toHaveCount(0)
+  // the pager is in sight without scrolling, at 1440 × 900 and 1280 × 720
+  for (const size of [{ width: 1280, height: 720 }, { width: 1440, height: 900 }]) {
+    await page.setViewportSize(size)
+    const pager = (await preview.getByTestId('template-preview-pager').boundingBox())!
+    const dialog = (await page.getByRole('dialog').boundingBox())!
+    expect(pager.y + pager.height).toBeLessThanOrEqual(Math.min(size.height, dialog.y + dialog.height))
+    // no scrolling anywhere in the dialog: its body holds the page, the note and the pager whole
+    expect(await page.getByRole('dialog').evaluate((d) => [...d.querySelectorAll('*')].some((e) => e.scrollHeight > e.clientHeight + 1 && getComputedStyle(e).overflowY !== 'visible' && e.contains(document.querySelector('[data-testid="template-preview-pager"]'))))).toBe(false)
+    if (size.width === 1280) await shot(page, 'admin-preview-1280')
+  }
   await shot(page, 'admin-preview')
   await page.getByTestId('template-preview-publish').click()
   await expect(preview).toHaveCount(0)
