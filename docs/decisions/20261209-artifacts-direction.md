@@ -1,7 +1,7 @@
 # Artifacts are template-filled slides, documents and dashboards saved as Drive files, shared with view or edit, and changed through the AI
 
 - Date: 2026-12-09
-- Status: proposed
+- Status: accepted (phase 1 shipped 2026-12-09/10: #1305, #1307, #1310, #1312, #1314, #1315, #1317, #1318, #1323, #1324, #1325, #1327, #1328)
 - Supersedes: none
 - Branch: docs/artifacts-design (the owner, 2026-12-09; design: [docs/design/artifacts.md](../design/artifacts.md))
 
