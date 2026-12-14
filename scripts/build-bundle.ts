@@ -218,6 +218,8 @@ export const LINUX_ROOT_SCRIPTS: readonly (readonly [string, string])[] = [
   ['scripts/linux/account.sh', 'mycel-account'],
   ['scripts/linux/set-claude-token.sh', 'set-claude-token'],
   ['scripts/linux/safe-fs.sh', 'safe-fs.sh'],
+  // the engines' download and checks: install-linux.sh sources it, `mycel-ctl update` runs it to stage a new pin
+  ['scripts/linux/engines.sh', 'engines.sh'],
   ['scripts/linux/apparmor-bwrap.in', 'apparmor-bwrap.in'],
   ['scripts/macos/codex-catalog.mjs', 'codex-catalog.mjs'],
   // the one list of system packages and programs and its reader (scripts/system/; install-linux.sh sources it, and

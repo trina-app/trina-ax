@@ -9,7 +9,7 @@ import type { DesktopBridge } from '@mycel/shared/desktop-bridge'
 import { keepPageFocus } from '../common/keyboard-focus'
 
 // constants come from the main process: this preload stays free of shared runtime code (zod etc.)
-const info = ipcRenderer.sendSync('bridge:info') as { global: string; bridgeVersion: number; appVersion: string; platform: DesktopBridge['platform']; store?: boolean; workFiles?: number; workFilesWide?: number; downloads?: boolean; localApps?: number; dictation?: number; dictationScope?: string; googleSignIn?: number; paneVersion?: number; chromeProfiles?: number; chromeLocal?: number; locale?: string | null; shareIn?: number; terminalRules?: number; terminalChat?: number; device?: { name?: unknown; osVersion?: unknown; computer?: unknown } } | null
+const info = ipcRenderer.sendSync('bridge:info') as { global: string; bridgeVersion: number; appVersion: string; platform: DesktopBridge['platform']; store?: boolean; passkeys?: number; workFiles?: number; workFilesWide?: number; downloads?: boolean; localApps?: number; dictation?: number; dictationScope?: string; googleSignIn?: number; paneVersion?: number; chromeProfiles?: number; chromeLocal?: number; locale?: string | null; shareIn?: number; terminalRules?: number; terminalChat?: number; device?: { name?: unknown; osVersion?: unknown; computer?: unknown } } | null
 
 const on = (channel: string) => (cb: (payload: any) => void) => {
   const handler = (_e: IpcRendererEvent, payload: unknown) => cb(payload)
@@ -24,6 +24,8 @@ const bridge: DesktopBridge = {
   appVersion: info?.appVersion ?? '0.0.0',
   platform: info?.platform ?? 'darwin',
   store: info?.store === true,
+  // the system's passkey sheet answers the page (main/main.ts, common/passkeys.ts)
+  ...(typeof info?.passkeys === 'number' && info.passkeys > 0 ? { passkeys: info.passkeys } : {}),
   // the app's language when someone chose one (the page checks it like any language it reads)
   ...(typeof info?.locale === 'string' ? { locale: info.locale } : {}),
   // this computer for the team server (main/device-info.ts): a plain name, the system's version, the computer's id

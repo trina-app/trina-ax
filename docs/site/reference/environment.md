@@ -17,6 +17,7 @@ Environment variables win over `server.json`. The full schema is in [`server/src
 | `MYCEL_PUBLIC_ORIGINS` | Comma-separated browser origins of the installation |
 | `MYCEL_LOG_LEVEL` | `debug`, `info`, `warn` or `error` |
 | `MYCEL_EXIT_ADDRESS_CHECK` | `off` stops the public-address check against the release feed |
+| `MYCEL_ADMIN_STEP_UP` | `on` or `off`: whether owners and admins confirm it's them before team settings ([two-step verification](../use/settings-and-search.md#two-step-verification)). Unset: on when the server uses Trina's Google or Slack connection, off otherwise. Ignored on teams Trina hosts, where it is always on. |
 | `MYCEL_REMOTE_MCP_ORIGIN` | Public origin for the [MCP connector](../agents/mcp-connector.md). Wins over `server.json`. |
 | `MYCEL_RELAY_URL` | Relay address for development (`bun run dev:server:relay`) |
 | `MYCEL_HTML_PDF_BROWSER` | The Chromium that prints HTML files to PDF (a `chrome-headless-shell` or Debian's `/usr/lib/chromium/chromium`). `none` turns HTML to PDF off. Unset: the server looks for one itself. |

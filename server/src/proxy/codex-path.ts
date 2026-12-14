@@ -96,8 +96,10 @@ function checkTools(tools: unknown, depth = 0): string | null {
 }
 
 /** Codex 0.163's own functions that stay on in the locked profile (engine/codex.ts): MCP resource reads and a question
- * to the person, none of which reaches outside the turn. The real-Codex check (tests/engine/managed-real.ts) holds a
- * new Codex to this same list before the engine follows it. */
+ * to the person, none of which reaches outside the turn. The locked launch switches the question (`request_user_input`)
+ * off since Codex 0.165 (engine/codex.ts CODEX_LOCK_CONFIG); it stays here for an older Codex, which ignores that key.
+ * Only in the `functions` namespace: Codex 0.177's `message_user` namespace stays outside the lockdown. The real-Codex
+ * check (tests/engine/managed-real.ts) holds a new Codex to this same list before the engine follows it. */
 export const CODEX_BUILTIN_TOOLS: ReadonlySet<string> = new Set(['list_mcp_resources', 'list_mcp_resource_templates', 'read_mcp_resource', 'request_user_input'])
 /** Codex's standalone web search function (namespace `web`, engine/codex.ts supports_standalone_web_search) */
 const CODEX_WEB_TOOLS: ReadonlySet<string> = new Set(['run'])

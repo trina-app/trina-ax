@@ -206,6 +206,52 @@ describe('what is removed, and how', () => {
     expect(r.left).toContainEqual({ path: `engines/claude/${sha('0')}`, why: 'a link (never followed)' })
   })
 
+  test('engines: a folder the lock of a kept version pins stays (the previous engine, for a roll-back); older ones go', async () => {
+    // docs/decisions/20261213-engine-swap-on-update.md: `mycel-ctl update` flips back to it when the version is rolled back
+    const app = await install({ versions: ['6.1.0', '6.2.0', '6.3.0'], current: '6.3.0', previous: '6.2.0' })
+    const e = path.join(app, 'engines', 'claude')
+    const full = (c: string) => c.repeat(64)
+    const arch = `linux-${process.arch === 'x64' ? 'amd64' : process.arch}`
+    const lock = (c: string) => JSON.stringify({ format: 1, claude: { version: '2.1.0', [arch]: { url: 'https://x/claude', sha256: full(c), size: 1 } } })
+    // 6.1.0 (not kept) pins a, the previous 6.2.0 pins b, the current 6.3.0 pins c
+    for (const [v, c] of [['6.1.0', 'a'], ['6.2.0', 'b'], ['6.3.0', 'c']] as const) fs.writeFileSync(path.join(app, 'versions', v, 'engines.lock.json'), lock(c))
+    for (const c of ['a', 'b', 'c', 'd']) { fs.mkdirSync(path.join(e, c.repeat(12)), { recursive: true }); fs.writeFileSync(path.join(e, c.repeat(12), 'claude'), 'engine') }
+    fs.symlinkSync('c'.repeat(12), path.join(e, 'current'))
+    const r = await prune(app)
+    expect(r.errors).toEqual([])
+    expect(r.removed.map((x) => x.path).sort()).toEqual(['engines/claude/aaaaaaaaaaaa', 'engines/claude/dddddddddddd', 'versions/6.1.0'])
+    expect(fs.readdirSync(e).sort()).toEqual(['bbbbbbbbbbbb', 'cccccccccccc', 'current'])
+    expect(r.left).toContainEqual({ path: 'engines/claude/bbbbbbbbbbbb', why: 'pinned by version 6.2.0 (kept for a roll-back)' })
+  })
+
+  test('engines: root\'s staged folder (.stage-<sha12>) is never removed, however old', async () => {
+    // mycel-ctl update stages a fetched engine there and claims it by a rename before reading it (engines.go stagedName)
+    const app = await install({ versions: ['6.3.0'], current: '6.3.0' })
+    const e = path.join(app, 'engines', 'claude')
+    for (const n of ['c'.repeat(12), '.stage-' + 'd'.repeat(12)]) { fs.mkdirSync(path.join(e, n), { recursive: true }); fs.writeFileSync(path.join(e, n, 'claude'), 'engine') }
+    fs.symlinkSync('c'.repeat(12), path.join(e, 'current'))
+    const r = await prune(app)
+    expect(r.errors).toEqual([])
+    expect(fs.existsSync(path.join(e, '.stage-' + 'd'.repeat(12), 'claude'))).toBe(true)
+    expect(r.left).toContainEqual({ path: `engines/claude/.stage-${'d'.repeat(12)}`, why: 'not an engine folder' })
+  })
+
+  test('engines: Codex\'s folder is the program\'s hash (memberSha256), not its archive\'s (sha256)', async () => {
+    const app = await install({ versions: ['6.2.0', '6.3.0'], current: '6.3.0', previous: '6.2.0' })
+    const e = path.join(app, 'engines', 'codex')
+    const arch = `linux-${process.arch === 'x64' ? 'amd64' : process.arch}`
+    // the archive's hash is 1…, the program's 2… (6.2.0, kept) and 3… (6.3.0, current)
+    const lock = (m: string) => JSON.stringify({ format: 1, codex: { version: '0.1.0', [arch]: { url: 'https://x/codex.tar.gz', sha256: '1'.repeat(64), size: 1, member: 'codex-x', memberSha256: m.repeat(64), memberSize: 2 } } })
+    fs.writeFileSync(path.join(app, 'versions', '6.2.0', 'engines.lock.json'), lock('2'))
+    fs.writeFileSync(path.join(app, 'versions', '6.3.0', 'engines.lock.json'), lock('3'))
+    for (const c of ['1', '2', '3']) { fs.mkdirSync(path.join(e, c.repeat(12)), { recursive: true }); fs.writeFileSync(path.join(e, c.repeat(12), 'codex'), 'engine') }
+    fs.symlinkSync('3'.repeat(12), path.join(e, 'current'))
+    const r = await prune(app)
+    expect(r.errors).toEqual([])
+    expect(fs.readdirSync(e).sort()).toEqual(['2'.repeat(12), '3'.repeat(12), 'current'])
+    expect(r.left).toContainEqual({ path: `engines/codex/${'2'.repeat(12)}`, why: 'pinned by version 6.2.0 (kept for a roll-back)' })
+  })
+
   test('a folder that cannot be removed is reported, not counted as removed, and the run goes on; a later run finishes it', async () => {
     // an unremovable file without root: macOS's user immutable flag (Linux needs root for chattr)
     if (process.platform !== 'darwin') return

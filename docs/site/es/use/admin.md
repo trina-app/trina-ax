@@ -19,6 +19,11 @@ Para abrir Administración en un ordenador:
 ⌘K (Ctrl+K en Windows) y "Administración" también la encuentran. En un teléfono, abra la pestaña **Yo** y luego
 **Administración**.
 
+La primera vez que abre Administración en un dispositivo, confirma que es usted: con una llave de acceso, un código por
+mensaje de texto (en los equipos alojados por Trina, cuando los mensajes de texto están activados), una app de autenticación o un código de recuperación. Después, ese
+dispositivo no vuelve a preguntar durante 30 días. A los miembros nunca se les pide.
+[Más información sobre la verificación en dos pasos](settings-and-search.md#verificación-en-dos-pasos).
+
 Para el propietario, Inicio también enumera los primeros pasos de configuración que aún faltan: comprobar la conexión de IA, configurar los
 permisos de carpetas, invitar a su equipo, preparar una habilidad del equipo, hacer la primera copia de seguridad. Un paso terminado sale de la lista.
 
@@ -36,6 +41,9 @@ permisos de carpetas, invitar a su equipo, preparar una habilidad del equipo, ha
 | **Equipo** | Configuración del equipo, Sistema |
 
 **Miembros e invitaciones** también enumera a los invitados: personas de fuera del equipo que están, como máximo, en un canal privado o chat de grupo, y en un proyecto. [Más información sobre los invitados](guests.md).
+
+Cuando un administrador ha perdido todas sus formas de confirmar que es él, el propietario abre el menú de su fila en
+**Miembros e invitaciones** y elige **Restablecer la verificación en dos pasos**.
 
 :::note
 Las versiones anteriores tenían las cuentas de IA en su propia página **Conexiones de IA**, junto a **Motores de IA**

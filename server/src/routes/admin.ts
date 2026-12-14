@@ -3,7 +3,7 @@
 // CREDENTIALS (AI connections, registered from ./credentials.ts, the same owner)
 // Contract: shared/src/api/admin.ts, shared/src/api/credentials.ts
 // Nothing here returns chat or memory contents: admins manage people, folders and engines, not conversations.
-import { resetMfa } from '../auth/mfa'
+import { resetMfa, usersWithStepUpMethod } from '../auth/mfa'
 import { takePersonalGoogle } from '../integrations/account-cleanup'
 import { dropUnverifiedAdminScope } from '../connectors/remote-mcp/oauth'
 import { notifySignInChange } from '../notifications/service'
@@ -95,7 +95,7 @@ export const adminRoutes: RouteModule = {
 
     // ---------------- users ----------------
     // who has a step-up method: the owner's "Reset two-step verification" in Admin › Members (resetUserMfa below)
-    const mfaOnOf = (role: Role) => role !== 'owner' ? {} : { mfaOn: (ctx.db.query('SELECT id FROM users WHERE google_mfa_seen_at IS NOT NULL OR id IN (SELECT user_id FROM user_mfa WHERE enabled_at IS NOT NULL) ORDER BY id').all() as { id: string }[]).map((r) => r.id) }
+    const mfaOnOf = (role: Role) => role !== 'owner' ? {} : { mfaOn: usersWithStepUpMethod(ctx.db) }
     kit.handle(API.listUsers, ({ query, auth }) => {
       // "No AI" only for the screens that show it (Admin › Members, the owner's checklist)
       let problems = {}
@@ -112,7 +112,7 @@ export const adminRoutes: RouteModule = {
     kit.handle(API.updateUser, ({ c, params, body }) => updateUser(c, ctx, params.id, body))
     kit.handle(API.deleteUser, ({ c, params, query, body }) => deleteUser(c, ctx, params.id, query.personalFolder, body))
     kit.handle(API.resetPassword, ({ c, params, body }) => resetPassword(c, ctx, params.id, body))
-    // an owner resets someone's two-step verification (auth/mfa.ts): a lost phone, a secret this server can no longer
+    // an owner resets someone's two-step verification (auth/mfa.ts): a lost phone or passkey, a secret this server can no longer
     // open, or the owner's revoke: every method, trusted device and sign-in of theirs ends
     kit.handle(API.resetUserMfa, ({ c, params, auth }) => {
       const u = ctx.db.query('SELECT id FROM users WHERE id = ? AND deleted_at IS NULL').get(params.id) as { id: string } | null

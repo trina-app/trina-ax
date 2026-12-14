@@ -16,6 +16,11 @@ Untuk membuka Admin di komputer:
 
 ⌘K (Ctrl+K di Windows) dengan "Admin" juga menemukannya. Di ponsel, buka tab **Saya**, lalu **Admin**.
 
+Pertama kali Anda membuka Admin di sebuah perangkat, Anda mengonfirmasi bahwa itu Anda: dengan kunci sandi, kode lewat
+pesan teks (di tim yang dihosting Trina, saat pemeriksaan pesan teks aktif), aplikasi autentikator, atau kode pemulihan. Setelah itu perangkat tersebut
+tidak bertanya lagi selama 30 hari. Anggota tidak pernah diminta.
+[Baca tentang verifikasi dua langkah](settings-and-search.md#verifikasi-dua-langkah).
+
 Untuk owner, Beranda juga mencantumkan langkah penyiapan awal yang belum dikerjakan: cek koneksi AI, atur izin
 folder, undang anggota tim, siapkan skill tim, buat backup pertama. Langkah yang sudah selesai hilang dari daftar.
 
@@ -33,6 +38,9 @@ folder, undang anggota tim, siapkan skill tim, buat backup pertama. Langkah yang
 | **Tim** | Pengaturan tim, Sistem |
 
 **Anggota & undangan** juga mencantumkan tamu: orang dari luar tim yang berada di paling banyak satu saluran privat atau obrolan grup, dan satu proyek. [Baca tentang tamu](guests.md).
+
+Jika seorang admin kehilangan semua cara untuk mengonfirmasi bahwa itu dia, owner membuka menu baris orang itu di
+**Anggota & undangan** dan memilih **Atur ulang verifikasi dua langkah**.
 
 :::note
 Versi sebelumnya menempatkan akun AI di halaman tersendiri, **AI connections**, di samping **AI engines**. Sekarang

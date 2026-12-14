@@ -144,6 +144,12 @@ describe('engine pins (scripts/linux/engines.lock.json)', () => {
     expect(() => checkEnginesLock(bad)).toThrow(/claude linux-amd64/)
     const bad2 = structuredClone(lock); bad2.codex['linux-arm64'].sha256 = 'x'
     expect(() => checkEnginesLock(bad2)).toThrow(/codex linux-arm64/)
+    // Codex pins the archive and the program inside it (what an install keeps and checks): both are required
+    expect(lock.codex['linux-arm64'].memberSha256).not.toBe(lock.codex['linux-arm64'].sha256)
+    for (const [k, v] of [['memberSha256', undefined], ['memberSize', 0], ['size', 0]] as const) {
+      const b = structuredClone(lock); b.codex['linux-amd64'][k] = v
+      expect(() => checkEnginesLock(b)).toThrow(/codex linux-amd64/)
+    }
     expect(() => checkEnginesLock({ format: 2 })).toThrow(/format-1/)
   })
   test('pinned versions are plain versions', () => {

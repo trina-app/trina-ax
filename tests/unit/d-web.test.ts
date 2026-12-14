@@ -79,7 +79,9 @@ describe('web app serving', () => {
       expect(csp).toContain("frame-ancestors 'none'")
       expect(csp).toContain("img-src 'self' data: blob:")
       expect(csp).toContain("connect-src 'self' blob: wss://acme.localhost ws://acme.localhost")
-      expect(csp).toContain("frame-src 'self';")
+      // one other frame: the hosting service's phone-check page (the step-up's text message), by its exact origin
+      expect(csp).toContain("frame-src 'self' https://account.trina.app/phone-check;")
+      expect(csp).toContain("child-src 'self' https://account.trina.app/phone-check;")
       expect(csp).toContain("script-src 'self' 'wasm-unsafe-eval';")
       expect(csp).toContain("base-uri 'none'")
       expect(csp).not.toContain("'unsafe-eval'")

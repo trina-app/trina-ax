@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from '
 import fs from 'node:fs'
 import path from 'node:path'
 import { PRODUCT } from '@mycel/shared'
-import { APP_LINKS, appleAppSiteAssociation, assetLinks } from '../../shared/src/app-links'
+import { androidAppOrigins, APP_LINKS, appleAppSiteAssociation, assetLinks } from '../../shared/src/app-links'
 import { harness, type Harness } from './a-lib'
 import appConfig from '../../mobile/app.config'
 
@@ -36,11 +36,25 @@ describe('the app ids come from the branding', () => {
     expect(paths).toEqual(appleAppSiteAssociation().applinks.details[0]!.components.map((x) => x['/']))
     expect(new Set(filters[0]!.data.map((d) => d.host)).size).toBe(1)
   })
+  test('passkeys in the app (admin step-up, passkey-v1): webcredentials in the iOS file and the entitlement, get_login_creds and the app origins on Android', () => {
+    expect(appleAppSiteAssociation().webcredentials).toEqual({ apps: [...APP_LINKS.iosAppIds] })
+    const was = process.env.MYCEL_MOBILE_EDITION
+    process.env.MYCEL_MOBILE_EDITION = 'trina'
+    let c: ReturnType<typeof appConfig>
+    try { c = appConfig({ config: {}, projectRoot: path.join(ROOT, 'mobile') } as never) } finally { if (was === undefined) delete process.env.MYCEL_MOBILE_EDITION; else process.env.MYCEL_MOBILE_EDITION = was }
+    expect(c.ios?.associatedDomains).toEqual(['applinks:*.trina.app', 'webcredentials:*.trina.app'])
+    expect(assetLinks()![0]!.relation).toContain('delegate_permission/common.get_login_creds')
+    // android:apk-key-hash: + the certificate's SHA-256 in unpadded base64url, one per fingerprint
+    const print = Array.from({ length: 32 }, (_, i) => i.toString(16).padStart(2, '0').toUpperCase()).join(':')
+    expect(androidAppOrigins({ ...APP_LINKS, androidCertSha256: [print, 'not-a-print'] })).toEqual([`android:apk-key-hash:${Buffer.from(print.replace(/:/g, ''), 'hex').toString('base64url')}`])
+    expect(androidAppOrigins()).toHaveLength(APP_LINKS.androidCertSha256.length)
+    for (const o of androidAppOrigins()) expect(o).toMatch(/^android:apk-key-hash:[A-Za-z0-9_-]{43}$/)
+  })
   test('the Android file needs a valid certificate fingerprint; a malformed one is never served', () => {
     expect(assetLinks({ ...APP_LINKS, androidCertSha256: [] })).toBeNull()
     expect(assetLinks({ ...APP_LINKS, androidCertSha256: ['not-a-print'] })).toBeNull()
     const print = Array.from({ length: 32 }, (_, i) => i.toString(16).padStart(2, '0').toUpperCase()).join(':')
-    expect(assetLinks({ ...APP_LINKS, androidCertSha256: [print] })).toEqual([{ relation: ['delegate_permission/common.handle_all_urls'], target: { namespace: 'android_app', package_name: 'app.trina.ax', sha256_cert_fingerprints: [print] } }])
+    expect(assetLinks({ ...APP_LINKS, androidCertSha256: [print] })).toEqual([{ relation: ['delegate_permission/common.handle_all_urls', 'delegate_permission/common.get_login_creds'], target: { namespace: 'android_app', package_name: 'app.trina.ax', sha256_cert_fingerprints: [print] } }])
   })
 })
 
@@ -64,7 +78,21 @@ describe('served by every team server', () => {
       expect(r.status).toBe(200)
       expect(r.headers.get('content-type')).toBe('application/json')
       expect(r.headers.get('set-cookie')).toBeNull()
-      expect(await r.json()).toEqual([{ relation: ['delegate_permission/common.handle_all_urls'], target: { namespace: 'android_app', package_name: 'app.trina.ax', sha256_cert_fingerprints: [...APP_LINKS.androidCertSha256] } }])
+      expect(await r.json()).toEqual([{ relation: ['delegate_permission/common.handle_all_urls', 'delegate_permission/common.get_login_creds'], target: { namespace: 'android_app', package_name: 'app.trina.ax', sha256_cert_fingerprints: [...APP_LINKS.androidCertSha256] } }])
+    }
+  })
+})
+
+describe('no WebAuthn related origins', () => {
+  let h: Harness
+  beforeAll(async () => { h = await harness('app-links-webauthn') })
+  afterAll(() => h.close())
+  test('/.well-known/webauthn is a 404 (never the web app\'s page), so no other origin may use this host as its passkey relying party', async () => {
+    for (const via of ['relay', 'direct'] as const) {
+      const r = await h.fetch('/.well-known/webauthn', { via, redirect: 'manual' })
+      expect(r.status).toBe(404)
+      expect(r.headers.get('content-type')).not.toContain('json')
+      expect(r.headers.get('content-type')).not.toContain('html')
     }
   })
 })

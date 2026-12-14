@@ -51,6 +51,7 @@ import { GUEST_ONE_PLACE_MSG, GUEST_ROLE_MSG, assertGuestFree, emailUsedByOther,
 import { forgetLoginIdentities } from '../auth/login-identities'
 import { forgetTrustedDevices } from '../auth/mfa'
 import { deleteSms } from '../auth/sms'
+import { deletePasskeys } from '../auth/passkeys'
 import { takePersonalGoogle } from '../integrations/account-cleanup'
 
 type In<T extends z.ZodType> = z.output<T>
@@ -206,6 +207,8 @@ export function updateUser(c: Context<AppEnv>, ctx: AppContext, id: string, b: I
     if (changed.role === 'member') forgetTrustedDevices(ctx.db, id)
     // their text-message number's purpose ended with the role (auth/sms.ts): it and its send rows go
     if (changed.role === 'member') deleteSms(ctx.db, id)
+    // and their passkeys (auth/passkeys.ts)
+    if (changed.role === 'member') deletePasskeys(ctx.db, id)
     // a disabled account's own Always allow on team connections goes and does not come back when it is enabled again
     if (changed.status === 'disabled') { ctx.db.query('DELETE FROM integration_user_allow WHERE user_id = ?').run(id); ctx.db.query('DELETE FROM connector_tool_allow WHERE user_id = ?').run(id) }
     // null = follow the team default again

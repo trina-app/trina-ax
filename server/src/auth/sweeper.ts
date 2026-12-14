@@ -12,6 +12,7 @@ import { sweepAppSignInCodes } from './app-signin'
 import { sweepGoogleCodes } from './google-login-apps'
 import { expireCarriedStepUps } from './mfa'
 import { sweepSms } from './sms'
+import { sweepPasskeyChallenges } from './passkeys'
 
 export interface SweepResult { sessions: number; attempts: number; resets: number; audit: number; purgedUsers: number }
 
@@ -31,6 +32,7 @@ export function sweep(ctx: AppContext): SweepResult {
   expireCarriedStepUps(db, now)
   // text-message numbers not confirmed in 15 minutes, expired codes' hashes, send rows after 30 days (auth/sms.ts)
   sweepSms(db, now)
+  sweepPasskeyChallenges(db, now)
   const audit = purgeAudit(db, s.auditRetentionDays, now)
   // deleted accounts: chats (messages / artifacts cascade), memories and engine session stashes go after the chat
   // retention period; the users row stays as a tombstone so usage and audit keep their names

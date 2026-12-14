@@ -57,7 +57,7 @@ import { hasNoPassword, reauthState, requireReauth, REAUTH_CONFIRMED_MS } from '
 import { authOf } from './service'
 import { getUser } from './users'
 import { googleAppReturn, googleSignInRefusal, holdGoogleCode, type GoogleAppClient } from './google-login-apps'
-import { forgetTrustedDevices, GOOGLE_MFA_SIGN_IN_MAX_MS, hasStepUpMethod, markSessionVerified, mfaDeviceCookie, mfaEligible, revokeStepUp, TRUSTED_DEVICE_MS, trustDevice } from './mfa'
+import { STEP_UP_RECENT_MS, forgetTrustedDevices, GOOGLE_MFA_SIGN_IN_MAX_MS, hasStepUpMethod, markSessionVerified, mfaDeviceCookie, mfaEligible, methodIdOf, revokeStepUp, TRUSTED_DEVICE_MS, trustDevice } from './mfa'
 import { signUpPage, signUpReturn, type SignUpExtra } from './google-signup'
 
 export const GOOGLE_FLOW_TTL_MS = 10 * 60_000
@@ -601,7 +601,7 @@ export function signInWith(c: Context<AppEnv>, ctx: AppContext, row: FlowRow, g:
   audit(ctx.db, { actor: u.id, action: 'auth.login', target: u.id, detail: { ...detail, client: 'web' } })
   const signed = a.signIn(c, u.id, 'web', 'cookie')
   // Google's own 2-Step Verification at this sign-in steps it up (auth/mfa.ts): an owner or admin goes into Admin
-  if (googleMfa(g, a.now(), GOOGLE_MFA_SIGN_IN_MAX_MS)) googleSteppedUp(c, ctx, u.id, signed.me.session.id, 'sign-in')
+  if (googleMfa(g, a.now(), GOOGLE_MFA_SIGN_IN_MAX_MS)) googleSteppedUp(c, ctx, u.id, signed.me.session.id, 'sign-in', g.authTime)
   // `next` of a sign-up is the page it started from (google-signup.ts), never where a sign-in goes
   return { row, next: (row.intent === 'signin' ? row.next : null) ?? '/' }
 }
@@ -721,15 +721,19 @@ function reauthWith(c: Context<AppEnv>, ctx: AppContext, row: FlowRow, g: Google
  * response), and users.google_mfa_seen_at says Google is one of their methods (auth/mfa.ts methodsOf). Audited. The
  * person's recovery codes are made by the web app right after, when they have none (review 2 finding 9).
  */
-export function googleSteppedUp(c: Context<AppEnv>, ctx: AppContext, userId: string, sessionId: string, at: 'sign-in' | 'confirm'): void {
+export function googleSteppedUp(c: Context<AppEnv>, ctx: AppContext, userId: string, sessionId: string, at: 'sign-in' | 'confirm', authTime?: number | null): void {
   const u = getUser(ctx.db, userId)
   if (!u || !mfaEligible(ctx, u.role)) return
   const a = authOf(ctx)
   const now = a.now()
-  markSessionVerified(ctx.db, sessionId, now)
+  // a re-check ('confirm') is Google's sign-in of just now; at sign-in Google's 2-Step Verification may be up to
+  // GOOGLE_MFA_SIGN_IN_MAX_MS old (an open Google session): that steps the sign-in up but counts as a fresh check
+  // (mfa_checked_at, for adding a way to confirm) only when Google's own sign-in is within STEP_UP_RECENT_MS
+  const fresh = at === 'confirm' || (authTime != null && Math.abs(now - authTime * 1000) <= STEP_UP_RECENT_MS)
+  markSessionVerified(ctx.db, sessionId, now, { device: !fresh })
   ctx.db.query('UPDATE users SET google_mfa_seen_at = ? WHERE id = ?').run(new Date(now).toISOString(), userId)
   const client = (ctx.db.query('SELECT client FROM sessions WHERE id = ?').get(sessionId) as { client: 'web' | 'desktop' | 'mobile' } | null)?.client ?? 'web'
-  const d = trustDevice(ctx.db, userId, { client, userAgent: c.req.header('user-agent') ?? null }, now)
+  const d = trustDevice(ctx.db, userId, { client, userAgent: c.req.header('user-agent') ?? null }, now, methodIdOf({ kind: 'google' }))
   c.header('Set-Cookie', mfaDeviceCookie(c.req.url, d.token, Math.floor(TRUSTED_DEVICE_MS / 1000), isFreeRoam(ctx.config)), { append: true })
   audit(ctx.db, { actor: userId, action: 'auth.mfa_verified', target: userId, detail: { method: 'google', at, device: d.id } })
 }

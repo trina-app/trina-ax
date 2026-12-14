@@ -1,14 +1,21 @@
-# Resetting an owner's or admin's two-step verification on a hosted team
+# Resetting an owner's or admin's two-step verification
 
-When an owner or admin has lost every two-step verification method (their phone with the authenticator app, their
-recovery codes, the phone number for text-message codes on a hosted team, and Google's 2-Step Verification), they can still sign in and use the app as a member does: only the
-admin pages are closed to them (docs/decisions/20261205-admin-step-up-mfa.md). Someone has to remove their methods so
-they can set up new ones. In order:
+When an owner or admin has lost every way to confirm it's them (their passkeys, the phone with the authenticator app,
+the phone number for text-message codes on a hosted team, Google's 2-Step Verification, and their recovery codes), they
+can still sign in and use the app as a member does: only the admin settings are closed to them
+(docs/decisions/20261213-admin-mfa-passkey-sms.md). Someone has to remove their ways so they can set up new ones.
 
-1. **The team's owner**, for an admin (not for the owner's own account; an admin cannot reset anyone): Admin › Members ›
-   the person › "Reset two-step verification", with the owner's password again. The admin's methods (the text-message
-   number too: a reset after a SIM swap removes the attacker's number), trusted devices and sign-ins end; the owners
-   are told.
+While they still have one way, they need no reset: they confirm with it and add or remove the others in Settings ›
+Security & devices › Two-step verification (help: docs/site/use/settings-and-search.md, "Two-step verification").
+
+A reset removes every way of the person: passkeys, the authenticator app, the text-message number (a reset after a SIM
+swap removes the attacker's number), the recovery codes and Google's vouching. Their trusted devices end, their sign-ins
+lose the check, and the next time they open Admin the first set-up starts again. Audited as `auth.mfa_reset`; the
+owners are told (`server/src/auth/mfa.ts` `resetMfa`). In order:
+
+1. **The team's owner**, for an admin (not for the owner's own account; an admin cannot reset anyone): Admin › Members
+   & invites › the person's row menu › "Reset two-step verification", with the owner's password again. The admin is
+   also signed out everywhere.
 2. **A self-hosted server:** whoever runs it, on the server: `sudo mycel-ctl mfa-reset --username <name>` on a Linux
    install, or the server's `admin.js mfa-reset --username <name>` elsewhere.
 3. **A hosted team** (the owner is locked out, or an admin the owner cannot reset): the hosting service's tenant command

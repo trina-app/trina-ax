@@ -8,10 +8,9 @@
 // - any other self-install: off by default; MYCEL_ADMIN_STEP_UP=on turns it on.
 // Demo and developer servers stay off (auth/mfa.ts mfaOff).
 //
-// UNTIL THE NEW CARD AND PASSKEYS SHIP (plan docs/AGENTS/plan/20261213-0539-admin-mfa-passkey-sms.md, PRs 2 to 4 go out
-// in one release) these defaults are behind ADMIN_STEP_UP_DEFAULTS_LIVE: while it is false the 12-07 rule holds (on
-// only where MYCEL_ADMIN_STEP_UP=on), so hosted admins never meet the old authenticator-first card. The PR that ships
-// the card flips it.
+// These defaults are behind ADMIN_STEP_UP_DEFAULTS_LIVE (plan docs/AGENTS/plan/20261213-0539-admin-mfa-passkey-sms.md):
+// true since PR 4 (passkeys) shipped with the new card. Set false, the 12-07 rule holds again (on only where
+// MYCEL_ADMIN_STEP_UP=on).
 //
 // MYCEL_ADMIN_STEP_UP=off honoured on a server without any Trina broker also stops the edition's implicit self-install
 // broker default (google-drive/broker.ts, stepUpOffHonoured): such a server never asks our console for anything.
@@ -46,8 +45,8 @@ export function stepUpOffHonoured(cfg: AppConfig | Record<string, unknown>, env:
 }
 
 /** The defaults of docs/decisions/20261213-admin-mfa-passkey-sms.md are live (hosted always on, broker self-installs on
- * by default). false until the PR that ships the new first card and passkeys flips it (plan, "PR split"). */
-export const ADMIN_STEP_UP_DEFAULTS_LIVE: boolean = false
+ * by default): true since the passkeys shipped with the new first card (plan PR 4). false brings back the 12-07 rule. */
+export const ADMIN_STEP_UP_DEFAULTS_LIVE: boolean = true
 let liveForTests: boolean | null = null
 /** Tests only: run with the new defaults live (true), the 12-07 rule (false), or as built (null). */
 export function setStepUpDefaultsLiveForTests(v: boolean | null): void { liveForTests = v }

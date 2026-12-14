@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-13 05:39
 - Branch: `feat/admin-mfa-passkey-sms` (this plan only; the build is split into the PRs in "PR split")
-- Status: in progress
+- Status: done (the build; the switches and store steps under "Result" are still open)
 - Where: server (`server/src/auth`, the route gate, migrations), shared (contract, `cloud-protocol`), web
   (`web/src/components/stepup`, Settings › Two-step verification, Admin), desktop (Electron WebAuthn set-up), mobile
   (native passkey bridge), six languages. The hosting service's part (customer console, SMS sending) is a separate
@@ -409,7 +409,29 @@ On the hosted test team, from the release tag, with a test admin who has no meth
 
 ## Result
 
-(filled in at the end)
+Built in seven PRs into `dev`: #1465 (the gate, PR 2), #1466 (the card, PR 3), #1471 (the text check through
+`account.trina.app/phone-check`, PR 3b), #1482 (passkeys, the fixed 30-day trusted device bound to its method, the
+10-minute recent check before adding a way, and the defaults live: hosted always on, broker self-installs on unless
+`MYCEL_ADMIN_STEP_UP=off`, other self-installs off unless `=on`; PR 4), #1477 (desktop, PR 5), #1478 (phone app, PR 6),
+and this PR (docs, PR 7). On trina-cloud `dev`: #275 (the console's admin check, `CP_ADMIN_CHECK`, default off), #276
+and #277 (the phone-check page), #278 (the budget switch). The console's passkeys (its plan PR 3) are not built yet.
+
+What differs from the plan: Linux and, today, Windows never offer a passkey in the desktop app (PR 5 notes); the
+Android app's answers carry the app's origin (PR 6 notes); `CASA-ADMIN-MFA.md` no longer holds the reply text (kept
+outside the repo until it is sent); the changelog note is `changes/admin-mfa-final.md` (named after this branch), next
+to the notes of PRs 4–6.
+
+Still open after merge, in order:
+
+- The release after 0.51.0 carries all of it to hosted teams; until then hosted teams run 0.51.0, where the step-up
+  stays off.
+- Texts stay off until that release reaches a hosted test team and a real-number check passes; then the hosting
+  service's `CP_PHONE_CHECK=on` (trina-cloud `docs/phone-check.md`, "Turning it on").
+- Mac Touch ID in the desktop app waits for the Developer ID provisioning profile and the walk in the PR 5 notes.
+- iPhone passkeys wait for the trina.app root Worker upload and `IOS_WEBCREDENTIALS_LIVE`; both phone apps need a store
+  build.
+- The console's `CP_ADMIN_CHECK=on` (with `CP_ADMIN_CHECK_REASK=delete`) after its QA walk, with the owner's OK.
+- The CASA evidence above, captured from the release tag.
 
 Build notes so far:
 
@@ -427,3 +449,121 @@ Build notes so far:
   shows only where the step-up is on.
   The can't-text line says "Use one of the ways below, or try another number" (texts stay under "Other ways" after a
   refusal); PR 4 wires the passkey button and may name the passkey there.
+- PR 3b (`feat/admin-mfa-sms`): the phone check. The contract (`shared/src/cloud-protocol/sms.ts`) is the bytes of
+  trina-cloud #272 (its vendored copy after the header line). The team server signs a ticket with the tenant key and
+  keeps only the nonce's hash in a `mfa_sms_codes` row (the rows are the checks now: no migration), then
+  `phone-check-result` once on `done`; `enrol/confirm` and the new `POST /api/me/mfa/sms/verify` take `{ nonce }`
+  (`verifyMfa` no longer takes `method: 'sms'`). Texts are on only when `available` names a page at
+  `https://account.trina.app` (the one origin the app's CSP, the desktop guard and the phone app let in as a frame,
+  `shared/src/phone-check-frames.ts`); an older hosting service without `phoneCheck` means paused. The number is picked
+  by country (`smsCountries` on `Me.session.stepUp`, the hosting service's list; `shared/src/phone-countries.ts` for the
+  calling codes) plus "Other country" (the can't-text card at once). The frame's `closed` reasons map to the screen:
+  `cant_text` → the can't-text card, `texts_off` → paused, `bad_ticket` → one fresh check, the rest → try again.
+  Desktop: a packaged-guard run (`desktop/e2e/rtc-native.spec.ts`) loads the page and reCAPTCHA with the real
+  `guardAppView` and refuses the rest. Phone app: the page and reCAPTCHA as child frames only (PR 6 still walks a
+  real phone).
+  Nothing changes until the hosting service is ready: today's `available` has no `phoneCheck`, so texts stay hidden on
+  every team. To turn them on, in order (owner steps in the trina-cloud plan §4–5): the new GCP project with Identity
+  Platform and its card, the region policy (every region but +86), the `beforeSmsSent` function, the budget (50 USD,
+  alerts at 10/25/40, kill at 40), then the phone-check PR there, whose `available` answer adds `phoneCheck`. Team
+  servers need no setting; they see it within 10 minutes.
+- PR 4 (`feat/admin-mfa-passkey`): passkeys on the team server and the web app, and the switch. `@simplewebauthn/server`
+  14.2.0 checks the answers (attestation `none` only, user verification required, ES256 and RS256); migration
+  `145_a_webauthn.sql` adds `user_webauthn`, `webauthn_challenges`, `users.webauthn_handle` and
+  `mfa_trusted_devices.method_id`. The relying party is the host of the request's Origin (already checked against the
+  team's origins); an address (127.0.0.1) or plain http other than localhost has none, so passkeys are not offered
+  there and the e2e runs at `http://localhost`. Each passkey keeps its `rp_id`: one made at another address of the team
+  is listed ("made at another address") but not asked for. Challenges: one per sign-in and purpose, 5 minutes, single
+  use, bound to the person, the sign-in, the origin. We check the counter ourselves: a counter that does not go up when
+  either side is non-zero blocks that passkey (audit, notice to the person and the owners, its devices end); a blocked
+  passkey still counts as a method, so nobody falls back to trust on first use. Trusted devices are now a fixed 30 days
+  from the check (no sliding) and record their method (`totp`, `google`, `sms:<id>`, `passkey:<id>`); removing a way
+  ends only its devices, and the binding of a new row includes the linked Google subject (older rows keep theirs). The
+  first-time card's "Use a passkey" starts the OS sheet in that press (the password first when it is the first method);
+  Settings lists passkeys with Remove. The desktop and phone apps report no passkey support until PRs 5 and 6, so they
+  keep the other ways. The last commit flips `ADMIN_STEP_UP_DEFAULTS_LIVE` and marks the two 12-07 decisions superseded.
+- PR 5 (`feat/admin-mfa-desktop`, based on PR 4's branch): the desktop app tells the team page through its bridge
+  (`passkeys: 1`, `desktop/src/common/passkeys.ts`) that the system's own sheet answers `navigator.credentials` (Mac and
+  Windows; not Linux, not the Mac App Store build). The page then offers a passkey only when
+  `isUserVerifyingPlatformAuthenticatorAvailable()` is true, never on Chromium's "hybrid" answer (Electron has no QR or
+  security-key PIN screen) (`web/src/lib/passkey.ts` `passkeyReach`). Mac: `app.configureWebAuthn` with the keychain
+  group `YWW96288YY.com.treesoop.mycel.webauthn` first thing in `whenReady`; the team session answers
+  `select-webauthn-account` (the team page's top frame for its own host only). `keychain-access-groups` is a restricted
+  entitlement, so the Developer ID build adds it (`entitlements.mac.passkeys.plist`) only together with an embedded
+  Developer ID provisioning profile (`MAC_DEVID_PROVISIONING_PROFILE`, secret `MAC_DEVELOPER_ID_PROFILE_BASE64`); without
+  one the app is built as before and opens on the next way; `scripts/release/mac-app.ts` refuses either half alone.
+  The team partition (`persist:team-<id>`, where the app's passkeys and the trusted-device cookie live) is cleared only
+  when the team is removed, never on sign-out or update (unit-pinned).
+  Found while building, changes to the plan: **Linux** never offers a passkey (the plan said "only if a key is
+  detected"): Electron has no screen for a security key's PIN, which `userVerification: 'required'` needs. **Windows**:
+  measured on the Windows QA PC (Windows 11, Electron 44.11.6, 2026-12-14), Electron answers
+  `isUserVerifyingPlatformAuthenticatorAvailable()` false while headless Edge on the same PC says true, and a platform
+  `create()` opens Windows' security window with only "iPhone, iPad, or Android device" and "Security key", no Windows
+  Hello. So the Windows app opens on the next way today (no change needed when Electron reports Windows Hello). Mac
+  Touch ID was not walked with a finger: the profile does not exist yet (an Apple Developer portal step), and an
+  unsigned build reports no platform authenticator (checked in the real app, `desktop/e2e/passkeys.spec.ts`). The
+  ceremony itself is covered by `desktop/e2e/rtc-native.spec.ts` (Chromium's virtual platform authenticator in a session
+  with the team page's real rules: made and used for the team host with UV; an artifact frame refused).
+  Touch ID is set up for the whole app (`app.configureWebAuthn` has no per-session switch), so in the signed build
+  sites in the AI browser pane can make and use Touch ID passkeys too, in the pane's own partition: they never reach
+  the team's passkeys (Electron keeps Touch ID credentials per session partition, and each is bound to its site), and
+  each use needs the person's finger. `scripts/release/mac-app.ts` reads the embedded profile (`security cms -D`) and
+  fails the release when it is expired, names another application-identifier than `YWW96288YY.com.treesoop.mycel`, or
+  its keychain-access-groups do not allow `YWW96288YY.com.treesoop.mycel.webauthn` (`scripts/release/provision-profile.ts`,
+  unit-tested with a sample plist).
+  **Before the secret goes into the release workflow**, the first signed build with the profile is walked on a real
+  Mac (an embedded profile changes how macOS checks the app's entitlements): the app starts; existing saved sign-ins
+  (team pages, the keychain-kept settings) still work; Share → Trina AX still hands files over through the App Group;
+  the app updates itself from the previous release to this one; then Touch ID makes and uses a passkey at Admin.
+- PR 6 (`feat/admin-mfa-mobile`, on PR 4's tip): passkeys in the phone app. Plan before code:
+  - A new optional bridge capability `passkey-v1` (`mobile/src/protocol.ts`). The page offers "Use a passkey" in the
+    phone app only when the app lists it (`web/src/lib/passkey.ts`); an older app never does and keeps the other ways.
+  - **Android:** a small Expo module (`mobile/modules/web-passkey`) turns on androidx.webkit
+    `setWebAuthenticationSupport(..., WEB_AUTHENTICATION_SUPPORT_FOR_APP)` on the team WebView where
+    `WebViewFeature.WEB_AUTHENTICATION` is supported (the app lists `passkey-v1` only then). The page keeps calling
+    `navigator.credentials`; Credential Manager checks the app against the team host's `assetlinks.json`, which gains
+    `delegate_permission/common.get_login_creds`. In this mode the answer's `clientDataJSON.origin` is the app's
+    (`android:apk-key-hash:<our signing certificate>`), so the server also accepts exactly the origins of the
+    certificates in `shared/src/app-links.ts`, for the RP id of the challenge (still the team's host).
+  - **iPhone:** `webcredentials:*.<team domain>` next to `applinks:` in `mobile/app.config.ts`, and `webcredentials`
+    in the AASA every team server serves (and the trina.app apex Worker, which answers for the wildcard: re-upload after
+    merge). WKWebView then runs the page's own `navigator.credentials` (iOS 16+). The app lists `passkey-v1` only on
+    iOS 16+ and for a team on the hosted domain (the entitlement cannot name a self-installed team's domain).
+  - Tests: unit tests of the capability rule, the config, the two files, and the server accepting the app origin (and
+    refusing another app's); a real-phone walk on the Android test phone against a local QA copy over https.
+  Built as planned, with one finding from the phone: Android's WebView reads the WebAuthn setting when it makes a
+  document, and the app's first page starts loading before the module can turn it on, so that page had no
+  `navigator.credentials` (`PublicKeyCredential` undefined) until it was loaded again. The module now says how many
+  WebViews it turned on (`turnedOn`), and the app reloads the page once when it did (once per WebView; later loads find
+  it on). Walked on the Android test phone (Galaxy Note10, Android 12, WebView 158) with a neutral build
+  (`app.teamax.mobile.dev`, debug key) against a copy of the local QA-Acme team over a quick tunnel, its
+  `assetlinks.json` patched for that build only (never committed): sign-in asked nothing; Admin showed the card with
+  **Use a passkey**; the password-first step, then Google Password Manager's "Create a passkey" sheet for the team
+  (Credential Manager accepted the team host's `get_login_creds`); Cancel came back as "Didn't finish" and counted no
+  wrong try. Not finished on the phone: the screen-lock step (only the owner can unlock the phone, and the passkey would
+  go into the owner's own Google account), so the server's acceptance of the app origin is proven by the unit test with
+  the software authenticator. The text check frame: the app lets `account.trina.app/phone-check` load as a child frame,
+  but that page answers `frame-ancestors 'none'` and `X-Frame-Options: DENY` today, so it cannot be walked until the
+  hosting service's phone-check PR lets team hosts frame it. iPhone: not walked (the `webcredentials` entitlement needs
+  a build signed with the Apple team; the simulator cannot check Apple's CDN). After merge: upload the trina.app root
+  Worker again with the new `apple-app-site-association` (`webcredentials`) and `assetlinks.json` (`get_login_creds`);
+  a store build (Android and iPhone) is needed for people to get it.
+  Review follow-up (2026-12-14): Android app mode labels the answer with the app's origin, not the page's, so the rp id
+  must be the asking page's own host. The WebView enforces that: on the test phone, team A's page (one tunnel host)
+  calling `navigator.credentials.get` and `.create` with team B's host as rp id (another QA copy on another tunnel host,
+  both serving our assetlinks) failed with `SecurityError` within a second, before any system sheet. Chromium's message
+  names the one way around it, the rp's `/.well-known/webauthn` (Related Origin Requests), so team servers now answer
+  404 there. The iPhone does not offer `passkey-v1` until `IOS_WEBCREDENTIALS_LIVE` (`mobile/src/protocol.ts`) is
+  turned on after the root Worker upload (`mobile/STORE-SUBMISSION.md`, the order there).
+- PR 7 (`docs/admin-mfa-final`), plan before the docs: the people-facing help says what owners and admins see now.
+  - Docs site (English, and the same section in ko, ja, zh, es, id): `use/settings-and-search.md` gains "Two-step
+    verification" (who is asked and when, the ways to confirm, recovery codes, the 30-day trusted device and the
+    shared-computer box, removing a way, what to do when every way is lost); `use/admin.md` says Admin asks first and
+    links there; `operate/security.md` gains the admin check as a layer.
+  - `docs/MFA-RESET.md`: a reset also removes passkeys and the number; what a person can remove themselves.
+  - `docs/CASA-ADMIN-MFA.md`: the assessor material follows the code (passkeys, the phone check through
+    `account.trina.app`, the fixed 30-day device bound to its method, the 10-minute recent check before adding a way,
+    where it is on). The reply text itself is kept out of the repo until it is sent.
+  - `docs/CONNECTIONS.md`: checked, already matches (PR 2 and PR 4 changed it).
+  - `changes/admin-mfa-final.md`: the note no fragment has yet (the check is on for hosted teams and broker
+    self-installs by default). Version impact: none (docs, and a note for the next release's minor change).

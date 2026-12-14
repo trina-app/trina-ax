@@ -219,6 +219,19 @@ describe('the workflow', () => {
     expect(build.env).toEqual({ BUMP_DIGESTS: '${{ needs.bump.outputs.digests }}' })
     expect(code(report)).toMatch(/check-bump "\$bump"/)
   })
+  test('each gate leg tests only its own engine\'s version (empty: the leg skips)', () => {
+    // `engine == 'claude' && claude || codex` fell through to the Codex version when Claude had nothing newer
+    const gate = jobs.gate
+    expect(gate.strategy.matrix.include).toEqual([
+      { engine: 'claude', version: '${{ needs.check.outputs.claude }}' },
+      { engine: 'codex', version: '${{ needs.check.outputs.codex }}' },
+    ])
+    expect(gate.env.VERSION).toBe('${{ matrix.version }}')
+    // anywhere in the file: `a && b || c` is a ternary only when b can never be empty (a non-empty literal)
+    for (const m of code(text).matchAll(/\$\{\{([\s\S]*?)\}\}/g)) {
+      for (const f of m[1]!.matchAll(/&&\s*([^&|]+?)\s*\|\|/g)) expect(f[1], m[0]).toMatch(/^'[^']+'$/)
+    }
+  })
   test('every action is pinned by its commit', () => {
     for (const m of text.matchAll(/uses:\s*(\S+)/g)) expect(m[1], m[1]).toMatch(/^[\w.-]+\/[\w.-]+@[0-9a-f]{40}$/)
   })

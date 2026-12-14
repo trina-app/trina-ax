@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -211,6 +212,11 @@ func (t *tenant) tenantStatus(onboarding bool) TenantStatus {
 			}
 			teamData = a.TeamDataBytes
 		}
+	}
+	// root's own check: the engines against the pins of the app that runs (engines.go), so an engine an update could not
+	// bring in is never silent (2026-12-13: two servers ran a Claude Code six weeks older than their pin)
+	if c := engineCheck(engineStatuses(t.e, t.in, runtime.GOARCH)); c != "" && len(s.Checks) < 100 {
+		s.Checks = append(s.Checks, TenantCheck{ID: "engine_pin", Status: c})
 	}
 	s.Resources = machineResources(t.in.Base)
 	s.Resources.DiskUsed = diskUsedOf(s.Resources.DiskUsed, teamData)
