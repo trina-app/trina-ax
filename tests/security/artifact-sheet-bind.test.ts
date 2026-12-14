@@ -338,3 +338,94 @@ describe('a dashboard bound to alice\'s sheet', () => {
     }, 60_000)
   })
 })
+
+// 9. A KPI with no label of its own takes its label from the sheet's first cell (sheet-bind.ts cellsToSlot). That cell is
+// the sheet's too: the binding is marked (labelFromSheet, the server's), and every stand-in shows a dash for it. A label
+// the AI wrote itself stays. alice's board is moved to shared/ (carl reads it, not the sheet).
+describe('9. a KPI label taken from the sheet is the sheet\'s: a stand-in never shows it', () => {
+  const LABEL = 'LABEL-CANARY-9921'
+  const OWN = 'Own words 9921'
+  const kpiSheet = () => `users/${ids.alice}/Kpi 9921.csv`
+  let id = ''
+  const clean = (s: string) => { expect(s).not.toContain(LABEL); expect(s).not.toContain('4242') }
+
+  beforeAll(async () => {
+    resetSheetCache()
+    fs.writeFileSync(path.join(h.ctx.files.fx.root, kpiSheet()), `${LABEL},4242\n`)
+    const content: DashboardContent = { tiles: [
+      { layout: 'kpi', w: 1, slots: { stat: {} }, bind: { file: kpiSheet(), range: 'A1:B1' } },
+      { layout: 'kpi', w: 1, slots: { stat: { label: OWN } }, bind: { file: kpiSheet(), range: 'B1' } },
+    ] }
+    const r = await runArtifactDoc(h.ctx, { action: 'create', template: 'B1', title: 'Kpi board', content } as never, tc(ids.alice))
+    if (r.isError) throw new Error(r.text)
+    id = (r.structured as { id: string }).id
+    // private to alice: the label is kept, and marked as the sheet's
+    const saved = openDoc(h.ctx, tc(ids.alice), id).file.content as DashboardContent
+    expect(saved.tiles[0]!.slots.stat).toMatchObject({ label: LABEL, value: 4242 })
+    expect(saved.tiles[0]!.bind!.labelFromSheet).toBe(true)
+    expect(saved.tiles[1]!.bind!.labelFromSheet).toBeUndefined()
+    // a comment on the KPI while only alice reads it: its label outlives today's readers
+    const p = await alice.try('POST', `/api/artifact-docs/${id}/comments`, { version: 1, page: 0, slot: 'tiles/0', body: 'Check' })
+    expect(p.status).toBe(200)
+    await alice.call('POST', '/api/files/move', { from: docRow(h.ctx.db, id)!.path, to: 'shared/Kpi board.tboard', confirm: true })
+  }, 60_000)
+
+  test('alice (she reads the sheet) still sees the label', async () => {
+    resetSheetCache()
+    for (const q of ['', '?refresh=1']) {
+      const r = await alice.try('GET', `/api/artifact-docs/${id}/pages${q}`)
+      expect(r.status).toBe(200)
+      expect(JSON.stringify(r.body)).toContain(LABEL)
+    }
+  })
+
+  test('carl: not in pages, comment blocks or labels, the AI read; the own label stays', async () => {
+    for (const q of ['', '?refresh=1', '?version=1']) {
+      const r = await carl.try('GET', `/api/artifact-docs/${id}/pages${q}`)
+      expect(r.status).toBe(200)
+      const s = JSON.stringify(r.body)
+      clean(s)
+      expect(s).toContain(OWN)
+    }
+    for (const p of [`/api/artifact-docs/${id}`, `/api/artifact-docs/${id}/versions`, `/api/artifact-docs/${id}/comments`]) clean(JSON.stringify((await carl.try('GET', p)).body))
+    const labels = h.ctx.db.query('SELECT slot_label FROM artifact_comments WHERE doc_id = ?').all(id) as { slot_label: string | null }[]
+    expect(labels.length).toBe(1)
+    for (const l of labels) clean(l.slot_label ?? '')
+    const rd = await runArtifactDoc(h.ctx, { action: 'read', id } as never, tc(ids.carl))
+    clean(rd.text + JSON.stringify(rd.structured))
+    expect(rd.text).toContain(OWN)
+  })
+
+  test.skipIf(!renderAvailable())('carl\'s export: no label from the sheet', async () => {
+    const seen: string[] = []
+    const print = B1.print as unknown as { typst: (c: unknown, o: unknown) => unknown }
+    const orig = print.typst
+    print.typst = (c, o) => { seen.push(JSON.stringify(c)); return orig(c, o) }
+    try {
+      resetArtifactExportCounts()
+      expect((await carl.raw('GET', `/api/artifact-docs/${id}/export/pdf`)).status).toBe(200)
+      expect(seen.length).toBe(1)
+      clean(seen[0]!)
+      expect(seen[0]).toContain(OWN)
+    } finally { print.typst = orig }
+  }, 60_000)
+
+  test('carl\'s copy and edit, a team template sample: no label from the sheet', async () => {
+    resetArtifactDocRestores()
+    const cp = await carl.try('POST', `/api/artifact-docs/${id}/copy`, {})
+    expect(cp.status).toBe(200)
+    clean(JSON.stringify(openDoc(h.ctx, tc(ids.carl), cp.body.id).file.content))
+    // carl edits the board (the stand-ins are what he patches): the file keeps no label, and alice still sees hers
+    const latest = versionsOf(h.ctx.db, id).at(-1)!.version
+    const e = await runArtifactDoc(h.ctx, { action: 'edit', id, base: latest, patch: [{ op: 'set', path: '/tiles/1/slots/stat/unit', value: 'pts' }] } as never, tc(ids.carl))
+    expect(e.isError ? e.text : '').toBe('')
+    clean(fs.readFileSync(path.join(h.ctx.files.fx.root, docRow(h.ctx.db, id)!.path), 'utf8'))
+    expect((openDoc(h.ctx, tc(ids.alice), id).file.content as DashboardContent).tiles[0]!.bind!.labelFromSheet).toBe(true)
+    resetSheetCache()
+    expect(JSON.stringify((await alice.try('GET', `/api/artifact-docs/${id}/pages`)).body)).toContain(LABEL)
+    // the version alice saved (with the label in it) as a team template's sample
+    const { sample } = sampleOf(h.ctx, B1, openDoc(h.ctx, tc(ids.alice), id, 1).file.content)
+    clean(JSON.stringify(sample))
+    expect(JSON.stringify(sample)).toContain(OWN)
+  }, 60_000)
+})

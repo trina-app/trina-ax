@@ -226,11 +226,13 @@ export function scrubSample(base: ArtifactTemplate, content: ArtifactContent): A
     // a tile bound to a sheet (artifacts/sheet-bind.ts): the whole team sees a sample, so its slot shows the stand-in
     // (the tile's own words, every value a dash), never the sheet's values, file, path or link
     if ('bind' in r) {
-      const b = (r as { bind?: { slot?: string } }).bind
+      const b = (r as { bind?: { slot?: string; labelFromSheet?: unknown } }).bind
       delete (r as { bind?: unknown }).bind
-      const s = l && b && typeof b === 'object' ? boundSlotOf(l, { slot: typeof b.slot === 'string' ? b.slot : undefined }) : null
-      if (s && typeof s !== 'string') r.slots[s.name] = standIn(s.slot, r.slots[s.name])
-      else if (l) for (const [name, slot] of Object.entries(l.slots)) if (slot.t === 'number' || slot.t === 'chart' || slot.t === 'table') r.slots[name] = standIn(slot, r.slots[name])
+      // (a KPI label taken from the sheet, labelFromSheet, is a dash too)
+      const mark = b && typeof b === 'object' ? b : null
+      const s = l && mark ? boundSlotOf(l, { slot: typeof mark.slot === 'string' ? mark.slot : undefined }) : null
+      if (s && typeof s !== 'string') r.slots[s.name] = standIn(s.slot, r.slots[s.name], mark)
+      else if (l) for (const [name, slot] of Object.entries(l.slots)) if (slot.t === 'number' || slot.t === 'chart' || slot.t === 'table') r.slots[name] = standIn(slot, r.slots[name], mark)
     }
     if (!l) continue
     for (const [name, slot] of Object.entries(l.slots)) {

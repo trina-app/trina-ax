@@ -248,14 +248,16 @@ const cellName = (r: number, c: number) => `row ${r + 1}, column ${c + 1}`
 
 /** The slot's value from the range's cells, on top of the value saved in it (a chart keeps its type and title, a KPI
  * its label and unit); or why the cells do not fit it. */
-export function cellsToSlot(slot: NumberSlot | ChartSlot | TableSlot, saved: unknown, raw: RangeCell[][]): { value: unknown } | { error: string } {
+export function cellsToSlot(slot: NumberSlot | ChartSlot | TableSlot, saved: unknown, raw: RangeCell[][], o: { labelFromSheet?: boolean } = {}): { value: unknown } | { error: string } {
   const cells = trim(raw)
   if (slot.t === 'number') {
     const s = (saved && typeof saved === 'object' ? saved : {}) as Partial<NumberValue>
     const flat = cells.flat().filter((v) => v !== null)
     let label = s.label
-    // a KPI's label from the sheet when the slot has none: "Revenue | 1,200 | +4%"
-    if (!label && flat.length >= 2 && typeof flat[0] === 'string' && numberOf(flat[0]) === null) label = flat.shift() as string
+    // a KPI's label from the sheet when the slot has none: "Revenue | 1,200 | +4%"; `labelFromSheet`: the saved label is
+    // the sheet's (or its stand-in), so the sheet's first cell is taken again (the saved one when it has no label now)
+    const derive = !label || !!o.labelFromSheet
+    if (derive && flat.length >= 2 && typeof flat[0] === 'string' && numberOf(flat[0]) === null) label = flat.shift() as string
     if (!flat.length) return { error: 'the range is empty' }
     if (flat.length > 2) return { error: `a KPI takes one cell (its value) or two (the value and its change); the range has ${flat.length} cells with values` }
     if (!label) return { error: 'the KPI has no label: give "label" in its slot' }
@@ -348,11 +350,13 @@ async function readAll(ctx: AppContext, user: Principal, byLink: Map<string, Ran
 // ── never wider ───────────────────────────────────────────────────────────────────────────────────────────────────
 /** What a bound slot shows where its values may not be shown: the tile's own words (a KPI's label and unit, a chart's
  * type and title, a table's caption), every value a dash (a chart's a zero), the fewest rows, columns, points and
- * series its slot takes. Nothing of the sheet's cells. */
-export function standIn(slot: NumberSlot | ChartSlot | TableSlot, saved: unknown): unknown {
+ * series its slot takes. Nothing of the sheet's cells: a KPI label taken from the sheet (`bind.labelFromSheet`) is a
+ * dash too. */
+export function standIn(slot: NumberSlot | ChartSlot | TableSlot, saved: unknown, bind?: { labelFromSheet?: unknown } | null): unknown {
   const s = (saved && typeof saved === 'object' ? saved : {}) as Record<string, unknown>
   const words = (k: string) => (typeof s[k] === 'string' && s[k] ? { [k]: s[k] as string } : {})
-  if (slot.t === 'number') return { label: typeof s.label === 'string' && s.label ? s.label : STAND_IN, value: STAND_IN, ...words('unit') }
+  const ownLabel = bind?.labelFromSheet !== true && typeof s.label === 'string' && s.label ? s.label : null
+  if (slot.t === 'number') return { label: ownLabel ?? STAND_IN, value: STAND_IN, ...words('unit') }
   if (slot.t === 'table') {
     const cols = Math.max(1, slot.cols[0]), rows = Math.min(slot.rows[1], Math.max(1, slot.rows[0]))
     return { ...words('caption'), columns: Array<string>(cols).fill(STAND_IN), rows: Array.from({ length: rows }, () => Array<string>(cols).fill(STAND_IN)) }
@@ -368,7 +372,7 @@ export function standInAll(t: ArtifactTemplate, content: ArtifactContent): Artif
   const bound = boundTiles(t, content)
   if (!bound.length) return content
   const out = structuredClone(content) as DashboardContent
-  for (const b of bound) out.tiles[b.i]!.slots[b.slot] = standIn(b.spec, b.tile.slots[b.slot])
+  for (const b of bound) out.tiles[b.i]!.slots[b.slot] = standIn(b.spec, b.tile.slots[b.slot], b.bind)
   return out
 }
 
@@ -395,7 +399,7 @@ export function hideNarrower(ctx: AppContext, t: ArtifactTemplate, content: Arti
   const out = structuredClone(content) as DashboardContent
   for (const b of bound) {
     if (!narrower(sheetPathOf(ctx, b.bind).split('/'))) continue
-    out.tiles[b.i]!.slots[b.slot] = standIn(b.spec, b.tile.slots[b.slot])
+    out.tiles[b.i]!.slots[b.slot] = standIn(b.spec, b.tile.slots[b.slot], b.bind)
     hidden.add(b.i)
   }
   return { content: hidden.size ? out : content, hidden }
@@ -408,20 +412,32 @@ export function hideNarrower(ctx: AppContext, t: ArtifactTemplate, content: Arti
  * written into its slot; a new or changed binding is pinned (`link`) to the file the saver read, after the read check
  * and the size check. Problems for what the saver cannot read or what does not fit, with exact paths; nothing else
  * changes. `dropUnreadable`: Make a copy leaves out the bindings the copier cannot open or that cannot be read now
- * (failed, replaced): their slots become stand-ins (dropBind), never values without a binding.
+ * (failed, replaced): their slots become stand-ins (dropBind), never values without a binding. `trustMarks`: the content
+ * is a saved version's own (a restore, a copy), so a KPI label it marks as the sheet's (labelFromSheet) stays so.
  */
-export async function fillAtSave(ctx: AppContext, user: Principal, t: ArtifactTemplate, content: unknown, prev: ArtifactContent | null, o: { dropUnreadable?: boolean } = {}): Promise<{ content: unknown; problems: Problem[] }> {
+export async function fillAtSave(ctx: AppContext, user: Principal, t: ArtifactTemplate, content: unknown, prev: ArtifactContent | null, o: { dropUnreadable?: boolean; trustMarks?: boolean } = {}): Promise<{ content: unknown; problems: Problem[] }> {
   const bound = boundTiles(t, content)
   if (!bound.length) return { content, problems: [] }
   const out = structuredClone(content) as DashboardContent
   const before = boundTiles(t, prev).filter((b) => b.bind.link)
   const problems: Problem[] = []
   const byLink = new Map<string, RangeAsk[]>()
-  const plan: { b: Bound; tile: DashboardTile; kept: boolean }[] = []
+  const plan: { b: Bound; tile: DashboardTile; kept: boolean; fromSheet: boolean }[] = []
   const rules = ctx.files.rules()
   // Make a copy leaving a binding out: its slot becomes the stand-in, never the values without their binding (they would
   // be the copy's own data from then on, shown wherever the copy goes, its sheet's readers no longer asked)
-  const dropBind = (tile: DashboardTile, b: Bound) => { delete tile.bind; tile.slots[b.slot] = standIn(b.spec, tile.slots[b.slot]) }
+  const dropBind = (tile: DashboardTile, b: Bound) => { delete tile.bind; tile.slots[b.slot] = standIn(b.spec, tile.slots[b.slot], b.bind) }
+  // Is the KPI's label the sheet's (labelFromSheet, the server's only, never taken from what the AI or a person sent)?
+  // None given; or, for a binding kept as it was whose label was the sheet's, the label left as it was (or as its
+  // stand-in showed it); or `trustMarks` (a restore, a copy: the content is a saved version's own) and marked so there
+  const fromSheet = (b: Bound, was: Bound | undefined): boolean => {
+    if (b.spec.t !== 'number') return false
+    const label = (b.tile.slots[b.slot] as Partial<NumberValue> | undefined)?.label
+    if (typeof label !== 'string' || !label) return true
+    if (o.trustMarks && b.bind.labelFromSheet === true) return true
+    if (!was?.bind.labelFromSheet) return false
+    return label === STAND_IN || label === (was.tile.slots[was.slot] as Partial<NumberValue> | undefined)?.label
+  }
   for (const b of bound) {
     const tile = out.tiles[b.i]!
     const at = `tiles[${b.i}].bind`
@@ -433,12 +449,14 @@ export async function fillAtSave(ctx: AppContext, user: Principal, t: ArtifactTe
     if (k !== null && !same) { problems.push({ path: `${at}.file`, message: `"${b.bind.file}" is a placeholder, not a file: leave that tile's bind as it was` }); continue }
     const was = same && (k !== null || b.bind.link === same.bind.link || fileSharesOf(ctx).row(same.bind.link!)?.state === 'live') ? same : undefined
     if (was) {
-      tile.bind = { ...(b.bind.slot ? { slot: b.bind.slot } : {}), file: sheetPathOf(ctx, was.bind), ...(was.bind.sheet ? { sheet: was.bind.sheet } : {}), range: was.bind.range, link: was.bind.link }
-      plan.push({ b: { ...b, bind: tile.bind }, tile, kept: true })
+      const sheetLabel = fromSheet(b, was)
+      tile.bind = { ...(b.bind.slot ? { slot: b.bind.slot } : {}), file: sheetPathOf(ctx, was.bind), ...(was.bind.sheet ? { sheet: was.bind.sheet } : {}), range: was.bind.range, link: was.bind.link, ...(sheetLabel ? { labelFromSheet: true as const } : {}) }
+      plan.push({ b: { ...b, bind: tile.bind }, tile, kept: true, fromSheet: sheetLabel })
     } else {
       // new or changed: the server pins it, never the link the content carried
       const bind: SheetBind = { ...b.bind }
       delete bind.link
+      delete bind.labelFromSheet
       let r
       try {
         r = authorize(ctx.files.fx, rules, user, bind.file, 'read')
@@ -456,8 +474,9 @@ export async function fillAtSave(ctx: AppContext, user: Principal, t: ArtifactTe
       }
       const link = user.role === 'guest' ? null : fileSharesOf(ctx).ensureFor(r.rel, user.id)
       if (!link) { problems.push({ path: `${at}.file`, message: `no spreadsheet you can read at "${bind.file}"` }); continue }
-      tile.bind = { ...bind, file: r.rel, link }
-      plan.push({ b: { ...b, bind: tile.bind }, tile, kept: false })
+      const sheetLabel = fromSheet(b, undefined)
+      tile.bind = { ...bind, file: r.rel, link, ...(sheetLabel ? { labelFromSheet: true as const } : {}) }
+      plan.push({ b: { ...b, bind: tile.bind }, tile, kept: false, fromSheet: sheetLabel })
     }
     const link = tile.bind!.link!
     const asks = byLink.get(link) ?? []
@@ -467,7 +486,7 @@ export async function fillAtSave(ctx: AppContext, user: Principal, t: ArtifactTe
   if (problems.length) return { content: out, problems }
   // the cache by the file's identity (the same file as read then: the same values), and the save's own budget
   const got = await readAll(ctx, user, byLink, { fresh: false, limit: 'save' })
-  for (const { b, tile, kept } of plan) {
+  for (const { b, tile, kept, fromSheet: sheetLabel } of plan) {
     const at = `tiles[${b.i}].bind`
     const r = got.get(tile.bind!.link!)
     const fail = (message: string) => {
@@ -481,7 +500,7 @@ export async function fillAtSave(ctx: AppContext, user: Principal, t: ArtifactTe
     if (r.kind === 'failed') { fail(`"${b.bind.file}" could not be read: ${r.error}`); continue }
     const res = r.results.get(askKey(askOf(tile.bind!)))
     if (!res || !res.ok) { fail(`${res && !res.ok ? res.error : 'not read'}`); continue }
-    const v = cellsToSlot(b.spec, tile.slots[b.slot], res.cells)
+    const v = cellsToSlot(b.spec, tile.slots[b.slot], res.cells, { labelFromSheet: sheetLabel })
     if ('error' in v) { fail(`the cells of ${b.bind.range} do not fit slot "${b.slot}": ${v.error}`); continue }
     tile.slots[b.slot] = v.value
   }
@@ -541,7 +560,7 @@ export async function freshAtOpen(ctx: AppContext, user: Principal, t: ArtifactT
     if (r.kind === 'replaced' || r.kind === 'failed') { failed.add(r.name); continue }
     const res = r.results.get(askKey(askOf(b.bind)))
     if (!res?.ok) { failed.add(r.name); continue }
-    const v = cellsToSlot(b.spec, b.tile.slots[b.slot], res.cells)
+    const v = cellsToSlot(b.spec, b.tile.slots[b.slot], res.cells, { labelFromSheet: b.bind.labelFromSheet === true })
     if ('error' in v) { failed.add(r.name); continue }
     out.tiles[b.i]!.slots = { ...out.tiles[b.i]!.slots, [b.slot]: v.value }
     took.push({ b, name: r.name, at: r.at })

@@ -38,7 +38,13 @@
   who may open it (as on opening, below): its folder-rule readers, a live, unpaused folder share's people above it (a
   paused share opens nothing) and the people of the sheet's own share while its owner still edits it. Where someone
   would read them who cannot open the sheet, the slot is a stand-in: the tile's own words (a KPI's label and unit, a
-  chart's type and title, a table's caption) and a dash for every value (a chart's points 0). This is decided at every
+  chart's type and title, a table's caption) and a dash for every value (a chart's points 0). A KPI label the save took
+  from the sheet's first cell (the slot had none) is the sheet's too: the binding is marked `labelFromSheet` and its
+  stand-in label is a dash. The mark is the server's, like the pin: set at the save when the slot has no label (or a
+  binding kept as it was keeps the label it had, or its stand-in's dash), never taken from what the AI or a person sent;
+  only a restore and Make a copy, whose content is a saved version's own, keep the mark that version has. A label the
+  AI or a person wrote stays in the stand-in. Who can open the sheet sees the label taken from it again on open; no
+  reader (the AI included) sees the mark. This is decided at every
   save against the dashboard's place (a new one's once its place is known) and again on every page, export, copy,
   comment anchor and AI read against where the dashboard is now and who it is shared with now: a dashboard moved to a
   wider folder or shared later shows the stand-ins, in every version. A team template made from it always shows

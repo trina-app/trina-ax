@@ -112,7 +112,7 @@ function groundingFor(ctx: AppContext, c: ToolCtx, kept: ReadonlySet<string> = n
  * never makes the server read a file. `prev`: the newest version's content (its bindings count as kept). `docPath`: the
  * artifact's file, whose readers decide which values may be kept (sheet-bind.ts hideNarrower; a new artifact's are
  * hidden once its place is known: createDoc `seal`). */
-export async function checkWithSheets(ctx: AppContext, c: ToolCtx, t: ArtifactTemplate, raw: unknown, prev: ArtifactContent | null, g: Grounding, o: { dropUnreadable?: boolean; docPath?: string } = {}): Promise<Checked> {
+export async function checkWithSheets(ctx: AppContext, c: ToolCtx, t: ArtifactTemplate, raw: unknown, prev: ArtifactContent | null, g: Grounding, o: { dropUnreadable?: boolean; trustMarks?: boolean; docPath?: string } = {}): Promise<Checked> {
   if (t.kind === 'dashboard' && !SHAPE.dashboard.safeParse(raw).success) return validateArtifact(t, raw, g)
   const f = await fillAtSave(ctx, c.user, t, raw, prev, o)
   if (f.problems.length) return { ok: false, stage: 'grounding', problems: f.problems }
@@ -325,7 +325,7 @@ export async function restoreChecked(ctx: AppContext, c: ToolCtx, id: string, wa
   const old = openDoc(ctx, c, id, want, { grants: o.grants })
   const t = templateOf(ctx, now.doc)
   const kept = new Set(picturesOf(t, now.file.content).map((p) => p.path))
-  const checked = await checkWithSheets(ctx, c, t, patchBase(ctx, t, old.file.content, now.doc.path), now.file.content, groundingFor(ctx, c, kept), { docPath: now.doc.path })
+  const checked = await checkWithSheets(ctx, c, t, patchBase(ctx, t, old.file.content, now.doc.path), now.file.content, groundingFor(ctx, c, kept), { docPath: now.doc.path, trustMarks: true })
   if (!checked.ok) {
     const at = new Set(checked.problems.map((p) => p.path))
     return { kind: 'problems', stage: checked.stage, problems: checked.problems, pictures: picturesOf(t, old.file.content).filter((p) => at.has(p.at)).map((p) => p.path) }
@@ -351,7 +351,7 @@ export async function copyChecked(ctx: AppContext, c: ToolCtx, id: string, versi
   // a binding the copier cannot open (or that cannot be read now) is left out of the copy, its slot a stand-in, never
   // values without their binding: sheet-bind.ts fillAtSave dropBind; the copy's own place decides again what it keeps
   // (seal)
-  const checked = await checkWithSheets(ctx, c, t, content, null, groundingFor(ctx, c), { dropUnreadable: true })
+  const checked = await checkWithSheets(ctx, c, t, content, null, groundingFor(ctx, c), { dropUnreadable: true, trustMarks: true })
   if (!checked.ok) {
     const at = new Set(checked.problems.map((p) => p.path))
     return { kind: 'problems', stage: checked.stage, problems: checked.problems, pictures: picturesOf(t, content).filter((p) => at.has(p.at)).map((p) => p.path) }

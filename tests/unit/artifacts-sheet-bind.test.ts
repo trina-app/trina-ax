@@ -140,6 +140,16 @@ describe('2. cells to a slot', () => {
     expect(cellsToSlot(stat, { label: 'x' }, [[1, 2, 3]])).toMatchObject({ error: expect.any(String) })
     expect(cellsToSlot(stat, {}, [[1]])).toMatchObject({ error: expect.stringContaining('label') })
   })
+
+  test('a KPI label from the sheet (labelFromSheet): read again from the sheet, and a dash in the stand-in', () => {
+    // the saved label (the sheet's, or the stand-in's dash) gives way to the sheet's first cell
+    expect(cellsToSlot(stat, { label: '—' }, [['Revenue now', 12]], { labelFromSheet: true })).toEqual({ value: { label: 'Revenue now', value: 12 } })
+    expect(cellsToSlot(stat, { label: 'Revenue' }, [[12]], { labelFromSheet: true })).toEqual({ value: { label: 'Revenue', value: 12 } })
+    // unmarked: a label of its own stays
+    expect(cellsToSlot(stat, { label: 'Mine' }, [[12]])).toEqual({ value: { label: 'Mine', value: 12 } })
+    expect(standIn(stat, { label: 'LABEL-CANARY', value: 1, unit: 'M' }, { labelFromSheet: true })).toEqual({ label: '—', value: '—', unit: 'M' })
+    expect(standIn(stat, { label: 'Mine', value: 1 }, {})).toEqual({ label: 'Mine', value: '—' })
+  })
 })
 
 let A: CApp
@@ -599,6 +609,57 @@ describe('8. what outlives today\'s readers: comment labels, copies', () => {
     const seen = JSON.stringify((await A.json(`/api/artifact-docs/${id}/comments`, { as: 'bob' })).body)
     expect(seen).not.toContain(HEAD)
     expect(seen).not.toContain('87123')
+  })
+
+  test('a KPI label from the sheet is marked by the server: hidden where the sheet is narrower, kept across saves', async () => {
+    resetSheetCache()
+    const LABEL = 'KPI-LABEL-CANARY-5150'
+    const rel = 'users/alice/Labels/kpi.csv'
+    fs.mkdirSync(path.join(A.team, 'users/alice/Labels'), { recursive: true })
+    fs.writeFileSync(path.join(A.team, rel), `${LABEL},4242\n`)
+    const c = { tiles: [
+      { layout: 'kpi', w: 1, slots: { stat: {} }, bind: { file: rel, range: 'A1:B1' } },
+      // a label written by the AI stays, and a mark the content carries for it is not "false" (the schema takes only true)
+      { layout: 'kpi', w: 1, slots: { stat: { label: 'Mine' } }, bind: { file: rel, range: 'B1' } },
+    ] }
+    const r = await call({ action: 'create', template: 'B1', title: 'Kpi label', content: c, place: 'users/alice/Labels' })
+    if (r.isError) throw new Error(r.text)
+    const id = (r.structured as { id: string }).id
+    const saved = openDoc(A.ctx, A.toolCtx('alice'), id).file.content as DashboardContent
+    expect(saved.tiles[0]!.slots.stat).toEqual({ label: LABEL, value: 4242 })
+    expect(saved.tiles[0]!.bind!.labelFromSheet).toBe(true)
+    expect(saved.tiles[1]!.bind!.labelFromSheet).toBeUndefined()
+    const bad = await call({ action: 'create', template: 'B1', title: 'Bad mark', content: { tiles: [{ ...c.tiles[1], bind: { ...c.tiles[1]!.bind, labelFromSheet: false } }] }, place: 'users/alice/Labels' })
+    expect(bad.isError).toBe(true)
+    // the AI's read never shows the mark (the server's, like the pin)
+    const rd = await call({ action: 'read', id })
+    expect(rd.text).toContain(LABEL)
+    expect(rd.text).not.toContain('labelFromSheet')
+    // where the sheet is narrower than the dashboard's readers: a dash for the sheet's label, the own label stays
+    const wide = hideNarrower(A.ctx, B1, saved, 'shared/x.tboard')
+    expect(wide.hidden.size).toBe(2)
+    expect(JSON.stringify(wide.content)).not.toContain(LABEL)
+    expect((wide.content as DashboardContent).tiles[0]!.slots.stat).toEqual({ label: '—', value: '—' })
+    expect((wide.content as DashboardContent).tiles[1]!.slots.stat).toEqual({ label: 'Mine', value: '—' })
+    // an edit by alice that leaves the label as it was keeps the mark; one that writes her own label drops it
+    const keep = await call({ action: 'edit', id, base: 1, patch: [{ op: 'set', path: '/tiles/1/slots/stat/unit', value: 'pts' }] })
+    expect(keep.isError ? keep.text : '').toBe('')
+    expect((openDoc(A.ctx, A.toolCtx('alice'), id).file.content as DashboardContent).tiles[0]!.bind!.labelFromSheet).toBe(true)
+    const own = await call({ action: 'edit', id, base: 2, patch: [{ op: 'set', path: '/tiles/0/slots/stat/label', value: 'Revenue (mine)' }] })
+    expect(own.isError ? own.text : '').toBe('')
+    const after = openDoc(A.ctx, A.toolCtx('alice'), id).file.content as DashboardContent
+    expect(after.tiles[0]!.bind!.labelFromSheet).toBeUndefined()
+    expect(after.tiles[0]!.slots.stat).toMatchObject({ label: 'Revenue (mine)' })
+    // a restore of version 1 (the saved version's own content) brings the mark back with its label
+    const rs = await call({ action: 'restore', id, version: 1 })
+    expect(rs.isError ? rs.text : '').toBe('')
+    const back = openDoc(A.ctx, A.toolCtx('alice'), id).file.content as DashboardContent
+    expect(back.tiles[0]!.bind!.labelFromSheet).toBe(true)
+    expect(back.tiles[0]!.slots.stat).toMatchObject({ label: LABEL })
+    // a mark the AI writes itself is not taken
+    const sent = await call({ action: 'create', template: 'B1', title: 'Sent mark', content: { tiles: [{ ...c.tiles[1], bind: { ...c.tiles[1]!.bind, labelFromSheet: true } }] }, place: 'users/alice/Labels' })
+    if (sent.isError) throw new Error(sent.text)
+    expect((openDoc(A.ctx, A.toolCtx('alice'), (sent.structured as { id: string }).id).file.content as DashboardContent).tiles[0]!.bind!.labelFromSheet).toBeUndefined()
   })
 
   test('a copy that leaves a binding out keeps a stand-in there, never the values: no access by the rules (a folder share only), or a read that failed', async () => {

@@ -221,8 +221,9 @@ export interface DocumentContent { meta: { title: string; date: string; author: 
 /** A dashboard tile's data from a spreadsheet in Drive (phase 2, artifacts/sheet-bind.ts; decision
  * docs/decisions/20261214-artifacts-sheet-dashboards.md): the tile's `slot` (default its one number, chart or table slot)
  * takes the cells of `range` (A1 notation or a defined name) on `sheet` (default the first) of the file at `file`.
- * `link`: set by the server only (the file's file_shares id, its pin), never taken from the AI. */
-export interface SheetBind { slot?: string; file: string; sheet?: string; range: string; link?: string }
+ * `link`: set by the server only (the file's file_shares id, its pin), never taken from the AI. `labelFromSheet`: set by
+ * the server only (sheet-bind.ts fillAtSave): the KPI's label is a cell of the sheet, so a stand-in never shows it. */
+export interface SheetBind { slot?: string; file: string; sheet?: string; range: string; link?: string; labelFromSheet?: true }
 export interface DashboardTile { layout: string; slots: SlotValues; w: number; bind?: SheetBind }
 export interface DashboardContent { filters?: string[]; tiles: DashboardTile[] }
 /** the slot kinds a binding fills */
@@ -257,6 +258,7 @@ export const BindShape = z.object({
   sheet: line(100).optional(),
   range: z.string().trim().min(1).max(260).refine((r) => !!parseA1(r) || DEFINED_NAME.test(r), 'a range like "A1:D13" (or "B:C", "C5") or a name defined in the workbook'),
   link: z.string().regex(/^[A-Za-z0-9_-]{22}$/).optional(),
+  labelFromSheet: z.literal(true).optional(),
 }).strict()
 const D = LIMITS.document
 /** The outer shape of each kind. The slots are checked against their layout afterwards (validate.ts), so a problem
