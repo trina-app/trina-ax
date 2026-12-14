@@ -78,3 +78,15 @@ CHT-33, unit, security and e2e tests. No migration. Differences: no new route (t
 matrix keeps its getArtifactDocPages case and the new security test covers the bound sheet; the AI cases map to the
 existing feature `chat.artifact-docs`. A guest never gets fresh values (a link never opens for a guest). PR: see the
 branch's pull request.
+
+Security review (before merge): fixed. B1 saved values never widen the sheet's audience: sheet-bind.ts hideNarrower
+keeps them only where every reader of the dashboard (folder rules, folder shares, the dashboard's own share) reads
+the sheet, at every save and again on every page, export, copy, comment anchor and AI read; otherwise stand-ins (the
+tile's own words, a dash per value), with `data.hidden` and a new viewer note. H1 team template samples blank bound
+slots to stand-ins. H2 the shape and counts are checked before any read; the size before the pin; files are read one
+by one inside the office worker's slot, straight into its request; one read per file shared by viewers; 60
+cache-missing reads a minute a person. M1 no reader or AI sees a binding's link; the normal `read` masks sheets the
+reader cannot open (`.artifact-hidden/sheet-<n>.xlsx`, kept by index); the raw file's path and pin stated in the
+decision. M2 the pin is made after the read and size checks; rows without grants count nowhere (stated). L1 multi-area,
+external and formula names are refused without naming what they refer to. L2 the viewer's right is checked before the
+link is opened. L3 fresh values go through the schema, the fitter and the template's layout, tile by tile.

@@ -22,8 +22,9 @@ import { SYSTEM_PRINCIPAL } from '../policy/access'
 import { authorize } from '../policy/authorize'
 import { teamNarrowerFor } from '../team-files/embed'
 import { artifactTemplate, artifactTemplates, catalogueEntryText, catalogueText } from './catalogue'
-import { BASE_BLOCKS, type ArtifactContent, type ArtifactKind, type ArtifactTemplate, type DashboardContent, type DocBlockType, type DocumentContent, type Layout, type SlidesContent } from './model'
+import { BASE_BLOCKS, boundSlotOf, type ArtifactContent, type ArtifactKind, type ArtifactTemplate, type DashboardContent, type DocBlockType, type DocumentContent, type Layout, type SlidesContent } from './model'
 import { HIDDEN_PICTURE, maskPictures, picturesOf } from './validate'
+import { standIn } from './sheet-bind'
 
 /** the team's templates that are not deleted, at most */
 export const TEAM_TEMPLATES_MAX = 200
@@ -221,9 +222,16 @@ export function scrubSample(base: ArtifactTemplate, content: ArtifactContent): A
   const rows = base.kind === 'slides' ? (c as SlidesContent).slides : base.kind === 'dashboard' ? (c as DashboardContent).tiles : []
   for (const r of rows) {
     if ('notes' in r) delete (r as { notes?: string }).notes
-    // a tile bound to a sheet (artifacts/sheet-bind.ts): the sample keeps the values, never the file, its path or its link
-    if ('bind' in r) delete (r as { bind?: unknown }).bind
     const l = base.layouts[r.layout]
+    // a tile bound to a sheet (artifacts/sheet-bind.ts): the whole team sees a sample, so its slot shows the stand-in
+    // (the tile's own words, every value a dash), never the sheet's values, file, path or link
+    if ('bind' in r) {
+      const b = (r as { bind?: { slot?: string } }).bind
+      delete (r as { bind?: unknown }).bind
+      const s = l && b && typeof b === 'object' ? boundSlotOf(l, { slot: typeof b.slot === 'string' ? b.slot : undefined }) : null
+      if (s && typeof s !== 'string') r.slots[s.name] = standIn(s.slot, r.slots[s.name])
+      else if (l) for (const [name, slot] of Object.entries(l.slots)) if (slot.t === 'number' || slot.t === 'chart' || slot.t === 'table') r.slots[name] = standIn(slot, r.slots[name])
+    }
     if (!l) continue
     for (const [name, slot] of Object.entries(l.slots)) {
       if (r.slots[name] === undefined) continue

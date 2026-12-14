@@ -3,36 +3,52 @@
 // range }` (model.ts SheetBind): its number, chart or table slot takes the cells of that range of an .xlsx, .xls, .ods,
 // .csv or .tsv file in Drive.
 //
-//   Saving (fillAtSave: the tool's create and edit, an edit session, a restore, Make a copy). Every binding is read as
-//   the person saving and its values are written into the slot, so a version keeps the numbers it was made with: the
-//   exports, the thumbnails and the history draw those, the same every time. A new binding (or one whose file, sheet,
-//   range or slot changed) must be a spreadsheet the saver can read (else a problem, nothing saved), and is pinned to
-//   that file by the file's link row (`link`, files/shares.ts file_shares: it follows the file's moves and in-app
-//   updates, and goes dead when another file takes its path outside the app). The link is the server's: one the AI
-//   writes is never taken. A binding kept as it was (same link, file, sheet, range, slot) keeps its saved values when
-//   the saver cannot read it now, as a picture already in the artifact is kept (validate.ts grounding `kept`).
+//   Saving (fillAtSave: the tool's create and edit, an edit session, a restore, Make a copy). The content's shape and
+//   counts are checked before any file is read (tool.ts checkWithSheets). Every binding is read as the person saving and
+//   its values are written into the slot, so a version keeps the numbers it was made with: the exports and the history
+//   draw those, the same every time. A new binding (or one whose file, sheet, range or slot changed) must be a
+//   spreadsheet of at most BIND_FILE_MAX the saver can read (else a problem, nothing saved), and only then is it pinned
+//   to that file by the file's link row (`link`, files/shares.ts file_shares: it follows the file's moves and in-app
+//   updates, and goes dead when another file takes its path outside the app). The link is the server's: one the
+//   content carries is never taken, and no reader or AI ever sees it (maskBindings). A binding kept as it was (same
+//   file, sheet, range, slot; or an edit session's placeholder of it) keeps its saved values when the saver cannot read
+//   it now, as a picture already in the artifact is kept (validate.ts grounding `kept`).
+//
+//   Never wider (hideNarrower): saved values are the sheet's data, so they are kept, and shown, only where everyone who
+//   reads the dashboard reads the sheet too: its folder rules' readers, a folder share's people above it and the people
+//   of the dashboard's own share (as thumb.ts / team-files/embed.ts embedNarrowerFor does for pictures). Where someone
+//   would see them who cannot open the sheet, the slot holds a stand-in (standIn: the tile's own words, every value a
+//   dash), at every save, and every page, export and copy checks again against where the dashboard is now and who it is
+//   shared with now (it may have moved to a wider folder, or been shared since).
 //
 //   Opening (freshAtOpen: the viewer's pages of the newest version). Every binding is read again with the VIEWER's own
-//   rights through its link (FileShares.open: the folder rules, or a grant on the sheet's own share; never the
-//   artifact's keeper and never the dashboard's share), and the slot shows the fresh values. A viewer who cannot open
-//   the sheet, a guest, a sheet replaced outside the app (the pin is dead) or values that no longer fit the slot: the
-//   values saved with the version, and nothing about the file reaches someone who cannot open it (no name, no path, no
-//   reason). Older versions always show their saved values.
+//   rights through its link (the folder rules, or a grant on the sheet's own share, checked before the server looks at
+//   the file; never the artifact's keeper and never the dashboard's share), and the slot shows the fresh values if they
+//   fit it (its schema and the template's fitter). A viewer who cannot open the sheet, a guest, a sheet replaced outside
+//   the app (the pin is dead) or values that do not fit: the values saved with the version (or their stand-in), and
+//   nothing about the file reaches someone who cannot open it (no name, no path, no reason). Older versions always show
+//   their saved values.
 //
 // The bytes are read by the office worker (files/sheet-range.ts, isolated, values only: a formula is never calculated)
-// within BIND_READ_MS a request; a file's ranges are read once and kept in memory by the file's identity (device,
-// inode, size, change times), so opening a dashboard again costs nothing until the sheet changes. The access check runs
-// for every viewer every time; the cache only saves the read.
+// one file after another, inside the worker's slot (files/extract.ts officeWorkerSlot: a waiting read holds no bytes),
+// within BIND_READ_MS a request; a file's ranges are read once and kept in memory by the file's identity (device, inode,
+// size, change times), and viewers asking for the same file at once share one read. A person's reads that miss the
+// cache are limited (BIND_READS_PER_MINUTE). The access check runs for every viewer every time; the cache only saves
+// the read.
 import type { AppContext } from '../context'
+import type fs from 'node:fs'
 import { officeWorkerWrite } from '../files/extract'
-import { fileSharesOf } from '../files/shares'
-import { readRegularAsync } from '../files/store'
+import { fileSharesOf, REACHES } from '../files/shares'
+import { shareGrantees } from '../files/share-readers'
+import { readRegularAsync, readRegularPieces } from '../files/store'
 import { SHEET_RANGE_MODE, sheetRangeInput, type RangeAsk, type RangeCell, type RangeResult } from '../files/sheet-range'
 import { authorize } from '../policy/authorize'
+import { ToolError } from '../policy/errors'
 import type { Principal } from '../policy/access'
+import { embedNarrowerFor } from '../team-files/embed'
 import { fmt } from './templates/chart'
-import { BIND_EXT, BindShape, boundSlotOf, layoutSchema, type ArtifactContent, type ArtifactTemplate, type ChartSlot, type ChartValue, type DashboardContent, type DashboardTile, type NumberSlot, type NumberValue, type SheetBind, type TableSlot, type TableValue } from './model'
-import type { Problem } from './validate'
+import { BIND_EXT, BIND_MAX, BindShape, LIMITS, boundSlotOf, layoutSchema, type ArtifactContent, type ArtifactTemplate, type ChartSlot, type ChartValue, type DashboardContent, type DashboardTile, type NumberSlot, type NumberValue, type SheetBind, type TableSlot, type TableValue } from './model'
+import { checkFit, type Problem } from './validate'
 
 /** the largest spreadsheet a binding reads (SheetJS holds a workbook whole, about 100 times its size, in the worker) */
 export const BIND_FILE_MAX = 10 * 1024 * 1024
@@ -40,8 +56,17 @@ export const BIND_FILE_MAX = 10 * 1024 * 1024
 export const BIND_READ_MS = 10_000
 /** files whose ranges stay in memory */
 const CACHE_FILES = 200
-/** A binding's file that only someone who cannot open it would see: a dot folder is never a Drive file. */
+/** cache-missing reads of a sheet a person's opens may make in a minute (a save is limited by its tool) */
+export const BIND_READS_PER_MINUTE = 60
+/** A binding's file as someone who cannot open it sees it (an edit session, artifact_doc read): a dot folder is never a
+ * Drive file. `-<n>` names which of the version's bindings it stands for (hiddenSheet), so a save keeps that one. */
 export const HIDDEN_SHEET = '.artifact-hidden/sheet.xlsx'
+export const hiddenSheet = (n: number) => `.artifact-hidden/sheet-${n + 1}.xlsx`
+const HIDDEN_RE = /^\.artifact-hidden\/sheet(?:-(\d{1,3}))?\.xlsx$/
+/** the binding (index into the version's bindings) a placeholder stands for; -1: a placeholder naming none; null: a file */
+const hiddenIndex = (file: string): number | null => { const m = HIDDEN_RE.exec(file); return m ? (m[1] ? Number(m[1]) - 1 : -1) : null }
+/** the value a stand-in shows in every cell */
+export const STAND_IN = '—'
 
 const extOf = (p: string) => (/\.([^./]+)$/.exec(p)?.[1] ?? '').toLowerCase()
 const baseName = (p: string) => p.split('/').pop() ?? p
@@ -50,12 +75,27 @@ const askKey = (a: RangeAsk) => `${a.sheet ?? ''}\u0000${a.range}`
 // ── reading ───────────────────────────────────────────────────────────────────────────────────────────────────────
 interface Cached { at: string; results: Map<string, RangeResult> }
 const cache = new Map<string, Cached>()
-/** Tests only: forget what was read. */
-export const resetSheetCache = () => cache.clear()
+/** reads running now, by file identity and ranges: viewers asking at once share one */
+const inflight = new Map<string, Promise<Cached>>()
+/** each person's cache-missing reads of the last minute (opens) */
+const reads = new Map<string, number[]>()
+/** Tests only: forget what was read (and the read counts, unless `keepCounts`). */
+export const resetSheetCache = (keepCounts = false) => { cache.clear(); if (!keepCounts) reads.clear() }
+
+/** Count one cache-missing read for `userId`; false at the limit. */
+function takeRead(userId: string): boolean {
+  const at = Date.now()
+  const recent = (reads.get(userId) ?? []).filter((x) => at - x < 60_000)
+  if (recent.length >= BIND_READS_PER_MINUTE) return false
+  recent.push(at)
+  reads.set(userId, recent)
+  if (reads.size > 10_000) for (const [k, ts] of reads) if (!ts.some((x) => at - x < 60_000)) reads.delete(k)
+  return true
+}
 
 /** What reading one file's ranges as `user` gives: the cells (`open`), no access (nothing about the file), the file
  * replaced outside the app (only said to someone who can read what is at its path now), or a failure of a file they
- * can open (too large, not a spreadsheet, too slow). */
+ * can open (too large, not a spreadsheet, too slow, too many reads). */
 export type FileRead =
   | { kind: 'open'; name: string; at: string; results: Map<string, RangeResult> }
   | { kind: 'no_access' }
@@ -66,25 +106,54 @@ export type FileRead =
 let readerForTests: ((ext: string, bytes: Uint8Array, asks: RangeAsk[]) => Promise<RangeResult[]>) | null = null
 export const setSheetReaderForTests = (f: typeof readerForTests) => { readerForTests = f }
 
-async function readCells(ext: string, bytes: Uint8Array, asks: RangeAsk[], signal: AbortSignal): Promise<RangeResult[]> {
-  if (readerForTests) return readerForTests(ext, bytes, asks)
-  const out = await officeWorkerWrite(SHEET_RANGE_MODE, sheetRangeInput(ext, asks, bytes), signal, 8 * 1024 * 1024)
+/** The cells of `asks` of the file at `abs` (the very file `st` saw). The bytes are read once a worker is free, straight
+ * into the request (files/extract.ts officeWorkerWrite), never held while waiting and never copied whole again. */
+async function readCells(ext: string, abs: string, st: fs.Stats, asks: RangeAsk[], signal: AbortSignal): Promise<RangeResult[]> {
+  if (readerForTests) return readerForTests(ext, (await readRegularAsync(abs, BIND_FILE_MAX, st)).bytes, asks)
+  const request = () => sheetRangeInput(ext, asks, st.size, async (into) => {
+    let off = 0
+    await readRegularPieces(abs, st, (piece) => {
+      if (off + piece.length > into.length) throw new ToolError('the file changed while it was read')
+      into.set(piece, off)
+      off += piece.length
+    }, signal)
+    if (off !== into.length) throw new ToolError('the file changed while it was read')
+  })
+  const out = await officeWorkerWrite(SHEET_RANGE_MODE, request, signal, 8 * 1024 * 1024)
   return (JSON.parse(out.toString('utf8')) as { results: RangeResult[] }).results
 }
 
-/** The ranges `asks` of the file behind `link`, read as `user` (FileShares.open: their own rights, the pin checked). */
-export async function readLinked(ctx: AppContext, user: Principal, link: string, asks: RangeAsk[], o: { fresh?: boolean; signal: AbortSignal }): Promise<FileRead> {
+/** May `user` open the sheet behind the live link row `row` themselves (the folder rules, or a grant of that share)?
+ * Asked before the share is opened, so someone who may not never makes the server look at the file (no hash, no pin
+ * marked dead by their open). FileShares.open decides again after. */
+function mayOpen(ctx: AppContext, user: Principal, row: { id: string; path: string }): boolean {
+  try {
+    const r = authorize(ctx.files.fx, ctx.files.rules(), user, row.path, 'read')
+    if (r.exists && r.st!.isFile()) return true
+  } catch { /* not by the folder rules */ }
+  return !!ctx.db.query(`SELECT 1 FROM file_share_grants g WHERE g.share_id = ? AND ${REACHES('g')} LIMIT 1`).get(row.id, user.id, user.id, user.id)
+}
+
+/** A dead pin: what is at its path now, by name, only to someone the folder rules let read it; else nothing. */
+function replacedFor(ctx: AppContext, user: Principal, path: string): FileRead {
+  try { const r = authorize(ctx.files.fx, ctx.files.rules(), user, path, 'read'); if (r.exists && r.st!.isFile()) return { kind: 'replaced', name: baseName(r.rel) } } catch {}
+  return { kind: 'no_access' }
+}
+
+/** The ranges `asks` of the file behind `link`, read as `user` (their own rights, the pin checked). `limit`: an open's
+ * read (a person's cache-missing reads are counted, BIND_READS_PER_MINUTE). */
+export async function readLinked(ctx: AppContext, user: Principal, link: string, asks: RangeAsk[], o: { fresh?: boolean; signal: AbortSignal; limit?: boolean }): Promise<FileRead> {
   if (user.role === 'guest') return { kind: 'no_access' }
   const shares = fileSharesOf(ctx)
+  const row = shares.row(link)
+  if (!row || row.kind !== 'file') return { kind: 'no_access' }
+  if (row.state === 'dead') return replacedFor(ctx, user, row.path)
+  if (row.state !== 'live' || !mayOpen(ctx, user, row)) return { kind: 'no_access' }
   const op = shares.open(user.id, link)
   if (op.kind !== 'open') {
-    // the pin is dead (another file at its path): said only to someone the folder rules let read what is there now
-    // (read again: open() marks the row dead as it finds the file replaced, after it took the row)
-    const row = op.kind === 'no_access' && op.share ? shares.row(link) : null
-    if (row && row.state === 'dead' && row.kind === 'file') {
-      try { const r = authorize(ctx.files.fx, ctx.files.rules(), user, row.path, 'read'); if (r.exists && r.st!.isFile()) return { kind: 'replaced', name: baseName(r.rel) } } catch {}
-    }
-    return { kind: 'no_access' }
+    // open() makes the row dead as it finds the file replaced
+    const now = shares.row(link)
+    return now?.state === 'dead' ? replacedFor(ctx, user, now.path) : { kind: 'no_access' }
   }
   const name = op.name
   const ext = extOf(name)
@@ -97,16 +166,26 @@ export async function readLinked(ctx: AppContext, user: Principal, link: string,
     // the file was checked now (the same identity as when it was read): its values are as of now
     return { kind: 'open', name, at: new Date().toISOString(), results: have.results }
   }
+  const key = `${id}\u0001${asks.map(askKey).sort().join('\u0001')}`
+  let running = inflight.get(key)
+  if (!running) {
+    if (o.limit && !takeRead(user.id)) return { kind: 'failed', name, error: 'read too often just now: try again in a minute' }
+    running = (async () => {
+      const results = await readCells(ext, op.abs, op.st, asks, o.signal)
+      const got: Cached = { at: new Date().toISOString(), results: new Map(asks.map((a, i) => [askKey(a), results[i] ?? { ok: false as const, error: 'not read' }])) }
+      // drop older entries of this link (a changed file) and the least recent past the cap
+      for (const k of cache.keys()) if (k.startsWith(`${link}:`)) cache.delete(k)
+      cache.set(id, got)
+      while (cache.size > CACHE_FILES) cache.delete(cache.keys().next().value!)
+      return got
+    })()
+    inflight.set(key, running)
+    const mine = running
+    void mine.catch(() => {}).finally(() => { if (inflight.get(key) === mine) inflight.delete(key) })
+  }
   try {
-    const { bytes } = await readRegularAsync(op.abs, BIND_FILE_MAX, op.st)
-    const results = await readCells(ext, bytes, asks, o.signal)
-    const at = new Date().toISOString()
-    const map = new Map(asks.map((a, i) => [askKey(a), results[i] ?? { ok: false as const, error: 'not read' }]))
-    // drop older entries of this link (a changed file) and the least recent past the cap
-    for (const k of cache.keys()) if (k.startsWith(`${link}:`)) cache.delete(k)
-    cache.set(id, { at, results: map })
-    while (cache.size > CACHE_FILES) cache.delete(cache.keys().next().value!)
-    return { kind: 'open', name, at, results: map }
+    const got = await running
+    return { kind: 'open', name, at: got.at, results: got.results }
   } catch (e) {
     if (o.signal.aborted) return { kind: 'failed', name, error: `it took longer than ${BIND_READ_MS / 1000} s` }
     return { kind: 'failed', name, error: e instanceof Error ? e.message.slice(0, 200) : 'could not be read' }
@@ -188,21 +267,24 @@ export function cellsToSlot(slot: NumberSlot | ChartSlot | TableSlot, saved: unk
 
 // ── the tiles ─────────────────────────────────────────────────────────────────────────────────────────────────────
 interface Bound { i: number; tile: DashboardTile; bind: SheetBind; slot: string; spec: NumberSlot | ChartSlot | TableSlot }
-/** The tiles of `content` with a well-formed binding to a slot of their layout (anything else is left to validate.ts). */
+/** The tiles of `content` with a well-formed binding to a slot of their layout (anything else is left to validate.ts).
+ * Walks at most the dashboard's tile limit and returns at most BIND_MAX: content past those is refused by its schema
+ * before anything is read (tool.ts checkWithSheets). */
 function boundTiles(t: ArtifactTemplate, content: unknown): Bound[] {
   if (t.kind !== 'dashboard' || !content || typeof content !== 'object') return []
   const tiles = (content as { tiles?: unknown }).tiles
   if (!Array.isArray(tiles)) return []
   const out: Bound[] = []
-  tiles.forEach((tile: DashboardTile, i) => {
-    if (!tile || typeof tile !== 'object' || !tile.bind || typeof tile.layout !== 'string' || !tile.slots || typeof tile.slots !== 'object') return
+  for (let i = 0; i < Math.min(tiles.length, LIMITS.dashboard.tiles) && out.length < BIND_MAX; i++) {
+    const tile = tiles[i] as DashboardTile
+    if (!tile || typeof tile !== 'object' || !tile.bind || typeof tile.layout !== 'string' || !tile.slots || typeof tile.slots !== 'object') continue
     const b = BindShape.safeParse(tile.bind)
     const l = Object.hasOwn(t.layouts, tile.layout) ? t.layouts[tile.layout]! : null
-    if (!b.success || !l) return
+    if (!b.success || !l) continue
     const s = boundSlotOf(l, b.data)
-    if (typeof s === 'string') return
+    if (typeof s === 'string') continue
     out.push({ i, tile, bind: b.data, slot: s.name, spec: s.slot })
-  })
+  }
   return out
 }
 /** Does the content have a tile bound to a sheet? */
@@ -210,24 +292,75 @@ export const hasBindings = (t: ArtifactTemplate, content: unknown) => boundTiles
 
 const sameBind = (a: SheetBind, b: SheetBind, slotA: string, slotB: string) => a.file === b.file && (a.sheet ?? '') === (b.sheet ?? '') && a.range === b.range && slotA === slotB
 const askOf = (b: SheetBind): RangeAsk => ({ ...(b.sheet ? { sheet: b.sheet } : {}), range: b.range })
+/** where a binding's sheet is now: its live link row's path, else the path it was bound at */
+function sheetPathOf(ctx: AppContext, b: SheetBind): string {
+  const row = b.link ? fileSharesOf(ctx).row(b.link) : null
+  return row && row.state === 'live' && row.kind === 'file' ? row.path : b.file
+}
 
-/** Read the bindings grouped by file, all within BIND_READ_MS. */
-async function readAll(ctx: AppContext, user: Principal, byLink: Map<string, RangeAsk[]>, fresh: boolean): Promise<Map<string, FileRead>> {
+/** Read the bindings grouped by file, one file after another, all within BIND_READ_MS. */
+async function readAll(ctx: AppContext, user: Principal, byLink: Map<string, RangeAsk[]>, o: { fresh: boolean; limit?: boolean }): Promise<Map<string, FileRead>> {
   const ctl = new AbortController()
   const timer = setTimeout(() => ctl.abort(), BIND_READ_MS)
   try {
     const out = new Map<string, FileRead>()
-    await Promise.all([...byLink].map(async ([link, asks]) => { out.set(link, await readLinked(ctx, user, link, asks, { fresh, signal: ctl.signal })) }))
+    for (const [link, asks] of byLink) out.set(link, await readLinked(ctx, user, link, asks, { fresh: o.fresh, signal: ctl.signal, limit: o.limit }))
     return out
   } finally { clearTimeout(timer) }
 }
 
+// ── never wider ───────────────────────────────────────────────────────────────────────────────────────────────────
+/** What a bound slot shows where its values may not be shown: the tile's own words (a KPI's label and unit, a chart's
+ * type and title, a table's caption), every value a dash (a chart's a zero), the fewest rows, columns, points and
+ * series its slot takes. Nothing of the sheet's cells. */
+export function standIn(slot: NumberSlot | ChartSlot | TableSlot, saved: unknown): unknown {
+  const s = (saved && typeof saved === 'object' ? saved : {}) as Record<string, unknown>
+  const words = (k: string) => (typeof s[k] === 'string' && s[k] ? { [k]: s[k] as string } : {})
+  if (slot.t === 'number') return { label: typeof s.label === 'string' && s.label ? s.label : STAND_IN, value: STAND_IN, ...words('unit') }
+  if (slot.t === 'table') {
+    const cols = Math.max(1, slot.cols[0]), rows = Math.min(slot.rows[1], Math.max(1, slot.rows[0]))
+    return { ...words('caption'), columns: Array<string>(cols).fill(STAND_IN), rows: Array.from({ length: rows }, () => Array<string>(cols).fill(STAND_IN)) }
+  }
+  const type = typeof s.type === 'string' && (slot.types as string[]).includes(s.type) ? s.type as ChartValue['type'] : slot.types[0]!
+  const points = Math.max(1, slot.points[0]), series = type === 'donut' ? 1 : Math.max(1, slot.series[0])
+  return { type, ...words('title'), labels: Array<string>(points).fill(STAND_IN), series: Array.from({ length: series }, () => ({ name: STAND_IN, values: Array<number>(points).fill(0) })) }
+}
+
+/** Who reads the dashboard at `docPath` now against a sheet: (the sheet's segments) => can one of them not read it? Its
+ * readers: the folder rules and a folder share above it (embedNarrowerFor, files/share-readers.ts readerCheck) and the
+ * people of the dashboard's own file share (a grant reaches only the viewer routes, which show what this allows). */
+function audienceNarrower(ctx: AppContext, docPath: string): (sheetSegs: readonly string[]) => boolean {
+  const share = ctx.db.query("SELECT id FROM file_shares WHERE state = 'live' AND kind = 'file' AND path = ?").get(docPath) as { id: string } | null
+  return embedNarrowerFor(ctx.db, ctx.files.rules(), docPath.split('/'), share ? shareGrantees(ctx.db, share.id) : new Set())
+}
+
 /**
- * Saving (see the header): `content` as the AI or a person sent it, `prev` the newest version's content (null for a
- * new artifact or a copy). Every well-formed binding is read as `user` and its values written into its slot; a new or
- * changed binding is pinned (`link`) to the file the saver read. Problems for what the saver cannot read or what does not
- * fit, with exact paths; nothing else changes. `dropUnreadable`: Make a copy leaves out the bindings the copier cannot
- * open (their saved values stay).
+ * The content of a dashboard at `docPath` with every bound slot whose sheet someone who reads the dashboard now cannot
+ * read shown as its stand-in (see the header, "Never wider"). At every save (the file never keeps them) and every page,
+ * export and copy (where the dashboard is now, who it is shared with now). `hidden`: the tiles shown so.
+ */
+export function hideNarrower(ctx: AppContext, t: ArtifactTemplate, content: ArtifactContent, docPath: string): { content: ArtifactContent; hidden: Set<number> } {
+  const bound = boundTiles(t, content)
+  const hidden = new Set<number>()
+  if (!bound.length) return { content, hidden }
+  const narrower = audienceNarrower(ctx, docPath)
+  const out = structuredClone(content) as DashboardContent
+  for (const b of bound) {
+    if (!narrower(sheetPathOf(ctx, b.bind).split('/'))) continue
+    out.tiles[b.i]!.slots[b.slot] = standIn(b.spec, b.tile.slots[b.slot])
+    hidden.add(b.i)
+  }
+  return { content: hidden.size ? out : content, hidden }
+}
+
+// ── saving ────────────────────────────────────────────────────────────────────────────────────────────────────────
+/**
+ * Saving (see the header): `content` as the AI or a person sent it (its shape already checked), `prev` the newest
+ * version's content (null for a new artifact or a copy). Every well-formed binding is read as `user` and its values
+ * written into its slot; a new or changed binding is pinned (`link`) to the file the saver read, after the read check
+ * and the size check. Problems for what the saver cannot read or what does not fit, with exact paths; nothing else
+ * changes. `dropUnreadable`: Make a copy leaves out the bindings the copier cannot open (their saved values, already
+ * shown as stand-ins where the copier may not see them: tool.ts copyChecked, stay).
  */
 export async function fillAtSave(ctx: AppContext, user: Principal, t: ArtifactTemplate, content: unknown, prev: ArtifactContent | null, o: { dropUnreadable?: boolean } = {}): Promise<{ content: unknown; problems: Problem[] }> {
   const bound = boundTiles(t, content)
@@ -237,32 +370,42 @@ export async function fillAtSave(ctx: AppContext, user: Principal, t: ArtifactTe
   const problems: Problem[] = []
   const byLink = new Map<string, RangeAsk[]>()
   const plan: { b: Bound; tile: DashboardTile; kept: boolean }[] = []
+  const rules = ctx.files.rules()
   for (const b of bound) {
     const tile = out.tiles[b.i]!
     const at = `tiles[${b.i}].bind`
-    const was = b.bind.link ? before.find((p) => p.bind.link === b.bind.link && (b.bind.file === HIDDEN_SHEET || sameBind(p.bind, b.bind, p.slot, b.slot))) : undefined
+    const k = hiddenIndex(b.bind.file)
+    // kept as it was: the same file, sheet, range and slot as a binding of the newest version, or an edit session's
+    // placeholder of one (its own file, sheet and range back); never by a link the content carries
+    // (one whose pin is dead, written again rather than left as it was, is bound again: it pins what is there now)
+    const same = k === null ? before.find((p) => sameBind(p.bind, b.bind, p.slot, b.slot)) : before[k]
+    if (k !== null && !same) { problems.push({ path: `${at}.file`, message: `"${b.bind.file}" is a placeholder, not a file: leave that tile's bind as it was` }); continue }
+    const was = same && (k !== null || b.bind.link === same.bind.link || fileSharesOf(ctx).row(same.bind.link!)?.state === 'live') ? same : undefined
     if (was) {
-      // kept as it was (or masked in an edit session: its own file, sheet and range back)
-      tile.bind = { ...(b.bind.slot ? { slot: b.bind.slot } : {}), file: was.bind.file, ...(was.bind.sheet ? { sheet: was.bind.sheet } : {}), range: was.bind.range, link: was.bind.link }
+      tile.bind = { ...(b.bind.slot ? { slot: b.bind.slot } : {}), file: sheetPathOf(ctx, was.bind), ...(was.bind.sheet ? { sheet: was.bind.sheet } : {}), range: was.bind.range, link: was.bind.link }
       plan.push({ b: { ...b, bind: tile.bind }, tile, kept: true })
     } else {
       // new or changed: the server pins it, never the link the content carried
       const bind: SheetBind = { ...b.bind }
       delete bind.link
-      if (bind.file === HIDDEN_SHEET) { problems.push({ path: `${at}.file`, message: `"${HIDDEN_SHEET}" is a placeholder, not a file: leave that tile's bind as it was` }); continue }
-      let rel: string
+      let r
       try {
-        const r = authorize(ctx.files.fx, ctx.files.rules(), user, bind.file, 'read')
+        r = authorize(ctx.files.fx, rules, user, bind.file, 'read')
         if (!r.exists || !r.st!.isFile()) throw new Error('none')
-        rel = r.rel
       } catch {
         if (o.dropUnreadable) { delete tile.bind; continue }
         problems.push({ path: `${at}.file`, message: `no spreadsheet you can read at "${bind.file}": bind a file the person asking can open` })
         continue
       }
-      const link = user.role === 'guest' ? null : fileSharesOf(ctx).ensureFor(rel, user.id)
+      // the size before anything else touches the file (the pin hashes it)
+      if (r.st!.size > BIND_FILE_MAX) {
+        if (o.dropUnreadable) { delete tile.bind; continue }
+        problems.push({ path: `${at}.file`, message: `"${bind.file}" is larger than ${BIND_FILE_MAX / 1024 / 1024} MB` })
+        continue
+      }
+      const link = user.role === 'guest' ? null : fileSharesOf(ctx).ensureFor(r.rel, user.id)
       if (!link) { problems.push({ path: `${at}.file`, message: `no spreadsheet you can read at "${bind.file}"` }); continue }
-      tile.bind = { ...bind, file: rel, link }
+      tile.bind = { ...bind, file: r.rel, link }
       plan.push({ b: { ...b, bind: tile.bind }, tile, kept: false })
     }
     const link = tile.bind!.link!
@@ -270,10 +413,11 @@ export async function fillAtSave(ctx: AppContext, user: Principal, t: ArtifactTe
     if (!asks.some((a) => askKey(a) === askKey(askOf(tile.bind!)))) asks.push(askOf(tile.bind!))
     byLink.set(link, asks)
   }
-  const reads = await readAll(ctx, user, byLink, true)
+  if (problems.length) return { content: out, problems }
+  const got = await readAll(ctx, user, byLink, { fresh: true })
   for (const { b, tile, kept } of plan) {
     const at = `tiles[${b.i}].bind`
-    const r = reads.get(tile.bind!.link!)
+    const r = got.get(tile.bind!.link!)
     const fail = (message: string) => {
       // kept as it was: the saved values stay (as a picture already in the artifact); new: the saver fixes it
       if (kept) return
@@ -292,11 +436,14 @@ export async function fillAtSave(ctx: AppContext, user: Principal, t: ArtifactTe
   return { content: out, problems }
 }
 
+// ── opening ───────────────────────────────────────────────────────────────────────────────────────────────────────
 /** What the viewer is told about a bound dashboard's data (shared ArtifactDocPages.data). */
 export interface BoundData {
   /** bindings drawn from their sheet now, and those showing the values saved with the version */
   fresh: number
   saved: number
+  /** of `saved`, those showing a stand-in (their sheet is narrower than the dashboard's readers) */
+  hidden: number
   /** when the fresh values were read (the oldest of them); null when none is fresh */
   readAt: string | null
   /** the files read now, by name (each one the viewer can open) */
@@ -305,12 +452,25 @@ export interface BoundData {
   failed: string[]
 }
 
+/** Problems of the content by tile: the slots' schemas, the fitter and the template's own layout (validate.ts steps 1–2).
+ * `all`: a problem of no one tile. */
+function tileProblems(t: ArtifactTemplate, c: DashboardContent): { tiles: Set<number>; all: boolean } {
+  const tiles = new Set<number>()
+  let all = false
+  c.tiles.forEach((tile, i) => { const l = t.layouts[tile.layout]; if (!l || !layoutSchema(l).safeParse(tile.slots).success) tiles.add(i) })
+  const more: { path: string }[] = [...checkFit(t, c)]
+  if (!more.length && t.print?.problems) { try { more.push(...t.print.problems(c)) } catch { all = true } }
+  for (const p of more) { const m = /^tiles\[(\d+)\]/.exec(p.path); if (m) tiles.add(Number(m[1])); else all = true }
+  return { tiles, all }
+}
+
 /**
- * Opening the newest version (see the header): every binding read again as the viewer; a slot whose fresh values the
- * viewer may see and that fit it shows them, every other keeps the saved value. `fresh`: Refresh (read again even when
- * the file has not changed). Nothing is saved.
+ * Opening the newest version (see the header): `content` is the version as this viewer may see it (hideNarrower
+ * done: `hidden` its tiles); every binding is read again as the viewer, and a slot whose fresh values fit it shows them,
+ * every other keeps the saved value (or its stand-in). `fresh`: Refresh (read again even when the file has not
+ * changed). Nothing is saved.
  */
-export async function freshAtOpen(ctx: AppContext, user: Principal, t: ArtifactTemplate, content: ArtifactContent, o: { fresh?: boolean } = {}): Promise<{ content: ArtifactContent; data: BoundData } | null> {
+export async function freshAtOpen(ctx: AppContext, user: Principal, t: ArtifactTemplate, content: ArtifactContent, o: { fresh?: boolean; hidden?: ReadonlySet<number> } = {}): Promise<{ content: ArtifactContent; data: BoundData } | null> {
   const bound = boundTiles(t, content).filter((b) => b.bind.link)
   if (!bound.length) return null
   const byLink = new Map<string, RangeAsk[]>()
@@ -319,40 +479,65 @@ export async function freshAtOpen(ctx: AppContext, user: Principal, t: ArtifactT
     if (!asks.some((a) => askKey(a) === askKey(askOf(b.bind)))) asks.push(askOf(b.bind))
     byLink.set(b.bind.link!, asks)
   }
-  const reads = await readAll(ctx, user, byLink, !!o.fresh)
+  const got = await readAll(ctx, user, byLink, { fresh: !!o.fresh, limit: true })
   const out = structuredClone(content) as DashboardContent
-  const files = new Set<string>(), failed = new Set<string>()
-  let fresh = 0, readAt: string | null = null
+  const failed = new Set<string>()
+  const took: { b: Bound; name: string; at: string }[] = []
   for (const b of bound) {
-    const r = reads.get(b.bind.link!)
+    const r = got.get(b.bind.link!)
     if (!r || r.kind === 'no_access') continue
     if (r.kind === 'replaced' || r.kind === 'failed') { failed.add(r.name); continue }
     const res = r.results.get(askKey(askOf(b.bind)))
     if (!res?.ok) { failed.add(r.name); continue }
     const v = cellsToSlot(b.spec, b.tile.slots[b.slot], res.cells)
-    const tile = out.tiles[b.i]!
-    const next = { ...tile.slots, ...('value' in v ? { [b.slot]: v.value } : {}) }
-    // values that no longer fit the slot (a sheet grown past it, a text where a number was): the saved ones
-    if ('error' in v || !layoutSchema(t.layouts[tile.layout]!).safeParse(next).success) { failed.add(r.name); continue }
-    tile.slots = next
-    fresh++
-    files.add(r.name)
-    if (!readAt || r.at < readAt) readAt = r.at
+    if ('error' in v) { failed.add(r.name); continue }
+    out.tiles[b.i]!.slots = { ...out.tiles[b.i]!.slots, [b.slot]: v.value }
+    took.push({ b, name: r.name, at: r.at })
   }
-  return { content: out, data: { fresh, saved: bound.length - fresh, readAt, files: [...files].slice(0, 10), failed: [...failed].filter((n) => !files.has(n)).slice(0, 10) } }
+  // values that no longer fit their slot (a sheet grown past it, a text where a number was, a cell too long for its
+  // box): the saved ones, tile by tile, until the page lays out as the template draws it
+  let keep = took
+  // (a problem the saved version has too is not the fresh values')
+  const base = keep.length ? tileProblems(t, content as DashboardContent) : { tiles: new Set<number>(), all: false }
+  for (let pass = 0; pass < 3 && keep.length; pass++) {
+    const p = tileProblems(t, out)
+    const bad = p.all && !base.all ? keep : keep.filter((x) => p.tiles.has(x.b.i))
+    if (!bad.length) break
+    for (const x of bad) { out.tiles[x.b.i]!.slots = structuredClone((content as DashboardContent).tiles[x.b.i]!.slots); failed.add(x.name) }
+    keep = keep.filter((x) => !bad.includes(x))
+  }
+  if (keep.length && !base.all && tileProblems(t, out).all) {
+    for (const x of keep) failed.add(x.name)
+    keep = []
+  }
+  const files = new Set(keep.map((x) => x.name))
+  const readAt = keep.reduce<string | null>((m, x) => (!m || x.at < m ? x.at : m), null)
+  const freshTiles = new Set(keep.map((x) => x.b.i))
+  const hidden = bound.filter((b) => !freshTiles.has(b.i) && o.hidden?.has(b.i)).length
+  return {
+    content: keep.length ? out : content,
+    data: { fresh: keep.length, saved: bound.length - keep.length, hidden, readAt, files: [...files].slice(0, 10), failed: [...failed].filter((n) => !files.has(n)).slice(0, 10) },
+  }
 }
 
-/** An edit session's view (tool.ts sessionView, §6.4): a binding to a file the editor cannot read shows as HIDDEN_SHEET
- * with no sheet and range (kept as it was when the AI leaves it so: fillAtSave). `hidden`: the paths masked. */
-export function maskBindings(t: ArtifactTemplate, content: ArtifactContent, keep: (path: string) => boolean, hidden: string[]): ArtifactContent {
+// ── what readers and the AI see of a binding ──────────────────────────────────────────────────────────────────────
+/** The content's bindings as `keep` lets a reader see them (artifact_doc read, an edit session: tool.ts): never the
+ * link (the server's pin), a sheet they can open as its path now, sheet and range, any other as hiddenSheet(n) with no
+ * sheet and range (kept as it was when the AI leaves it so: fillAtSave). `hidden`: the paths masked. */
+export function maskBindings(ctx: AppContext, t: ArtifactTemplate, content: ArtifactContent, keep: (path: string) => boolean, hidden: string[]): ArtifactContent {
   if (t.kind !== 'dashboard') return content
+  const all = boundTiles(t, content)
+  if (!all.length) return content
+  const linked = all.filter((b) => b.bind.link)
   const out = structuredClone(content) as DashboardContent
-  if (!Array.isArray(out.tiles)) return content
-  for (const tile of out.tiles) {
-    const b = tile?.bind
-    if (!b || typeof b.file !== 'string' || keep(b.file)) continue
-    hidden.push(b.file)
-    tile.bind = { ...(b.slot ? { slot: b.slot } : {}), file: HIDDEN_SHEET, range: 'A1', ...(b.link ? { link: b.link } : {}) }
+  for (const b of all) {
+    const tile = out.tiles[b.i]!
+    const file = sheetPathOf(ctx, b.bind)
+    if (keep(file)) { tile.bind = { ...(b.bind.slot ? { slot: b.bind.slot } : {}), file: b.bind.file, ...(b.bind.sheet ? { sheet: b.bind.sheet } : {}), range: b.bind.range }; continue }
+    hidden.push(b.bind.file)
+    if (file !== b.bind.file) hidden.push(file)
+    const n = linked.indexOf(b)
+    tile.bind = { ...(b.bind.slot ? { slot: b.bind.slot } : {}), file: n >= 0 ? hiddenSheet(n) : HIDDEN_SHEET, range: 'A1' }
   }
   return out
 }

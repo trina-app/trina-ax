@@ -252,11 +252,15 @@ export const OFFICE_WRITE_MAX = 64 * 1024 * 1024
  * isolated and limited like its reads. A refusal of the request is a ToolError with the worker's own message.
  * maxOut: the largest answer (the PDF tools take larger files: pdf-pages.ts PDF_OUTPUT_MAX); a larger request gets more
  * time, as a read does (officeWorkerTimeoutMs). */
-export async function officeWorkerWrite(mode: string, request: Uint8Array, signal?: AbortSignal, maxOut = OFFICE_WRITE_MAX): Promise<Buffer> {
+export async function officeWorkerWrite(mode: string, request0: Uint8Array | (() => Promise<Uint8Array>), signal?: AbortSignal, maxOut = OFFICE_WRITE_MAX): Promise<Buffer> {
   const script = await officeWorkerScript()
-  const timeoutMs = officeWorkerTimeoutMs(request.byteLength)
   return officeWorkerSlot(async () => {
     signal?.throwIfAborted()
+    // a request made inside the slot (a dashboard's sheet: artifacts/sheet-bind.ts): its bytes are read only once a
+    // worker is free, so waiting requests hold no file's bytes
+    const request = typeof request0 === 'function' ? await request0() : request0
+    signal?.throwIfAborted()
+    const timeoutMs = officeWorkerTimeoutMs(request.byteLength)
     const r = await runIsolated({
       cmd: process.execPath, args: ['--smol', '--no-env-file', script, mode], stdin: request, readPaths: [path.dirname(script)],
       timeoutMs, maxStdout: maxOut, maxRssMiB: OFFICE_WORKER_RSS_MIB, signal,

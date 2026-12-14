@@ -8783,6 +8783,8 @@ export const ja: Record<MessageKey, string> = {
   "artifactDoc.sheet.refreshing": "更新中…",
   "artifactDoc.sheet.noAccess": "開けないファイルのデータです。{date}に保存された値を表示しています。",
   "artifactDoc.sheet.someNoAccess": "一部のデータは開けないファイルのものです。それらのタイルは{date}に保存された値を表示しています。",
+  "artifactDoc.sheet.hidden": "開けないファイルのデータはここには表示されません。",
+  "artifactDoc.sheet.someHidden": "一部のデータは開けないファイルのものです。それらのタイルには値を表示しません。",
   "artifactDoc.sheet.failed": "今は{file}を読み込めませんでした。{date}に保存された値を表示しています。",
   "artifactDoc.prevPage": "前のページ",
   "artifactDoc.nextPage": "次のページ",

@@ -8783,6 +8783,8 @@ export const es: Record<MessageKey, string> = {
   "artifactDoc.sheet.refreshing": "Actualizando…",
   "artifactDoc.sheet.noAccess": "Datos de un archivo que no puede abrir; se muestran los valores guardados el {date}.",
   "artifactDoc.sheet.someNoAccess": "Algunos datos son de un archivo que no puede abrir; esos paneles muestran los valores guardados el {date}.",
+  "artifactDoc.sheet.hidden": "Los datos de un archivo que no puede abrir no se muestran aquí.",
+  "artifactDoc.sheet.someHidden": "Algunos datos son de un archivo que no puede abrir; esos paneles no muestran valores.",
   "artifactDoc.sheet.failed": "No se pudo leer {file} ahora; se muestran los valores guardados el {date}.",
   "artifactDoc.prevPage": "Página anterior",
   "artifactDoc.nextPage": "Página siguiente",

@@ -23,9 +23,10 @@ export function embedNarrower(db: Database, rules: RuleSet, pageSegs: readonly s
 /** embedNarrower for many files of one page: the people and the reader check are loaded once, the page's readers found
  * once, and each file then asks only whether one of them cannot read it (an artifact's thumbnail checks every picture
  * it draws: artifacts/thumb.ts). Use it within one request: the people and the rules are as they were when it was made. */
-export function embedNarrowerFor(db: Database, rules: RuleSet, pageSegs: readonly string[]): (fileSegs: readonly string[]) => boolean {
+export function embedNarrowerFor(db: Database, rules: RuleSet, pageSegs: readonly string[], also: ReadonlySet<string> = new Set()): (fileSegs: readonly string[]) => boolean {
   const reads = readerCheck(db, rules)
-  const readers = activePeople(db).filter((p) => reads(p, pageSegs))
+  // `also`: people the page's own file share lets in besides (a dashboard bound to a sheet: artifacts/sheet-bind.ts)
+  const readers = activePeople(db).filter((p) => reads(p, pageSegs) || also.has(p.id))
   return (fileSegs) => readers.some((p) => !reads(p, fileSegs))
 }
 

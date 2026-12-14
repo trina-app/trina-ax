@@ -37,7 +37,7 @@ import { brandState } from '../admin/brand'
 import { docRow, latestOf, openDoc, requestVisible, saveVersion, versionKept, versionsOf, type Opened } from './store'
 import { copyChecked, restoreChecked } from './tool'
 import { maskPictures, validateArtifact } from './validate'
-import { freshAtOpen, hasBindings } from './sheet-bind'
+import { freshAtOpen, hasBindings, hideNarrower } from './sheet-bind'
 import { audit } from '../admin/audit'
 import { fileSharesOf } from '../files/shares'
 import { getChatRuntime } from '../chat/runtime'
@@ -146,6 +146,9 @@ export async function artifactDocPages(ctx: AppContext, userId: string, id: stri
   // a dashboard bound to a sheet (sheet-bind.ts): the newest version with the sheet's values now, read with the caller's
   // own rights; an older version keeps the values it was saved with
   let data: ArtifactDocPages['data']
+  // the saved values of a sheet someone who reads the dashboard now cannot read: stand-ins, whatever the version
+  const hid = t && o.file.kind === 'dashboard' ? hideNarrower(ctx, t, content, o.doc.path) : null
+  if (hid) content = hid.content
   if (t && o.file.kind === 'dashboard' && o.version === o.latest && hasBindings(t, content)) {
     if (o2.refresh) {
       // (after the read check: someone who cannot open it gets the 404 first, never a 429)
@@ -156,7 +159,7 @@ export async function artifactDocPages(ctx: AppContext, userId: string, id: stri
       refreshes.set(userId, recent)
       if (refreshes.size > 10_000) for (const [k, ts] of refreshes) if (!ts.some((x) => at - x < 60_000)) refreshes.delete(k)
     }
-    const f = await freshAtOpen(ctx, c.user, t, content, { fresh: o2.refresh })
+    const f = await freshAtOpen(ctx, c.user, t, content, { fresh: o2.refresh, hidden: hid?.hidden })
     if (f) {
       content = f.content
       const v = versionsOf(ctx.db, id).find((x) => x.version === o.version)

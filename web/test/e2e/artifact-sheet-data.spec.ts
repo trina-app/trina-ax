@@ -1,7 +1,7 @@
 // A dashboard bound to a sheet in Drive (docs/decisions/20261214-artifacts-sheet-dashboards.md): the viewer's line above
 // the page says where the numbers come from ("… 매출 2026.xlsx에서 업데이트") with 새로고침, which asks the pages again with
-// refresh=1; someone who cannot open the sheet sees a quiet note with the saved date, never the file's name, and no
-// Refresh. The pages are the mock's unless $ARTIFACT_PAGES names a JSON of real ones ({ fresh, saved }: the server's
+// refresh=1; someone who cannot open the sheet sees tiles with no values and a quiet note, never the file's name, and
+// no Refresh. The pages are the mock's unless $ARTIFACT_PAGES names a JSON of real ones ({ fresh, saved }: the server's
 // renderer, for the owner's screenshots); screenshots go to $ARTIFACT_SHOTS when it is set.
 import fs from 'node:fs'
 import { expect, test, type Page } from '@playwright/test'
@@ -44,19 +44,18 @@ for (const size of [{ w: 1280, h: 860, name: 'desktop' }, { w: 390, h: 844, name
       await expect(line).toContainText(FILE)
     })
 
-    test('a sheet the viewer cannot open: the saved values, a quiet note, no file name, no Refresh', async ({ page }) => {
+    test('a sheet the viewer cannot open: no values, a quiet note, no file name, no Refresh', async ({ page }) => {
       await reset(page, { teamLocale: 'ko', usersFollowTeam: true })
       const id = (await (await post(page, '/__test/artifact-doc', {
         path: 'users/olga/Artifacts/월별 매출 현황.tboard', kind: 'dashboard', title: '월별 매출 현황', username: 'olga',
         ...(PAGES ? { pages: [PAGES.saved] } : {}),
-        sheetData: { fresh: 0, saved: 3, readAt: null, files: [], failed: [], savedAt: '2026-12-11T05:00:00.000Z' },
+        sheetData: { fresh: 0, saved: 3, hidden: 3, readAt: null, files: [], failed: [], savedAt: '2026-12-11T05:00:00.000Z' },
       })).json()).id as string
       await signIn(page)
       await page.goto(`/a/${id}`)
       await framed(page)
       const note = page.getByTestId('artifact-sheet-note')
-      await expect(note).toContainText('열 수 없는 파일')
-      await expect(note).toContainText('12월 11일')
+      await expect(note).toContainText('열 수 없는 파일의 데이터는 여기에 보여 드리지 않아요')
       await expect(page.getByTestId('artifact-sheet-data')).not.toContainText('.xlsx')
       await expect(page.getByTestId('artifact-sheet-refresh')).toHaveCount(0)
       await page.waitForTimeout(400)

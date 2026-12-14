@@ -130,11 +130,13 @@ function readAsk(grids: Grid[], names: Map<string, string>, a: RangeAsk): RangeR
     // a defined name of the workbook: "Data!$A$1:$C$10"
     const def = DEFINED_NAME.test(ref) ? names.get(ref.toLowerCase()) : undefined
     if (!def) return { ok: false, error: `"${a.range.slice(0, 60)}" is not a range like "A1:D13" or a name defined in the workbook` }
-    const at = def.lastIndexOf('!')
-    if (at < 0) return { ok: false, error: `the name "${ref}" is not a range of cells` }
-    sheetName = unquote(def.slice(0, at))
-    box = parseA1(def.slice(at + 1))
-    if (!box) return { ok: false, error: `the name "${ref}" is not one range of cells` }
+    // one area on one sheet of this workbook only: "Data!$A$1:$C$10" or "'My data'!A1:C10". Several areas ("A1:B2,D1:E2"),
+    // another workbook ("[1]Data!A1"), a formula or a constant: refused with the name alone (never what it refers to)
+    const m = /^('(?:[^']|'')+'|[^'!,()[\]"]+)!([$A-Za-z0-9:]+)$/.exec(def.trim())
+    if (!m) return { ok: false, error: `the name "${ref}" is not one range of cells on a sheet of this workbook` }
+    sheetName = unquote(m[1]!)
+    box = parseA1(m[2]!)
+    if (!box) return { ok: false, error: `the name "${ref}" is not one range of cells on a sheet of this workbook` }
   }
   let g: Grid | undefined
   if (sheetName === undefined || sheetName === '') g = grids[0]
@@ -182,11 +184,13 @@ export function sheetRangeRequest(input: Uint8Array): Uint8Array {
   return new TextEncoder().encode(JSON.stringify({ results: sheetRanges(head.ext, input.subarray(4 + n), asks) }))
 }
 
-/** The request's bytes (artifacts/sheet-bind.ts) */
-export function sheetRangeInput(ext: string, asks: RangeAsk[], bytes: Uint8Array): Uint8Array {
+/** The request's bytes (artifacts/sheet-bind.ts): one buffer, the header written and the file's `size` bytes left for
+ * `fill` to read into (no second copy of the file). */
+export async function sheetRangeInput(ext: string, asks: RangeAsk[], size: number, fill: (into: Uint8Array) => Promise<void>): Promise<Uint8Array> {
   const head = new TextEncoder().encode(JSON.stringify({ ext, asks }))
-  const out = new Uint8Array(4 + head.length + bytes.length)
+  const out = new Uint8Array(4 + head.length + size)
   new DataView(out.buffer).setUint32(0, head.length)
-  out.set(head, 4); out.set(bytes, 4 + head.length)
+  out.set(head, 4)
+  await fill(out.subarray(4 + head.length))
   return out
 }

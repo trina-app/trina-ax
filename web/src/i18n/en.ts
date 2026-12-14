@@ -8832,6 +8832,8 @@ export const en: Record<MessageKey, string> = {
   "artifactDoc.sheet.refreshing": "Refreshing…",
   "artifactDoc.sheet.noAccess": "Data from a file you can't open; showing the values saved on {date}.",
   "artifactDoc.sheet.someNoAccess": "Some data is from a file you can't open; those tiles show the values saved on {date}.",
+  "artifactDoc.sheet.hidden": "Data from a file you can't open isn't shown here.",
+  "artifactDoc.sheet.someHidden": "Some data is from a file you can't open; those tiles show no values.",
   "artifactDoc.sheet.failed": "Couldn't read {file} just now; showing the values saved on {date}.",
   "artifactDoc.prevPage": "Previous page",
   "artifactDoc.nextPage": "Next page",

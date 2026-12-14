@@ -16,13 +16,13 @@ import crypto from 'node:crypto'
 import * as XLSX from 'xlsx'
 import { sheetRanges, delimited } from '../../server/src/files/sheet-range'
 import { parseA1 } from '../../server/src/files/a1'
-import { cellsToSlot, HIDDEN_SHEET, maskBindings, resetSheetCache, setSheetReaderForTests } from '../../server/src/artifacts/sheet-bind'
+import { BIND_READS_PER_MINUTE, cellsToSlot, HIDDEN_SHEET, hiddenSheet, maskBindings, resetSheetCache, setSheetReaderForTests, standIn } from '../../server/src/artifacts/sheet-bind'
 import { ARTIFACT_SHEET_REFRESHES_PER_MINUTE, resetArtifactDocRestores } from '../../server/src/artifacts/http'
 import { runArtifactDoc } from '../../server/src/artifacts/tool'
 import { docRow, openDoc } from '../../server/src/artifacts/store'
 import { registerBuiltInTemplates } from '../../server/src/artifacts/templates'
 import { B1 } from '../../server/src/artifacts/templates/b1'
-import type { DashboardContent } from '../../server/src/artifacts/model'
+import { layoutSchema, type DashboardContent } from '../../server/src/artifacts/model'
 import { makeCApp, jsonBody, type CApp, type Person } from '../lib/c-app'
 
 setDefaultTimeout(60_000)
@@ -70,6 +70,17 @@ describe('1. the worker\'s ranges', () => {
     expect(noName).toMatchObject({ ok: false })
   })
 
+  test('a defined name of several areas, another workbook or a formula is refused, naming nothing it refers to', () => {
+    const b = book([['m', 'v'], ['a', 1]], { names: [{ Name: 'Two', Ref: 'Data!$A$1:$A$2,Data!$B$1:$B$2' }, { Name: 'Ext', Ref: '[1]Secret!$A$1' }, { Name: 'Calc', Ref: 'SUM(Data!A1:A2)' }, { Name: 'Quoted', Ref: "'Data'!$A$1:$B$2" }] })
+    const [two, ext, calc, quoted] = sheetRanges('xlsx', b, [{ range: 'Two' }, { range: 'Ext' }, { range: 'Calc' }, { range: 'Quoted' }])
+    for (const r of [two, ext, calc]) {
+      expect(r).toMatchObject({ ok: false, error: expect.stringContaining('not one range of cells on a sheet of this workbook') })
+      expect(JSON.stringify(r)).not.toContain('Secret')
+      expect(JSON.stringify(r)).not.toContain('Data')
+    }
+    expect(quoted).toEqual({ ok: true, sheet: 'Data', cells: [['m', 'v'], ['a', 1]] })
+  })
+
   test('at most 10,000 cells a range', () => {
     const rows = Array.from({ length: 2001 }, (_, i) => [i, i, i, i, i, i])
     const [r] = sheetRanges('xlsx', book(rows), [{ range: 'A1:F2001' }])
@@ -105,6 +116,24 @@ describe('2. cells to a slot', () => {
     expect(cellsToSlot(trend, { type: 'line' }, [[null, 'a'], ['x', 'n/a'], ['y', 2]])).toMatchObject({ error: expect.stringContaining('not a number') })
     expect((cellsToSlot(trend, { type: 'line' }, [[null, 'a'], ['x', '1,200'], ['y', '12.5%']]) as { value: { series: { values: number[] }[] } }).value.series[0]!.values).toEqual([1200, 12.5])
   })
+  test('stand-ins: the tile\'s own words, every value a dash, and the template lays them out', () => {
+    const donut = B1.layouts.breakdown!.slots.chart as Parameters<typeof cellsToSlot>[0]
+    expect(standIn(stat, { label: 'Payroll', value: 9100, delta: '+3', unit: 'M' })).toEqual({ label: 'Payroll', value: '—', unit: 'M' })
+    expect(JSON.stringify(standIn(table, { caption: 'c', columns: ['Name', 'Salary'], rows: [['Kim', 9100]] }))).not.toMatch(/Kim|Salary|9100/)
+    const d = standIn(donut, { type: 'donut', title: 'Mix', labels: ['A'], series: [{ name: 'S', values: [3] }] }) as { type: string; series: unknown[] }
+    expect(d.type).toBe('donut')
+    expect(d.series).toHaveLength(1)
+    const board: DashboardContent = { tiles: [
+      { layout: 'kpi', w: 1, slots: { stat: standIn(stat, { label: 'Total' }) } },
+      { layout: 'trend', w: 2, slots: { title: 'T', chart: standIn(trend, { type: 'line' }) } },
+      { layout: 'breakdown', w: 1, slots: { title: 'B', chart: d } },
+      { layout: 'table', w: 2, slots: { title: 'P', table: standIn(table, {}) } },
+    ] }
+    for (const tl of board.tiles) expect(layoutSchema(B1.layouts[tl.layout]!).safeParse(tl.slots).success).toBe(true)
+    expect(B1.print!.problems!(board)).toEqual([])
+    expect(B1.print!.html(board, { lang: 'en', title: 'x', fontCss: '' })).toContain('—')
+  })
+
   test('a KPI: one cell, or the value and its change; the label from the slot or the sheet', () => {
     expect(cellsToSlot(stat, { label: 'Revenue', unit: 'M' }, [[33.4, 0.5]])).toEqual({ value: { label: 'Revenue', unit: 'M', value: 33.4, delta: '+0.5' } })
     expect(cellsToSlot(stat, {}, [['Revenue', 12, '-3%']])).toEqual({ value: { label: 'Revenue', value: 12, delta: '-3%' } })
@@ -205,13 +234,16 @@ describe('4. opening', () => {
     expect(((openDoc(A.ctx, A.toolCtx('alice'), board).file.content as DashboardContent).tiles[2]!.slots.table as { rows: unknown[][] }).rows[0]).toEqual(['Pro', 5, CANARY])
   })
 
-  test('a viewer through the dashboard\'s share who cannot open the sheet: the saved values, and nothing about the file', async () => {
+  test('a viewer through the dashboard\'s share who cannot open the sheet: stand-ins, and nothing about the file', async () => {
     const s = await share('alice', docRow(A.ctx.db, board)!.path, { add: [{ subjectType: 'user', subjectId: 'bob' }] })
     expect(s.status).toBe(200)
     const r = await pages(board, 'bob')
     expect(r.status).toBe(200)
-    expect(r.body.data).toMatchObject({ fresh: 0, saved: 3, files: [], failed: [], readAt: null })
+    expect(r.body.data).toMatchObject({ fresh: 0, saved: 3, hidden: 3, files: [], failed: [], readAt: null })
     const text = JSON.stringify(r.body)
+    // the saved values are the sheet's: bob may not see them either (sheet-bind.ts hideNarrower)
+    expect(text).not.toContain(CANARY)
+    expect(html(r)).toContain('—')
     expect(text).not.toContain('.xlsx')
     expect(text).not.toContain(`Sales ${CANARY}`)
     expect(text).not.toContain('users/alice')
@@ -228,19 +260,24 @@ describe('4. opening', () => {
     const r = await pages(board, 'bob')
     expect(r.body.data).toMatchObject({ fresh: 3, files: [path.basename(SHEET)] })
     await share('alice', SHEET, { remove: [{ subjectType: 'user', subjectId: 'bob' }] })
-    expect((await pages(board, 'bob')).body.data).toMatchObject({ fresh: 0, saved: 3 })
+    expect((await pages(board, 'bob')).body.data).toMatchObject({ fresh: 0, saved: 3, hidden: 3 })
   })
 
-  test('an older version keeps the values it was saved with', async () => {
+  test('an older version keeps the values it was saved with; a save while bob is on the share keeps none', async () => {
     const o = openDoc(A.ctx, A.toolCtx('alice'), board)
     const e = await call({ action: 'edit', id: board, base: o.latest, patch: [{ op: 'set', path: '/tiles/1/slots/title', value: 'Revenue by month' }] })
     expect(e.isError).toBeFalsy()
-    // v2 was saved from the sheet as it was then (105)
+    // v2 was saved while bob reads the dashboard but not the sheet: stand-ins in the file, never the sheet's values
     const v2 = openDoc(A.ctx, A.toolCtx('alice'), board).file.content as DashboardContent
-    expect((v2.tiles[2]!.slots.table as { rows: unknown[][] }).rows[0]).toEqual(['Pro', 105, CANARY])
-    const r = await pages(board, 'alice', '?version=1')
-    expect(r.body.data).toBeUndefined()
-    expect(html(r)).not.toContain('105')
+    expect(v2.tiles[2]!.slots.table).toEqual(standIn(B1.layouts.table!.slots.table as never, { columns: ['Product'], rows: [] }))
+    expect(JSON.stringify(v2.tiles[2]!.slots.table)).toMatch(/^\{"columns":\["—"(,"—")*\],"rows":\[\["—"/)
+    expect(v2.tiles[0]!.slots.stat).toEqual({ label: 'Total', value: '—' })
+    expect(JSON.stringify(v2.tiles.map((t) => t.slots))).not.toContain(CANARY)
+    // alice still sees it fresh; v1 (older) is drawn from what it saved, never fresh
+    expect((await pages(board, 'alice')).body.data).toMatchObject({ fresh: 3, hidden: 0 })
+    const v1 = await pages(board, 'alice', '?version=1')
+    expect(v1.body.data).toBeUndefined()
+    expect(html(v1)).not.toContain('105')
   })
 
   test('a sheet replaced outside the app is noticed: the saved values, and the owner is told', async () => {
@@ -254,7 +291,7 @@ describe('4. opening', () => {
     expect(html(r)).not.toContain('505')
     // bob (no access) is told nothing about it
     const b = await pages(board, 'bob')
-    expect(b.body.data).toMatchObject({ fresh: 0, saved: 3, failed: [] })
+    expect(b.body.data).toMatchObject({ fresh: 0, saved: 3, hidden: 3, failed: [] })
     expect(JSON.stringify(b.body)).not.toContain('.xlsx')
   })
 
@@ -282,21 +319,99 @@ describe('4. opening', () => {
 })
 
 describe('5. copies and edit sessions', () => {
-  test('Make a copy by someone who cannot open the sheet: the values stay, the bindings go', async () => {
+  test('Make a copy by someone who cannot open the sheet: the stand-ins stay, the bindings go', async () => {
     resetArtifactDocRestores()
     const r = await A.json(`/api/artifact-docs/${board}/copy`, { as: 'bob', ...jsonBody({}) })
     expect(r.status).toBe(200)
     const copy = openDoc(A.ctx, A.toolCtx('bob'), r.body.id).file.content as DashboardContent
     expect(copy.tiles.every((t) => !t.bind)).toBe(true)
     expect(JSON.stringify(copy)).not.toContain('users/alice')
+    expect(JSON.stringify(copy)).not.toContain(CANARY)
   })
 
-  test('an edit session masks a sheet the editor cannot open', () => {
+  test('an edit session masks a sheet the editor cannot open; nobody sees the link', () => {
     const o = openDoc(A.ctx, A.toolCtx('alice'), board)
     const hidden: string[] = []
-    const m = maskBindings(B1, o.file.content, () => false, hidden) as DashboardContent
-    expect(m.tiles.every((t) => t.bind?.file === HIDDEN_SHEET && t.bind.range === 'A1' && !t.bind.sheet)).toBe(true)
+    const m = maskBindings(A.ctx, B1, o.file.content, () => false, hidden) as DashboardContent
+    expect(m.tiles.map((t) => t.bind?.file)).toEqual([hiddenSheet(0), hiddenSheet(1), hiddenSheet(2)])
+    expect(m.tiles.every((t) => t.bind!.range === 'A1' && !t.bind!.sheet && !t.bind!.link)).toBe(true)
     expect(hidden).toContain(SHEET)
     expect(JSON.stringify(m.tiles.map((t) => t.bind))).not.toContain(CANARY)
+    // one who can read it: the path, sheet and range, never the link
+    const mine = maskBindings(A.ctx, B1, o.file.content, () => true, []) as DashboardContent
+    expect(mine.tiles.every((t) => t.bind!.file === SHEET && !t.bind!.link)).toBe(true)
+  })
+
+  test('an edit that leaves a placeholder keeps that binding; a stray placeholder is a problem', async () => {
+    const o = openDoc(A.ctx, A.toolCtx('alice'), board)
+    const before = (o.file.content as DashboardContent).tiles.map((t) => t.bind!.link)
+    const e = await call({ action: 'edit', id: board, base: o.latest, patch: [{ op: 'set', path: '/tiles/2/bind', value: { file: hiddenSheet(2), range: 'A1' } }, { op: 'set', path: '/tiles/0/bind', value: { file: hiddenSheet(0), range: 'A1' } }] })
+    expect(e.isError).toBeFalsy()
+    const after = openDoc(A.ctx, A.toolCtx('alice'), board).file.content as DashboardContent
+    expect(after.tiles.map((t) => t.bind!.link)).toEqual(before)
+    expect(after.tiles[2]!.bind!.range).toBe('A9:C11')
+    const o2 = openDoc(A.ctx, A.toolCtx('alice'), board)
+    const bad = await call({ action: 'edit', id: board, base: o2.latest, patch: [{ op: 'set', path: '/tiles/1/bind', value: { file: hiddenSheet(7), range: 'A1' } }] })
+    expect(bad.isError).toBe(true)
+    expect(bad.text).toContain('placeholder')
+    expect(HIDDEN_SHEET).toMatch(/^\.artifact-hidden\//)
+  })
+})
+
+describe('6. reading: checks first, one read at a time, limits', () => {
+  test('someone who cannot open the sheet never makes the server look at it (the pin stays as it was)', async () => {
+    const o = openDoc(A.ctx, A.toolCtx('alice'), board)
+    const link = (o.file.content as DashboardContent).tiles[0]!.bind!.link!
+    const abs = path.join(A.team, SHEET)
+    // the file replaced outside the app: an open by bob must not be the one that finds it (and marks the pin dead)
+    const tmp = abs + '.swap'
+    fs.writeFileSync(tmp, sales(700))
+    fs.renameSync(tmp, abs)
+    resetSheetCache()
+    await pages(board, 'bob', '')
+    expect((A.ctx.db.query('SELECT state FROM file_shares WHERE id = ?').get(link) as { state: string }).state).toBe('live')
+    // alice's open finds it
+    const a = await pages(board, 'alice', '')
+    expect(a.body.data).toMatchObject({ fresh: 0, failed: [path.basename(SHEET)] })
+    expect((A.ctx.db.query('SELECT state FROM file_shares WHERE id = ?').get(link) as { state: string }).state).toBe('dead')
+    // bound again for the next tests
+    const c = openDoc(A.ctx, A.toolCtx('alice'), board)
+    const patch = (c.file.content as DashboardContent).tiles.map((t, i) => ({ op: 'set', path: `/tiles/${i}/bind`, value: { file: SHEET, range: t.bind!.range } }))
+    expect((await call({ action: 'edit', id: board, base: c.latest, patch })).isError).toBeFalsy()
+  })
+
+  test('viewers opening at once share one read; a person\'s cache-missing reads are limited', async () => {
+    let n = 0
+    let release!: () => void
+    const gate = new Promise<void>((r) => (release = r))
+    setSheetReaderForTests(async (_e, _b, asks) => { n++; await gate; return asks.map(() => ({ ok: true as const, sheet: 'Data', cells: [[1]] })) })
+    try {
+      resetSheetCache()
+      const both = Promise.all([pages(board, 'alice'), pages(board, 'alice')])
+      await new Promise((r) => setTimeout(r, 50))
+      release()
+      await both
+      expect(n).toBe(1)
+      resetSheetCache()
+      resetArtifactDocRestores()
+      for (let i = 0; i < BIND_READS_PER_MINUTE; i++) { resetSheetCache(true); await pages(board, 'alice') }
+      const before = n
+      resetSheetCache(true)
+      const r = await pages(board, 'alice')
+      expect(n).toBe(before)
+      expect(r.body.data).toMatchObject({ fresh: 0, failed: [path.basename(SHEET)] })
+    } finally { setSheetReaderForTests(null); resetSheetCache() }
+  })
+
+  test('values too long for their box at open: the saved ones (the template\'s fitter decides)', async () => {
+    setSheetReaderForTests(async (_e, _b, asks) => asks.map((a) => ({ ok: true as const, sheet: 'Data', cells: a.range === 'A9:C11' ? [['Product', 'Units', 'Note'], ['x'.repeat(200), 1, 'y'.repeat(200)]] : a.range === 'B6:B7' ? [[1], [2]] : [[null, 'R'], ['a', 1], ['b', 2]] })))
+    try {
+      resetSheetCache()
+      const r = await pages(board, 'alice')
+      expect(r.status).toBe(200)
+      expect(html(r)).not.toContain('x'.repeat(200))
+      // the table's tile shows its saved value; the other two are fresh (their file is named once, as read)
+      expect(r.body.data).toMatchObject({ fresh: 2, saved: 1, files: [path.basename(SHEET)] })
+    } finally { setSheetReaderForTests(null); resetSheetCache() }
   })
 })

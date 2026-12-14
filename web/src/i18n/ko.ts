@@ -8828,6 +8828,8 @@ export const ko = {
   "artifactDoc.sheet.refreshing": "새로고침 중…",
   "artifactDoc.sheet.noAccess": "열 수 없는 파일의 데이터예요. {date}에 저장된 값을 보여 드려요.",
   "artifactDoc.sheet.someNoAccess": "일부 데이터는 열 수 없는 파일에서 와요. 그 타일은 {date}에 저장된 값을 보여 드려요.",
+  "artifactDoc.sheet.hidden": "열 수 없는 파일의 데이터는 여기에 보여 드리지 않아요.",
+  "artifactDoc.sheet.someHidden": "일부 데이터는 열 수 없는 파일에서 와요. 그 타일에는 값을 보여 드리지 않아요.",
   "artifactDoc.sheet.failed": "지금은 {file}을(를) 읽지 못했어요. {date}에 저장된 값을 보여 드려요.",
   "artifactDoc.prevPage": "이전 페이지",
   "artifactDoc.nextPage": "다음 페이지",

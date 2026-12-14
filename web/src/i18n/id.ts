@@ -8827,6 +8827,8 @@ export const id: Record<MessageKey, string> = {
   "artifactDoc.sheet.refreshing": "Memuat ulang…",
   "artifactDoc.sheet.noAccess": "Data dari file yang tidak dapat Anda buka; menampilkan nilai yang disimpan pada {date}.",
   "artifactDoc.sheet.someNoAccess": "Sebagian data dari file yang tidak dapat Anda buka; ubin tersebut menampilkan nilai yang disimpan pada {date}.",
+  "artifactDoc.sheet.hidden": "Data dari file yang tidak dapat Anda buka tidak ditampilkan di sini.",
+  "artifactDoc.sheet.someHidden": "Sebagian data dari file yang tidak dapat Anda buka; ubin tersebut tidak menampilkan nilai.",
   "artifactDoc.sheet.failed": "Tidak dapat membaca {file} saat ini; menampilkan nilai yang disimpan pada {date}.",
   "artifactDoc.prevPage": "Halaman sebelumnya",
   "artifactDoc.nextPage": "Halaman berikutnya",

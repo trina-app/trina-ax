@@ -39,7 +39,8 @@
 // - A dashboard bound to a sheet in Drive (phase 2; docs/decisions/20261214-artifacts-sheet-dashboards.md): /pages draws
 //   the newest version with the sheet's values now, read with the viewer's own rights, and says so in `data`. A line
 //   above the page: "Updated 14:02 from Sales 2026.xlsx" with Refresh (reads again), or, where the viewer cannot open
-//   the sheet, a quiet note that the values are the ones saved on <date> (never the file's name).
+//   the sheet, a quiet note (never the file's name): those tiles show no values (`hidden`: the sheet is narrower than
+//   the dashboard's readers), or the values saved on <date>.
 // Someone who cannot open it, and an unknown id, get one "not found" card (the server's 404 says nothing more), with
 // Request access: the server answers it the same for both, and the request names only the link. One in the trash says
 // so, with the way to Files › Trash, only to someone the server says may see it there.
@@ -763,7 +764,10 @@ function SheetDataLine({ data, refreshing, onRefresh }: { data: ArtifactDocBound
   const date = formatMonthDay(data.savedAt, locale)
   const file = data.files[0] ?? ''
   const notes: string[] = []
+  // `hidden`: tiles whose sheet someone who reads the dashboard cannot open show no values at all (a dash)
+  const hidden = data.hidden ?? 0
   if (data.failed.length) notes.push(t('artifactDoc.sheet.failed', { file: data.failed[0]!, date }))
+  else if (hidden > 0) notes.push(t(data.fresh > 0 || hidden < data.saved ? 'artifactDoc.sheet.someHidden' : 'artifactDoc.sheet.hidden'))
   else if (data.saved > 0) notes.push(t(data.fresh > 0 ? 'artifactDoc.sheet.someNoAccess' : 'artifactDoc.sheet.noAccess', { date }))
   return (
     <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-line-soft bg-surface px-3 py-2 text-xs text-muted md:px-4" data-testid="artifact-sheet-data">
