@@ -80,7 +80,7 @@ import { ComposerNotices } from '../composer/ComposerNotices'
 import { enterSends, composing } from '../composer/keys'
 import { sendTyping, TypingSender } from '../../lib/roomTyping'
 import { RoomTypingLine } from './RoomTypingLine'
-import { MessageLinkChoice, useLinkChoice } from './MessageLinkChoice'
+import { linkSendPlan, MessageLinkPrompt, useLinkChoice, type LinkPlan } from './MessageLinkChoice'
 import { useSlashMenu } from './useSlashMenu'
 import { isInvite, parseInvite, slashQuery, type RoomCommand } from '../../lib/roomCommands'
 import { isProjectRoom } from '../../lib/rooms'
@@ -438,8 +438,19 @@ export function RoomComposer({ roomId, threadRootId = null, members, meId, onSen
   // a command runs with the files left where they are (they go with the next message)
   const canSend = command ? !inviting && !voice.busy : (body.length > 0 || ready.length > 0) && files.every((f) => f.status === 'done') && text.length <= ROOM_MESSAGE_MAX && !voice.busy
 
-  // links to messages some readers here cannot see: Slack's "Only show link" / "Show message" (MessageLinkChoice.tsx)
-  const linkChoice = useLinkChoice(roomId, threadRootId, text)
+  // links to messages some readers here cannot see: at Send, "Show this message to everyone here?" or the reason it
+  // cannot go (MessageLinkChoice.tsx). A reply that also goes to the room is read by the whole room
+  const linkChoice = useLinkChoice(roomId, threadRootId && !alsoInRoom ? threadRootId : null, editing ? '' : text)
+  const [linkAsk, setLinkAsk] = useState<{ text: string; plan: Exclude<LinkPlan, { kind: 'send' }> } | null>(null)
+  // the text changed: the question goes (the next Send asks about the text as it is)
+  const linkPlan = linkAsk && linkAsk.text === text ? linkAsk.plan : null
+  // what Send started with: anything changed during the check (text, files, "also to the room"), and the next Send asks
+  // about the box as it is then
+  const typed = useRef({ text, files, alsoInRoom })
+  typed.current = { text, files, alsoInRoom }
+  // a link send in progress (from Send until the box is emptied): a second press is no second send
+  const checking = useRef(false)
+  useEffect(() => { checking.current = false }, [text, files])
   const all = mention.mentionsAll()
   // the question shows while the message still has "@전체" (taken out, there is nothing to ask, and a later one asks anew)
   const ask = asking && all
@@ -448,9 +459,9 @@ export function RoomComposer({ roomId, threadRootId = null, members, meId, onSen
   }, [all])
   /** "/invite @name …": the people named are added (the call Add people makes); each refusal is one line in the box */
   const runInvite = async () => {
-    const typed = text
+    const asTyped = text
     if (invitingNow.current) return
-    // (a line after the server answers goes with the text in the box then: the person may have typed meanwhile)
+    // (a line after the server answers goes with the text in the box then: the person may have asTyped meanwhile)
     const say = (words: string, tone: 'error' | 'info' = 'error', forText = latest.current) => setNote({ text: words, for: forText, tone })
     const room = roomNow
     if (!mayInvite || !room) {
@@ -467,7 +478,7 @@ export function RoomComposer({ roomId, threadRootId = null, members, meId, onSen
       const here = (useRooms.getState().members[roomId] ?? []).map((m) => m.user)
       const team = usePeople.getState().people ?? []
       const known = [...team, ...here, ...(me ? [{ id: me.user.id, name: me.user.name }] : [])]
-      const { ids, unknown } = parseInvite(typed, mention.inputProps.tokens, known)
+      const { ids, unknown } = parseInvite(asTyped, mention.inputProps.tokens, known)
       if (unknown.length) return say(t('rooms.slash.unknown', { names: unknown.join(', ') }))
       if (!ids.length) return say(t('rooms.slash.inviteEmpty'))
       const nameOf = (id: string) => team.find((p) => p.id === id)?.name ?? known.find((p) => p.id === id)?.name ?? id
@@ -492,24 +503,54 @@ export function RoomComposer({ roomId, threadRootId = null, members, meId, onSen
         return say(errorText(e, locale, t('error.network')))
       }
       // done: the room shows the "invited" line; the box is empty again, with who was here already
-      if (latest.current === typed) {
+      if (latest.current === asTyped) {
         setText('')
         mention.reset()
       }
-      if (alreadyText) say(alreadyText, 'info', latest.current === typed ? '' : latest.current)
+      if (alreadyText) say(alreadyText, 'info', latest.current === asTyped ? '' : latest.current)
       input.current?.focus()
     } finally {
       invitingNow.current = false
       setInviting(false)
     }
   }
-  const submit = (sure = false) => {
+  /** `sure`: "@전체" answered; `answer`: the link question answered (Show to everyone, or Send link only) */
+  const submit = async (sure = false, answer?: 'share' | 'link') => {
     if (!canSend) return
     if (command) return void runInvite()
     if (all && askAll && members.length >= MENTION_ALL_CONFIRM && !sure) {
       setAsking(true)
       return
     }
+    // links some here cannot see: Slack's question at Send, never skipped (the owner, 2026-12-14). The answer is checked
+    // now (check(): the one made while typing if still fresh, else the one on its way or a new one)
+    let showMessages: string[] = []
+    let linkOnly = false
+    if (linkChoice.links.length) {
+      const now = typed.current
+      const asked = linkPlan
+      if (checking.current) return
+      checking.current = true
+      let items: Awaited<ReturnType<typeof linkChoice.check>>
+      try { items = await linkChoice.check() } catch { items = null }
+      // the box changed meanwhile: the next Send asks about it as it is
+      const was = typed.current
+      if (was.text !== now.text || was.files !== now.files || was.alsoInRoom !== now.alsoInRoom) { checking.current = false; return }
+      const plan = linkSendPlan(linkChoice.links, items)
+      if (plan.kind !== 'send') {
+        // asked again when the answer is not the one shown (a fresh check found other messages to show)
+        const same = asked?.kind === 'ask' && plan.kind === 'ask' && asked.share.length === plan.share.length && plan.share.every((id) => asked.share.includes(id))
+        if (!answer || (answer === 'share' && !same)) {
+          checking.current = false
+          setAsking(false)
+          setLinkAsk({ text: now.text, plan })
+          return
+        }
+        showMessages = answer === 'share' && plan.kind === 'ask' ? plan.share : []
+        linkOnly = true
+      }
+    }
+    setLinkAsk(null)
     // sent with "Don't ask again" ticked: from now on "@전체" goes without the question, in every room (a refusal says so
     // and the next one asks again)
     if (sure && noAsk) {
@@ -519,8 +560,8 @@ export function RoomComposer({ roomId, threadRootId = null, members, meId, onSen
     setAsking(false)
     // "stopped" before the message, so nobody sees it arrive under "… is typing"
     typing.stop()
-    useRooms.getState().send(roomId, { body, mentions: mention.mentions(), ...(all ? { mentionsAll: true } : {}), files: ready.map((f) => f.roomFile!), threadRootId, alsoInRoom: !!threadRootId && alsoInRoom, ...(linkChoice.showMessages.length ? { showMessages: linkChoice.showMessages } : {}) })
-    linkChoice.reset()
+    useRooms.getState().send(roomId, { body, mentions: mention.mentions(), ...(all ? { mentionsAll: true } : {}), files: ready.map((f) => f.roomFile!), threadRootId, alsoInRoom: !!threadRootId && alsoInRoom, ...(showMessages.length ? { showMessages } : {}), ...(linkOnly ? { linkOnly: true } : {}) })
+    linkChoice.invalidate()
     setText('')
     setFiles([])
     mention.reset()
@@ -588,6 +629,13 @@ export function RoomComposer({ roomId, threadRootId = null, members, meId, onSen
       return true
     }
     // the question about "@전체": Esc puts it away, Enter answers it as 보내기
+    // the link question: Esc in the text puts it away too (nothing is sent)
+    if (linkPlan && e.key === 'Escape' && !composing(e)) {
+      e.preventDefault()
+      e.stopPropagation()
+      setLinkAsk(null)
+      return true
+    }
     if (ask && e.key === 'Escape' && !composing(e)) {
       e.preventDefault()
       e.stopPropagation()
@@ -603,7 +651,7 @@ export function RoomComposer({ roomId, threadRootId = null, members, meId, onSen
       tokens={slash.aria ? { ...mention.inputProps, ...slash.aria } : mention.inputProps}
       keys={keys}
       voice={editing ? undefined : voice}
-      onSend={() => submit(ask)}
+      onSend={() => void submit(ask)}
       aria-label={editing ? t('rooms.editLabel') : t('composer.label')}
       placeholder={placeholder}
       // not disabled: the focus stays in the box while the words are on their way
@@ -726,13 +774,22 @@ export function RoomComposer({ roomId, threadRootId = null, members, meId, onSen
               <Button size="sm" variant="ghost" onClick={() => { setAsking(false); setNoAsk(false); input.current?.focus() }} data-testid="room-mention-all-cancel">
                 {t('common.cancel')}
               </Button>
-              <Button size="sm" variant="primary" onClick={() => submit(true)} disabled={!canSend} data-testid="room-mention-all-send">
+              <Button size="sm" variant="primary" onClick={() => void submit(true)} disabled={!canSend} data-testid="room-mention-all-send">
                 {t('chat.send')}
               </Button>
             </div>
           </div>
         )}
-        {!voice.recording && !editing && <MessageLinkChoice choice={linkChoice} />}
+        {linkPlan && !voice.recording && !editing && (
+          <MessageLinkPrompt
+            plan={linkPlan}
+            items={linkChoice.items}
+            onShare={() => void submit(true, 'share')}
+            onLinkOnly={() => void submit(true, 'link')}
+            onRetry={() => void submit(true)}
+            onCancel={() => { setLinkAsk(null); input.current?.focus() }}
+          />
+        )}
         {files.length > 0 && !editing && (
           // centred on the row: a file's compact chip beside a picture's 64 px square keeps its own height; the box's
           // pictures are one pane of the image viewer (← →)
@@ -802,7 +859,7 @@ export function RoomComposer({ roomId, threadRootId = null, members, meId, onSen
       </>}
       field={field}
       start={editing ? undefined : clip}
-      send={{ can: canSend, onSend: () => submit(ask), testId: 'room-send' }}
+      send={{ can: canSend, onSend: () => void submit(ask), testId: 'room-send' }}
       // an edit: ✕ and ✓ in place of the mic and send
       replaceEnd={editing ? editControls : undefined}
       below={<>
