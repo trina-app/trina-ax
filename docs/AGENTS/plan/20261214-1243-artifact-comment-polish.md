@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-14 12:43
 - Branch: `fix/artifact-comment-polish`
-- Status: in progress
+- Status: done
 - Where: server/src/artifacts (C), web/src (artifact viewer, comments, template picker), web/src/i18n. Why: minor
   issues found in today's QA walk of artifact comments, direct edit and team templates.
 - Version impact: patch. These are bug fixes and wording changes with no new feature and no API break.
@@ -55,4 +55,7 @@ the changed components, and `bun run check:i18n`.
 
 ## Result
 
-(at the end)
+Built as planned. Labels are stored as before and changed only when read (shownLabel), so no migration was needed. The
+picker's layout words moved to web/src/lib/templateLayouts.ts so a root unit test can check them against S1, S2, S3, B1
+and B2. An independent review found no must-fix or should-fix issues. Two nits were fixed: the comments reload after an
+"already applied" refusal, and the Indonesian "applying" text no longer matches "applied".
