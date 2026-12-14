@@ -15,9 +15,11 @@
 // The viewer's routes open with { grants: true } (store.ts openDoc): someone the artifact's file is shared with opens it
 // through that share (decision docs/decisions/20261209-artifacts-share.md). They never see its path; an edit grant may
 // restore. The chat cards stay on the folder rules (a chat's own artifacts).
+//   text      direct text editing of a document (phase 2, direct-edit.ts): its text fields, a typed Save as a new
+//             version, and the person's edit hold while they type (edit needed, as for edits; 403 read_only for a reader)
 //   export    one version as PowerPoint, PDF or Word (export.ts: built from the content with the requester's pictures,
 //             kept per version), opened like the pages; the formats this server can build are meta's `exports`
-import { ArtifactDocExport, FILE_REQUESTS_PER_HOUR, isTeamTemplateId, type AdminTeamTemplatePreview, type ArtifactDocCard, type ArtifactDocEdit, type ArtifactDocEdits, type ArtifactDocMeta, type ArtifactDocPages, type ArtifactDocVersions, type Locale } from '@mycel/shared/api'
+import { ArtifactDocExport, FILE_REQUESTS_PER_HOUR, isTeamTemplateId, type AdminTeamTemplatePreview, type ArtifactDocCard, type ArtifactDocEdit, type ArtifactDocEdits, type ArtifactDocMeta, type ArtifactDocPages, type ArtifactDocVersions, type Locale, type ArtifactDocText, type ArtifactDocTextHold, type ArtifactDocTextSave } from '@mycel/shared/api'
 import type { AppContext } from '../context'
 import { TurnFiles, type ToolCtx } from '../files/service'
 import { HttpError } from '../http/errors'
@@ -31,13 +33,15 @@ import { exportArtifactDoc, exportFormats } from './export'
 import type { PageContent, SlidesContent } from './model'
 import { brandVars, pageForReader } from './page'
 import { brandState } from '../admin/brand'
-import { docRow, latestOf, openDoc, requestVisible, versionKept, versionsOf, type Opened } from './store'
+import { docRow, latestOf, openDoc, requestVisible, saveVersion, versionKept, versionsOf, type Opened } from './store'
 import { copyChecked, restoreChecked } from './tool'
-import { maskPictures } from './validate'
+import { maskPictures, validateArtifact } from './validate'
 import { audit } from '../admin/audit'
 import { fileSharesOf } from '../files/shares'
 import { getChatRuntime } from '../chat/runtime'
-import { activeEdits, aiAnswersFor, ARTIFACT_EDIT, editLimitHit, queueEdit, restoringNow, setEditCheck, settleDoc, withRestoreLock, type EditRow } from './edit-session'
+import { activeEdits, aiAnswersFor, aiEditRunning, ARTIFACT_EDIT, editLimitHit, heldNow, holdDoc, queueEdit, releaseHold, restoringNow, setEditCheck, settleDoc, withDirectSaveLock, withRestoreLock, type EditRow } from './edit-session'
+import { applyTextEdits, directSaveLimit, directTry, problemOf, textFields } from './direct-edit'
+import type { DocumentContent } from './model'
 
 /** restores a person may make in a minute (as chat artifacts: tools/artifact.ts ARTIFACT_RESTORES_PER_MINUTE) */
 export const ARTIFACT_DOC_RESTORES_PER_MINUTE = 30
@@ -118,6 +122,7 @@ export function artifactDocVersions(ctx: AppContext, userId: string, id: string)
     askedBy: nameOf(v.asked_by),
     request: requestVisible(o.doc, v, userId) ? v.request : null,
     restoredFrom: v.restored_from,
+    direct: v.direct === 1,
     // an applied comment's author (migration 376): "from <name>'s comment"
     fromComment: nameOf(v.comment_by ?? null),
     kept: versionKept(ctx.db, o.doc, v, o.latest),
@@ -188,7 +193,7 @@ export async function restoreArtifactDocByPerson(ctx: AppContext, userId: string
   if (restores.size > 10_000) for (const [k, ts] of restores) if (!ts.some((x) => at - x < 60_000)) restores.delete(k)
   let r
   // the artifact's lock (§7.2): refused while an AI edit runs or waits, and no edit starts while this is saved
-  try { r = await withRestoreLock(ctx, id, () => new HttpError('conflict', undefined, { params: { reason: 'busy' } }), () => restoreChecked(ctx, c, id, version, undefined, { grants: true })) } catch (e) { throw httpOf(e) }
+  try { r = await withRestoreLock(ctx, id, () => new HttpError('conflict', undefined, { params: { reason: 'busy' } }), () => restoreChecked(ctx, c, id, version, undefined, { grants: true }), userId) } catch (e) { throw httpOf(e) }
   if (r.kind === 'already') throw new HttpError('conflict', undefined, { params: { reason: 'already_newest' } })
   // checked like an edit as the person restoring: a picture they cannot open does not come back. The viewer names it by
   // its file name only (the path is in the version's content, which they may read; the picture's bytes they may not)
@@ -364,8 +369,9 @@ export function startArtifactDocEdit(ctx: AppContext, userId: string, id: string
   if (hit) throw new HttpError('rate_limited', undefined, { retryAfter: hit.retryAfter, params: { limit: hit.limit } })
   settleDoc(ctx, id)
   const waiting = activeEdits(ctx.db, id).filter((r) => r.status === 'queued').length
-  // a person's restore being saved holds the lock like a running edit: the queue's room is the same then
-  const running = activeEdits(ctx.db, id).some((r) => r.status === 'running') || restoringNow(id)
+  // a person's restore being saved, or a person typing in the edit mode, holds the lock like a running edit: the queue's
+  // room is the same then
+  const running = activeEdits(ctx.db, id).some((r) => r.status === 'running') || restoringNow(id) || heldNow(id)
   if (running && waiting >= ARTIFACT_EDIT.queueMax) throw new HttpError('conflict', undefined, { params: { reason: 'queue_full' } })
   const rt = getChatRuntime(ctx)
   if (!aiAnswersFor(ctx, rt, ctx.files.principal(userId), locale)) throw new HttpError('conflict', undefined, { params: { reason: 'no_ai' } })
@@ -374,6 +380,82 @@ export function startArtifactDocEdit(ctx: AppContext, userId: string, id: string
   const pos = row.status === 'queued' ? after.filter((r) => r.status === 'queued').findIndex((r) => r.id === row.id) + 1 : null
   const now = after.find((r) => r.id === row.id) ?? row
   return { edit: editView(ctx, now, userId, pos && pos > 0 ? pos : null) }
+}
+
+// ---------------------------------------------------------------- direct text editing (phase 2)
+
+/** May `userId` type into the document `id` now: open it (also through a grant), not a guest, write by the folder rules
+ * or an edit grant (403 read_only otherwise: the same rule as the request box), a document of a template on this
+ * server, its file the app's own (not changed outside). A confidential document may be edited: no AI and no request
+ * words are involved, and the version stays in its own file. */
+function docEditorOf(ctx: AppContext, userId: string, id: string): { c: ToolCtx; o: Opened } {
+  const { c, o } = open(ctx, userId, id)
+  if (c.user.role === 'guest') throw new HttpError('forbidden', undefined, { params: { reason: 'guest' } })
+  if (!o.writer && (o.via === 'grant' || !canWrite(ctx, c, o.doc.path))) throw new HttpError('forbidden', undefined, { params: { reason: 'read_only' } })
+  if (o.file.kind !== 'document') throw new HttpError('conflict', undefined, { params: { reason: 'not_document' } })
+  if (!resolveTemplate(ctx.db, o.doc.template_id, o.doc.template_version)?.print) throw new HttpError('conflict', undefined, { params: { reason: 'no_template' } })
+  if (o.outside) throw new HttpError('conflict', undefined, { params: { reason: 'outside' } })
+  return { c, o }
+}
+
+/** GET /api/artifact-docs/:id/text: the newest version's text fields (direct-edit.ts textFields). */
+export function artifactDocText(ctx: AppContext, userId: string, id: string): ArtifactDocText {
+  const { o } = docEditorOf(ctx, userId, id)
+  settleDoc(ctx, id)
+  return { version: o.latest, blocks: textFields(o.file.content as DocumentContent), aiRunning: aiEditRunning(ctx.db, id) }
+}
+
+/** POST /api/artifact-docs/:id/text/hold: take or renew the caller's hold (edit-session.ts holdDoc). */
+export function holdArtifactDocText(ctx: AppContext, userId: string, id: string): ArtifactDocTextHold {
+  const { o } = docEditorOf(ctx, userId, id)
+  settleDoc(ctx, id)
+  const h = holdDoc(ctx, id, userId)
+  return { held: !!h, until: h ? new Date(h.until).toISOString() : null, latest: o.latest, aiRunning: aiEditRunning(ctx.db, id) }
+}
+
+/** DELETE /api/artifact-docs/:id/text/hold: the caller's hold ends (only theirs). Anyone who opens it may call it; it
+ * changes nothing for someone who holds nothing. */
+export function releaseArtifactDocText(ctx: AppContext, userId: string, id: string): void {
+  open(ctx, userId, id)
+  releaseHold(ctx, id, userId)
+}
+
+/** PUT /api/artifact-docs/:id/text: the typed fields saved as a new version (see direct-edit.ts). `base` is the version
+ * the fields were read from: another version since then is 409 stale (nothing saved; the person copies their text). */
+export async function saveArtifactDocText(ctx: AppContext, userId: string, id: string, base: number, fields: readonly { path: string; value: string }[]): Promise<ArtifactDocTextSave> {
+  docEditorOf(ctx, userId, id)
+  // (after the checks above: someone who may not edit gets 404 or 403 first, never a 429)
+  const wait = directTry(userId)
+  if (wait) throw new HttpError('rate_limited', undefined, { retryAfter: wait, params: { limit: 'tries' } })
+  const hit = directSaveLimit(ctx.db, userId, id)
+  if (hit) throw new HttpError('rate_limited', undefined, { retryAfter: hit.retryAfter, params: { limit: hit.limit } })
+  if (new Set(fields.map((f) => f.path)).size !== fields.length) throw new HttpError('validation', undefined, { fields: { fields: 'duplicate' } })
+  const busy = () => new HttpError('conflict', undefined, { params: { reason: 'busy' } })
+  let r: ArtifactDocTextSave
+  try {
+    r = await withDirectSaveLock(ctx, id, busy, async () => {
+      // read again under the lock: a version saved since the person's read is theirs to see first
+      const { c, o } = docEditorOf(ctx, userId, id)
+      if (base !== o.latest) throw new HttpError('conflict', undefined, { params: { reason: 'stale', latest: o.latest } })
+      const t = resolveTemplate(ctx.db, o.doc.template_id, o.doc.template_version)!
+      let next
+      try { next = applyTextEdits(o.file.content as DocumentContent, fields) } catch (e) {
+        if (e instanceof ToolError && e.code === 'bad_field') throw new HttpError('bad_request', undefined, { params: { reason: 'bad_field' } })
+        throw e
+      }
+      // a document has no pictures (grounding then checks nothing); any it ever had would fail closed here
+      const checked = await validateArtifact(t, next, { canRead: () => false })
+      if (!checked.ok) return { saved: false as const, problems: checked.problems.slice(0, 200).map(problemOf) }
+      const v = saveVersion(ctx, c, id, { base, content: checked.content, grants: true, direct: true })
+      return { saved: true as const, version: v.version }
+    })
+  } catch (e) { throw httpOf(e) }
+  if (r.saved) {
+    // saved: the edit mode ends, so does the hold (waiting AI edits now run, on this version)
+    releaseHold(ctx, id, userId)
+    audit(ctx.db, { actor: userId, action: 'artifact.direct_edit', target: `artifact:${id}`, detail: { version: r.version, fields: fields.length } })
+  }
+  return r
 }
 
 // ---------------------------------------------------------------- 템플릿으로 저장 (team templates, phase 2)

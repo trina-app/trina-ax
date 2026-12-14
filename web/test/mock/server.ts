@@ -264,7 +264,10 @@ interface Ctx { user: User; params: Record<string, string>; query: Record<string
   quiet?: Set<string> }
 type Handler = (c: Ctx) => unknown | Promise<unknown>
 /** `free`: a free-form artifact's version (kind page, PR 13): its source and type, which the viewer runs in the sandbox */
-interface MockArtifactDocVersion { version: number; messageId: string | null; askedBy: { id: string; name: string } | null; request: string | null; restoredFrom: number | null; createdAt: string; slides: string[]; /** asked in the request box: its words are everyone's who opens it (request_scope 'all') */ all?: true; fromComment?: { id: string; name: string }; free?: MockFree }
+/** a document's text fields (server/src/artifacts/direct-edit.ts textFields): POST /__test/artifact-doc { kind: 'document', text: true } */
+interface MockDocField { path: string; role: 'heading' | 'para' | 'bullet' | 'column' | 'cell' | 'caption' | 'callout'; value: string; max: number; multiline: boolean }
+interface MockDocBlock { index: number; t: string; level?: number; tone?: 'info' | 'warn'; columns?: number; fields: MockDocField[] }
+interface MockArtifactDocVersion { /** a document's text (direct editing) */ doc?: MockDocBlock[]; /** saved by typing in the edit mode */ direct?: true; version: number; messageId: string | null; askedBy: { id: string; name: string } | null; request: string | null; restoredFrom: number | null; createdAt: string; slides: string[]; /** asked in the request box: its words are everyone's who opens it (request_scope 'all') */ all?: true; fromComment?: { id: string; name: string }; free?: MockFree }
 interface MockArtifactEdit { id: string; userId: string; request: string; commentBy?: string; status: 'queued' | 'running' | 'done' | 'failed'; version: number | null; reply: string | null; error: string | null; createdAt: string }
 type MockFree = { type: 'html' | 'react' | 'svg' | 'mermaid' | 'markdown' | 'code'; source: string; language: string | null }
 /** the brand kit's base a free-form page gets (server/src/artifacts/page.ts brandVars): colours and the font */
@@ -272,8 +275,37 @@ const MOCK_BRAND_VARS = { '--brand': '#1f6feb', '--brand-2': '#f2b705', '--font'
 /** a free-form page as the AI writes one (/tpage): Tailwind and the brand's base colour, run only in the sandbox */
 const MOCK_FREE_PAGE = 'import { useState } from "react"\nexport default function App() {\n  const [n, setN] = useState(3)\n  return (\n    <div className="min-h-screen bg-slate-50 p-8">\n      <h1 className="text-2xl font-bold" style={{ color: "var(--brand)" }}>대출 이자 계산기</h1>\n      <p className="mt-2 text-slate-600">기간을 바꾸면 월 이자가 바로 바뀌어요.</p>\n      <div className="mt-6 flex items-center gap-3">\n        <button className="rounded-lg bg-slate-900 px-3 py-2 text-white" onClick={() => setN(Math.max(1, n - 1))}>-</button>\n        <span className="text-lg tabular-nums">{n}년</span>\n        <button className="rounded-lg bg-slate-900 px-3 py-2 text-white" onClick={() => setN(n + 1)}>+</button>\n      </div>\n      <p className="mt-6 text-4xl font-semibold tabular-nums" data-testid="free-result">{(1200 / (n * 12)).toFixed(1)}만 원 / 월</p>\n    </div>\n  )\n}\n'
 interface MockArtifactComment { id: string; version: number; page: number | null; slot: string | null; slotLabel: string | null; authorId: string; body: string; mentions: string[]; resolved: { by: string; at: string } | null; editId: string | null; createdAt: string }
-interface MockArtifactDoc { id: string; chatId: string; userId: string; title: string; path: string; createdAt: string; versions: MockArtifactDocVersion[]; /** comments (server/src/artifacts/comments.ts) */ comments?: MockArtifactComment[]; /** the request box's AI edits (server/src/artifacts/edit-session.ts) */ edits?: MockArtifactEdit[]; kind?: 'slides' | 'document' | 'dashboard' | 'page'; /** a chat page saved to Drive (Drive에 저장): `<chat id>/<key>` */ sourceArtifact?: string; /** POST /__test/artifact-doc: the first page's thumbnail (GET /api/files/thumb); none: 503 no_preview */ thumb?: Uint8Array; /** made in a confidential chat: never reaches a folder share (server/src/files/folder-shares.ts openChild) */ confidential?: boolean; /** pages drawn by the server's own renderer (POST /__test/artifact-doc `pages`): 'scroll' for a document or dashboard */ layout?: 'fit' | 'scroll' }
+interface MockArtifactDoc { /** POST /__test/artifact-doc-hold-over: its holds' 15 minutes are over (hold answers held: false) */ holdOver?: boolean; /** people typing in the edit mode now (server/src/artifacts/edit-session.ts holds): user → until (ms) */ holds?: Map<string, number>; id: string; chatId: string; userId: string; title: string; path: string; createdAt: string; versions: MockArtifactDocVersion[]; /** comments (server/src/artifacts/comments.ts) */ comments?: MockArtifactComment[]; /** the request box's AI edits (server/src/artifacts/edit-session.ts) */ edits?: MockArtifactEdit[]; kind?: 'slides' | 'document' | 'dashboard' | 'page'; /** a chat page saved to Drive (Drive에 저장): `<chat id>/<key>` */ sourceArtifact?: string; /** POST /__test/artifact-doc: the first page's thumbnail (GET /api/files/thumb); none: 503 no_preview */ thumb?: Uint8Array; /** made in a confidential chat: never reaches a folder share (server/src/files/folder-shares.ts openChild) */ confidential?: boolean; /** pages drawn by the server's own renderer (POST /__test/artifact-doc `pages`): 'scroll' for a document or dashboard */ layout?: 'fit' | 'scroll' }
 /** a slide as the server draws it (server/src/artifacts/engine/html.ts pageHtml): a static 16:9 page, no script */
+/** A made-up report for direct editing: every editable block kind, and a chart that stays "ask the AI". */
+const mockDocBlocks = (): MockDocBlock[] => {
+  const f = (path: string, role: MockDocField['role'], value: string, max: number, multiline = false): MockDocField => ({ path, role, value, max, multiline })
+  return [
+    { index: 0, t: 'heading', level: 1, fields: [f('blocks[0].text', 'heading', '요약', 120)] },
+    { index: 1, t: 'para', fields: [f('blocks[1].text', 'para', '4분기 매출은 90억 원으로 목표의 112%를 달성했습니다.', 4000, true)] },
+    { index: 2, t: 'bullets', fields: [f('blocks[2].items[0]', 'bullet', '신규 계약 41건', 400), f('blocks[2].items[1]', 'bullet', '재계약률 89%', 400)] },
+    { index: 3, t: 'chart', fields: [] },
+    { index: 4, t: 'table', columns: 2, fields: [f('blocks[4].columns[0]', 'column', '지역', 60), f('blocks[4].columns[1]', 'column', '매출', 60), f('blocks[4].rows[0][0]', 'cell', '서울', 200), f('blocks[4].rows[0][1]', 'cell', '42.5', 200), f('blocks[4].caption', 'caption', '지역별 매출', 120)] },
+    { index: 5, t: 'callout', tone: 'warn', fields: [f('blocks[5].text', 'callout', '결정 필요: 담당자 2명 충원', 600, true)] },
+  ]
+}
+const escHtml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+/** the document's page as the server's print renderer draws it (static, every text escaped) */
+const mockDocPage = (title: string, blocks: MockDocBlock[]) => `<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>${escHtml(title)}</title><style>body{margin:0;background:#fff;color:#14181f;font-family:-apple-system,"Apple SD Gothic Neo",sans-serif}main{max-width:720px;margin:0 auto;padding:48px 40px}h1{font-size:24px}p,li{font-size:14px;line-height:1.6;white-space:pre-wrap}table{border-collapse:collapse}td,th{border:1px solid #ccd;padding:4px 8px;font-size:13px}.call{border-left:3px solid #c80;padding:6px 12px;background:#fff6e5}.chart{height:120px;background:#eef2fb;border-radius:8px}</style></head><body><main>${blocks.map((b) => {
+  const v = (k: number) => escHtml(b.fields[k]?.value ?? '')
+  if (b.t === 'heading') return `<h${b.level ?? 1}>${v(0)}</h${b.level ?? 1}>`
+  if (b.t === 'para') return `<p>${v(0)}</p>`
+  if (b.t === 'callout') return `<p class="call">${v(0)}</p>`
+  if (b.t === 'bullets') return `<ul>${b.fields.map((x) => `<li>${escHtml(x.value)}</li>`).join('')}</ul>`
+  if (b.t === 'table') {
+    const cols = b.columns ?? 1
+    const head = b.fields.filter((x) => x.role === 'column'), cells = b.fields.filter((x) => x.role === 'cell'), cap = b.fields.find((x) => x.role === 'caption')
+    const rows: MockDocField[][] = []
+    for (let k = 0; k < cells.length; k += cols) rows.push(cells.slice(k, k + cols))
+    return `<table>${cap ? `<caption>${escHtml(cap.value)}</caption>` : ''}<tr>${head.map((x) => `<th>${escHtml(x.value)}</th>`).join('')}</tr>${rows.map((r) => `<tr>${r.map((x) => `<td>${escHtml(x.value)}</td>`).join('')}</tr>`).join('')}</table>`
+  }
+  return '<div class="chart"></div>'
+}).join('')}</main></body></html>`
 const mockSlidePage = (title: string, text: string, n: number) => `<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>${title}</title><style>html,body{margin:0;height:100%;overflow:hidden;background:transparent}body{display:grid;place-items:center;font-family:-apple-system,"Apple SD Gothic Neo",sans-serif}.one{position:relative;width:min(100vw,calc(100vh*16/9));aspect-ratio:16/9;container-type:inline-size;overflow:hidden;background:${n === 0 ? '#14306b' : '#ffffff'};color:${n === 0 ? '#ffffff' : '#14181f'}}.one h1{position:absolute;left:8cqw;top:${n === 0 ? 34 : 9}cqw;margin:0;font-size:${n === 0 ? 5.4 : 3.6}cqw;font-weight:700;letter-spacing:-.02em}.one p{position:absolute;left:8cqw;top:${n === 0 ? 43 : 18}cqw;margin:0;font-size:2cqw;opacity:.7}.one i{position:absolute;left:8cqw;right:8cqw;bottom:4cqw;height:.25cqw;background:${n === 0 ? '#ffffff55' : '#14306b22'}}</style></head><body><div class="one" data-slide="${n + 1}"><h1>${text}</h1><p>${title} · ${n + 1}</p><i></i></div></body></html>`
 /** one waiting message as the mock keeps it (the attachment ids it resolved, the end of the conversation its sender saw) */
 type MockQueued = QueuedMessage & { attachmentIds: string[]; after?: string }
@@ -2050,6 +2082,14 @@ export class MockServer {
     if (!d || (d.userId !== c.user.id && (c.user.role === 'guest' || (!this.grantedFile(d.path, c.user) && !this.folderGrantOpens(d, c.user))))) return fail('not_found', 404)
     return d
   }
+  /** an editor of a document with text (direct editing): 403 read_only for a viewer, 409 not_document otherwise */
+  docEditor(c: Ctx): MockArtifactDoc {
+    const d = this.mockDoc(c)
+    if (c.user.role === 'guest') fail('forbidden', 403, undefined, undefined, { reason: 'guest' })
+    if (d.userId !== c.user.id && !this.editGrant(d.path, c.user)) fail('forbidden', 403, undefined, undefined, { reason: 'read_only' })
+    if (d.kind !== 'document' || !d.versions[d.versions.length - 1]!.doc) fail('conflict', 409, undefined, undefined, { reason: 'not_document' })
+    return d
+  }
   /** a folder share above the artifact's file lets the person in, view only; never a confidential one
    * (server/src/artifacts/store.ts folderShareOpens) */
   folderGrantOpens(d: MockArtifactDoc, u: User): boolean {
@@ -2086,6 +2126,8 @@ export class MockServer {
   pumpEdits(d: MockArtifactDoc) {
     const edits = d.edits ?? []
     if (edits.some((e) => e.status === 'running')) return
+    // someone typing in the edit mode holds it: the request waits (server/src/artifacts/edit-session.ts pump)
+    if ([...(d.holds ?? new Map<string, number>()).values()].some((u) => u > Date.now())) return
     const next = edits.find((e) => e.status === 'queued')
     if (!next) return
     next.status = 'running'
@@ -2097,7 +2139,9 @@ export class MockServer {
       const quoted = /\n---\n([\s\S]*)\n---$/.exec(next.request)?.[1]
       const title = (quoted ?? next.request).replace(/[<>&"]/g, ' ').slice(0, 60)
       const fromComment = next.commentBy ? this.users.find((x) => x.id === next.commentBy) : null
-      d.versions.push({ version: d.versions.length + 1, messageId: null, askedBy: u ? { id: u.id, name: u.name } : null, request: quoted ?? next.request, restoredFrom: null, createdAt: now(), slides: [mockSlidePage(d.title, title, 0), ...last.slides.slice(1)], all: true, ...(fromComment ? { fromComment: { id: fromComment.id, name: fromComment.name } } : {}) })
+      // a document: its first heading takes the request (as the slides' cover title does)
+      const doc = last.doc ? last.doc.map((b, i) => (i === 0 ? { ...b, fields: b.fields.map((x) => ({ ...x, value: title.trim() || x.value })) } : b)) : undefined
+      d.versions.push({ version: d.versions.length + 1, messageId: null, askedBy: u ? { id: u.id, name: u.name } : null, request: quoted ?? next.request, restoredFrom: null, createdAt: now(), slides: doc ? [mockDocPage(d.title, doc)] : [mockSlidePage(d.title, title, 0), ...last.slides.slice(1)], ...(doc ? { doc } : {}), all: true, ...(fromComment ? { fromComment: { id: fromComment.id, name: fromComment.name } } : {}) })
       next.status = 'done'
       next.version = d.versions.length
       // in the language of the request, as the real edit turn answers (artifacts/edit-session.ts)
@@ -5085,7 +5129,7 @@ export class MockServer {
     listArtifactDocVersions: (c) => {
       const d = this.mockDoc(c)
       // the request words: the asker's own, never another person's source-chat request (artifacts/store.ts requestVisible)
-      return { items: [...d.versions].reverse().map(({ slides: _s, messageId: _m, free: _f, ...v }) => ({ ...v, request: v.askedBy?.id === c.user.id || v.all ? v.request : null, kept: true })).map(({ all: _a, ...v }) => v) }
+      return { items: [...d.versions].reverse().map(({ slides: _s, messageId: _m, free: _f, doc: _d, ...v }) => ({ ...v, direct: !!v.direct, request: v.askedBy?.id === c.user.id || v.all ? v.request : null, kept: true })).map(({ all: _a, ...v }) => v) }
     },
     getArtifactDocPages: (c) => {
       const d = this.mockDoc(c)
@@ -5103,7 +5147,7 @@ export class MockServer {
       const old = d.versions[want - 1] ?? fail('not_found', 404)
       if (want === d.versions.length) fail('conflict', 409)
       const me = this.users.find((u) => u.id === c.user.id)
-      d.versions.push({ version: d.versions.length + 1, messageId: null, askedBy: me ? { id: me.id, name: me.name } : null, request: null, restoredFrom: want, createdAt: now(), slides: old.slides, ...(old.free ? { free: old.free } : {}) })
+      d.versions.push({ version: d.versions.length + 1, messageId: null, askedBy: me ? { id: me.id, name: me.name } : null, request: null, restoredFrom: want, createdAt: now(), slides: old.slides, ...(old.free ? { free: old.free } : {}), ...(old.doc ? { doc: old.doc } : {}) })
       return { version: d.versions.length, restoredFrom: want }
     },
     // 사본 만들기: the version into the caller's own My files › Artifacts, its own history from v1 (artifacts/http.ts)
@@ -5202,6 +5246,52 @@ export class MockServer {
       this.pumpEdits(d)
       const pos = e.status === 'queued' ? edits.filter((x) => x.status === 'queued').indexOf(e) + 1 : null
       return { edit: this.editView(e, c.user.id, pos) }
+    },
+    // direct text editing of a document (artifacts/http.ts artifactDocText … saveArtifactDocText): editors only
+    getArtifactDocText: (c) => {
+      const d = this.docEditor(c)
+      const v = d.versions[d.versions.length - 1]!
+      return { version: d.versions.length, blocks: v.doc!, aiRunning: (d.edits ?? []).some((e) => e.status === 'running') }
+    },
+    holdArtifactDocText: (c) => {
+      const d = this.docEditor(c)
+      if (d.holdOver) return { held: false, until: null, latest: d.versions.length, aiRunning: (d.edits ?? []).some((e) => e.status === 'running') }
+      const until = Date.now() + 60_000
+      ;(d.holds ??= new Map()).set(c.user.id, until)
+      return { held: true, until: new Date(until).toISOString(), latest: d.versions.length, aiRunning: (d.edits ?? []).some((e) => e.status === 'running') }
+    },
+    releaseArtifactDocText: (c) => {
+      const d = this.mockDoc(c)
+      d.holds?.delete(c.user.id)
+      this.pumpEdits(d)
+      return undefined
+    },
+    saveArtifactDocText: (c) => {
+      const d = this.docEditor(c)
+      const base = Number(c.body.base)
+      if (base !== d.versions.length) fail('conflict', 409, undefined, undefined, { reason: 'stale', latest: d.versions.length })
+      if ((d.edits ?? []).some((e) => e.status === 'running')) fail('conflict', 409, undefined, undefined, { reason: 'busy' })
+      const last = d.versions[d.versions.length - 1]!
+      const doc = structuredClone(last.doc!)
+      const byPath = new Map(doc.flatMap((b) => b.fields.map((x) => [x.path, x] as const)))
+      const problems: { path: string; code: string; max?: number; message: string }[] = []
+      for (const e of c.body.fields as { path: string; value: string }[]) {
+        const x = byPath.get(e.path) ?? fail('bad_request', 400, undefined, undefined, { reason: 'bad_field' })
+        // the same checks as the server's (model.ts SHAPE.document, the D1 fit), in short: empty, too long, control or
+        // direction characters (or a line break in a one-line field), and a level 1 heading past two lines (40 here)
+        const v = e.value.trim()
+        if (!v) problems.push({ path: e.path, code: 'empty', message: 'empty' })
+        else if ([...v].length > x.max) problems.push({ path: e.path, code: 'too_long', max: x.max, message: `longer than ${x.max} characters` })
+        else if (/[\u0000-\u0009\u000b-\u001f\u007f\u200e\u200f\u202a-\u202e\u2066-\u2069]/.test(v) || (!x.multiline && v.includes('\n'))) problems.push({ path: e.path, code: 'control', message: 'control or text-direction characters' })
+        else if (x.role === 'heading' && [...v].length > 40) problems.push({ path: e.path, code: 'fit', message: `${[...v].length} characters do not fit 2 lines (about 40 fit): shorten it` })
+        x.value = v
+      }
+      if (problems.length) return { saved: false as const, problems }
+      const me = this.users.find((u) => u.id === c.user.id)
+      d.versions.push({ version: d.versions.length + 1, messageId: null, askedBy: me ? { id: me.id, name: me.name } : null, request: null, restoredFrom: null, createdAt: now(), slides: [mockDocPage(d.title, doc)], doc, direct: true })
+      d.holds?.delete(c.user.id)
+      this.pumpEdits(d)
+      return { saved: true as const, version: d.versions.length }
     },
     // comments (server/src/artifacts/comments.ts): whoever opens the artifact reads and posts; its author or an editor
     // resolves; its author deletes; an editor applies with the AI (the request box's path)
@@ -8143,10 +8233,26 @@ export class MockServer {
       const n = Math.max(1, Number(body.versions ?? 1))
       // `pages`: the pages as the server's renderer drew them (a dashboard's static page, a document's print page)
       const given = Array.isArray(body.pages) ? (body.pages as unknown[]).map(String) : null
-      const versions = Array.from({ length: n }, (_, i) => ({ version: i + 1, messageId: null, askedBy: { id: me.id, name: me.name }, request: null, restoredFrom: null, createdAt: now(), slides: given ?? (kind === 'page' ? [] : [title, '이번 주 요약', '다음 주 계획'].map((x, k) => mockSlidePage(title, x, k))), ...(kind === 'page' ? { free: { type: 'react' as const, source: MOCK_FREE_PAGE, language: null } } : {}) }))
+      // `text`: a document with its text fields (direct editing), drawn as its print page
+      const text = kind === 'document' && body.text === true
+      const versions = Array.from({ length: n }, (_, i) => ({ version: i + 1, messageId: null, askedBy: { id: me.id, name: me.name }, request: null, restoredFrom: null, createdAt: now(), slides: text ? [mockDocPage(title, mockDocBlocks())] : given ?? (kind === 'page' ? [] : [title, '이번 주 요약', '다음 주 계획'].map((x, k) => mockSlidePage(title, x, k))), ...(kind === 'page' ? { free: { type: 'react' as const, source: MOCK_FREE_PAGE, language: null } } : {}), ...(text ? { doc: mockDocBlocks() } : {}) }))
       const id = uuidv7().replace(/-/g, '').slice(0, 22)
-      this.artifactDocs.push({ id, chatId: '', userId: me.id, title, path, createdAt: now(), versions, kind, ...(typeof body.thumb === 'string' ? { thumb: new Uint8Array(Buffer.from(body.thumb, 'base64')) } : {}), ...(body.confidential === true ? { confidential: true } : {}), ...(given ? { layout: kind === 'slides' ? 'fit' as const : 'scroll' as const } : {}) })
+      this.artifactDocs.push({ id, chatId: '', userId: me.id, title, path, createdAt: now(), versions, kind, ...(typeof body.thumb === 'string' ? { thumb: new Uint8Array(Buffer.from(body.thumb, 'base64')) } : {}), ...(body.confidential === true ? { confidential: true } : {}), ...(given || text ? { layout: kind === 'slides' ? 'fit' as const : 'scroll' as const } : {}) })
       return Response.json({ id })
+    }
+    else if (p === '/__test/artifact-doc-hold-over') {
+      // the artifact's edit holds have lasted their 15 minutes (server/src/artifacts/edit-session.ts holdDoc: null)
+      const d = this.artifactDocs.find((x) => x.id === String(body.id)) ?? fail('not_found', 404)
+      d.holdOver = body.on !== false
+      return Response.json({ ok: true })
+    }
+    else if (p === '/__test/artifact-doc-bump') {
+      // someone else saves a new version meanwhile (POST {id, username?}): a direct Save on the older one is then stale
+      const d = this.artifactDocs.find((x) => x.id === String(body.id)) ?? fail('not_found', 404)
+      const who = this.users.find((u) => u.username === String(body.username ?? 'bob')) ?? this.users[0]!
+      const last = d.versions[d.versions.length - 1]!
+      d.versions.push({ ...last, version: d.versions.length + 1, askedBy: { id: who.id, name: who.name }, request: null, restoredFrom: null, createdAt: now() })
+      return Response.json({ version: d.versions.length })
     }
     else if (p === '/__test/artifact') this.nextArtifact = { type: (['html', 'svg', 'react', 'mermaid'] as const).find((t) => t === body.type) ?? 'html', content: String(body.content) }
     else if (p === '/__test/skills') {

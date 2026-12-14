@@ -6,7 +6,7 @@
 // with 403 cross_site, like /api/files/thumb.
 import { z } from 'zod'
 import { IsoTime } from './common'
-import { endpoint, stream } from './endpoint'
+import { empty, endpoint, stream } from './endpoint'
 
 /** `page`: a free-form artifact (html, react, svg, mermaid, markdown, code), run in the sandbox frame (PR 13) */
 export const ArtifactDocKind = z.enum(['slides', 'document', 'dashboard', 'page'])
@@ -58,6 +58,9 @@ export const ArtifactDocVersion = z.object({
   /** what they asked, only where the history rule lets the caller see it (artifacts/store.ts requestVisible) */
   request: z.string().nullable(),
   restoredFrom: z.number().int().nullable(),
+  /** a person saved it by typing in the viewer's edit mode (direct text editing): the history says "직접 수정 · <name>".
+   * An older server: absent */
+  direct: z.boolean().optional(),
   /** made from a comment an editor applied with the AI: the comment's author (null: none, or no longer on the team;
    * docs/decisions/20261214-artifacts-comments.md). Older servers omit it */
   fromComment: z.object({ id: z.string(), name: z.string() }).nullable().optional(),
@@ -138,6 +141,77 @@ export const ArtifactDocEdits = z.object({
 })
 export type ArtifactDocEdits = z.infer<typeof ArtifactDocEdits>
 
+// ---------------------------------------------------------------- direct text editing (phase 2)
+// docs/design/artifacts.md §11 phase 2; decision docs/decisions/20261214-artifacts-direct-edit.md. An editor of a
+// document types into its text fields; layout, structure, pictures and charts stay "ask the AI".
+
+/** What a text field is in the document: a heading's text, a paragraph, one bullet, a table's header cell, a table cell,
+ * a table's caption, or a callout. */
+export const ArtifactDocTextRole = z.enum(['heading', 'para', 'bullet', 'column', 'cell', 'caption', 'callout'])
+export type ArtifactDocTextRole = z.infer<typeof ArtifactDocTextRole>
+export const ArtifactDocTextField = z.object({
+  /** where it is in the content, as validation problems name it: `blocks[3].text`, `blocks[4].rows[1][2]` */
+  path: z.string(),
+  role: ArtifactDocTextRole,
+  value: z.string(),
+  /** the most characters the field takes */
+  max: z.number().int(),
+  /** a line break is allowed (paragraphs and callouts) */
+  multiline: z.boolean(),
+})
+export type ArtifactDocTextField = z.infer<typeof ArtifactDocTextField>
+export const ArtifactDocTextBlock = z.object({
+  /** its place among the document's blocks, from 0 */
+  index: z.number().int().min(0),
+  /** the block's type (heading, para, bullets, table, callout; any other is shown but not editable here) */
+  t: z.string(),
+  /** a heading's level */
+  level: z.number().int().min(1).max(3).optional(),
+  /** a callout's tone */
+  tone: z.enum(['info', 'warn']).optional(),
+  /** a table's column count (its header fields first, then its cells row by row, then the caption if it has one) */
+  columns: z.number().int().optional(),
+  /** empty: not editable here (structure, charts, pictures and the special blocks stay "ask the AI") */
+  fields: z.array(ArtifactDocTextField),
+})
+export type ArtifactDocTextBlock = z.infer<typeof ArtifactDocTextBlock>
+export const ArtifactDocText = z.object({
+  /** the version these fields are from: the base of a Save */
+  version: z.number().int().min(1),
+  blocks: z.array(ArtifactDocTextBlock),
+  /** an AI edit of this artifact is running now: Save waits until it ends */
+  aiRunning: z.boolean(),
+})
+export type ArtifactDocText = z.infer<typeof ArtifactDocText>
+/** Why a field was refused: empty, longer than its `max`, control or text-direction characters (or a line break in a
+ * one-line field), does not fit its box on the page, or anything else the template's rules say. */
+export const ArtifactDocTextProblem = z.object({
+  /** a field's path, or `blocks` / `(content)` for the whole document */
+  path: z.string(),
+  code: z.enum(['empty', 'too_long', 'control', 'fit', 'other']),
+  max: z.number().int().optional(),
+  /** the check's own words (English), for a problem the app has no words for */
+  message: z.string(),
+})
+export type ArtifactDocTextProblem = z.infer<typeof ArtifactDocTextProblem>
+export const ArtifactDocTextSave = z.discriminatedUnion('saved', [
+  z.object({ saved: z.literal(true), version: z.number().int().min(1) }),
+  /** nothing was saved: the problems, each at its field */
+  z.object({ saved: z.literal(false), problems: z.array(ArtifactDocTextProblem) }),
+])
+export type ArtifactDocTextSave = z.infer<typeof ArtifactDocTextSave>
+export const ArtifactDocTextHold = z.object({
+  /** the hold is the caller's until this time (renew before it); false once it lasted its 15 minutes */
+  held: z.boolean(),
+  until: IsoTime.nullable(),
+  /** the newest version now */
+  latest: z.number().int().min(1),
+  aiRunning: z.boolean(),
+})
+export type ArtifactDocTextHold = z.infer<typeof ArtifactDocTextHold>
+/** the most fields one Save may send (only the changed ones are sent) */
+export const ARTIFACT_TEXT_FIELDS_MAX = 5000
+
 /** The viewer's address of an artifact. */
 export const artifactDocUrl = (id: string) => `/a/${encodeURIComponent(id)}`
 
@@ -152,5 +226,9 @@ export const ARTIFACT_DOCS = {
   exportArtifactDoc: endpoint({ ...IdParam, path: '/api/artifact-docs/:id/export/:format', query: z.object({ version: z.coerce.number().int().min(1).optional() }), response: stream(false), summary: 'Download one version of an artifact (default the newest) as PowerPoint (pptx), PDF or Word (docx), built on the server from its checked content and kept per version. The same read check as the artifact (404 as for a missing one; a version no longer kept: 404 version_gone) and the same Fetch Metadata rule. Pictures the caller cannot read are drawn as empty frames. A format this server cannot build for it: 404 reason no_export. 20 builds per person in 10 minutes (a kept file is free): 429; the build queue full: 503 reason busy. An attachment named "<title> v<n>.<ext>".' }),
   listArtifactDocEdits: endpoint({ ...IdParam, path: '/api/artifact-docs/:id/edits', response: ArtifactDocEdits, summary: 'The AI edits of an artifact running or waiting now (who asked and the state; the words only to the asker), and the caller\'s own of the past hour with the version saved and the AI\'s reply. The same read check and Fetch Metadata rule as the artifact.' }),
   startArtifactDocEdit: endpoint({ method: 'POST', path: '/api/artifact-docs/:id/edits', auth: 'user', owner: 'C', body: z.object({ request: z.string().min(1).max(ARTIFACT_EDIT_REQUEST_MAX) }).strict(), response: z.object({ edit: ArtifactDocEdit }), summary: 'Ask the AI to change an artifact (the viewer\'s request box). The edit runs as the caller\'s own restricted turn with their rights only (never the creator\'s chat or files), one at a time per artifact; up to 3 wait in order. Needs edit on it (the owner, a folder writer or an edit grant): 403 read_only for a viewer, 403 guest; 404 as for a missing one; 409 artifact_confidential, outside, no_template, queue_full or no_ai; 429 (10 per person per artifact per 10 minutes, 120 per person a day, 30 per artifact per 10 minutes). The same Fetch Metadata rule as the artifact.' }),
+  getArtifactDocText: endpoint({ ...IdParam, path: '/api/artifact-docs/:id/text', response: ArtifactDocText, summary: 'The text fields of a document artifact\'s newest version for the viewer\'s edit mode: headings, paragraphs, bullets, table cells and captions, callouts, in their place among the blocks (other blocks are listed without fields: they stay "ask the AI"). Needs edit on it: 403 read_only for a viewer or view grant, 403 guest, 404 as for a missing one; 409 not_document for slides, dashboards and free-form pages, outside, no_template. The same Fetch Metadata rule as the artifact.' }),
+  saveArtifactDocText: endpoint({ method: 'PUT', path: '/api/artifact-docs/:id/text', auth: 'user', owner: 'C', body: z.object({ base: z.number().int().min(1), fields: z.array(z.object({ path: z.string().min(1).max(40), value: z.string().max(4000) }).strict()).min(1).max(ARTIFACT_TEXT_FIELDS_MAX) }).strict(), response: ArtifactDocTextSave, summary: 'Save typed text as a new version of a document artifact (direct editing): only the text fields getArtifactDocText lists may change (400 bad_field otherwise). Checked like an AI edit (the schema, the fit on the page, control and direction characters): problems come back per field and nothing is saved. History shows it as a direct edit by the caller, with no request words. The same access as getArtifactDocText; 409 stale (another version came first: nothing saved), busy (an AI edit or a restore is being saved), outside; 429 (10 saves per person per artifact per 10 minutes, 120 a day, 30 tries a minute). Audited (artifact.direct_edit).' }),
+  holdArtifactDocText: endpoint({ method: 'POST', path: '/api/artifact-docs/:id/text/hold', auth: 'user', owner: 'C', body: z.object({}).strict(), response: ArtifactDocTextHold, summary: 'Take or renew the caller\'s edit hold on a document artifact while they type in the edit mode: AI edits asked meanwhile wait in the queue, and a chat\'s artifact_doc edit or another person\'s restore is refused as busy. The hold ends 60 s after the last renew and lasts at most 15 minutes. Says whether an AI edit is running and the newest version. The same access as getArtifactDocText.' }),
+  releaseArtifactDocText: endpoint({ method: 'DELETE', path: '/api/artifact-docs/:id/text/hold', auth: 'user', owner: 'C', response: empty, status: 204, summary: 'End the caller\'s edit hold (Cancel, or leaving the edit mode): waiting AI edits may start. 404 as for a missing one; nothing happens when the caller holds nothing.' }),
   listChatArtifactDocs: endpoint({ ...IdParam, path: '/api/chats/:id/artifact-docs', response: z.object({ items: z.array(ArtifactDocCard) }), summary: 'The artifacts made or changed in an own chat, for its answer cards: title, kind, the version the chat saved and the answer it belongs to. Only artifacts the caller can still open.' }),
 } as const

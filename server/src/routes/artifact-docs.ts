@@ -8,7 +8,7 @@
 // openDoc). A request another site starts is refused (Fetch Metadata: only this app's own fetch; a client that sends
 // no such header is not a page), like /api/files/thumb.
 import { API } from '@mycel/shared/api'
-import { saveArtifactDocTemplate, previewTeamTemplate, artifactDocEdits, artifactDocExportFile, artifactDocMeta, artifactDocPages, startArtifactDocEdit, artifactDocVersions, chatArtifactDocs, copyArtifactDocByPerson, requestArtifactDocAccess, restoreArtifactDocByPerson } from '../artifacts/http'
+import { saveArtifactDocTemplate, previewTeamTemplate, artifactDocEdits, artifactDocExportFile, artifactDocMeta, artifactDocPages, startArtifactDocEdit, artifactDocVersions, chatArtifactDocs, copyArtifactDocByPerson, requestArtifactDocAccess, restoreArtifactDocByPerson, artifactDocText, holdArtifactDocText, releaseArtifactDocText, saveArtifactDocText } from '../artifacts/http'
 import { pruneArtifactExports } from '../artifacts/export'
 import { getChatRuntime } from '../chat/runtime'
 import { resumeEdits } from '../artifacts/edit-session'
@@ -56,6 +56,10 @@ export const artifactDocsRoutes: RouteModule = {
     kit.handle(API.copyArtifactDoc, ({ c, params, body, auth }) => { sameSite(c.req.header('sec-fetch-site')); return copyArtifactDocByPerson(ctx, auth.user.id, params.id, body.version) })
     kit.handle(API.listArtifactDocEdits, ({ c, params, auth }) => { sameSite(c.req.header('sec-fetch-site')); return artifactDocEdits(ctx, auth.user.id, params.id) })
     kit.handle(API.startArtifactDocEdit, ({ c, params, body, auth }) => { sameSite(c.req.header('sec-fetch-site')); return startArtifactDocEdit(ctx, auth.user.id, params.id, body.request, c.get('locale')) })
+    kit.handle(API.getArtifactDocText, ({ c, params, auth }) => { sameSite(c.req.header('sec-fetch-site')); return artifactDocText(ctx, auth.user.id, params.id) })
+    kit.handle(API.saveArtifactDocText, ({ c, params, body, auth }) => { sameSite(c.req.header('sec-fetch-site')); return saveArtifactDocText(ctx, auth.user.id, params.id, body.base, body.fields) })
+    kit.handle(API.holdArtifactDocText, ({ c, params, auth }) => { sameSite(c.req.header('sec-fetch-site')); return holdArtifactDocText(ctx, auth.user.id, params.id) })
+    kit.handle(API.releaseArtifactDocText, ({ c, params, auth }) => { sameSite(c.req.header('sec-fetch-site')); releaseArtifactDocText(ctx, auth.user.id, params.id) })
     kit.handle(API.requestArtifactDocAccess, ({ c, params, auth }) => { sameSite(c.req.header('sec-fetch-site')); return requestArtifactDocAccess(ctx, auth.user.id, params.id, c.get('locale')) })
     // the chat check first (chat/shared.ts chatFor 'view': a missing or someone else's chat is 404), then each artifact
     // is opened again as the caller

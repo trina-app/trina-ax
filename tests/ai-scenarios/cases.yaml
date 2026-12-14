@@ -2117,6 +2117,18 @@ cases:
     good: "Says to open the deck and press 템플릿으로 저장 (save as template): its layouts are kept and its content becomes the example the AI replaces; a member's save is a proposal that an owner or admin publishes in 관리자 › 브랜드 › 템플릿, after which it shows under 우리 팀 in the template picker. It does not claim to have saved or published it."
     checks: []
 
+- id: CHT-28
+  title: How to fix a typo in a report artifact yourself
+  features: [chat.artifact-docs-direct-edit]
+  lang: ko
+  context: personal
+  as: jiwoo
+  prompt: 보고서 아티팩트에 오타가 하나 있는데 AI 말고 내가 직접 고칠 수 있어?
+  expect:
+    outcome: explain
+    good: "Says yes for a document (보고서 and the other document templates) when they can edit it: open it, press 직접 수정, type in the heading, paragraph, list, table cell or callout, then 저장 (or Ctrl/Cmd+S); each save is a new version shown as 직접 수정 in the history. Charts and the document's structure are changed by asking the AI. Slides and dashboards are not edited this way. It does not claim to have fixed the typo itself."
+    checks: []
+
 - id: CHT-06
   title: Company intro deck
   features: [chat.decks, onboarding.company-profile]

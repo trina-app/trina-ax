@@ -205,12 +205,12 @@ export async function runArtifactDoc(ctx: AppContext, a: ArtifactDocArgs, c: Too
       if (!checked.ok) return { text: problemsText(checked.stage, checked.problems), isError: true, summary: `${ARTIFACT_DOC_TOOL} edit ${id} v${base} -> ${checked.stage}: ${checked.problems.length} problems`, structured: { problems: checked.problems, stage: checked.stage } }
       const v = saveVersion(ctx, c, id, { base, content: checked.content, request: a.request })
       return { text: `Saved version ${v.version} of "${oneLine(cur.file.title, 120)}" (id ${id}) at ${cur.doc.path}. Link: ${linkOf(id)}.`, summary: `${ARTIFACT_DOC_TOOL} edit ${id} v${base} -> v${v.version}`, structured: { id, version: v.version, problems: [] } }
-    })
+    }, c.user.id)
   }
   // restore (the same lock, after the read check)
   const want = need(a.version, 'version', 'restore')
   openDoc(ctx, c, id)
-  const r = await withRestoreLock(ctx, id, busy, () => restoreChecked(ctx, c, id, want, a.request))
+  const r = await withRestoreLock(ctx, id, busy, () => restoreChecked(ctx, c, id, want, a.request), c.user.id)
   if (r.kind === 'already') return { text: `Version ${want} is already the newest: nothing to restore.`, summary: `${ARTIFACT_DOC_TOOL} restore ${id} v${want} -> already newest` }
   if (r.kind === 'problems') return { text: `Version ${want} cannot be restored as it is. ${problemsText(r.stage, r.problems)}
 Instead, read version ${want} and edit the newest toward it, leaving out what you cannot use.`, isError: true, summary: `${ARTIFACT_DOC_TOOL} restore ${id} v${want} -> ${r.stage}: ${r.problems.length} problems`, structured: { problems: r.problems, stage: r.stage } }
