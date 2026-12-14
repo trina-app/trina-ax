@@ -5,9 +5,9 @@
 import { afterEach, expect, test } from 'bun:test'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { MemoryRouter } from 'react-router-dom'
-import { RoomLinkPreview, uuidv7, type RoomLinkPreview as Preview } from '@mycel/shared/api'
+import { ApiError, MESSAGE_LINK_CHECK_MAX, RoomLinkPreview, uuidv7, type RoomLinkPreview as Preview } from '@mycel/shared/api'
 import { RoomMessages } from '../../src/components/rooms/RoomMessages'
-import { askableLinks } from '../../src/components/rooms/MessageLinkChoice'
+import { askableLinks, askAudience, linkSendPlan } from '../../src/components/rooms/MessageLinkChoice'
 import { copyLinkOf, linkHosts, messagePath, ownMessageLink, placeLabel } from '../../src/lib/messageLinks'
 import { at, BEN, CY, ME, message } from './rooms-fixtures'
 
@@ -96,11 +96,52 @@ test('a reply, a snapshot, a deleted original, files, edited; a link in a card n
   expect(render(`http://localhost/rooms/${R2}?m=${M2}`, [preview()])).toMatch(/aria-label="Message from Ben in #design, /)
 })
 
-test('the box asks only about this team\'s links into another room, none with more than five links', () => {
-  const hosts = new Set(['acme.example'])
+test('the box asks about every message link of its text (any host, any room), one past the check\'s cap telling "too many"', () => {
   const l = (room: string, m: string, host = 'acme.example') => `https://${host}/rooms/${room}?m=${m}`
-  expect(askableLinks(`${l(R2, M2)} and ${l(R, M3)}`, R, hosts)).toEqual([{ roomId: R2, messageId: M2 }])
-  expect(askableLinks(l(R2, M2, 'other.example'), R, hosts)).toEqual([])
-  expect(askableLinks(`${l(R2, M2)} https://a.x https://b.x https://c.x https://d.x https://e.x`, R, hosts)).toEqual([])
-  expect(askableLinks('no links', R, hosts)).toEqual([])
+  expect(askableLinks(`${l(R2, M2)} and ${l(R, M3)}`)).toEqual([{ roomId: R2, messageId: M2 }, { roomId: R, messageId: M3 }])
+  // the server reads the ids on any host: so does the question
+  expect(askableLinks(l(R2, M2, 'other.example'))).toEqual([{ roomId: R2, messageId: M2 }])
+  // more than five links of any kind: still asked about (a shown message is a card there too)
+  expect(askableLinks(`${l(R2, M2)} https://a.x https://b.x https://c.x https://d.x https://e.x`)).toEqual([{ roomId: R2, messageId: M2 }])
+  expect(askableLinks('no links')).toEqual([])
+  const many = Array.from({ length: MESSAGE_LINK_CHECK_MAX + 5 }, () => l(R2, uuidv7())).join(' ')
+  expect(askableLinks(many).length).toBe(MESSAGE_LINK_CHECK_MAX + 1)
+})
+
+const item = (messageId: string, o: Partial<{ snapshotAllowed: boolean; why: 'kind' | 'many' }> = {}) => ({ messageId, someoneCannotSee: true as const, snapshotAllowed: true, ...o })
+
+test('Send: asks to show what some here cannot see; stops on what cannot be shown, too many links and a failed check', () => {
+  const links = [{ roomId: R2, messageId: M2 }, { roomId: R2, messageId: M3 }]
+  // nothing to ask: sent as it is
+  expect(linkSendPlan([], [])).toEqual({ kind: 'send', share: [] })
+  expect(linkSendPlan(links, [])).toEqual({ kind: 'send', share: [] })
+  // some cannot see: the question, sharing every one of them on yes (there is no "link only")
+  expect(linkSendPlan(links, [item(M2), item(M3)])).toEqual({ kind: 'ask', share: [M2, M3] })
+  // an answer about a link no longer in the text is not asked about
+  expect(linkSendPlan([links[0]!], [item(M2), item(M3)])).toEqual({ kind: 'ask', share: [M2] })
+  // one that cannot be shown stops the send, with its reason (an older server says none: its kind)
+  expect(linkSendPlan(links, [item(M2), item(M3, { snapshotAllowed: false, why: 'many' })])).toEqual({ kind: 'blocked', why: 'many' })
+  expect(linkSendPlan(links, [item(M2, { snapshotAllowed: false })])).toEqual({ kind: 'blocked', why: 'kind' })
+  // the check failed twice: no send (never a bare link by default)
+  expect(linkSendPlan(links, null)).toEqual({ kind: 'failed' })
+  // more links than the server checks: stopped before asking
+  expect(linkSendPlan(Array.from({ length: MESSAGE_LINK_CHECK_MAX + 1 }, () => ({ roomId: R2, messageId: uuidv7() })), [])).toEqual({ kind: 'blocked', why: 'tooMany' })
+})
+
+test('the check is tried once more after a failure: a 429 after its Retry-After (at most 3 s); two failures give null', async () => {
+  const waits: number[] = []
+  const wait = async (ms: number) => { waits.push(ms) }
+  const ok = { items: [item(M2)] }
+  const limited = new ApiError(429, { code: 'rate_limited', message: 'slow down', retryAfter: 2 } as never)
+  let n = 0
+  expect(await askAudience(async () => { if (n++ === 0) throw limited; return ok }, wait)).toEqual(ok.items)
+  expect(waits).toEqual([2000])
+  n = 0
+  expect(await askAudience(async () => { if (n++ === 0) throw new TypeError('Failed to fetch'); return ok }, wait)).toEqual(ok.items)
+  expect(waits).toEqual([2000, 1000])
+  expect(await askAudience(async () => { throw limited }, wait)).toBeNull()
+  // the first answer when it comes: no wait
+  waits.length = 0
+  expect(await askAudience(async () => ok, wait)).toEqual(ok.items)
+  expect(waits).toEqual([])
 })

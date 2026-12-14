@@ -83,7 +83,7 @@ export const roomsRoutes: RouteModule = {
     // (room storage: files that stayed when a conversation was made a project), and has none without them (404)
     kit.handle(API.listRoomFiles, ({ c, auth, params, query }) => { c.header('Cache-Control', 'no-store'); return rooms.listFiles(auth.user.id, params.id, query) })
     // the screen's language for a refusal ("@트리나" asks nothing: docs/DECISIONS.md "Room @트리나 code removed")
-    kit.handle(API.sendRoomMessage, ({ c, auth, params, body }) => rooms.send(auth.user.id, params.id, body, { locale: c.get('locale'), ...(body.showMessages?.length ? { showMessages: body.showMessages } : {}) }))
+    kit.handle(API.sendRoomMessage, ({ c, auth, params, body }) => rooms.send(auth.user.id, params.id, body, { locale: c.get('locale'), linkGate: true, ...(body.showMessages?.length ? { showMessages: body.showMessages } : {}) }))
     // message links (docs/DECISIONS.md "Message links and their previews", rooms/link-previews.ts): the composer's
     // "someone here can't see that message" question, and the sender's "Remove preview"
     kit.handle(API.roomMessageLinkAudience, ({ auth, params, body }) => rooms.linkAudience(auth.user.id, params.id, body))
@@ -95,7 +95,7 @@ export const roomsRoutes: RouteModule = {
     kit.handle(API.requestRoomFile, ({ c, auth, params, body }) => requestRoomFile(ctx, auth.user.id, params.id, params.messageId, body.path, c.get('locale')))
     kit.handle(API.markRoomThreadRead, ({ auth, params, body }) => rooms.markThreadRead(auth.user.id, params.id, params.messageId, body.seq))
     kit.handle(API.reactRoomMessage, ({ c, auth, params, body }) => rooms.react(auth.user.id, params.id, params.messageId, body.emoji, body.on, c.get('locale')))
-    kit.handle(API.editRoomMessage, ({ c, auth, params, body }) => rooms.edit(auth.user.id, params.id, params.messageId, body, c.get('locale')))
+    kit.handle(API.editRoomMessage, ({ c, auth, params, body }) => rooms.edit(auth.user.id, params.id, params.messageId, body, c.get('locale'), { linkGate: true }))
     kit.handle(API.deleteRoomMessage, ({ auth, params }) => rooms.remove(auth.user.id, params.id, params.messageId))
     kit.handle(API.markRoomRead, ({ auth, params, body }) => rooms.markRead(auth.user.id, params.id, body.seq))
     kit.handle(API.listRoomMembers, ({ c, auth, params }) => { c.header('Cache-Control', 'no-store'); return { items: rooms.members(auth.user.id, params.id) } })

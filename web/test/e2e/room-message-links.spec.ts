@@ -1,10 +1,11 @@
 // Message links in the browser (docs/DECISIONS.md "Message links and their previews"): Copy link in a message's ⋮ menu
 // and the phone's long-press sheet copies the message's address on the team address; a link the server gave a preview
 // for is a chip with the place's name and a card under the words, and a click opens the message in the app, marked; a
-// link without one stays the plain link; the sender removes a card with its ✕; the box asks about a link some people
-// here cannot see, Only show link chosen, and Show message shows the card first and goes with the send. The room is
+// link without one stays the plain link; the sender removes a card with its ✕; at Send the box asks "Show this message
+// to everyone here?" about a link some people here cannot see (yes sends it with its card, Cancel sends nothing), and
+// stops a send it cannot make (a link that cannot be shown, a failed check). The room is
 // answered through page.route (rooms-mock.ts), the previews as the server would decide them.
-// SHOTS_DIR=<folder>: the room with a chip and cards, and the box's choice, 1440 and 390, light and dark.
+// SHOTS_DIR=<folder>: the room with a chip and cards, and the box's question, 1440 and 390, light and dark.
 import { expect, test, type Page } from '@playwright/test'
 import { CSRF_HEADER } from '@mycel/shared/api'
 import { reset, signIn } from './helpers'
@@ -51,6 +52,8 @@ async function shoot(page: Page, name: string) {
   if (!shots) return
   for (const scheme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme: scheme })
+    // (the theme's colour change finishes first)
+    await page.waitForTimeout(400)
     await page.screenshot({ path: `${shots}/${name}-${scheme}.png` })
   }
   await page.emulateMedia({ colorScheme: 'light' })
@@ -108,54 +111,104 @@ test('Copy link copies the message on the team address; the sender removes a car
   await expect(page.getByTestId('room-message').nth(3).getByTestId('message-link-card-remove')).toHaveCount(0)
 })
 
-test('the box asks about a link some here cannot see: Only show link by default, Show message shows the card and goes with the send', async ({ page }) => {
+test('Send asks "show it to everyone here?": yes sends it with its card, Cancel sends nothing; what cannot be shown and a failed check stop the send', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   const target = id(95)
-  const room = await openRoom(page, { audience: [{ messageId: target, someoneCannotSee: true, snapshotAllowed: true, preview: preview(target, { place: { kind: 'dm', name: null, peers: [] }, body: '우리끼리 얘기', files: { count: 0 }, sharedBy: OLGA }) }] })
+  const audience: Record<string, unknown>[] = [{ messageId: target, someoneCannotSee: true, snapshotAllowed: true, preview: preview(target, { place: { kind: 'dm', name: null, peers: [] }, body: '우리끼리 얘기', files: { count: 0 }, sharedBy: OLGA }) }]
+  const room = await openRoom(page, { audience })
   const box = page.getByTestId('room-input')
+  const prompt = page.getByTestId('message-link-prompt')
+  // typing asks the server ahead, and shows nothing yet
   await box.fill(`이거요 ${link(target)}`)
-  await expect(page.getByTestId('message-link-choice-line')).toBeVisible()
+  await expect.poll(() => room.asked.length).toBe(1)
   expect(room.asked.at(-1)).toEqual({ links: [{ roomId: OTHER_ROOM, messageId: target }] })
-  await expect(page.getByTestId('message-link-only')).toHaveAttribute('aria-pressed', 'true')
-  await shoot(page, 'message-links-choice-1440')
-  // send without touching it: only the link goes
+  await expect(prompt).toHaveCount(0)
+  // Send: the question with the card as it will be stored; nothing is sent yet
   await box.press('Enter')
+  await expect(prompt).toHaveAttribute('data-kind', 'ask')
+  await expect(prompt.getByTestId('message-link-choice-card')).toContainText('우리끼리 얘기')
+  await expect(page.getByTestId('message-link-show')).toBeFocused()
+  expect(room.sent.length).toBe(0)
+  await shoot(page, 'message-links-ask-1440')
+  // Cancel: nothing sent, the text as it was
+  await page.getByTestId('message-link-cancel').click()
+  await expect(prompt).toHaveCount(0)
+  await expect(box).toHaveValue(`이거요 ${link(target)}`)
+  expect(room.sent.length).toBe(0)
+  // Esc does the same
+  await box.press('Enter')
+  await expect(prompt).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(prompt).toHaveCount(0)
+  expect(room.sent.length).toBe(0)
+  // Enter on the question: Show to everyone, sent with its snapshot
+  await box.press('Enter')
+  await expect(page.getByTestId('message-link-show')).toBeFocused()
+  await page.keyboard.press('Enter')
   await expect.poll(() => room.sent.length).toBe(1)
-  expect(room.sent[0]!.showMessages).toBeUndefined()
-  // again, with Show message: the card shows first (as it will be stored), and the send asks for it
+  expect(room.sent[0]!.showMessages).toEqual([target])
+  await expect(box).toHaveValue('')
+  // the text changed while the question is up: it goes, and the next Send asks about the new text
   await box.fill(`다시 ${link(target)}`)
-  await page.getByTestId('message-link-show').click()
-  await expect(page.getByTestId('message-link-choice-card')).toContainText('우리끼리 얘기')
-  await shoot(page, 'message-links-show-1440')
   await box.press('Enter')
+  await expect(prompt).toBeVisible()
+  await box.fill(`다시 고쳐서 ${link(target)}`)
+  await expect(prompt).toHaveCount(0)
+  await box.fill('')
+  // a link that cannot be shown (an AI answer): the send stops with the reason
+  const ai = id(96)
+  audience.splice(0, 1, { messageId: ai, someoneCannotSee: true, snapshotAllowed: false, why: 'kind' })
+  await box.fill(`AI 답 ${link(ai)}`)
+  await expect.poll(() => room.asked.length).toBeGreaterThan(1)
+  await box.press('Enter')
+  await expect(prompt).toHaveAttribute('data-kind', 'blocked')
+  await expect(page.getByTestId('message-link-show')).toHaveCount(0)
+  await shoot(page, 'message-links-blocked-1440')
+  expect(room.sent.length).toBe(1)
+  await page.getByTestId('message-link-prompt-close').click()
+  // the check fails (tried twice): the send stops with Try again, which asks again
+  let fail = true
+  await page.route(`**/api/rooms/${ROOM_ID}/message-links/audience`, (r) => (fail ? r.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: { code: 'unavailable', message: 'down' } }) }) : r.fallback()))
+  const later = id(97)
+  audience.splice(0, 1, { messageId: later, someoneCannotSee: true, snapshotAllowed: true, preview: preview(later, { body: '우리끼리 얘기' }) })
+  await box.fill(`실패 ${link(later)}`)
+  await box.press('Enter')
+  await expect(prompt).toHaveAttribute('data-kind', 'failed', { timeout: 10_000 })
+  expect(room.sent.length).toBe(1)
+  await shoot(page, 'message-links-failed-1440')
+  fail = false
+  await page.getByTestId('message-link-retry').click()
+  await expect(prompt).toHaveAttribute('data-kind', 'ask')
+  await page.getByTestId('message-link-show').click()
   await expect.poll(() => room.sent.length).toBe(2)
-  expect(room.sent[1]!.showMessages).toEqual([target])
-  // a link into this room asks nothing
-  const before = room.asked.length
+  expect(room.sent[1]!.showMessages).toEqual([later])
+  // nothing to ask (the server says everyone here sees it): sent at once
+  audience.splice(0, 1)
   await box.fill(`여기 ${link(id(1), ROOM_ID)}`)
-  await page.waitForTimeout(700)
-  expect(room.asked.length).toBe(before)
-  await expect(page.getByTestId('message-link-choice')).toHaveCount(0)
+  await box.press('Enter')
+  await expect.poll(() => room.sent.length).toBe(3)
+  expect(room.sent[2]!.showMessages).toBeUndefined()
 })
 
 test.describe('a phone', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
-  test('the box\'s line: the choice under its sentence; the card\'s ✕ clear of its time', async ({ page }) => {
+  test('the question at Send: its buttons under its words, the card inside the screen', async ({ page }) => {
     const target = id(95)
-    await openRoom(page, { audience: [{ messageId: target, someoneCannotSee: true, snapshotAllowed: true, preview: preview(target, { place: { kind: 'dm', name: null, peers: [] }, body: '우리끼리 얘기', files: { count: 0 }, sharedBy: OLGA }) }] })
+    const room = await openRoom(page, { audience: [{ messageId: target, someoneCannotSee: true, snapshotAllowed: true, preview: preview(target, { place: { kind: 'dm', name: null, peers: [] }, body: '우리끼리 얘기', files: { count: 0 }, sharedBy: OLGA }) }] })
     await page.getByTestId('room-input').fill(`이거요 ${link(target)}`)
-    const line = page.getByTestId('message-link-choice-line')
-    await expect(line).toBeVisible()
-    const sentence = (await line.getByRole('status').boundingBox())!
-    const only = (await page.getByTestId('message-link-only').boundingBox())!
-    expect(only.y).toBeGreaterThanOrEqual(sentence.y + sentence.height - 1)
-    await shoot(page, 'message-links-choice-390')
+    await page.getByTestId('room-send').click()
+    const prompt = page.getByTestId('message-link-prompt')
+    await expect(prompt).toBeVisible()
+    const words = (await prompt.locator('#message-link-prompt-why').boundingBox())!
+    const show = (await page.getByTestId('message-link-show').boundingBox())!
+    expect(show.y).toBeGreaterThanOrEqual(words.y + words.height - 1)
+    const card = (await prompt.getByTestId('message-link-choice-card').boundingBox())!
+    expect(card.x + card.width).toBeLessThanOrEqual(390)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+    await shoot(page, 'message-links-ask-390')
     await page.getByTestId('message-link-show').click()
-    const card = page.getByTestId('message-link-choice-card')
-    const time = (await card.locator('time').boundingBox())!
-    const x = (await page.getByTestId('message-link-choice-undo').boundingBox())!
-    expect(time.x + time.width).toBeLessThanOrEqual(x.x)
-    await shoot(page, 'message-links-show-390')
+    await expect.poll(() => room.sent.length).toBe(1)
+    expect(room.sent[0]!.showMessages).toEqual([target])
   })
   test('Copy link in the long-press sheet; the card fits the message without a sideways scroll', async ({ page, context }) => {
     await context.grantPermissions(['clipboard-read', 'clipboard-write'])

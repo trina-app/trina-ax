@@ -9,38 +9,39 @@
 
 ## Goal
 
-The owner (2026-12-14): "슬랙처럼 링크를 보내면 자동으로 모두에게 공유하시겠어요 하고 다 보여야지". Today a person who
-sends a link to a message that some people in the chat cannot see gets a quiet line in the box with "Only show link"
-chosen. A real user sent with that default and the others saw a bare link. Now the person gets a clear question when
-they press Send, and the answer that is picked already is to show the message to everyone.
+The owner (2026-12-14): "슬랙처럼 링크를 보내면 자동으로 모두에게 공유하시겠어요 하고 다 보여야지", and then "아니요 하면
+못보내게해". Today a person who sends a link to a message that some people in the chat cannot see gets a quiet line in
+the box with "Only show link" chosen. A real user sent with that default and the others saw a bare link. Now the person
+gets a clear question when they press Send; yes shows the message to everyone, no sends nothing.
 
 ## Scope
 
 In:
-- At send, when the box holds links to messages some readers here cannot see: a prompt in the box (the same place and
+- At Send, when the box holds links to messages some readers here cannot see: a prompt in the box (the same place and
   pattern as the "@전체" question): "Show this message to everyone here?" with **Show to everyone** (primary, focused,
-  Enter) and **Send link only**; Esc or ✕ goes back to the text. The cards it will show are drawn under the question.
-- Default to sharing: every link that may be shared is shared unless the person picks "Send link only".
-- Silent gaps closed: a check still on its way at send is awaited; a failed check (network, 429) is retried once, and a
-  second failure still asks (in words that do not claim to know who can see it), sharing every link on yes (the server
-  keeps only what may be shared); more than five links of any kind no longer skips the question: one question covers
-  the first five message links, and their snapshots show as cards for people who cannot see the originals (live
-  previews in such a message stay chips, Slack's rule).
-- Links that may not be shared (an AI answer, an app's card, a shared answer: `snapshotAllowed`) keep the quiet line,
-  "Some people here can't see that message", and never block a send.
+  Enter) and **Cancel** (nothing is sent, the text stays). Esc and ✕ cancel. The cards it will show are drawn under the
+  question. No "link only".
+- No silent gaps: a check still on its way at Send is awaited, an old answer (over a minute) is asked again; a failed
+  check (network, 429) is retried once, and a second failure stops the send with Try again. More than five links of any
+  kind no longer skips the question: one question covers the first five message links, and their snapshots show as
+  cards for people who cannot see the originals (live previews in such a message stay chips, Slack's rule).
+- Links that may not be shown (an AI answer, an app's card, a shared answer: `snapshotAllowed`; past the first five
+  linked messages; more than 20 linked messages) stop the send with the reason.
+- The server enforces it on a person's own send and edit routes (`linkGate`): 409 `link_not_shared` /
+  `link_cannot_share`, 400 `link_too_many`; an edit cannot add such a link.
 
-Out: a server-side default (a send without `showMessages` still makes no snapshot: consent stays explicit, and AI, app
-and connector sends never pass it); more than five shared messages in one message; links into the same room.
+Out: AI, app and connector sends (never snapshots; not gated); more than five shown messages in one message.
 
 ## Steps
 
-1. `useLinkChoice`: state per link set (pending, done, failed), `declined` instead of `shown`, `check()` for send time
-   (awaits or asks now, one retry).
-2. `MessageLinkChoice`: the prompt (question, cards, two buttons) and the quiet line for links that cannot be shared.
+1. `useLinkChoice`: the answer per link set (kept a minute), `check()` for Send (awaits or asks now, one retry);
+   `linkSendPlan` (send, ask, blocked, failed).
+2. `MessageLinkPrompt`: the question, the blocked reason, the failure with Try again.
 3. `RoomComposer.submit`: after the "@전체" question, the link question; text changes close it.
-4. Server: snapshots made and shown for the first five message links also in a message with more than five links
-   (`snapshotsAtSend`, `linkPreviewsFor`, `keptAfterEdit`, hide-preview).
-5. Words in en.ts and the five other languages (ko 해요체), decision file, changes file, tests.
+4. Server: `gateLinks` on the send and edit routes; snapshots for the first five message links also in a message with
+   more than five links (`shareLinks`); the audience question takes up to 20 links and says why one cannot be shown.
+5. Words in en.ts and the five other languages (ko 해요체), server refusals in six languages, decision file, changes
+   file, docs/ASKS.md row, tests.
 
 ## Decisions
 
@@ -50,8 +51,9 @@ docs/decisions/20261214-message-link-share-prompt.md. It changes
 
 ## Risks
 
-No migration. Permissions: the server's checks do not change (a snapshot is still built from the sender's own access,
-only from a person's message); the only server change is where the five-link Slack rule stops snapshots. Words in six
+No migration. Permissions: a snapshot is still built from the sender's own access, only from a person's message. New
+refusals on a person's send and edit (a script or an older app that sends such a link gets 409 and must pass
+showMessages). Words in six
 languages. Phone width: the prompt wraps the buttons under the question.
 
 ## Tests

@@ -49,14 +49,19 @@ async function setup(name: string) {
   /** the message `id` of a room's timeline as `c` gets it */
   const seen = async (c: Client, roomId: string, id: string) => ((await c.call('GET', `/api/rooms/${roomId}/messages`)).items as any[]).find((m) => m.id === id)
   const stored = (id: string) => (h.ctx.db.query('SELECT link_previews FROM room_messages WHERE id = ?').get(id) as { link_previews: string | null }).link_previews
-  return { owner, ownerId, mia, nora, otto, group, hub, team, all, dm, chat, send, seen, stored }
+  // a message whose link nobody was asked about: one sent before 2026-12-14, or by a send that is not the person's own
+  // route (an AI connector); the readers' side must be the same for it
+  const ids = new Map<Client, string>([[owner, ownerId], [mia.client, mia.id], [nora.client, nora.id], [otto.client, otto.id]])
+  const old = async (c: Client, roomId: string, body: string, extra: { threadRootId?: string } = {}) =>
+    JSON.parse(JSON.stringify(roomsOf(h.ctx).send(ids.get(c)!, roomId, { body, mentions: [], fileIds: [], clientMessageId: `old-${++n}-${Date.now()}`, threadRootId: extra.threadRootId ?? null })))
+  return { owner, ownerId, mia, nora, otto, group, hub, team, all, dm, chat, send, old, seen, stored }
 }
 
 test('live cards: who may see the original gets its card (its place as they name it), everyone else no trace of it', async () => {
-  const { owner, mia, nora, otto, team, all, dm, send, seen } = await setup('b-link-previews-live')
+  const { owner, mia, nora, otto, team, all, dm, send, old, seen } = await setup('b-link-previews-live')
   const a = await send(mia.client, team.id, 'design notes v2 **draft**')
   const d = await send(nora.client, dm.id, 'between us: the budget is 42')
-  const m = await send(mia.client, all.id, `look ${link(team.id, a.id)} and ${link(dm.id, d.id)}`)
+  const m = await old(mia.client, all.id, `look ${link(team.id, a.id)} and ${link(dm.id, d.id)}`)
   // the sender sees both (in both rooms)
   expect(m.linkPreviews.map((p: any) => [p.messageId, p.place.kind, p.body])).toEqual([[a.id, 'team', 'design notes v2 **draft**'], [d.id, 'dm', 'between us: the budget is 42']])
   expect(m.linkPreviews[1].place.peers.map((x: any) => x.id)).toEqual([nora.id])
@@ -74,7 +79,7 @@ test('live cards: who may see the original gets its card (its place as they name
     expect(JSON.stringify(x)).not.toContain('design notes')
   }
   // the live event says the same per member
-  const ev = await send(mia.client, all.id, `again ${link(dm.id, d.id)}`)
+  const ev = await old(mia.client, all.id, `again ${link(dm.id, d.id)}`)
   const live = h.ctx.services.realtime as FanoutHub
   const got = (uid: string) => live.of(uid).filter((e) => e.type === 'room.message' && e.data.message.id === ev.id).map((e) => e.data.message.linkPreviews?.length ?? 0)
   expect(got(nora.id)).toEqual([1])
@@ -82,43 +87,55 @@ test('live cards: who may see the original gets its card (its place as they name
 })
 
 test('no access and no such message give the same message; another host is read by ids; >5 links and repeats', async () => {
-  const { mia, otto, dm, all, team, send, seen, nora } = await setup('b-link-previews-same')
+  const { mia, otto, dm, all, team, send, old, seen, nora } = await setup('b-link-previews-same')
   const d = await send(nora.client, dm.id, 'secret')
-  const a = await send(mia.client, all.id, `x ${link(dm.id, d.id)}`)
-  const b = await send(mia.client, all.id, `x ${link(dm.id, NOWHERE)}`)
+  const a = await old(mia.client, all.id, `x ${link(dm.id, d.id)}`)
+  const b = await old(mia.client, all.id, `x ${link(dm.id, NOWHERE)}`)
   const strip = (m: any) => { const { id, seq, body, createdAt, clientMessageId, ...rest } = m; return rest }
   expect(strip(await seen(otto.client, all.id, a.id))).toEqual(strip(await seen(otto.client, all.id, b.id)))
   // any host: the ids decide (the web draws chips only for its own hosts)
-  const other = await send(mia.client, all.id, `https://elsewhere.example/rooms/${dm.id}?m=${d.id}`)
+  const other = await old(mia.client, all.id, `https://elsewhere.example/rooms/${dm.id}?m=${d.id}`)
   expect(other.linkPreviews?.length).toBe(1)
   // a link whose room is not the message's room: nothing
-  const wrong = await send(mia.client, all.id, link(team.id, d.id))
+  const wrong = await old(mia.client, all.id, link(team.id, d.id))
   expect(wrong.linkPreviews).toBeUndefined()
   // more than five links of any kind: a chip (its place) but no card for who may see it, nothing for anyone else;
   // the same link twice: one card
-  const many = await send(mia.client, all.id, `${link(dm.id, d.id)} https://a.example https://b.example https://c.example https://d.example https://e.example`)
+  const many = await old(mia.client, all.id, `${link(dm.id, d.id)} https://a.example https://b.example https://c.example https://d.example https://e.example`)
   expect(many.linkPreviews.map((p: any) => [p.messageId, p.removed, p.body, p.place.kind])).toEqual([[d.id, true, '', 'dm']])
   expect('linkPreviews' in (await seen(otto.client, all.id, many.id))).toBe(false)
-  // and no snapshot from it, even when asked
-  const manyShown = await send(mia.client, all.id, `${link(dm.id, d.id)} https://a.example https://b.example https://c.example https://d.example https://e.example`, { showMessages: [d.id] })
-  expect((h.ctx.db.query('SELECT link_previews FROM room_messages WHERE id = ?').get(manyShown.id) as { link_previews: string | null }).link_previews).toBeNull()
-  const twice = await send(mia.client, all.id, `${link(dm.id, d.id)} ${link(dm.id, d.id.toUpperCase())}`)
+  // the sender chose to show it (the owner, 2026-12-14: one question covers a message with more than five links): who
+  // cannot see the original gets the snapshot as a card; who can still gets the chip only (Slack's rule for live cards)
+  const manyText = `${link(dm.id, d.id)} https://a.example https://b.example https://c.example https://d.example https://e.example`
+  const manyShown = await send(mia.client, all.id, manyText, { showMessages: [d.id] })
+  expect(manyShown.linkPreviews.map((p: any) => [p.messageId, p.removed, p.body])).toEqual([[d.id, true, '']])
+  expect((await seen(otto.client, all.id, manyShown.id)).linkPreviews.map((p: any) => [p.messageId, p.body, p.sharedBy?.id, !!p.removed])).toEqual([[d.id, 'secret', mia.id, false]])
+  // an edit that keeps the link keeps the snapshot; Remove preview takes it away for everyone, here too
+  await mia.client.call('PATCH', `/api/rooms/${all.id}/messages/${manyShown.id}`, { body: `${manyText} https://f.example` })
+  expect((await seen(otto.client, all.id, manyShown.id)).linkPreviews[0].body).toBe('secret')
+  await mia.client.call('POST', `/api/rooms/${all.id}/messages/${manyShown.id}/hide-preview`, { linkedMessageId: d.id })
+  expect('linkPreviews' in (await seen(otto.client, all.id, manyShown.id))).toBe(false)
+  // a send that is not the person's own route (an AI connector) never passes showMessages: no snapshot
+  const manyLinkOnly = await old(mia.client, all.id, manyText)
+  expect((h.ctx.db.query('SELECT link_previews FROM room_messages WHERE id = ?').get(manyLinkOnly.id) as { link_previews: string | null }).link_previews).toBeNull()
+  expect('linkPreviews' in (await seen(otto.client, all.id, manyLinkOnly.id))).toBe(false)
+  const twice = await old(mia.client, all.id, `${link(dm.id, d.id)} ${link(dm.id, d.id.toUpperCase())}`)
   expect(twice.linkPreviews.length).toBe(1)
 })
 
 test('group chat history, archived rooms, hidden answers: as reading the room', async () => {
-  const { owner, ownerId, mia, nora, otto, team, all, send, seen, group } = await setup('b-link-previews-matrix')
+  const { owner, ownerId, mia, nora, otto, team, all, send, old, seen, group } = await setup('b-link-previews-matrix')
   // a group chat before otto joined
   const g = await mia.client.call('POST', '/api/rooms', { kind: 'group', userIds: [nora.id, ownerId] })
   const before = await send(mia.client, g.id, 'before otto')
   await mia.client.call('POST', `/api/rooms/${g.id}/members`, { userIds: [otto.id] })
   const after = await send(mia.client, g.id, 'after otto')
-  const m = await send(mia.client, all.id, `${link(g.id, before.id)} ${link(g.id, after.id)}`)
+  const m = await old(mia.client, all.id, `${link(g.id, before.id)} ${link(g.id, after.id)}`)
   expect((await seen(otto.client, all.id, m.id)).linkPreviews.map((p: any) => p.messageId)).toEqual([after.id])
   expect((await seen(nora.client, all.id, m.id)).linkPreviews.length).toBe(2)
   // an archived room: nobody gets a card from it
   const t = await send(mia.client, team.id, 'team words')
-  const tm = await send(mia.client, all.id, link(team.id, t.id))
+  const tm = await old(mia.client, all.id, link(team.id, t.id))
   expect((await seen(nora.client, all.id, tm.id)).linkPreviews.length).toBe(1)
   h.ctx.db.query('UPDATE rooms SET archived_at = ? WHERE id = ?').run(new Date().toISOString(), team.id)
   expect((await seen(nora.client, all.id, tm.id)).linkPreviews).toBeUndefined()
@@ -135,13 +152,13 @@ test('group chat history, archived rooms, hidden answers: as reading the room', 
 })
 
 test('a thread reply, an edited and a deleted original, an event line', async () => {
-  const { mia, nora, team, all, send, seen } = await setup('b-link-previews-thread')
+  const { mia, nora, team, all, send, old, seen } = await setup('b-link-previews-thread')
   const root = await send(mia.client, team.id, 'root')
   const reply = await send(nora.client, team.id, 'in the thread', { threadRootId: root.id })
-  const m = await send(mia.client, all.id, link(team.id, reply.id, root.id))
+  const m = await old(mia.client, all.id, link(team.id, reply.id, root.id))
   expect(m.linkPreviews[0]).toMatchObject({ messageId: reply.id, rootId: root.id, body: 'in the thread' })
   // a link that names the wrong thread: nothing
-  const bad = await send(mia.client, all.id, link(team.id, reply.id, m.id))
+  const bad = await old(mia.client, all.id, link(team.id, reply.id, m.id))
   expect(bad.linkPreviews).toBeUndefined()
   await nora.client.call('PATCH', `/api/rooms/${team.id}/messages/${reply.id}`, { body: 'in the thread, edited' })
   const e = (await seen(mia.client, all.id, m.id)).linkPreviews[0]
@@ -151,11 +168,11 @@ test('a thread reply, an edited and a deleted original, an event line', async ()
   expect([gone.deleted, gone.body, gone.files.count]).toEqual([true, '', 0])
   // an event line links to nothing
   const ev = h.ctx.db.query("SELECT id FROM room_messages WHERE room_id = ? AND event IS NOT NULL LIMIT 1").get(all.id) as { id: string } | null
-  if (ev) expect((await send(mia.client, all.id, link(all.id, ev.id))).linkPreviews).toBeUndefined()
+  if (ev) expect((await old(mia.client, all.id, link(all.id, ev.id))).linkPreviews).toBeUndefined()
 })
 
 test('Show message: a snapshot only from the sender\'s own access, only a person\'s message; frozen; wiped on delete', async () => {
-  const { mia, nora, otto, dm, all, chat, send, seen, stored, hub } = await setup('b-link-previews-snapshot')
+  const { mia, nora, otto, dm, all, chat, send, old, seen, stored, hub } = await setup('b-link-previews-snapshot')
   const d = await send(nora.client, dm.id, `the plan @mia, see the file`, { mentions: [mia.id] })
   // otto is not in the DM: his "Show message" for it is dropped, the same as for an id that is not there
   const o1 = await send(otto.client, all.id, link(dm.id, d.id), { showMessages: [d.id] })
@@ -213,7 +230,7 @@ test('Show message: a snapshot only from the sender\'s own access, only a person
 })
 
 test('an edit that takes the link out loses its snapshot; deleting the message holding it too', async () => {
-  const { mia, nora, otto, dm, all, send, seen, stored } = await setup('b-link-previews-edit')
+  const { mia, nora, otto, dm, all, send, old, seen, stored } = await setup('b-link-previews-edit')
   const d = await send(nora.client, dm.id, 'secret plan')
   const m = await send(mia.client, all.id, `see ${link(dm.id, d.id)}`, { showMessages: [d.id] })
   expect(stored(m.id)).toContain('secret plan')
@@ -221,19 +238,23 @@ test('an edit that takes the link out loses its snapshot; deleting the message h
   expect((await mia.client.try('PATCH', `/api/rooms/${all.id}/messages/${m.id}`, { body: 'x', showMessages: [d.id] })).status).toBe(400)
   await mia.client.call('PATCH', `/api/rooms/${all.id}/messages/${m.id}`, { body: 'nothing to see' })
   expect(stored(m.id)).toBeNull()
-  // a link added by an edit is live only (never a snapshot)
-  await mia.client.call('PATCH', `/api/rooms/${all.id}/messages/${m.id}`, { body: `see ${link(dm.id, d.id)}` })
-  expect((await seen(otto.client, all.id, m.id)).linkPreviews).toBeUndefined()
+  // a link added by an edit that someone here cannot see: refused (an edit never makes a snapshot; a new message can)
+  const added = await mia.client.try('PATCH', `/api/rooms/${all.id}/messages/${m.id}`, { body: `see ${link(dm.id, d.id)}` })
+  expect([added.status, added.body.error.params.reason]).toEqual([409, 'link_not_shared'])
+  // (on a message whose link nobody was asked about, an edit that keeps that link is fine)
+  const kept = await old(mia.client, all.id, `old ${link(dm.id, d.id)}`)
+  await mia.client.call('PATCH', `/api/rooms/${all.id}/messages/${kept.id}`, { body: `old, fixed ${link(dm.id, d.id)}` })
+  expect((await seen(otto.client, all.id, kept.id)).linkPreviews).toBeUndefined()
   const m2 = await send(mia.client, all.id, `again ${link(dm.id, d.id)}`, { showMessages: [d.id] })
   await mia.client.call('DELETE', `/api/rooms/${all.id}/messages/${m2.id}`)
   expect(stored(m2.id)).toBeNull()
 })
 
 test('remove preview: the sender only, for everyone, the snapshot goes, no "(edited)"', async () => {
-  const { mia, nora, otto, dm, all, team, send, seen, stored, hub } = await setup('b-link-previews-hide')
+  const { mia, nora, otto, dm, all, team, send, old, seen, stored, hub } = await setup('b-link-previews-hide')
   const d = await send(nora.client, dm.id, 'secret plan')
   const t = await send(nora.client, team.id, 'team words')
-  const m = await send(mia.client, all.id, `${link(dm.id, d.id)} ${link(team.id, t.id)}`, { showMessages: [d.id] })
+  const m = await send(mia.client, all.id, `${link(dm.id, d.id)} ${link(team.id, t.id)}`, { showMessages: [d.id, t.id] })
   // not the sender (nora can see the message): 404, as for a message that is not theirs
   expect((await nora.client.try('POST', `/api/rooms/${all.id}/messages/${m.id}/hide-preview`, { linkedMessageId: d.id })).status).toBe(404)
   // a link the message does not have: 404
@@ -246,12 +267,57 @@ test('remove preview: the sender only, for everyone, the snapshot goes, no "(edi
   expect(r.editedAt).toBeNull()
   expect(stored(m.id)).not.toContain('secret plan')
   expect(hub.of(nora.id).some((e) => e.type === 'room.message.updated' && e.data.message.id === m.id)).toBe(true)
-  expect((await seen(otto.client, all.id, m.id)).linkPreviews).toBeUndefined()
+  // otto: the removed one is gone; the other is still the snapshot mia showed
+  expect((await seen(otto.client, all.id, m.id)).linkPreviews.map((p: any) => [p.messageId, p.body])).toEqual([[t.id, 'team words']])
   expect((await seen(nora.client, all.id, m.id)).linkPreviews.map((p: any) => [p.messageId, !!p.removed])).toEqual([[d.id, true], [t.id, false]])
 })
 
+test('a person\'s send or edit never puts a link someone here cannot see without showing it (the owner, 2026-12-14)', async () => {
+  const { mia, nora, otto, dm, all, team, chat, send, old, seen, stored } = await setup('b-link-previews-gate')
+  const d = await send(nora.client, dm.id, 'secret')
+  const t = await send(nora.client, team.id, 'team words')
+  const reason = (r: { status: number; body: any }) => [r.status, r.body?.error?.params?.reason]
+  const before = (h.ctx.db.query('SELECT COUNT(*) n FROM room_messages WHERE room_id = ?').get(all.id) as { n: number }).n
+  // no showMessages: refused, nothing sent (the box keeps the text)
+  expect(reason(await mia.client.try('POST', `/api/rooms/${all.id}/messages`, { body: `see ${link(dm.id, d.id)}`, clientMessageId: 'gate-1-xxxxxxxx' }))).toEqual([409, 'link_not_shared'])
+  // only one of two shown: refused too
+  expect(reason(await mia.client.try('POST', `/api/rooms/${all.id}/messages`, { body: `${link(dm.id, d.id)} ${link(team.id, t.id)}`, clientMessageId: 'gate-2-xxxxxxxx', showMessages: [d.id] }))).toEqual([409, 'link_not_shared'])
+  // any host: the ids decide, as for the cards
+  expect(reason(await mia.client.try('POST', `/api/rooms/${all.id}/messages`, { body: `https://elsewhere.example/rooms/${dm.id}?m=${d.id}`, clientMessageId: 'gate-3-xxxxxxxx' }))).toEqual([409, 'link_not_shared'])
+  // the sixth linked message cannot carry a snapshot: refused
+  const five = await Promise.all(Array.from({ length: 5 }, (_, i) => send(mia.client, team.id, `t${i}`)))
+  const six = [...five.map((x: any) => link(team.id, x.id)), link(dm.id, d.id)].join(' ')
+  expect(reason(await mia.client.try('POST', `/api/rooms/${all.id}/messages`, { body: six, clientMessageId: 'gate-4-xxxxxxxx', showMessages: five.map((x: any) => x.id) }))).toEqual([409, 'link_not_shared'])
+  // more than 20 linked messages: refused before any check
+  const many = Array.from({ length: 21 }, (_, i) => link(team.id, `019a5f00-0000-7000-8000-${String(i).padStart(12, '0')}`)).join(' ')
+  expect(reason(await mia.client.try('POST', `/api/rooms/${all.id}/messages`, { body: many, clientMessageId: 'gate-5-xxxxxxxx' }))).toEqual([400, 'link_too_many'])
+  // an AI answer cannot be shown: refused with its own reason
+  const ai = newId()
+  h.ctx.db.query(`INSERT INTO room_messages (id, room_id, seq, author_kind, author_id, asked_by, visibility, body, mentions, created_at) VALUES (?, ?, (SELECT last_seq + 1 FROM rooms WHERE id = ?), 'ai', NULL, ?, 'room', 'an AI answer', '[]', ?)`).run(ai, chat.id, chat.id, mia.id, new Date().toISOString())
+  h.ctx.db.query('UPDATE rooms SET last_seq = last_seq + 1 WHERE id = ?').run(chat.id)
+  expect(reason(await mia.client.try('POST', `/api/rooms/${all.id}/messages`, { body: link(chat.id, ai), clientMessageId: 'gate-6-xxxxxxxx', showMessages: [ai] }))).toEqual([409, 'link_cannot_share'])
+  expect((h.ctx.db.query('SELECT COUNT(*) n FROM room_messages WHERE room_id = ?').get(all.id) as { n: number }).n).toBe(before)
+  // a link a reader here cannot see but that I cannot see either: not mine to show, sent as it is (no trace for otto)
+  const o = await send(otto.client, all.id, link(dm.id, d.id))
+  expect('linkPreviews' in (await seen(nora.client, all.id, o.id))).toBe(true)
+  // a link everyone here sees (the DM's own two): no question, sent
+  const inDm = await send(mia.client, dm.id, link(team.id, t.id))
+  expect(stored(inDm.id)).toBeNull()
+  // a thread: who sees the thread reads it; a reply that also goes to the room is read by the whole room
+  const root = await send(mia.client, dm.id, 'root')
+  await send(mia.client, dm.id, link(team.id, t.id), { threadRootId: root.id })
+  const roomRoot = await send(nora.client, all.id, 'root in all')
+  expect(reason(await nora.client.try('POST', `/api/rooms/${all.id}/messages`, { body: link(team.id, t.id), clientMessageId: 'gate-7-xxxxxxxx', threadRootId: roomRoot.id, alsoInRoom: true }))).toEqual([409, 'link_not_shared'])
+  // shown: sent, with the snapshots
+  const ok = await send(mia.client, all.id, `${link(dm.id, d.id)} ${link(team.id, t.id)}`, { showMessages: [d.id, t.id] })
+  expect((await seen(otto.client, all.id, ok.id)).linkPreviews.map((p: any) => p.messageId)).toEqual([d.id, t.id])
+  // the AI connector's send (not the person's route) is not gated: a bare link, no trace for otto
+  const viaAi = await old(mia.client, all.id, link(dm.id, d.id))
+  expect('linkPreviews' in (await seen(otto.client, all.id, viaAi.id))).toBe(false)
+})
+
 test('the audience question: only links I see that a reader here cannot, yes/no only; 404, strict, bounded, rate limited', async () => {
-  const { mia, nora, otto, dm, all, team, chat, send } = await setup('b-link-previews-audience')
+  const { mia, nora, otto, dm, all, team, chat, send, old } = await setup('b-link-previews-audience')
   const d = await send(nora.client, dm.id, 'secret')
   const t = await send(nora.client, team.id, 'team words')
   const c = await send(otto.client, chat.id, 'chat words')
@@ -273,8 +339,12 @@ test('the audience question: only links I see that a reader here cannot, yes/no 
   expect((await ask(otto.client, dm.id, { links: [{ roomId: chat.id, messageId: c.id }] })).status).toBe(404)
   // strict body, 1..5 links
   expect((await ask(mia.client, all.id, { links: [] })).status).toBe(400)
-  expect((await ask(mia.client, all.id, { links: Array.from({ length: 6 }, () => ({ roomId: dm.id, messageId: d.id })) })).status).toBe(400)
+  expect((await ask(mia.client, all.id, { links: Array.from({ length: 21 }, () => ({ roomId: dm.id, messageId: d.id })) })).status).toBe(400)
   expect((await ask(mia.client, all.id, { links: [{ roomId: dm.id, messageId: d.id }], extra: 1 })).status).toBe(400)
+  // past the first five linked messages: asked about (up to 20), but it cannot be shown ('many'); an AI answer: 'kind'
+  const fill = Array.from({ length: 5 }, (_, i) => ({ roomId: team.id, messageId: `019a5f00-0000-7000-8000-${String(i).padStart(12, '0')}` }))
+  const past = await ask(mia.client, all.id, { links: [...fill, { roomId: dm.id, messageId: d.id }] })
+  expect(past.body.items.map((i: any) => [i.messageId, i.snapshotAllowed, i.why])).toEqual([[d.id, false, 'many']])
   // a thread of the room: who sees the thread reads it
   const root = await send(mia.client, chat.id, 'root')
   const th = await ask(mia.client, chat.id, { links: [{ roomId: dm.id, messageId: d.id }], threadRootId: root.id })
@@ -287,14 +357,14 @@ test('the audience question: only links I see that a reader here cannot, yes/no 
 })
 
 test('a page of 50 messages with 5 links each reads the previews in a bounded number of queries', async () => {
-  const { mia, nora, team, all, send } = await setup('b-link-previews-queries')
+  const { mia, nora, team, all, send, old } = await setup('b-link-previews-queries')
   const targets = [] as string[]
   for (let i = 0; i < 5; i++) targets.push((await send(nora.client, team.id, `t${i}`)).id)
   const body = targets.map((id) => link(team.id, id)).join(' ')
   const count = async (n: number) => {
     const room = n === 5 ? all.id : (await mia.client.call('POST', '/api/rooms', { kind: 'dm', userId: nora.id })).id
     // (a fresh DM of mia and nora for the big page: the DM is the same room, so use counts on top of what is there)
-    for (let i = 0; i < n; i++) await send(mia.client, room, `${i} ${body}`)
+    for (let i = 0; i < n; i++) await old(mia.client, room, `${i} ${body}`)
     const db = h.ctx.db as any
     const query = db.query.bind(db)
     let q = 0
