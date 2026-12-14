@@ -27,6 +27,7 @@ const all = files(['components', 'pages'])
 const FIELDS: Record<string, string> = {
   'components/composer/ComposerField.tsx': 'THE message box field (every box: ComposerShell)',
   'components/ArtifactEditBox.tsx': "an artifact's change request in its viewer (⌘/Ctrl+Enter sends; Enter is a new line)",
+  'components/DocTextEditor.tsx': "a document artifact's text fields in its edit mode (direct editing; not a message box)",
   'components/TokenTextarea.tsx': 'the mention field itself (used through ComposerField)',
   'components/chat/AskCard.tsx': "an ask card's own answer field",
   'components/chat/Messages.tsx': 'editing a sent message in place',

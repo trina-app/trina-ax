@@ -27,8 +27,9 @@
 //   Edit in the header turns the page into its text fields (components/DocTextEditor.tsx) on the newest version; Save
 //   (or Ctrl/Cmd+S) makes the next version, Cancel leaves. While in it the page holds the artifact (renewed every 20 s):
 //   AI edits wait, an AI edit already running shows and Save waits for it. A Save on an old version is refused
-//   ("changed meanwhile") and the person copies their text before loading the new one. Leaving with typed text asks
-//   first (the page's Back, and the browser's leave).
+//   ("changed meanwhile") and the person copies their text before loading the new one. Cancel or Back with typed text
+//   leaves at once with Undo in the toast, which brings the edit mode back with the text (docs/decisions/
+//   20261123-do-then-undo.md); closing or reloading the tab gets the browser's own "leave this page?".
 // Someone who cannot open it, and an unknown id, get one "not found" card (the server's 404 says nothing more), with
 // Request access: the server answers it the same for both, and the request names only the link. One in the trash says
 // so, with the way to Files › Trash, only to someone the server says may see it there.
@@ -55,7 +56,7 @@ import { useCopyLink, useTeamOrigin } from '../components/ShareCopyLink'
 import { ArtifactEditBox } from '../components/ArtifactEditBox'
 import { DocTextEditor } from '../components/DocTextEditor'
 import { MenuButton, type MenuItem } from '../components/rooms/MenuButton'
-import { Button, buttonClass, confirmDialog, EmptyState, IconButton, PreviewLoading, useFocusTrap, useMediaQuery, WaitLine } from '../components/ui'
+import { Button, buttonClass, EmptyState, IconButton, PreviewLoading, useFocusTrap, useMediaQuery, WaitLine } from '../components/ui'
 
 const KIND_ICON: Record<ArtifactDocKind, typeof Presentation> = { slides: Presentation, document: FileText, dashboard: LayoutDashboard, page: CodeXml }
 
@@ -115,7 +116,7 @@ export default function ArtifactView() {
   // 직접 수정: the edit mode of a document (see the header)
   const refreshAfterEdit = useCallback(async () => { setPicked(null); await load() }, [load])
   const direct = useDirectEdit(id, refreshAfterEdit)
-  const goBack = () => { void direct.leave().then((ok) => { if (ok) goBackNow() }) }
+  const goBack = () => { direct.leave(); goBackNow() }
 
   // while a request runs or waits: ask again every 1.5 s; one that ended brings the newest version (and my own says so)
   const active = edits.filter((e) => e.status === 'running' || e.status === 'queued')
@@ -712,12 +713,20 @@ interface DirectState {
 }
 type DirectEdit = ReturnType<typeof useDirectEdit>
 
+/** Typed text left by Cancel or Back, kept for the toast's Undo (do-then-undo): the artifact, and the edit mode as it
+ * was. One at a time; a new edit mode or another Undo forgets it. */
+let leftDraft: { id: string; state: DirectState } | null = null
+/** the artifact whose left text Undo brings back when its page opens (Back left it) */
+let undoFor: string | null = null
+const UNDO_EVENT = 'artifact-direct-undo'
+
 /** The edit mode's state and calls: start (the newest version's fields and the hold), the hold renewed every 20 s (every
- * 3 s while an AI edit runs, to see it end), change, save, cancel, leave (asks when something is typed), Ctrl/Cmd+S,
- * and the browser's leave warning while something is typed. */
+ * 3 s while an AI edit runs, to see it end), change, save, cancel and leave (typed text goes with Undo in the toast),
+ * Ctrl/Cmd+S, and the browser's leave warning while something is typed. */
 function useDirectEdit(id: string, refresh: () => Promise<void>) {
   const t = useT()
   const locale = useLocale()
+  const navigate = useNavigate()
   const [state, setState] = useState<DirectState | null>(null)
   const [starting, setStarting] = useState(false)
   const ref = useRef(state)
@@ -731,10 +740,17 @@ function useDirectEdit(id: string, refresh: () => Promise<void>) {
     return { base: text.version, blocks: text.blocks, read, draft: { ...read }, problems: {}, docProblem: false, stale: null, aiRunning: text.aiRunning || hold.aiRunning, saving: false, focus: 0 } satisfies DirectState
   }, [id])
 
-  const start = useCallback(async () => {
+  /** `restore`: Undo of a Cancel or Back: the left text comes back on the version it was typed on; a newer version
+   * since then shows the stale note (copy, then load), never a merge */
+  const start = useCallback(async (restore = false) => {
     if (starting || ref.current) return
     setStarting(true)
-    try { setState(await fetchFields()) } catch (e) {
+    try {
+      const fresh = await fetchFields()
+      const left = restore && leftDraft?.id === id ? leftDraft.state : null
+      leftDraft = null
+      setState(left ? { ...left, saving: false, aiRunning: fresh.aiRunning, stale: fresh.base !== left.base ? fresh.base : left.stale } : fresh)
+    } catch (e) {
       const reason = isApiError(e) ? e.body.params?.reason : undefined
       toast({ level: 'error', text: reason === 'outside' ? t('artifactDoc.outside') : errorText(e, locale, t('artifactDoc.direct.loadFailed')) })
     } finally { setStarting(false) }
@@ -764,6 +780,13 @@ function useDirectEdit(id: string, refresh: () => Promise<void>) {
   }, [editing, aiRunning, fetchFields, id, refresh])
   // the hold ends with the page
   useEffect(() => () => { if (ref.current) release() }, [release])
+  // Undo of a Cancel (this page) or of a Back (the page opened again): the edit mode comes back with the left text
+  useEffect(() => {
+    const take = () => { if (undoFor === id) { undoFor = null; void start(true) } }
+    take()
+    window.addEventListener(UNDO_EVENT, take)
+    return () => window.removeEventListener(UNDO_EVENT, take)
+  }, [id, start])
   // the browser's own "leave this page?" while something is typed
   useEffect(() => {
     if (!dirty) return
@@ -784,14 +807,20 @@ function useDirectEdit(id: string, refresh: () => Promise<void>) {
   // leaving the edit mode shows the newest version (another one may have been saved meanwhile)
   const close = useCallback(() => { setState(null); release(); void refresh() }, [refresh, release])
 
-  /** Leave the edit mode (or the page): asks first when something is typed. true: left (or nothing to leave). */
-  const leave = useCallback(async (): Promise<boolean> => {
+  /** Leave the edit mode (Cancel, or the page's Back): at once; typed text goes with Undo in the toast, which opens the
+   * artifact again if needed and brings the edit mode back with it. */
+  const leave = useCallback(() => {
     const cur = ref.current
-    if (!cur) return true
-    if (changedFields(cur.read, cur.draft).length && !(await confirmDialog({ title: t('artifactDoc.direct.leaveTitle'), body: t('artifactDoc.direct.leaveBody'), confirm: t('artifactDoc.direct.discard'), cancel: t('artifactDoc.direct.keep'), danger: true }))) return false
+    if (!cur) return
     close()
-    return true
-  }, [close, t])
+    if (!changedFields(cur.read, cur.draft).length) return
+    leftDraft = { id, state: cur }
+    toast({ level: 'info', text: t('artifactDoc.direct.discarded'), ms: 10_000, action: { label: t('common.undo'), run: () => {
+      undoFor = id
+      if (location.pathname === artifactDocUrl(id)) window.dispatchEvent(new Event(UNDO_EVENT))
+      else navigate(artifactDocUrl(id))
+    } } })
+  }, [close, id, navigate, t])
 
   const save = useCallback(async () => {
     const cur = ref.current
@@ -837,7 +866,7 @@ function useDirectEdit(id: string, refresh: () => Promise<void>) {
   }, [editing, save])
 
   /** Cancel: as leave, staying on the page */
-  const cancel = useCallback(async () => { await leave() }, [leave])
+  const cancel = leave
   /** the stale note: the typed text to the clipboard */
   const copyMine = useCallback(async () => {
     const cur = ref.current

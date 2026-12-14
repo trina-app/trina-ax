@@ -10,6 +10,7 @@ import { Sparkles } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import type { ArtifactDocTextBlock, ArtifactDocTextField, ArtifactDocTextProblem } from '@mycel/shared/api'
 import { ASK_AI_BLOCK, fieldLabel, oneLine, problemText } from '../lib/artifactDocs'
+import { composing } from './composer/keys'
 import { useT } from '../i18n'
 
 export interface DocTextEditorProps {
@@ -106,7 +107,8 @@ function TextField({ field: f, value, onChange, problem, readOnly, className, la
   const count = [...value].length
   const over = count > f.max
   const bad = !!problem || over
-  const onKey = (e: ReactKeyboardEvent<HTMLTextAreaElement>) => { if (!f.multiline && e.key === 'Enter') e.preventDefault() }
+  // Enter that ends a Korean or Japanese composition is the IME's, never refused
+  const onKey = (e: ReactKeyboardEvent<HTMLTextAreaElement>) => { if (!f.multiline && e.key === 'Enter' && !composing(e)) e.preventDefault() }
   return (
     <div className="min-w-0">
       <textarea

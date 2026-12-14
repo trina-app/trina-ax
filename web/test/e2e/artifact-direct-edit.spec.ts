@@ -1,8 +1,8 @@
 // Direct text editing of a document (decision docs/decisions/20261214-artifacts-direct-edit.md): Olga opens her D1
 // report, presses 직접 수정, Tabs from field to field, types, and saves with Ctrl+S: v2 appears in the history as "직접
 // 수정 · Olga", and Restore brings v1 back as v3. A heading too long for its place on the page is refused under that
-// field; a Save after someone else saved meanwhile is refused as changed, with Copy my text. Cancel with typed text
-// asks first. A phone at 390 edits in the same form. Screenshots for the owner's review go to $ARTIFACT_SHOTS when set.
+// field; a Save after someone else saved meanwhile is refused as changed, with Copy my text. Cancel or Back with typed
+// text leave at once, with Undo. A phone at 390 edits in the same form. Screenshots for the owner's review go to $ARTIFACT_SHOTS when set.
 import { expect, test, type Page } from '@playwright/test'
 import { realErrors, reset, signIn, watchConsole } from './helpers'
 
@@ -60,7 +60,7 @@ test('edit a D1 report directly: Tab, type, Ctrl+S makes v2 "직접 수정", the
   expect(realErrors(errors)).toEqual([])
 })
 
-test('problems show under their field; a stale Save is refused with Copy my text; Cancel asks first', async ({ page }) => {
+test('problems show under their field; a stale Save is refused with Copy my text; Cancel and Back leave with Undo', async ({ page }) => {
   await reset(page, { withAdmin: true })
   await signIn(page)
   const id = await report(page)
@@ -91,16 +91,21 @@ test('problems show under their field; a stale Save is refused with Copy my text
   await expect(page.getByTestId('artifact-direct-editing')).toContainText('v2')
   await expect(field(page, 'blocks[0].text')).toHaveValue('요약')
 
-  // Cancel with typed text asks first; Keep editing stays
+  // Cancel with typed text leaves at once; Undo in the toast brings the edit mode back with the text
   await field(page, 'blocks[1].text').fill('바뀐 문단')
   await page.getByTestId('artifact-direct-cancel').click()
-  await expect(page.getByRole('dialog')).toContainText('저장하지 않은 수정이 있어요')
-  await page.getByRole('button', { name: '계속 수정' }).click()
-  await expect(page.getByTestId('doc-text-editor')).toBeVisible()
-  await page.getByTestId('artifact-direct-cancel').click()
-  await page.getByRole('button', { name: '버리기' }).click()
   await expect(page.getByTestId('doc-text-editor')).toBeHidden()
   await expect(page.getByTestId('artifact-version')).toHaveText('v2 / 2')
+  await page.getByRole('button', { name: '실행 취소' }).click()
+  await expect(page.getByTestId('doc-text-editor')).toBeVisible()
+  await expect(field(page, 'blocks[1].text')).toHaveValue('바뀐 문단')
+  // Back with typed text: leaves the page, and Undo opens it again in the edit mode with the text
+  await field(page, 'blocks[1].text').fill('다시 바뀐 문단')
+  await page.getByTestId('artifact-view-back').click()
+  await expect(page).not.toHaveURL(new RegExp(`/a/${id}$`))
+  await page.getByRole('button', { name: '실행 취소' }).click()
+  await expect(page).toHaveURL(new RegExp(`/a/${id}$`))
+  await expect(field(page, 'blocks[1].text')).toHaveValue('다시 바뀐 문단')
 })
 
 test('a phone edits in the same form, with Cancel and Save at the bottom', async ({ browser, page }) => {
