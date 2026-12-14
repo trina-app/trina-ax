@@ -8759,6 +8759,7 @@ export const zh: Record<MessageKey, string> = {
   "audit.act.artifact.share": "共享了作品",
   "audit.act.artifact.unshare": "从共享的作品中移除了人员",
   "audit.act.artifact.copy": "创建了作品副本",
+  "audit.act.artifact.comment_delete": "删除了作品上他人的评论",
   "templatePicker.title": "选择模板",
   "templatePicker.free": "不用模板",
   "templatePicker.layout.cover": "封面",

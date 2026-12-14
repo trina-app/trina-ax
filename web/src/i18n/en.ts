@@ -8836,6 +8836,7 @@ export const en: Record<MessageKey, string> = {
   "audit.act.artifact.share": "Shared an artifact",
   "audit.act.artifact.unshare": "Removed people from a shared artifact",
   "audit.act.artifact.copy": "Made a copy of an artifact",
+  "audit.act.artifact.comment_delete": "Deleted someone else's comment on an artifact",
   "templatePicker.title": "Choose a template",
   "templatePicker.free": "Without a template",
   "templatePicker.layout.cover": "Cover",

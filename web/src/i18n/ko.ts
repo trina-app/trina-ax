@@ -8832,6 +8832,7 @@ export const ko = {
   "audit.act.artifact.share": "아티팩트 공유",
   "audit.act.artifact.unshare": "공유된 아티팩트에서 사람 제거",
   "audit.act.artifact.copy": "아티팩트 사본 만들기",
+  "audit.act.artifact.comment_delete": "아티팩트에서 다른 사람의 댓글 삭제",
   // the template picker in chat (components/chat/TemplatePicker.tsx, docs/decisions/20261209-artifacts-template-picker.md)
   "templatePicker.title": "템플릿 고르기",
   "templatePicker.free": "템플릿 없이",

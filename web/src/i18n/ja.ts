@@ -8787,6 +8787,7 @@ export const ja: Record<MessageKey, string> = {
   "audit.act.artifact.share": "アーティファクトを共有",
   "audit.act.artifact.unshare": "共有中のアーティファクトから人を削除",
   "audit.act.artifact.copy": "アーティファクトのコピーを作成",
+  "audit.act.artifact.comment_delete": "アーティファクトの他の人のコメントを削除",
   "templatePicker.title": "テンプレートを選ぶ",
   "templatePicker.free": "テンプレートなし",
   "templatePicker.layout.cover": "表紙",

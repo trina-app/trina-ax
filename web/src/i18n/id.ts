@@ -8831,6 +8831,7 @@ export const id: Record<MessageKey, string> = {
   "audit.act.artifact.share": "Membagikan artefak",
   "audit.act.artifact.unshare": "Menghapus orang dari artefak yang dibagikan",
   "audit.act.artifact.copy": "Membuat salinan artefak",
+  "audit.act.artifact.comment_delete": "Menghapus komentar orang lain di artefak",
   "templatePicker.title": "Pilih templat",
   "templatePicker.free": "Tanpa templat",
   "templatePicker.layout.cover": "Sampul",
