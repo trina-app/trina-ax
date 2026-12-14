@@ -12,7 +12,7 @@
 //                 their paths, which are the fields' paths, so the viewer shows each under its field.
 //   saving        store.ts saveVersion, the team-files write path the AI uses: the file keeps its pin (the row follows
 //                 the new inode), the folder rules or the edit grant decide who writes, and the version is marked
-//                 `direct` (migration 376) with no request words and scope 'asker'.
+//                 `direct` (migration 378) with no request words and scope 'asker'.
 //   the lock      edit-session.ts: the person's hold while they type (AI edits wait), and the Save takes the lock like a
 //                 restore (withDirectSaveLock: refused while an AI edit runs).
 //   the limits    as the AI's (§7.4): 10 saves per person per artifact per 10 minutes and 120 a day, counted from the

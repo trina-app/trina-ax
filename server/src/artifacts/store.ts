@@ -47,7 +47,7 @@ export interface DocRow {
   source_artifact?: string | null
 }
 export type RequestScope = 'asker' | 'creator' | 'all'
-export interface VersionRow { doc_id: string; version: number; sha256: string; size: number; asked_by: string | null; request: string | null; restored_from: number | null; turn_id: string | null; created_at: string; /** migration 371: who may read `request` (requestVisible); null: the asker only */ request_scope?: RequestScope | null; /** migration 376: 1 when a person typed it in the viewer's edit mode (direct-edit.ts) */ direct?: number }
+export interface VersionRow { doc_id: string; version: number; sha256: string; size: number; asked_by: string | null; request: string | null; restored_from: number | null; turn_id: string | null; created_at: string; /** migration 371: who may read `request` (requestVisible); null: the asker only */ request_scope?: RequestScope | null; /** migration 378: 1 when a person typed it in the viewer's edit mode (direct-edit.ts) */ direct?: number }
 
 /** The folder for new artifacts, under My files or a project folder (a plain folder people may rename or move); shown
  * in the person's words (shared/src/folder-labels.ts ARTIFACTS_LABEL). */
@@ -169,7 +169,7 @@ export async function createDoc(ctx: AppContext, c: ToolCtx, o: CreateInput): Pr
 }
 
 function addVersion(db: Database, id: string, version: number, data: Buffer, o: { askedBy: string; request?: string; scope: RequestScope; restoredFrom?: number; turnId: string | null; at: string; direct?: boolean }) {
-  // the `direct` column only when set (migration 376), so a version saved any other way writes what it always wrote
+  // the `direct` column only when set (migration 378), so a version saved any other way writes what it always wrote
   if (o.direct) {
     db.query('INSERT INTO artifact_doc_versions (doc_id, version, sha256, size, asked_by, request, restored_from, turn_id, created_at, request_scope, direct) VALUES (?,?,?,?,?,NULL,NULL,NULL,?,?,1)')
       .run(id, version, sha(data), data.length, o.askedBy, o.at, o.scope)

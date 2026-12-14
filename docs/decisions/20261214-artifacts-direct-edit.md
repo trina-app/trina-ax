@@ -27,7 +27,7 @@
     control, fit or other) and show under that field; nothing is saved.
   - **Saved like the AI's edit:** `store.ts saveVersion` (the team-files write path, the folder rules or the edit grant
     decide who writes), so the file keeps its pin (the row follows the written file's inode) and is never "changed
-    outside". The version is marked `direct` (migration 376), has no request words and `request_scope` 'asker' (as a
+    outside". The version is marked `direct` (migration 378), has no request words and `request_scope` 'asker' (as a
     viewer restore); the history says "직접 수정 · <name>". Audited as `artifact.direct_edit`.
   - **The lock (PR 8's, `edit-session.ts`):** while a person is in the edit mode they hold the artifact (`POST …/text/hold`,
     renewed every 20 s, ends 60 s after the last renew, at most 15 minutes in all, so a closed tab never holds the queue

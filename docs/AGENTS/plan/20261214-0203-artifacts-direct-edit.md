@@ -22,7 +22,7 @@ In:
   view as a grey "ask the AI" placeholder, in their place.
 - Each Save is one version through `store.ts saveVersion` and `validate.ts validateArtifact` (schema, fit, control and
   direction characters), as the AI's edits. Problems come back per field path and show under that field.
-- History says "직접 수정 · <name>" (a `direct` mark on the version row, migration 376). No request words;
+- History says "직접 수정 · <name>" (a `direct` mark on the version row, migration 378). No request words;
   `request_scope` 'asker', as a viewer restore.
 - Locking with #1328's per-artifact lock (`edit-session.ts`): an **edit hold** while the person is in edit mode (renewed
   every 20 s, gone 60 s after the last renew, at most 15 minutes) makes AI edits from the request box wait in the
@@ -46,7 +46,7 @@ Out: slides and dashboards, structure edits, live co-editing (phase 3), a merge 
 
 ## Steps
 
-1. Migration 376 `artifact_doc_versions.direct`; `store.ts saveVersion` takes `direct`.
+1. Migration 378 `artifact_doc_versions.direct`; `store.ts saveVersion` takes `direct`.
 2. `server/src/artifacts/direct-edit.ts`: the text fields of a document, applying edits to allowed paths only, the
    hold, the limits.
 3. `edit-session.ts`: the hold joins the lock (pump waits, `editBusy` refuses others, a person's save takes the lock).
@@ -64,7 +64,7 @@ Out: slides and dashboards, structure edits, live co-editing (phase 3), a merge 
 
 - Server: `artifacts/direct-edit.ts` (fields, allowed paths, problem codes, limits), the hold in `edit-session.ts`
   (pump waits, `editBusy` refuses others, `withDirectSaveLock`), four routes in `http.ts` / `routes/artifact-docs.ts`,
-  `saveVersion({ direct })` and migration 376. Versions say `direct`.
+  `saveVersion({ direct })` and migration 378. Versions say `direct`.
 - Web: `components/DocTextEditor.tsx`, the edit mode in `pages/ArtifactView.tsx` (header buttons, phone bottom bar,
   AI-running and stale notes, Copy my text, Undo after Cancel/Back), strings in six languages.
 - Changed from the plan: the "discard unsaved text?" dialog became leave-at-once with Undo (the web's confirm budget,
