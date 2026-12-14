@@ -7,7 +7,7 @@ import { MobileReceiver, FileTransfers, shareEventScript, type TransferIO } from
 import { base64Bytes } from '../../mobile/src/photos'
 import fs from 'node:fs'
 import path from 'node:path'
-import { filePath, inFolders, ShareInbox, sharedName, sharedType, splitShare, type ShareIO, type SharedItem } from '../../mobile/src/share-in'
+import { filePath, inFolders, ShareInbox, sharedName, sharedType, splitShare, withSharedText, type ShareIO, type SharedItem } from '../../mobile/src/share-in'
 import { MAX_FILE_BYTES, MAX_PICK_BYTES, MAX_PICK_FILES, MAX_SHARE_TEXT, MOBILE_CAPABILITIES, parseMessage, PICK_CHUNK_BYTES, SHARE_IN_CAPABILITY, SHARE_KEEP_MS, validShare, type MobileConfig } from '../../mobile/src/protocol'
 
 const owner = { id: 'share-request-1', generation: 1, nonce: 'a'.repeat(64) }
@@ -87,6 +87,34 @@ test('texts and links become one text (bounded); files keep their order', () => 
   expect(s.files).toEqual([{ uri: 'content://x', mime: 'image/png' }])
   expect(splitShare([{ value: 'x'.repeat(MAX_SHARE_TEXT + 50), shareType: 'text' }]).text).toHaveLength(MAX_SHARE_TEXT)
   expect(splitShare([]).text).toBeNull()
+})
+
+test('Android: the text or link that came with a picture (EXTRA_TEXT, which expo-sharing leaves out) goes with it, once', () => {
+  // ACTION_SEND of image/jpeg with EXTRA_STREAM and EXTRA_TEXT: expo-sharing gives the picture only (2026-12-14, 1.0.18)
+  const picture: SharedItem = { value: 'content://media/external/images/media/7', shareType: 'image', mimeType: 'image/jpeg' }
+  const both = splitShare(withSharedText([picture], '  Look at this https://example.com/a  '))
+  expect(both.text).toBe('Look at this https://example.com/a')
+  expect(both.files).toEqual([{ uri: picture.value, mime: 'image/jpeg' }])
+  // SEND_MULTIPLE: two pictures and one caption
+  expect(splitShare(withSharedText([picture, { ...picture, value: 'content://media/external/images/media/8' }], 'Trip')).text).toBe('Trip')
+  // the same text expo-sharing already gave stays one; none, empty or not a string: unchanged
+  const text: SharedItem = { value: 'https://example.com/a', shareType: 'url' }
+  expect(withSharedText([text], 'https://example.com/a')).toEqual([text])
+  for (const none of [null, undefined, '', '   ', 42]) expect(withSharedText([picture], none)).toEqual([picture])
+  // only a text: a share whose picture could not be read still brings its text
+  expect(splitShare(withSharedText([], 'Hello')).text).toBe('Hello')
+  // the phone's side: ShareName reads EXTRA_TEXT of the intent expo-sharing holds, for every share it does not read it of
+  const kt = fs.readFileSync(path.resolve(import.meta.dir, '../../mobile/modules/share-name/android/src/main/java/app/trina/sharename/ShareNameModule.kt'), 'utf8')
+  expect(kt).toMatch(/Function\("sharedText"\) \{\s*val intent = heldShare\(\)/)
+  // expo-sharing comes prebuilt (an AAR): its singleton by name, getIntent on INSTANCE
+  expect(kt).toContain('Class.forName("expo.modules.sharing.SharingSingleton")')
+  expect(kt).toContain('getMethod("getIntent").invoke(singleton.getField("INSTANCE").get(null))')
+  expect(kt).toMatch(/ACTION_SEND_MULTIPLE/)
+  expect(kt).toMatch(/intent\.action == Intent\.ACTION_SEND && intent\.type == "text\/plain"\) return@Function null/)
+  expect(kt).toContain('getCharSequenceExtra(Intent.EXTRA_TEXT)')
+  expect(kt).toContain('getCharSequenceArrayListExtra(Intent.EXTRA_TEXT)')
+  const io = fs.readFileSync(path.resolve(import.meta.dir, '../../mobile/src/share-in-io.ts'), 'utf8')
+  expect(io).toMatch(/shareName\?\.sharedText\?\.\(\)[\s\S]*return withSharedText\(items, extra\)/)
 })
 
 test('the iPhone App Group: the extension\'s /private/var address is inside the container expo-file-system names /var (2026-12-14: every picture was left out)', () => {

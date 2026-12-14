@@ -25,7 +25,8 @@ a text item next to a picture already arrives), the web sheet (it already sends 
 
 1. Root cause: expo-sharing 58.0.20 `SimpleShareIntentDataParser.kt` reads `EXTRA_TEXT` only when the type is
    `text/plain`; for any other type it reads only `EXTRA_STREAM`, and `SEND_MULTIPLE` never reads `EXTRA_TEXT`.
-2. ShareName gets `sharedText()`: `EXTRA_TEXT` of the share intent expo-sharing holds (`SharingSingleton.intent`),
+2. ShareName gets `sharedText()`: `EXTRA_TEXT` of the share intent expo-sharing holds (`SharingSingleton.intent`, by
+   reflection: expo-sharing comes prebuilt as an AAR, not a Gradle project to depend on),
    for every share expo-sharing does not already read the text of (anything but `SEND` of `text/plain`); a String,
    a CharSequence or a list of them.
 3. `share-in.ts` `withSharedText(items, text)`: adds it as a text payload unless the same text is already there.
