@@ -55,6 +55,7 @@ const DECIDED: Record<string, RailItem | null> = {
   projects: 'projects',
   'projects/:projectId': 'projects',
   'projects/:projectId/files': 'projects',
+  'projects/:projectId/brand': 'projects',
   admin: null,
   'admin/:section': null,
   'admin/:section/:sub': null,

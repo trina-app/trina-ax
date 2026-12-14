@@ -53,6 +53,9 @@ import { embedNarrowerFor } from '../team-files/embed'
 import { fmt } from './templates/chart'
 import { BIND_EXT, BIND_MAX, BindShape, LIMITS, boundSlotOf, layoutSchema, type ArtifactContent, type ArtifactTemplate, type ChartSlot, type ChartValue, type DashboardContent, type DashboardTile, type NumberSlot, type NumberValue, type SheetBind, type TableSlot, type TableValue } from './model'
 import { checkFit, type Problem } from './validate'
+import type { BrandTokens } from './engine/template'
+import { measuredIn } from './engine/text'
+import { paletteOf } from './templates/theme'
 
 /** the largest spreadsheet a binding reads (SheetJS holds a workbook whole, about 100 times its size, in the worker) */
 export const BIND_FILE_MAX = 10 * 1024 * 1024
@@ -636,13 +639,14 @@ export interface BoundData {
 }
 
 /** Problems of the content by tile: the slots' schemas, the fitter and the template's own layout (validate.ts steps 1–2).
- * `all`: a problem of no one tile. */
-function tileProblems(t: ArtifactTemplate, c: DashboardContent): { tiles: Set<number>; all: boolean } {
+ * `all`: a problem of no one tile. `tokens`: the dashboard's resolved brand, so the fitter measures in the face the page
+ * is drawn in (text.ts measuredIn), as the page itself is laid out. */
+function tileProblems(t: ArtifactTemplate, c: DashboardContent, tokens?: BrandTokens): { tiles: Set<number>; all: boolean } {
   const tiles = new Set<number>()
   let all = false
   c.tiles.forEach((tile, i) => { const l = t.layouts[tile.layout]; if (!l || !layoutSchema(l).safeParse(tile.slots).success) tiles.add(i) })
-  const more: { path: string }[] = [...checkFit(t, c)]
-  if (!more.length && t.print?.problems) { try { more.push(...t.print.problems(c)) } catch { all = true } }
+  const more: { path: string }[] = [...measuredIn(paletteOf(tokens).font, () => checkFit(t, c))]
+  if (!more.length && t.print?.problems) { try { more.push(...t.print.problems(c, tokens ? { tokens } : undefined)) } catch { all = true } }
   for (const p of more) { const m = /^tiles\[(\d+)\]/.exec(p.path); if (m) tiles.add(Number(m[1])); else all = true }
   return { tiles, all }
 }
@@ -651,9 +655,9 @@ function tileProblems(t: ArtifactTemplate, c: DashboardContent): { tiles: Set<nu
  * Opening the newest version (see the header): `content` is the version as this viewer may see it (hideNarrower
  * done: `hidden` its tiles); every binding is read again as the viewer, and a slot whose fresh values fit it shows them,
  * every other keeps the saved value (or its stand-in). `fresh`: Refresh (read again even when the file has not
- * changed). Nothing is saved.
+ * changed). `tokens`: the dashboard's resolved brand (project-brand.ts), fitted as the page is drawn. Nothing is saved.
  */
-export async function freshAtOpen(ctx: AppContext, user: Principal, t: ArtifactTemplate, content: ArtifactContent, o: { fresh?: boolean; hidden?: ReadonlySet<number> } = {}): Promise<{ content: ArtifactContent; data: BoundData } | null> {
+export async function freshAtOpen(ctx: AppContext, user: Principal, t: ArtifactTemplate, content: ArtifactContent, o: { fresh?: boolean; hidden?: ReadonlySet<number>; tokens?: BrandTokens } = {}): Promise<{ content: ArtifactContent; data: BoundData } | null> {
   const bound = boundTiles(t, content).filter((b) => b.bind.link)
   if (!bound.length) return null
   const byLink = new Map<string, RangeAsk[]>()
@@ -681,15 +685,15 @@ export async function freshAtOpen(ctx: AppContext, user: Principal, t: ArtifactT
   // box): the saved ones, tile by tile, until the page lays out as the template draws it
   let keep = took
   // (a problem the saved version has too is not the fresh values')
-  const base = keep.length ? tileProblems(t, content as DashboardContent) : { tiles: new Set<number>(), all: false }
+  const base = keep.length ? tileProblems(t, content as DashboardContent, o.tokens) : { tiles: new Set<number>(), all: false }
   for (let pass = 0; pass < 3 && keep.length; pass++) {
-    const p = tileProblems(t, out)
+    const p = tileProblems(t, out, o.tokens)
     const bad = p.all && !base.all ? keep : keep.filter((x) => p.tiles.has(x.b.i))
     if (!bad.length) break
     for (const x of bad) { out.tiles[x.b.i]!.slots = structuredClone((content as DashboardContent).tiles[x.b.i]!.slots); failed.add(x.name) }
     keep = keep.filter((x) => !bad.includes(x))
   }
-  if (keep.length && !base.all && tileProblems(t, out).all) {
+  if (keep.length && !base.all && tileProblems(t, out, o.tokens).all) {
     for (const x of keep) failed.add(x.name)
     keep = []
   }

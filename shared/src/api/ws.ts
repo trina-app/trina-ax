@@ -230,6 +230,17 @@ export const AskUserRequest = z.object({
     /** a team template (`team:<uuid>`, saved from an artifact): the app shows these first, under "우리 팀" */
     team: z.boolean().optional(),
   })).max(12).optional(),
+  /** with `templates`: the brand the chosen template will be drawn with (decision
+   * docs/decisions/20261214-artifacts-project-brand.md): the chat's project's own kit, else the team's; absent when
+   * neither is saved (the templates' own colours). Colours as #rrggbb, already contrast-checked (brand-tokens.ts). */
+  templateBrand: z.object({
+    source: z.enum(['project', 'team']),
+    brand: z.string().regex(/^#[0-9a-f]{6}$/),
+    brand2: z.string().regex(/^#[0-9a-f]{6}$/),
+    paper: z.string().regex(/^#[0-9a-f]{6}$/),
+    ink: z.string().regex(/^#[0-9a-f]{6}$/),
+    font: z.string().max(200),
+  }).optional(),
   /** when the card closes by itself (the AI then continues without an answer) */
   expiresAt: z.string().optional(),
   /** 'server': a safety check the server raised inside a tool call (an unseen web address, saving where more people

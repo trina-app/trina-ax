@@ -69,6 +69,7 @@ const GROUP_TITLES: Record<keyof typeof API_GROUPS, string> = {
   SYNC_GITHUB: 'A project folder kept in step by a GitHub repository instead of folder sync (the desktop app\'s link choice)',
   TERMINAL_AUTO: 'Auto mode for the AI\'s commands: the desktop app checks a verdict the server gave a terminal call',
   BRAND: 'Brand kit: the team\'s logo, colours, font and footer for slides, documents and dashboards, and its tokens',
+  PROJECT_BRAND: 'A project\'s own brand kit (a client\'s colours for an agency): its artifacts and their downloads are drawn with it',
 }
 
 const WHO: Record<Endpoint['auth'], string> = {

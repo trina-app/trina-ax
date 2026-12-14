@@ -233,8 +233,10 @@ describe('destructive actions go through lib/destructive.ts', () => {
    * a new confirm). +1: auto mode's opt-in intro (Settings, #586), a choice to turn something on, not a destructive ask.
    * A new confirm raises this only with that kind of reason. +1: deleting a team template (Admin › Brand › Templates,
    * #1487), a permanent delete with no trash for the whole team: on the floor of docs/decisions/20261123-do-then-undo.md
-   * (hiding it is the undoable choice beside it). */
-  const CONFIRMS = 71
+   * (hiding it is the undoable choice beside it).
+   * +1: going back to the team brand (a project's Brand page, #1502) removes the project's own kit and its uploaded
+   * logo for good (no trash): on the same floor. */
+  const CONFIRMS = 72
   const count = sources.reduce((n, s) => n + (s.text.match(/confirmDialog\(/g)?.length ?? 0), 0)
   test(`web/src asks at most ${CONFIRMS} confirms (now ${count})`, () => {
     expect(count).toBeLessThanOrEqual(CONFIRMS)

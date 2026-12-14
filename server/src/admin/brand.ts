@@ -37,9 +37,13 @@ export const BRAND_CHANGED = { type: 'notice', data: { level: 'info', code: 'bra
 // at once see the later upload (the form's save is then checked against the kit's version as usual).
 export const brandLogoFile = (dataDir: string) => path.join(dataDir, 'brand-logo')
 export const pendingLogoFile = (dataDir: string) => path.join(dataDir, 'brand-logo.pending')
+/** A kit's two logo files: the saved one outputs use and the upload waiting for Save. The team's are the two above; a
+ * project's are under <data>/project-brand/<project id>/ (artifacts/project-brand.ts). */
+export interface LogoFiles { live: string; pending: string }
+export const teamLogoFiles = (dataDir: string): LogoFiles => ({ live: brandLogoFile(dataDir), pending: pendingLogoFile(dataDir) })
 const versionOf = (b: Uint8Array) => crypto.createHash('sha256').update(b).digest('hex').slice(0, 16)
 
-function readLogoAt(file: string): TeamIconFile | null {
+export function readLogoAt(file: string): TeamIconFile | null {
   let st: fs.Stats
   try { st = fs.statSync(file) } catch { return null }
   if (!st.isFile() || st.size > BRAND_LOGO_MAX_BYTES) return null
@@ -85,7 +89,7 @@ export function svgDrawSide(aspect: number): number {
 
 /** Read the upload (at most 1 MiB; an SVG at most 512 KiB, drawn to a PNG first), check it, cut its metadata (camera
  * EXIF and the place a photo was taken, XMP, comments: uploads/metadata.ts) and keep it as the pending logo. */
-export async function saveBrandLogo(dataDir: string, body: AsyncIterable<Uint8Array>, declared: string, locale: Locale, drawSvg: SvgDrawer): Promise<TeamIconFile> {
+export async function saveBrandLogo(dataDir: string, body: AsyncIterable<Uint8Array>, declared: string, locale: Locale, drawSvg: SvgDrawer, files: LogoFiles = teamLogoFiles(dataDir)): Promise<TeamIconFile> {
   const parts: Uint8Array[] = []
   try {
     for await (const ch of body) parts.push(ch)
@@ -110,46 +114,47 @@ export async function saveBrandLogo(dataDir: string, body: AsyncIterable<Uint8Ar
   const clean = cleanImage(bytes, LOGO_CLEAN)
   if (!clean || clean === 'animated') return refuseIcon('mismatch', locale)
   bytes = new Uint8Array(clean)
-  await writeAtomic([bytes], pendingLogoFile(dataDir), 0o600)
+  fs.mkdirSync(path.dirname(files.pending), { recursive: true, mode: 0o700 })
+  await writeAtomic([bytes], files.pending, 0o600)
   return { bytes, type: r.type, width: r.width, height: r.height, version: versionOf(bytes) }
 }
 /** A logo keeps its colour profile and may be animated (a document draws its first frame); no EXIF of any kind. */
 const LOGO_CLEAN = { colour: true, animation: true, orientation: false }
 
 /** Cancel in Admin › Brand: the pending upload goes. */
-export function discardPendingLogo(dataDir: string): boolean {
-  try { fs.rmSync(pendingLogoFile(dataDir)); return true } catch { return false }
+export function discardPendingLogo(dataDir: string, files: LogoFiles = teamLogoFiles(dataDir)): boolean {
+  try { fs.rmSync(files.pending); return true } catch { return false }
 }
 
 /** After a save: "upload" with a pending file moves it into place (one rename: members see the old or the new one);
  * anything else removes the uploaded logo and the pending one. What changed, for the audit. */
-export function applyLogoChoice(dataDir: string, logo: BrandKitFields['logo']): { set?: string; removed?: true } {
+export function applyLogoChoice(dataDir: string, logo: BrandKitFields['logo'], files: LogoFiles = teamLogoFiles(dataDir)): { set?: string; removed?: true } {
   if (logo === 'upload') {
-    const pending = readPendingLogo(dataDir)
+    const pending = readLogoAt(files.pending)
     if (!pending) return {}
-    fs.renameSync(pendingLogoFile(dataDir), brandLogoFile(dataDir))
+    fs.renameSync(files.pending, files.live)
     return { set: pending.version }
   }
-  discardPendingLogo(dataDir)
-  try { fs.rmSync(brandLogoFile(dataDir)); return { removed: true } } catch { return {} }
+  discardPendingLogo(dataDir, files)
+  try { fs.rmSync(files.live); return { removed: true } } catch { return {} }
 }
 
 export const brandLogoInfo = (i: TeamIconFile): BrandLogoInfo => ({ version: i.version, width: i.width, height: i.height, size: i.bytes.byteLength })
 
 // ---------------- the kit ----------------
-interface Row {
+export interface Row {
   name: string; logo: string | null; primary: string; secondary: string | null; font: string; footer: string; footer_flags: string
   theme: string; version: number; updated_by: string | null; updated_at: string
 }
 
 export function readBrandRow(db: Database): Row | null {
-  return db.query(`SELECT name, logo, "primary", secondary, font, footer, footer_flags, theme, version, updated_by, updated_at FROM brand_kits WHERE id = ?`).get(TEAM_KIT_ID) as Row | null
+  return readKitRow(db, { table: 'brand_kits', key: 'id', id: TEAM_KIT_ID })
 }
 
 const oneOf = <V extends string>(list: readonly V[], v: string, d: V): V => ((list as readonly string[]).includes(v) ? (v as V) : d)
 
 /** A saved row as kit fields (a value an older or newer build wrote that this one does not know reads as the default). */
-function rowFields(r: Row): BrandKitFields {
+export function rowFields(r: Row): BrandKitFields {
   let flags: { pageNumbers?: unknown; confidential?: unknown } = {}
   try { flags = JSON.parse(r.footer_flags) as typeof flags } catch { /* defaults */ }
   return {
@@ -228,16 +233,28 @@ export function adminBrandResponse(st: BrandState, dataDir: string, s: PrefillSo
 /** Save the kit when `expected` is still the saved version (0: none saved). The version check and the write are one
  * statement, so two admins saving at once never both win. Returns the changed fields (for the audit), or 'stale'. */
 export function saveBrandKit(db: Database, input: BrandKitInput, expected: number, userId: string, now = new Date()): { changed: Record<string, unknown>; version: number } | 'stale' {
-  const before = readBrandRow(db)
+  return saveKitRow(db, { table: 'brand_kits', key: 'id', id: TEAM_KIT_ID }, input, expected, userId, now)
+}
+
+/** Where a kit's row is: the team's (brand_kits, id 'team') or a project's (project_brand_kits, migration 379). */
+export interface KitTarget { table: 'brand_kits' | 'project_brand_kits'; key: 'id' | 'project_id'; id: string }
+
+export function readKitRow(db: Database, t: KitTarget): Row | null {
+  return db.query(`SELECT name, logo, "primary", secondary, font, footer, footer_flags, theme, version, updated_by, updated_at FROM ${t.table} WHERE ${t.key} = ?`).get(t.id) as Row | null
+}
+
+/** saveBrandKit for any kit (see there). */
+export function saveKitRow(db: Database, t: KitTarget, input: BrandKitInput, expected: number, userId: string, now = new Date()): { changed: Record<string, unknown>; version: number } | 'stale' {
+  const before = readKitRow(db, t)
   const prev = before ? rowFields(before) : null
   const flags = JSON.stringify({ pageNumbers: input.pageNumbers, confidential: input.confidential })
   const at = now.toISOString()
   const vals = [input.name, input.logo, input.primary, input.secondary, input.font, input.footer, flags, input.theme, userId, at]
   let changes: number
   if (expected === 0) {
-    changes = db.run(`INSERT OR IGNORE INTO brand_kits (id, name, logo, "primary", secondary, font, footer, footer_flags, theme, version, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`, [TEAM_KIT_ID, ...vals]).changes
+    changes = db.run(`INSERT OR IGNORE INTO ${t.table} (${t.key}, name, logo, "primary", secondary, font, footer, footer_flags, theme, version, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`, [t.id, ...vals]).changes
   } else {
-    changes = db.run(`UPDATE brand_kits SET name = ?, logo = ?, "primary" = ?, secondary = ?, font = ?, footer = ?, footer_flags = ?, theme = ?, version = version + 1, updated_by = ?, updated_at = ? WHERE id = ? AND version = ?`, [...vals, TEAM_KIT_ID, expected]).changes
+    changes = db.run(`UPDATE ${t.table} SET name = ?, logo = ?, "primary" = ?, secondary = ?, font = ?, footer = ?, footer_flags = ?, theme = ?, version = version + 1, updated_by = ?, updated_at = ? WHERE ${t.key} = ? AND version = ?`, [...vals, t.id, expected]).changes
   }
   if (!changes) return 'stale'
   const changed = Object.fromEntries((Object.keys(input) as (keyof BrandKitInput)[]).filter((k) => !prev || JSON.stringify(prev[k]) !== JSON.stringify(input[k])).map((k) => [k, input[k]]))

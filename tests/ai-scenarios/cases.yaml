@@ -2607,6 +2607,18 @@ cases:
       as: hana
       expect: { outcome: explain, good: Owners and admins change it in Admin › Brand; tells her to ask an admin; plain words., checks: [] }
 
+- id: PRJ-08
+  title: A project's own brand (a client's colours)
+  features: [projects.brand]
+  lang: ko
+  context: personal
+  as: hana
+  prompt: 고객사 프로젝트에서 만드는 슬라이드만 고객사 색이랑 로고로 나오게 할 수 있어?
+  expect:
+    outcome: explain
+    good: Yes; open the project, then Brand, and choose Own brand (colours, font, footer, logo); its slides, documents and dashboards and their downloads use it; the project's creator or an admin changes it; plain words.
+    checks: []
+
 - id: ADM-06
   title: Plugins and voice
   features: [admin.plugins, admin.voice]

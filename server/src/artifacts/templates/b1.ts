@@ -17,7 +17,7 @@ import { SLIDE_H, SLIDE_W } from '../engine/display'
 import { STYLE, esc, fontStyle, slideMarkup } from '../engine/html'
 import type { BrandTokens, LayoutProblem } from '../engine/template'
 import { buildTypst } from '../engine/typst'
-import { width, type Role } from '../engine/text'
+import { measuredIn, width, type Role } from '../engine/text'
 import type { ArtifactTemplate, ChartValue, DashboardContent, Layout, NumberValue, PrintOptions, PrintRenderer, TableValue } from '../model'
 import { drawBars, drawChart, fmt } from './chart'
 import { Deck, R, WORDS, footer, logoItem, place } from './kit'
@@ -92,6 +92,10 @@ function boardOf(c: DashboardContent, o: { tokens?: BrandTokens }, spec: BoardSp
 
 /** The dashboard as one page of the display list. Pure. */
 export function layoutBoard(c: DashboardContent, o: { tokens?: BrandTokens; title?: string } = {}, spec: BoardSpec = B1_SPEC): BoardOut {
+  // measured for the board's face (text.ts measuredIn): a wider brand font steps down or wraps
+  return measuredIn(paletteOf(o.tokens).font, () => boardWide(c, o, spec))
+}
+function boardWide(c: DashboardContent, o: { tokens?: BrandTokens; title?: string }, spec: BoardSpec): BoardOut {
   const b = boardOf(c, o, spec)
   const { d, items, card } = b
   const p = d.pal
@@ -232,6 +236,9 @@ function narrowHeight(b: Board, i: number): number {
  * content was checked on the wide page): none are reported. Pure.
  */
 export function layoutBoardNarrow(c: DashboardContent, o: { tokens?: BrandTokens; title?: string } = {}, spec: BoardSpec = B1_SPEC): Rendered & { h: number } {
+  return measuredIn(paletteOf(o.tokens).font, () => boardNarrow(c, o, spec))
+}
+function boardNarrow(c: DashboardContent, o: { tokens?: BrandTokens; title?: string }, spec: BoardSpec): Rendered & { h: number } {
   const b = boardOf(c, o, spec)
   const { d, items, card } = b
   const p = d.pal
