@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-14
 - Branch: `fix/engine-ldso-per-turn`
-- Status: in progress
+- Status: done (PR #1496)
 - Where: native/cmd/mycel-launcher (sandbox_linux.go), tests/install/g-linux-install.ts. Why: release blocker, the
   v0.52.0 release run (49262855988) failed the Linux install test on amd64 and arm64.
 - Version impact: patch: a fix to the Linux engine sandbox after an update; nothing new to do, nothing removed.
@@ -53,4 +53,12 @@ checked in the install test), so they are not the cause.
 
 ## Result
 
-(filled in when done)
+Built as planned, plus two changes from the independent review:
+- `checkAllowCmds` is the start check, separate from `setupBwrap`, and keeps nothing. The test runs it before the
+  switch, so a cache that comes back fails the test.
+- The interpreter must be a regular file outside the agent root. `--exec-allow` also accepts folders, so a crafted
+  ELF header must not open one.
+
+Tests: `TestTurnReadsTheEngineInterpreterAfterAnEngineSwitch` covers static to dynamic, back to static, an interpreter
+that is a folder or lives in the agent root, and an engine in the agent root. The full `mycel-launcher` package passes
+on Linux (Docker, Go 1.27). The T2 install test runs on the branch through workflow_dispatch; the run is in the PR.

@@ -180,11 +180,8 @@ func setupBwrap() error {
 	if lx.bridgeReal, err = filepath.EvalSymlinks(*bridgePath); err != nil {
 		return fmt.Errorf("--bridge: %v", err)
 	}
-	// the start check of every engine; each turn checks the program its path names then again (engineInterp)
-	for _, c := range allowCmd {
-		if _, _, err := engineInterp(c); err != nil {
-			return fmt.Errorf("--allow-cmd %s: %v", c, err)
-		}
+	if err := checkAllowCmds(); err != nil {
+		return err
 	}
 	lx.libs, lx.usrLib64 = hostLibMounts()
 	return nil
@@ -225,6 +222,17 @@ func rootOwnedPath(p string) error {
 	}
 }
 
+// checkAllowCmds: the start check of every engine; each turn checks the program its path names then again
+// (engineInterp). Nothing is kept from it: a value kept here goes stale when an update switches current.
+func checkAllowCmds() error {
+	for _, c := range allowCmd {
+		if _, _, err := engineInterp(c); err != nil {
+			return fmt.Errorf("--allow-cmd %s: %v", c, err)
+		}
+	}
+	return nil
+}
+
 // engineInterp: the program cmdPath names now (resolved) and the real path of its ELF interpreter ("" = static). Read
 // at every turn, never cached: `mycel-ctl update` switches app/engines/<name>/current under the running launcher, and
 // the new program may have another interpreter (a static program -> the glibc Claude Code); with the old value Landlock
@@ -238,6 +246,19 @@ func engineInterp(cmdPath string) (real, interp string, err error) {
 	}
 	if interp, err = elfInterpreter(real); err != nil {
 		return "", "", err
+	}
+	// the interpreter becomes an --exec-allow path, which may be a folder: only a regular file outside the agent root
+	if interp != "" {
+		st, err := os.Stat(interp)
+		if err != nil {
+			return "", "", fmt.Errorf("ELF interpreter %s: %v", interp, err)
+		}
+		if !st.Mode().IsRegular() {
+			return "", "", fmt.Errorf("ELF interpreter %s is not a regular file", interp)
+		}
+		if root := filepath.Clean(*agentRoot); interp == root || inside(root, interp) {
+			return "", "", fmt.Errorf("ELF interpreter %s lives in the agent root", interp)
+		}
 	}
 	return real, interp, nil
 }

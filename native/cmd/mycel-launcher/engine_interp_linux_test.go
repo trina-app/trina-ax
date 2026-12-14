@@ -97,7 +97,10 @@ func TestTurnReadsTheEngineInterpreterAfterAnEngineSwitch(t *testing.T) {
 		return strings.Join(cmd.Args, " ")
 	}
 
-	flip("aaaaaaaaaaaa") // the launcher starts on the static program
+	flip("aaaaaaaaaaaa") // the launcher starts on the static program (its start check, as setupBwrap runs it)
+	if err := checkAllowCmds(); err != nil {
+		t.Fatal(err)
+	}
 	if _, interp, err := engineInterp(engine); err != nil || interp != "" {
 		t.Fatalf("static: %q %v", interp, err)
 	}
@@ -116,11 +119,24 @@ func TestTurnReadsTheEngineInterpreterAfterAnEngineSwitch(t *testing.T) {
 		t.Fatalf("after the roll-back: %s", argv)
 	}
 
-	// current switched into the agent root (the engine account's own files): refused at the turn, as at start
-	inRoot := filepath.Join(*agentRoot, "claude")
+	// an interpreter that is a folder, or a file in the agent root (it would be exec-allowed): refused
 	if err := os.MkdirAll(*agentRoot, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	inRootLd := filepath.Join(*agentRoot, "ld.so")
+	if err := os.WriteFile(inRootLd, []byte("ld.so"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for i, bad := range map[string]string{"cccccccccccc": filepath.Dir(ldso), "dddddddddddd": inRootLd} {
+		put(i, bad)
+		flip(i)
+		if _, _, err := engineInterp(engine); err == nil || !strings.Contains(err.Error(), "ELF interpreter") {
+			t.Fatalf("interpreter %s: %v", bad, err)
+		}
+	}
+
+	// current switched into the agent root (the engine account's own files): refused at the turn, as at start
+	inRoot := filepath.Join(*agentRoot, "claude")
 	if err := os.WriteFile(inRoot, testELF(t, ""), 0o755); err != nil {
 		t.Fatal(err)
 	}
