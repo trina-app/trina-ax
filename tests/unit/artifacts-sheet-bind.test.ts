@@ -514,3 +514,44 @@ describe('7. who reads the sheet: its own share, a folder share (paused: nobody)
     } finally { A.ctx.db.query('UPDATE file_shares SET paused_at = NULL WHERE id = ?').run(row.id) }
   })
 })
+
+describe('8. what outlives today\'s readers: comment labels, copies', () => {
+  const HEAD = 'HEADER-CANARY-6610'
+  /** alice's private board whose bound table comes first in its tile (its label's first words would be the sheet's) */
+  async function privateBoard(title: string): Promise<string> {
+    const rel = `users/alice/Labels/${title}.csv`
+    fs.mkdirSync(path.join(A.team, 'users/alice/Labels'), { recursive: true })
+    fs.writeFileSync(path.join(A.team, rel), `${HEAD},Amount\nPro,87123\nBasic,3\n`)
+    const c = { tiles: [
+      { layout: 'table', w: 2, slots: { table: { columns: ['a', 'b'], rows: [['x', 'y']] }, title: 'Plain title' }, bind: { file: rel, range: 'A1:B3' } },
+      { layout: 'kpi', w: 1, slots: { stat: { value: 0, label: 'Total' } }, bind: { file: rel, range: 'B2' } },
+    ] }
+    const r = await call({ action: 'create', template: 'B1', title, content: c, place: 'users/alice/Labels' })
+    if (r.isError) throw new Error(r.text)
+    const id = (r.structured as { id: string }).id
+    // private to alice: the values are kept in the version
+    expect(fs.readFileSync(path.join(A.team, docRow(A.ctx.db, id)!.path), 'utf8')).toContain(HEAD)
+    return id
+  }
+
+  test('a comment on a bound tile is labelled from its stand-in, never the sheet\'s cells', async () => {
+    const id = await privateBoard('Label board')
+    const blocks = (await A.json(`/api/artifact-docs/${id}/comments`, { as: 'alice' })).body.blocks as { slot: string; label: string }[]
+    // (the KPI was written value first: its raw first words are the sheet's number)
+    expect((openDoc(A.ctx, A.toolCtx('alice'), id).file.content as DashboardContent).tiles[1]!.slots.stat).toMatchObject({ value: 87123 })
+    expect(blocks.find((b) => b.slot === 'tiles/0')!.label).toBe('Plain title')
+    expect(blocks.find((b) => b.slot === 'tiles/1')!.label).not.toContain('87')
+    for (const slot of ['tiles/0', 'tiles/1']) {
+      const p = await A.json(`/api/artifact-docs/${id}/comments`, { as: 'alice', ...jsonBody({ version: 1, page: 0, slot, body: 'Check this' }) })
+      expect(p.status).toBe(200)
+    }
+    const rows = A.ctx.db.query('SELECT slot_label FROM artifact_comments WHERE doc_id = ?').all(id) as { slot_label: string | null }[]
+    expect(rows.length).toBe(2)
+    for (const r of rows) { expect(r.slot_label ?? '').not.toContain(HEAD); expect(r.slot_label ?? '').not.toContain('87') }
+    // and later, shared with bob, nothing of it in what he reads
+    await share('alice', docRow(A.ctx.db, id)!.path, { add: [{ subjectType: 'user', subjectId: 'bob' }] })
+    const seen = JSON.stringify((await A.json(`/api/artifact-docs/${id}/comments`, { as: 'bob' })).body)
+    expect(seen).not.toContain(HEAD)
+    expect(seen).not.toContain('87123')
+  })
+})

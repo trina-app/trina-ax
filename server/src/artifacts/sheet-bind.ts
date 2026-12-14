@@ -346,6 +346,16 @@ export function standIn(slot: NumberSlot | ChartSlot | TableSlot, saved: unknown
   return { type, ...words('title'), labels: Array<string>(points).fill(STAND_IN), series: Array.from({ length: series }, () => ({ name: STAND_IN, values: Array<number>(points).fill(0) })) }
 }
 
+/** The content with every bound slot as its stand-in, whoever reads it: for what is kept apart from the version and
+ * outlives today's readers (a comment's block label, comments.ts), so it never carries a sheet's values. */
+export function standInAll(t: ArtifactTemplate, content: ArtifactContent): ArtifactContent {
+  const bound = boundTiles(t, content)
+  if (!bound.length) return content
+  const out = structuredClone(content) as DashboardContent
+  for (const b of bound) out.tiles[b.i]!.slots[b.slot] = standIn(b.spec, b.tile.slots[b.slot])
+  return out
+}
+
 /** Who reads the dashboard at `docPath` now against a sheet: (the sheet's segments) => can one of them not read it? Its
  * readers: the folder rules and a folder share above it (embedNarrowerFor, files/share-readers.ts readerCheck; a paused
  * one counts: more readers is the safe side) and the people of the dashboard's own file share (a grant reaches only the
