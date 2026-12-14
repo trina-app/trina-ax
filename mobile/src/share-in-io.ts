@@ -8,7 +8,7 @@ import * as Sharing from 'expo-sharing'
 import { requireOptionalNativeModule } from 'expo'
 import { Platform } from 'react-native'
 import { base64Bytes } from './photos'
-import { inFolders, type ShareIO, type SharedItem } from './share-in'
+import { inFolders, withSharedText, type ShareIO, type SharedItem } from './share-in'
 
 const cache = () => new Directory(Paths.cache, 'share-in')
 /** Android (modules/share-name): whether an address is another app's shared file (a content:// address of a provider
@@ -18,6 +18,9 @@ const cache = () => new Directory(Paths.cache, 'share-in')
 const shareName = Platform.OS === 'android' ? requireOptionalNativeModule<{
   look(uri: string): Promise<{ name: string | null; size?: number | null } | null>
   copy(uri: string, dest: string, max: number): Promise<number>
+  /** the text or link that came with shared files (EXTRA_TEXT), which expo-sharing leaves out; not in 1.0.18 and
+   * before */
+  sharedText?(): string | null
 }>('ShareName') : null
 /** One read or write of a copy. */
 const STEP = 1024 * 1024
@@ -51,7 +54,11 @@ export function tidyAppGroup() {
 export function shareInIO(): ShareIO {
   return {
     payloads() {
-      return (Sharing.getSharedPayloads?.() ?? []).map((p): SharedItem => ({ value: p.value, shareType: p.shareType, mimeType: p.mimeType ?? null }))
+      const items = (Sharing.getSharedPayloads?.() ?? []).map((p): SharedItem => ({ value: p.value, shareType: p.shareType, mimeType: p.mimeType ?? null }))
+      // Android: a picture's text or link (EXTRA_TEXT) that expo-sharing leaves out; read before forget clears the intent
+      let extra: string | null = null
+      try { extra = shareName?.sharedText?.() ?? null } catch { extra = null }
+      return withSharedText(items, extra)
     },
     forget() { Sharing.clearSharedPayloads?.() },
     async stat(uri) {

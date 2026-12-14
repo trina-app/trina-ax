@@ -90,6 +90,15 @@ export function inFolders(uri: string, dirs: readonly string[]): boolean {
   return dirs.some(d => { const dir = filePath(d); return !!dir && p.startsWith(`${dir}/`) })
 }
 
+/** Android: the text or link that came with shared files (ShareName.sharedText: expo-sharing reads EXTRA_TEXT only
+ * for a share of text alone, so a picture shared with its link arrived without it), added as a text of the share.
+ * Not twice: a text the share already has stays one. */
+export function withSharedText(items: readonly SharedItem[], text: unknown): SharedItem[] {
+  const t = typeof text === 'string' ? text.trim() : ''
+  if (!t || items.some(it => (it?.shareType === 'text' || it?.shareType === 'url') && typeof it.value === 'string' && it.value.trim() === t)) return [...items]
+  return [{ value: t, shareType: 'text', mimeType: 'text/plain' }, ...items]
+}
+
 /** The texts and links of a share, one per line, at most MAX_SHARE_TEXT; and its files. */
 export function splitShare(items: readonly SharedItem[]): { text: string | null; files: { uri: string; mime: string }[] } {
   const texts: string[] = [], files: { uri: string; mime: string }[] = []
