@@ -17,7 +17,7 @@
 // restore. The chat cards stay on the folder rules (a chat's own artifacts).
 //   export    one version as PowerPoint, PDF or Word (export.ts: built from the content with the requester's pictures,
 //             kept per version), opened like the pages; the formats this server can build are meta's `exports`
-import { ArtifactDocExport, FILE_REQUESTS_PER_HOUR, isTeamTemplateId, type ArtifactDocCard, type ArtifactDocEdit, type ArtifactDocEdits, type ArtifactDocMeta, type ArtifactDocPages, type ArtifactDocVersions, type Locale } from '@mycel/shared/api'
+import { ArtifactDocExport, FILE_REQUESTS_PER_HOUR, isTeamTemplateId, type AdminTeamTemplatePreview, type ArtifactDocCard, type ArtifactDocEdit, type ArtifactDocEdits, type ArtifactDocMeta, type ArtifactDocPages, type ArtifactDocVersions, type Locale } from '@mycel/shared/api'
 import type { AppContext } from '../context'
 import { TurnFiles, type ToolCtx } from '../files/service'
 import { HttpError } from '../http/errors'
@@ -25,7 +25,7 @@ import { authorize } from '../policy/authorize'
 import { Denied, ToolError } from '../policy/errors'
 import { DECK_FONT_CSS } from '../intro-deck/theme'
 import { componentC } from '../team-files/component'
-import { resolveTemplate, saveTeamTemplate, teamRow } from './team-templates'
+import { displaySample, resolveTemplate, saveTeamTemplate, teamRow, teamVersion } from './team-templates'
 import { pageHtml } from './engine/html'
 import { exportArtifactDoc, exportFormats } from './export'
 import type { PageContent, SlidesContent } from './model'
@@ -411,4 +411,25 @@ export function saveArtifactDocTemplate(ctx: AppContext, userId: string, id: str
 function baseIdOf(ctx: AppContext, templateId: string): string {
   if (!isTeamTemplateId(templateId)) return templateId
   return teamRow(ctx.db, templateId)?.base_id ?? templateId
+}
+
+/** GET /api/admin/artifact-templates/:id/preview (the route is the admins'): the newest version's sample drawn by its
+ * base template, as the viewer draws an artifact's pages, with its pictures looked at again (displaySample); and the
+ * artifact it was saved from when this admin can open it themselves (openDoc: the folder rules or a grant). */
+export function previewTeamTemplate(ctx: AppContext, userId: string, id: string, lang: Locale): AdminTeamTemplatePreview {
+  const row = teamRow(ctx.db, id)
+  if (!row || row.deleted_at) throw new HttpError('not_found')
+  const t = resolveTemplate(ctx.db, id)
+  const ver = teamVersion(ctx.db, id)
+  if (!t || !ver) throw new HttpError('conflict', undefined, { params: { reason: 'no_template' } })
+  const content = displaySample(ctx, t, ver.sample)
+  let sourceDocId: string | null = null
+  if (ver.source_doc_id) { try { openDoc(ctx, ctxOf(ctx, userId), ver.source_doc_id, undefined, { grants: true }); sourceDocId = ver.source_doc_id } catch {} }
+  const title = row.name
+  if (t.engine && t.kind === 'slides') {
+    const out = t.engine.layout(content as SlidesContent)
+    return { version: row.version, layout: 'fit', pages: out.slides.map((s) => ({ label: s.label, html: pageHtml(s, { fontCss: DECK_FONT_CSS, lang, title }) })), sourceDocId }
+  }
+  if (t.print) return { version: row.version, layout: 'scroll', pages: [{ label: title, html: t.print.html(content, { lang, title, fontCss: DECK_FONT_CSS }) }], sourceDocId }
+  return { version: row.version, layout: t.kind === 'slides' ? 'fit' : 'scroll', pages: [], sourceDocId }
 }

@@ -32,22 +32,35 @@
       `HIDDEN_PICTURE`, as a shared artifact's pages mask one. The dialog says the sample is shown to the whole team,
       and the admin row counts the placeholders.
     - Refused: a confidential artifact (§6.3), a free-form page (no layouts to lock), a file changed outside the app.
+  - **No metadata in the sample (review of #1487).** A document's `meta` becomes the stand-ins
+    `{ title: "Document title", date: "YYYY-MM-DD", author: "Author" }` (no `docNo`); its signers, revision authors
+    and action owners become "Approver n", "Author" and "Owner". A slide's or tile's `meta`, `contact` and `source` text
+    slots are dropped when optional, or a stand-in when required, and a dashboard's `filters` are dropped. A hidden
+    picture loses its alt text too. This is done in `validate.ts maskPictures`, so a shared artifact's pages drop it as
+    well; a kept picture keeps its alt text. The rest of the content is the example by design.
+  - **Looked at again when shown.** The `templates` action and the admin's preview mask a sample's pictures again
+    (`displaySample`). A picture whose folder narrowed after the save shows as the placeholder, with no path and no alt
+    text. The members' list never carries a sample.
+  - **The admin previews before Publish.** `GET /api/admin/artifact-templates/:id/preview` draws the newest sample
+    with the base template, as the viewer draws pages, and links the source artifact (`source_doc_id`) only when that
+    admin can open it themselves.
   - **Versions.** An owner or admin can save another artifact over a published template of the same base ("replace" in
     the dialog). That adds a version. An artifact keeps the template version it was made from (its file's
     `template.version`, `artifact_docs.template_version`), and is checked, drawn and exported with that version. Name,
     description and hidden are labels on the template, not versions: renaming shows the new name on old artifacts too.
   - **Hide and delete.** A hidden template, or a deleted one (soft: `deleted_at`), leaves the members' list, the AI's
     catalogue, the picker and `create`. Artifacts made from it still open, draw, download and change.
-  - **The AI.** The tool's listing (the text each turn starts with) adds the team's published templates after the
-    built-ins: the quoted, cleaned name, the base, the description, and the layouts with their slots. The `templates`
-    action also shows each sample (all of them up to 6 templates, else the one asked for with `template`), cut at 6,000
+  - **The AI.** The tool's listing (the text each turn starts with) adds one short line per published team template
+    after the built-ins (id, kind, quoted and cleaned name, base; at most 40, from one query), so it stays small at 200
+    templates. The `templates` action gives their layouts with their slots, and each sample (all of them up to 6 templates, else the one asked for with `template`), cut at 6,000
     characters and marked as data, not instructions. With no team templates the text is byte for byte what it was, so
     the prompt pins hold.
   - **The picker.** `templatePicker` takes team ids that `create` may use. Their cards carry `team: true`, and the web
     shows them first under "우리 팀" (six languages), with the kind's icon (no preview file).
   - **Routes** (owner C): `POST /api/artifact-docs/:id/template` (user), `GET /api/artifact-templates` (user; guests
     are not on the guest allow-list), and `GET|PATCH|DELETE /api/admin/artifact-templates[/:id]` plus `POST …/publish`
-    (admin). Limits: 200 templates in a team, 10 open drafts per member, 20 saves a minute per person. Audit:
+    (admin), and `GET …/:id/preview` (admin). `replace` takes a published template only (409 draft). Guests' template
+    picker looks up the built-ins only. Limits: 200 templates in a team, 10 open drafts per member (both counted inside the insert's transaction), 20 saves a minute per person. Audit:
     `artifact.template.save | publish | update | delete`, with the artifact's link id, never its title or path.
 - **Left out:** a notice to admins when a member proposes (the drafts count shows on the tab); a preview picture of a
   team template; editing a sample in place (replace it from an artifact); per-project templates; making a template

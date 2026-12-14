@@ -545,6 +545,8 @@ export class MockServer {
   /** team templates (server/src/artifacts/team-templates.ts): saved from an artifact's 템플릿으로 저장; a member's is a
    * draft until an owner or admin publishes it (Admin › Brand › Templates); the published, shown ones join "/tpick" */
   teamTemplates: AdminTeamTemplate[] = []
+  /** a team template's sample pages and the artifact it was saved from (its preview) */
+  teamTemplateSamples = new Map<string, { docId: string; slides: string[] }>()
   /** intro decks built in round 2 (newest last) and the time per build step (POST /__test/deck-pace) */
   deckBuilds: DeckBuild[] = []
   deckPaceMs = 40
@@ -934,6 +936,7 @@ export class MockServer {
     this.artifacts = []
     this.artifactDocs = []
     this.teamTemplates = []
+    this.teamTemplateSamples = new Map()
     this.deckBuilds = []
     this.deckPaceMs = 40
     this.artifactEditMs = 1500
@@ -5105,6 +5108,8 @@ export class MockServer {
       const kind = (d.kind ?? 'slides') as 'slides' | 'document' | 'dashboard'
       const x: AdminTeamTemplate = { id: `team:${uuidv7()}`, name: body.name.trim(), description: (body.description ?? '').trim(), kind, base: { id: 'S3', name: '주간 보고' }, version: 1, layouts: ['cover', 'update', 'status', 'closing'], status: manager ? 'published' : 'draft', hidden: false, createdBy: { id: me.id, name: me.name }, placeholders: 0, createdAt: at, updatedAt: at, publishedAt: manager ? at : null }
       this.teamTemplates.push(x)
+      // the sample: the deck's newest pages (the server also drops notes and replaces meta lines; the mock's have none)
+      this.teamTemplateSamples.set(x.id, { docId: d.id, slides: d.versions[d.versions.length - 1]!.slides })
       return { template: { id: x.id, status: x.status, version: 1, placeholders: 0 } }
     },
     listTeamTemplates: (c) => {
@@ -5131,6 +5136,13 @@ export class MockServer {
       if (x.status === 'published') fail('conflict', 409, undefined, undefined, { reason: 'already_published' })
       x.status = 'published'; x.publishedAt = now(); x.updatedAt = x.publishedAt
       return x
+    },
+    previewAdminTeamTemplate: (c) => {
+      if (c.user.role !== 'owner' && c.user.role !== 'admin') fail('forbidden', 403)
+      const x = this.teamTemplates.find((t) => t.id === c.params.id) ?? fail('not_found', 404)
+      const sample = this.teamTemplateSamples.get(x.id)
+      const src = sample ? this.artifactDocs.find((d) => d.id === sample.docId) : undefined
+      return { version: x.version, layout: 'fit' as const, pages: (sample?.slides ?? []).map((html, i) => ({ label: `slide ${i + 1}`, html })), sourceDocId: src && src.userId === c.user.id ? src.id : null }
     },
     deleteAdminTeamTemplate: (c) => {
       if (c.user.role !== 'owner' && c.user.role !== 'admin') fail('forbidden', 403)

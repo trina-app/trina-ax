@@ -10,7 +10,8 @@
 --   team_template_versions: what a version is, never changed once written: the base template's version, the layouts
 --     (slides, dashboards) or block types (documents) allowed, in the order the sample first used them (JSON array),
 --     and the sample content (JSON; no request words or speaker notes, pictures only those the whole team reads).
---     An artifact keeps the version it was made from (artifact_docs.template_version).
+--     An artifact keeps the version it was made from (artifact_docs.template_version). source_doc_id: the artifact it
+--     was saved from (artifact_docs.id), offered to an admin before Publish only when they can open that artifact.
 -- Additive only: an older build does not know the tables, and lists no team template.
 CREATE TABLE team_templates (
   id TEXT PRIMARY KEY,
@@ -37,6 +38,7 @@ CREATE TABLE team_template_versions (
   base_version INTEGER NOT NULL,
   layouts TEXT NOT NULL,
   sample TEXT NOT NULL,
+  source_doc_id TEXT,
   created_by TEXT NOT NULL,
   created_at TEXT NOT NULL,
   PRIMARY KEY (template_id, version)

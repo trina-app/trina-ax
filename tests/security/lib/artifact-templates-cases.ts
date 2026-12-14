@@ -42,5 +42,6 @@ export const ARTIFACT_TEMPLATE_SPECS: Record<string, Spec> = {
   listAdminTeamTemplates: { build: (c) => c.get('/api/admin/artifact-templates'), scope: 'byLevel' },
   patchAdminTeamTemplate: { build: (c) => c.patch(`/api/admin/artifact-templates/${NOBODY}`, { hidden: true }), scope: 'byLevel', allowNotFound: true },
   publishAdminTeamTemplate: { build: (c) => c.post(`/api/admin/artifact-templates/${NOBODY}/publish`, {}), scope: 'byLevel', allowNotFound: true },
+  previewAdminTeamTemplate: { build: (c) => c.get(`/api/admin/artifact-templates/${NOBODY}/preview`), scope: 'byLevel', allowNotFound: true },
   deleteAdminTeamTemplate: { build: (c) => c.del(`/api/admin/artifact-templates/${NOBODY}`), scope: 'byLevel', allowNotFound: true },
 }

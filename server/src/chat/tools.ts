@@ -1913,7 +1913,7 @@ function bTools(exec: TurnExec): Tool[] {
         const one = askOne(a.data)
         // which artifact template (docs/decisions/20261209-artifacts-template-picker.md): options that are template ids
         // get each template's card and "템플릿 없이" last; the card is still this question and its answer an option value
-        const picker = !one.questions && !one.multiple ? templatePicker(one.options, L, tr('templateFree', L), (id) => usableTemplate(rt.db, id)) : null
+        const picker = !one.questions && !one.multiple ? templatePicker(one.options, L, tr('templateFree', L), isGuestUser(rt.db, spec.userId) ? undefined : (id) => usableTemplate(rt.db, id)) : null
         const request: TurnRequest = {
           kind: 'ask_user', requestId: uuidv7(), question: one.question,
           ...(picker ? { options: picker.options, templates: picker.templates, allowText: false } : one.options ? { options: words(one.options) } : {}), ...(one.multiple !== undefined ? { multiple: one.multiple } : {}),

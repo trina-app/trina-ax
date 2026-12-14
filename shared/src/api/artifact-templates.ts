@@ -5,6 +5,7 @@
 // Owner: C (server/src/routes/artifact-docs.ts, logic in server/src/artifacts/team-templates.ts).
 import { z } from 'zod'
 import { IsoTime } from './common'
+import { ArtifactDocPages } from './artifact-docs'
 import { empty, endpoint } from './endpoint'
 
 /** a team template's name and description, at most this many characters */
@@ -49,7 +50,7 @@ export type AdminTeamTemplate = z.infer<typeof AdminTeamTemplate>
 export const SaveTeamTemplateBody = z.object({
   name: Name,
   description: Desc.optional(),
-  /** owners and admins: a new version of this published template (the same base template) instead of a new one */
+  /** owners and admins: a new version of this published template (the same base template; never a draft) instead of a new one */
   replace: z.string().max(80).optional(),
 }).strict()
 export type SaveTeamTemplateBody = z.infer<typeof SaveTeamTemplateBody>
@@ -61,11 +62,20 @@ export type SaveTeamTemplateResponse = z.infer<typeof SaveTeamTemplateResponse>
 export const PatchTeamTemplateBody = z.object({ name: Name.optional(), description: Desc.optional(), hidden: z.boolean().optional() }).strict()
   .refine((b) => b.name !== undefined || b.description !== undefined || b.hidden !== undefined, 'nothing to change')
 
+/** Admin › Brand › Templates' preview before Publish: the newest version's sample drawn by its base template (static
+ * HTML pages for the sandbox frame, as the viewer's), and the artifact it was saved from when the admin can open it. */
+export const AdminTeamTemplatePreview = ArtifactDocPages.extend({
+  /** the source artifact's link id (/a/<id>), only when the caller can open it themselves; else null */
+  sourceDocId: z.string().nullable(),
+})
+export type AdminTeamTemplatePreview = z.infer<typeof AdminTeamTemplatePreview>
+
 export const ARTIFACT_TEMPLATES = {
-  saveArtifactDocTemplate: endpoint({ method: 'POST', path: '/api/artifact-docs/:id/template', auth: 'user', owner: 'C', body: SaveTeamTemplateBody, response: SaveTeamTemplateResponse, summary: 'Save an artifact as a team template (the viewer\'s Save as template): the layouts it uses, drawn by its built-in template, and its content as the sample (never its title, path, chat, request words or speaker notes; a picture stays only when every team member can read it, otherwise a placeholder). Needs edit on the artifact (403 read_only, 403 guest; 404 as for a missing one); 409 artifact_confidential, page (a free-form page), outside, no_template, too_many. A member\'s save is a draft until the owner or an admin publishes it; an owner\'s or admin\'s is published, or with `replace` a new version of that template (existing artifacts keep theirs). 20 a minute per person. The same Fetch Metadata rule as the artifact. Audited (artifact.template.save).' }),
+  saveArtifactDocTemplate: endpoint({ method: 'POST', path: '/api/artifact-docs/:id/template', auth: 'user', owner: 'C', body: SaveTeamTemplateBody, response: SaveTeamTemplateResponse, summary: 'Save an artifact as a team template (the viewer\'s Save as template): the layouts it uses, drawn by its built-in template, and its content as the sample (never its title, path, chat, request words or speaker notes; a document\'s title, date, author, number, signers and owners, and a slide\'s meta, contact and source lines become stand-ins; a picture stays only when every team member can read it, otherwise a placeholder without its alt text). Needs edit on the artifact (403 read_only, 403 guest; 404 as for a missing one); 409 artifact_confidential, page (a free-form page), outside, no_template, too_many. A member\'s save is a draft until the owner or an admin publishes it; an owner\'s or admin\'s is published, or with `replace` a new version of that published template (a draft: 409 draft; existing artifacts keep theirs). 20 a minute per person. The same Fetch Metadata rule as the artifact. Audited (artifact.template.save).' }),
   listTeamTemplates: endpoint({ method: 'GET', path: '/api/artifact-templates', auth: 'user', owner: 'C', response: z.object({ items: z.array(TeamTemplate) }), summary: 'The team\'s published, shown templates (drafts, hidden and deleted ones never). Every signed-in member; guests are refused.' }),
   listAdminTeamTemplates: endpoint({ method: 'GET', path: '/api/admin/artifact-templates', auth: 'admin', owner: 'C', response: z.object({ items: z.array(AdminTeamTemplate) }), summary: 'Admin › Brand › Templates: every team template that is not deleted, drafts first, with who saved it and how many sample pictures are placeholders. Owners and admins.' }),
   patchAdminTeamTemplate: endpoint({ method: 'PATCH', path: '/api/admin/artifact-templates/:id', auth: 'admin', owner: 'C', body: PatchTeamTemplateBody, response: AdminTeamTemplate, summary: 'Rename a team template, change its description, or hide or show it (a hidden one leaves the AI\'s list and the picker; artifacts made from it are unchanged). No new version. 404 for an unknown or deleted one. Audited (artifact.template.update).' }),
   publishAdminTeamTemplate: endpoint({ method: 'POST', path: '/api/admin/artifact-templates/:id/publish', auth: 'admin', owner: 'C', body: z.object({}).strict(), response: AdminTeamTemplate, summary: 'Publish a member\'s draft: from now on every member\'s AI and template picker offer it. 409 already_published. Audited (artifact.template.publish).' }),
+  previewAdminTeamTemplate: endpoint({ method: 'GET', path: '/api/admin/artifact-templates/:id/preview', auth: 'admin', owner: 'C', response: AdminTeamTemplatePreview, summary: 'Preview a team template before publishing it: its newest sample drawn by its built-in template as static pages (pictures some member can no longer read drawn as placeholders), and the link id of the artifact it was saved from when the caller can open that artifact. 404 for an unknown or deleted one.' }),
   deleteAdminTeamTemplate: endpoint({ method: 'DELETE', path: '/api/admin/artifact-templates/:id', auth: 'admin', owner: 'C', response: empty, status: 204, summary: 'Delete a team template: it leaves every list and can no longer be used; artifacts made from it still open, draw and change with their version. Audited (artifact.template.delete).' }),
 } as const

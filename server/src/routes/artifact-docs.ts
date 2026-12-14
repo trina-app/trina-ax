@@ -8,7 +8,7 @@
 // openDoc). A request another site starts is refused (Fetch Metadata: only this app's own fetch; a client that sends
 // no such header is not a page), like /api/files/thumb.
 import { API } from '@mycel/shared/api'
-import { saveArtifactDocTemplate, artifactDocEdits, artifactDocExportFile, artifactDocMeta, artifactDocPages, startArtifactDocEdit, artifactDocVersions, chatArtifactDocs, copyArtifactDocByPerson, requestArtifactDocAccess, restoreArtifactDocByPerson } from '../artifacts/http'
+import { saveArtifactDocTemplate, previewTeamTemplate, artifactDocEdits, artifactDocExportFile, artifactDocMeta, artifactDocPages, startArtifactDocEdit, artifactDocVersions, chatArtifactDocs, copyArtifactDocByPerson, requestArtifactDocAccess, restoreArtifactDocByPerson } from '../artifacts/http'
 import { pruneArtifactExports } from '../artifacts/export'
 import { getChatRuntime } from '../chat/runtime'
 import { resumeEdits } from '../artifacts/edit-session'
@@ -72,6 +72,7 @@ export const artifactDocsRoutes: RouteModule = {
     kit.handle(API.listAdminTeamTemplates, ({ c }) => listAdminTeamTemplates(ctx.db, c.get('locale')))
     kit.handle(API.patchAdminTeamTemplate, ({ c, params, body, auth }) => patchTeamTemplate(ctx, auth.user.id, params.id, body, c.get('locale')))
     kit.handle(API.publishAdminTeamTemplate, ({ c, params, auth }) => publishTeamTemplate(ctx, auth.user.id, params.id, c.get('locale')))
+    kit.handle(API.previewAdminTeamTemplate, ({ c, params, auth }) => { sameSite(c.req.header('sec-fetch-site')); return previewTeamTemplate(ctx, auth.user.id, params.id, c.get('locale')) })
     kit.handle(API.deleteAdminTeamTemplate, ({ params, auth }) => { deleteTeamTemplate(ctx, auth.user.id, params.id) })
   },
 }

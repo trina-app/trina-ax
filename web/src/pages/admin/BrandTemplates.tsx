@@ -1,7 +1,8 @@
 // Admin › Brand › Templates (artifacts phase 2; decision docs/decisions/20261214-artifacts-team-templates.md): the team's
 // own templates, saved from artifacts with "템플릿으로 저장". Drafts (a member's proposal) come first with Publish;
 // every row can be renamed, hidden or shown (a hidden one leaves the AI's list and the chat's template picker), or
-// deleted. Artifacts made from a template keep working whatever happens to it here. A sample picture not everyone could
+// deleted. Each row's 미리보기 draws its sample with its built-in template before anyone publishes it
+// (components/artifacts/TeamTemplatePreview.tsx). Artifacts made from a template keep working whatever happens to it here. A sample picture not everyone could
 // open was kept as a placeholder: the row says how many.
 import clsx from 'clsx'
 import { EyeOff, FileText, LayoutDashboard, LayoutTemplate, Presentation } from 'lucide-react'
@@ -13,6 +14,7 @@ import { useLocale, useT } from '../../i18n'
 import { toast } from '../../store/ui'
 import { Badge, Button, confirmDialog, EmptyState, Field, inputCls, Modal } from '../../components/ui'
 import { Loadable, useLoad } from './common'
+import { TeamTemplatePreview } from '../../components/artifacts/TeamTemplatePreview'
 
 const ICON: Record<Exclude<ArtifactDocKind, 'page'>, typeof Presentation> = { slides: Presentation, document: FileText, dashboard: LayoutDashboard }
 
@@ -36,12 +38,14 @@ function List({ items, onChanged, onGone }: { items: AdminTeamTemplate[]; onChan
   const locale = useLocale()
   const [busy, setBusy] = useState<string | null>(null)
   const [editing, setEditing] = useState<AdminTeamTemplate | null>(null)
+  const [previewing, setPreviewing] = useState<AdminTeamTemplate | null>(null)
   const run = async (id: string, what: () => Promise<void>) => {
     setBusy(id)
     try { await what() } catch (e) { toast({ level: 'error', text: errorText(e, locale, t('error.network')) }) } finally { setBusy(null) }
   }
   const publish = (x: AdminTeamTemplate) => run(x.id, async () => {
     onChanged(await api.call(API.publishAdminTeamTemplate, { params: { id: x.id }, body: {} }))
+    setPreviewing(null)
     toast({ level: 'success', text: t('teamTemplates.admin.published', { name: x.name }) })
   })
   const toggle = (x: AdminTeamTemplate) => run(x.id, async () => { onChanged(await api.call(API.patchAdminTeamTemplate, { params: { id: x.id }, body: { hidden: !x.hidden } })) })
@@ -73,6 +77,7 @@ function List({ items, onChanged, onGone }: { items: AdminTeamTemplate[]; onChan
                 {x.placeholders > 0 && <p className="mt-0.5 text-xs text-warn">{t('teamTemplates.admin.placeholders', { count: x.placeholders })}</p>}
               </div>
               <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                <Button size="sm" disabled={busy !== null} onClick={() => setPreviewing(x)} data-testid="brand-template-preview">{t('teamTemplates.admin.preview')}</Button>
                 {x.status === 'draft' && <Button size="sm" variant="primary" busy={busy === x.id} disabled={busy !== null} onClick={() => void publish(x)} data-testid="brand-template-publish">{t('teamTemplates.admin.publish')}</Button>}
                 <Button size="sm" disabled={busy !== null} onClick={() => setEditing(x)} data-testid="brand-template-rename">{t('teamTemplates.admin.rename')}</Button>
                 {x.status === 'published' && <Button size="sm" disabled={busy !== null} onClick={() => void toggle(x)} data-testid="brand-template-hide">{x.hidden ? t('teamTemplates.admin.show') : t('teamTemplates.admin.hide')}</Button>}
@@ -82,6 +87,7 @@ function List({ items, onChanged, onGone }: { items: AdminTeamTemplate[]; onChan
           )
         })}
       </ul>
+      {previewing && <TeamTemplatePreview item={previewing} busy={busy === previewing.id} onPublish={() => void publish(previewing)} onClose={() => setPreviewing(null)} />}
       {editing && <Rename item={editing} onClose={() => setEditing(null)} onSaved={(x) => { onChanged(x); setEditing(null) }} />}
     </>
   )

@@ -9,13 +9,14 @@ import path from 'node:path'
 import { createDoc, docRow } from '../../server/src/artifacts/store'
 import { resetTeamTemplateSaves } from '../../server/src/artifacts/http'
 import { runArtifactDoc } from '../../server/src/artifacts/tool'
-import { templatePicker } from '../../server/src/artifacts/catalogue'
-import { fullCatalogueText, layoutsUsed, resolveTemplate, teamRow, usableTemplate } from '../../server/src/artifacts/team-templates'
+import { catalogueListing, fullCatalogueText, layoutsUsed, SAMPLE_DOC_META, resolveTemplate, teamRow, usableTemplate } from '../../server/src/artifacts/team-templates'
 import { HIDDEN_PICTURE } from '../../server/src/artifacts/validate'
 import type { SlidesContent } from '../../server/src/artifacts/model'
 import { makeCApp, jsonBody, type CApp, type Person } from '../lib/c-app'
 import { makePng } from '../lib/images'
-import { deck, dropTestTemplates, TEST_SLIDES, useTestTemplates } from '../lib/artifact-test-template'
+import { deck, dropTestTemplates, TEST_DOC, TEST_SLIDES, useTestTemplates } from '../lib/artifact-test-template'
+import { catalogueText, templatePicker as picker } from '../../server/src/artifacts/catalogue'
+import type { DocumentContent } from '../../server/src/artifacts/model'
 
 let A: CApp
 const get = (p: string, as: Person) => A.json(p, { as })
@@ -30,7 +31,7 @@ const auditRows = (action: string) => A.ctx.db.query('SELECT actor_id AS actor, 
 function pictureDeck(title: string, photo: string): SlidesContent {
   return { slides: [
     { layout: 'cover', slots: { title, subtitle: '영업팀' }, notes: 'NOTES-CANARY 내 메모: 김 부장 연봉 협상' },
-    { layout: 'picture', slots: { title: '현장 사진', photo: { path: photo, alt: '현장' } } },
+    { layout: 'picture', slots: { title: '현장 사진', photo: { path: photo, alt: 'ALT-CANARY 김 부장 집 앞' } } },
     { layout: 'bullets', slots: { title: '요약', points: ['신규 계약 3건'] } },
     { layout: 'closing', slots: { title: '감사합니다' } },
   ] }
@@ -81,7 +82,7 @@ describe('who may save, and what a save is', () => {
     const list = await admin('carol')
     expect(list.status).toBe(200)
     expect(list.body.items).toEqual([expect.objectContaining({ id, name: '우리 주간 보고', status: 'draft', hidden: false, placeholders: 1, createdBy: { id: 'alice', name: 'Alice Kim' }, base: { id: 'T0', name: 'Test deck' }, layouts: ['cover', 'picture', 'bullets', 'closing'] })])
-    expect(fullCatalogueText(A.ctx.db)).not.toContain(id)
+    expect(fullCatalogueText(A.ctx)).not.toContain(id)
     expect(usableTemplate(A.ctx.db, id)).toBeNull()
     await expect(tool('alice', { action: 'create', template: id, title: 'x', content: deck('en') })).rejects.toThrow('no template')
   })
@@ -92,6 +93,8 @@ describe('who may save, and what a save is', () => {
     expect(row.sample).not.toContain('REQUEST-CANARY')
     expect(row.sample).not.toContain('NOTES-CANARY')
     expect(row.sample).not.toContain('groups/marketing')
+    // the alt text of a hidden picture names it as much as its path (review of #1487)
+    expect(row.sample).not.toContain('ALT-CANARY')
     expect(row.sample).toContain(HIDDEN_PICTURE)
     expect(row.sample).toContain('2026 4분기 영업 보고')
     expect(JSON.parse(row.layouts)).toEqual(['cover', 'picture', 'bullets', 'closing'])
@@ -103,6 +106,8 @@ describe('who may save, and what a save is', () => {
     expect(r.body.template.placeholders).toBe(0)
     const s = A.ctx.db.query('SELECT sample FROM team_template_versions WHERE template_id = ?').get(r.body.template.id.slice(5)) as { sample: string }
     expect(s.sample).toContain('shared/brand/team.png')
+    // a picture the team reads keeps its alt text
+    expect(s.sample).toContain('ALT-CANARY')
     expect(s.sample).not.toContain(HIDDEN_PICTURE)
   })
 
@@ -117,6 +122,10 @@ describe('who may save, and what a save is', () => {
     const draft = (await admin('carol')).body.items[0].id
     const rep = await save(aliceDoc, 'alice', { name: 'x', replace: draft })
     expect(rep.status).toBe(403)
+    // an owner may not replace a draft either (the contract: a published template's new version)
+    const dr = await save(danaDoc, 'dana', { name: 'x', replace: draft })
+    expect(dr.status).toBe(409)
+    expect(dr.body.error.params.reason).toBe('draft')
     expect((await save(aliceDoc, 'alice', { name: '' })).status).toBe(400)
     expect((await save(aliceDoc, 'alice', { name: 'a\u202eb' })).status).toBe(400)
   })
@@ -155,16 +164,20 @@ describe('managing them (owner and admins)', () => {
     expect((await post(`/api/admin/artifact-templates/${encodeURIComponent(id)}/publish`, 'carol', {})).body.error.params.reason).toBe('already_published')
     const m = await members('bob')
     expect(m.body.items).toEqual([{ id, name: '우리 주간 보고', description: '매주 월요일 영업 보고', kind: 'slides', base: { id: 'T0', name: 'Test deck' }, version: 1, layouts: ['cover', 'picture', 'bullets', 'closing'] }])
-    // the tool's listing: the team's entry with its layouts only; the templates action: its sample too
-    const listing = fullCatalogueText(A.ctx.db)
-    expect(listing).toContain(`${id}@1 (slides) "우리 주간 보고", on T0@1`)
-    expect(listing.split('Team templates')[1]).not.toContain('  - kpi:')
+    // the tool's listing (each turn): one short line, no layouts and no sample; the templates action: its layouts only
+    const listing = catalogueListing(A.ctx.db)
+    expect(listing).toContain(`${id}@1 (slides) "우리 주간 보고", on T0`)
+    expect(listing.split('Team templates')[1]).not.toContain('  - ')
+    expect(listing).not.toContain('2026 4분기')
+    const full = fullCatalogueText(A.ctx)
+    expect(full).toContain(`${id}@1 (slides) "우리 주간 보고", on T0@1`)
+    expect(full.split('Team templates')[1]).not.toContain('  - kpi:')
     const t = await tool('bob', { action: 'templates', template: id })
     expect(t.text).toContain('sample content')
     expect(t.text).toContain('2026 4분기 영업 보고')
     expect(t.text).not.toContain('NOTES-CANARY')
     // the picker: a team card
-    const p = templatePicker([{ label: 'a', value: 'T0' }, { label: 'b', value: id }], 'ko', '템플릿 없이', (x) => usableTemplate(A.ctx.db, x))
+    const p = picker([{ label: 'a', value: 'T0' }, { label: 'b', value: id }], 'ko', '템플릿 없이', (x) => usableTemplate(A.ctx.db, x))
     expect(p?.templates).toEqual([
       { id: 'T0', kind: 'slides', name: '테스트 덱', layouts: ['cover', 'bullets', 'kpi', 'picture', 'closing'] },
       { id, kind: 'slides', name: '우리 주간 보고', layouts: ['cover', 'picture', 'bullets', 'closing'], team: true },
@@ -218,7 +231,7 @@ describe('managing them (owner and admins)', () => {
     expect(r.status).toBe(200)
     expect(r.body).toMatchObject({ name: '주간 보고 (팀)', hidden: true, version: 2 })
     expect((await members('bob')).body.items.map((x: { id: string }) => x.id)).not.toContain(id)
-    expect(fullCatalogueText(A.ctx.db)).not.toContain(id)
+    expect(fullCatalogueText(A.ctx)).not.toContain(id)
     await expect(tool('bob', { action: 'create', template: id, title: 'x', content: deck('en') })).rejects.toThrow('no template')
     const doc = A.ctx.db.query('SELECT id FROM artifact_docs WHERE template_id = ? AND created_by = ?').get(id, 'bob') as { id: string }
     const m = await get(`/api/artifact-docs/${doc.id}`, 'bob')
@@ -262,5 +275,89 @@ describe('the template round trip (§11 phase 2 tests)', () => {
     const read = await tool('alice', { action: 'read', id: (made.structured as { id: string }).id })
     const content = (read.structured as { content: SlidesContent }).content
     expect(content.slides.map((s) => s.layout)).toEqual(deck('ko').slides.map((s) => s.layout))
+  })
+})
+
+describe('review of #1487: what the sample never carries, and what is looked at again', () => {
+  test('no team templates: the listing is the built-ins\' text, byte for byte', () => {
+    const empty = new (A.ctx.db.constructor as typeof import('bun:sqlite').Database)(':memory:')
+    empty.exec("CREATE TABLE team_templates (id TEXT, kind TEXT, base_id TEXT, name TEXT, description TEXT, status TEXT, hidden INTEGER, version INTEGER, created_by TEXT, published_by TEXT, published_at TEXT, deleted_at TEXT, created_at TEXT, updated_at TEXT)")
+    expect(catalogueListing(empty)).toBe(catalogueText())
+    empty.close()
+  })
+
+  test('a document\'s title, date, author, number, signers and owners never reach the sample or any list', async () => {
+    const c = A.toolCtx('alice', A.turn('alice', A.chat('alice')))
+    const doc: DocumentContent = {
+      meta: { title: 'META-CANARY 인수합병 검토 (대외비)', date: '2026-12-01', author: 'AUTHOR-CANARY 김철수 상무', docNo: 'DOCNO-CANARY-77' },
+      blocks: [
+        { t: 'heading', level: 1, text: '개요' },
+        { t: 'para', text: '검토 내용' },
+        { t: 'signature', names: ['SIGN-CANARY 박대표'] },
+      ],
+    }
+    const made = await createDoc(A.ctx, c, { template: TEST_DOC, title: 'META-CANARY doc', content: doc, chatId: null })
+    resetTeamTemplateSaves()
+    const r = await save(made.doc.id, 'alice', { name: '검토 보고서' })
+    expect(r.status).toBe(200)
+    const id = r.body.template.id as string
+    const stored = (A.ctx.db.query('SELECT sample FROM team_template_versions WHERE template_id = ?').get(id.slice(5)) as { sample: string }).sample
+    for (const canary of ['META-CANARY', 'AUTHOR-CANARY', 'DOCNO-CANARY', 'SIGN-CANARY', '2026-12-01']) expect(stored).not.toContain(canary)
+    expect(JSON.parse(stored).meta).toEqual(SAMPLE_DOC_META)
+    expect(stored).toContain('검토 내용')
+    // published: the members' list, the catalogue, the templates action and the picker show none of it
+    expect((await post(`/api/admin/artifact-templates/${encodeURIComponent(id)}/publish`, 'carol', {})).status).toBe(200)
+    const shown = [
+      JSON.stringify((await members('bob')).body), catalogueListing(A.ctx.db), fullCatalogueText(A.ctx),
+      (await tool('bob', { action: 'templates', template: id })).text,
+      JSON.stringify(picker([{ label: 'a', value: 'TD' }, { label: 'b', value: id }], 'ko', 'free', (x) => usableTemplate(A.ctx.db, x))),
+      JSON.stringify((await get(`/api/admin/artifact-templates/${encodeURIComponent(id)}/preview`, 'carol')).body),
+    ].join('\n')
+    for (const canary of ['META-CANARY', 'AUTHOR-CANARY', 'DOCNO-CANARY', 'SIGN-CANARY']) expect(shown).not.toContain(canary)
+  })
+
+  test('a picture whose folder narrowed after the save is a placeholder when the sample is shown, without path or alt', async () => {
+    // a picture in shared/ (the team reads it) saved into a published template by the owner
+    fs.mkdirSync(path.join(A.team, 'shared/later'), { recursive: true })
+    fs.writeFileSync(path.join(A.team, 'shared/later/LATER-CANARY.png'), makePng(64, 64))
+    const d = A.toolCtx('dana', A.turn('dana', A.chat('dana')))
+    const made = await createDoc(A.ctx, d, { template: TEST_SLIDES, title: 'later', content: { slides: [
+      { layout: 'cover', slots: { title: '표지' } },
+      { layout: 'picture', slots: { title: '사진', photo: { path: 'shared/later/LATER-CANARY.png', alt: 'LATER-ALT' } } },
+      { layout: 'closing', slots: { title: '끝' } },
+    ] }, chatId: null })
+    resetTeamTemplateSaves()
+    const r = await save(made.doc.id, 'dana', { name: 'Later' })
+    expect(r.body.template).toMatchObject({ status: 'published', placeholders: 0 })
+    const id = r.body.template.id as string
+    expect((await tool('bob', { action: 'templates', template: id })).text).toContain('LATER-CANARY')
+    // the folder is narrowed to finance only: the next showing masks it
+    const fid = 'f_shared_later'
+    A.ctx.db.query('INSERT INTO folders (id, path, limited) VALUES (?, ?, 1)').run(fid, 'shared/later')
+    A.ctx.db.query("INSERT INTO folder_rules (id, folder_id, subject_type, subject_id, access) VALUES (?, ?, 'everyone', NULL, 'none')").run(crypto.randomUUID(), fid)
+    A.ctx.db.query("INSERT INTO folder_rules (id, folder_id, subject_type, subject_id, access) VALUES (?, ?, 'group', 'finance', 'read')").run(crypto.randomUUID(), fid)
+    const t = (await tool('bob', { action: 'templates', template: id })).text
+    expect(t).not.toContain('LATER-CANARY')
+    expect(t).not.toContain('LATER-ALT')
+    expect(t).toContain(HIDDEN_PICTURE)
+    const pv = JSON.stringify((await get(`/api/admin/artifact-templates/${encodeURIComponent(id)}/preview`, 'carol')).body)
+    expect(pv).not.toContain('LATER-CANARY')
+    expect(pv).not.toContain('LATER-ALT')
+  })
+
+  test('the admin\'s preview: the sample drawn by the base, the source only to an admin who can open it', async () => {
+    const list = (await admin('carol')).body.items as { id: string; name: string }[]
+    const fromAlice = list.find((x) => x.name === '팀 사진 보고')!.id
+    const p = await get(`/api/admin/artifact-templates/${encodeURIComponent(fromAlice)}/preview`, 'carol')
+    expect(p.status).toBe(200)
+    expect(p.body.layout).toBe('fit')
+    expect(p.body.pages.length).toBe(4)
+    expect(p.body.pages[0].html).toContain('팀 사진 보고')
+    // alice's own folder: carol cannot open the source artifact
+    expect(p.body.sourceDocId).toBeNull()
+    const fromDana = list.find((x) => x.name === 'Round trip')!.id
+    expect((await get(`/api/admin/artifact-templates/${encodeURIComponent(fromDana)}/preview`, 'dana')).body.sourceDocId).toBe(danaDoc)
+    expect((await get(`/api/admin/artifact-templates/${encodeURIComponent(fromDana)}/preview`, 'alice')).status).toBe(403)
+    expect((await get(`/api/admin/artifact-templates/${encodeURIComponent('team:00000000-0000-4000-8000-000000000000')}/preview`, 'carol')).status).toBe(404)
   })
 })
