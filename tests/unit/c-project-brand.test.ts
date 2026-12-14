@@ -9,6 +9,7 @@ import { createDoc, docRow } from '../../server/src/artifacts/store'
 import { registerArtifactTemplate, unregisterArtifactTemplate, artifactTemplate } from '../../server/src/artifacts/catalogue'
 import type { ArtifactTemplate } from '../../server/src/artifacts/model'
 import type { BrandTokens } from '../../server/src/artifacts/engine/template'
+import type { DeckFont } from '../../server/src/artifacts/engine/display'
 import fs from 'node:fs'
 import path from 'node:path'
 import { pickerBrand, projectLogoFiles, projectOfPath, resolveBrand, saveProjectKit, tokensOf } from '../../server/src/artifacts/project-brand'
@@ -24,7 +25,7 @@ const seen: (BrandTokens | undefined)[] = []
 const REC: ArtifactTemplate = {
   ...TEST_SLIDES, id: 'TPB',
   // and, as the built-in decks do (s1.ts: Rendered.font), names the kit's face as the deck's font
-  engine: { ...TEST_SLIDES.engine!, id: 'TPB', layout: (c, o) => { seen.push(o?.tokens); const out = TEST_SLIDES.engine!.layout(c); return o?.tokens?.font ? { ...out, font: o.tokens.font } : out } },
+  engine: { ...TEST_SLIDES.engine!, id: 'TPB', layout: (c, o) => { seen.push(o?.tokens); const out = TEST_SLIDES.engine!.layout(c); return o?.tokens?.font ? { ...out, font: o.tokens.font as DeckFont } : out } },
 }
 /** a document whose Word writer records the brand it was given */
 const words: (BrandTokens | undefined)[] = []
