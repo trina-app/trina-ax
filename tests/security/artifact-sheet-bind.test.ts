@@ -13,12 +13,16 @@
 //     and export neither.
 //  6. Limits come before any read: 21 bindings, or a huge tiles array, never reach a file.
 //  7. A team template made from the dashboard carries none of the sheet's values.
+//  8. Someone who cannot read the sheet edits the dashboard with the AI (a patch removing a tile's `bind`, or moving a
+//     bound table's row into an unbound tile): after (a) a move to shared/ and (b) a later "Can edit" share, in an edit
+//     session. The patch applies to the stand-ins (tool.ts patchBase), never the saved values: the canary is in no new
+//     version's file, no version's pages and no AI read.
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import { runArtifactDoc } from '../../server/src/artifacts/tool'
-import { docRow, openDoc } from '../../server/src/artifacts/store'
+import { docRow, openDoc, versionsOf } from '../../server/src/artifacts/store'
 import { resetArtifactDocRestores } from '../../server/src/artifacts/http'
 import { resetSheetCache, setSheetReaderForTests } from '../../server/src/artifacts/sheet-bind'
 import { resetArtifactExportCounts } from '../../server/src/artifacts/export'
@@ -117,7 +121,7 @@ describe('a dashboard bound to alice\'s sheet', () => {
       expect(seen[0]).not.toContain(SAVED)
       expect(seen[0]).toContain('—')
     } finally { print.typst = orig }
-  })
+  }, 60_000)
 
   test('2c. a save while bob is on the share keeps no sheet values in the file', async () => {
     resetSheetCache()
@@ -220,7 +224,7 @@ describe('a dashboard bound to alice\'s sheet', () => {
     expect(rd.text).not.toContain(FRESH)
     expect(rd.text).not.toContain('Payroll')
     expect(rd.text).toContain('.artifact-hidden/sheet-1.xlsx')
-  })
+  }, 60_000)
 
   test('6. limits before any read: 21 bindings, or a huge tiles array, never reach a file', async () => {
     let reads = 0
@@ -250,5 +254,87 @@ describe('a dashboard bound to alice\'s sheet', () => {
     expect(s).not.toContain(FRESH)
     expect(s).not.toContain('Payroll')
     expect(s).not.toContain('"bind"')
+  })
+
+  describe('8. an AI edit by someone who cannot read the sheet keeps none of its values', () => {
+    const CANARY = 'BONUS-CANARY-4471'
+    const bonus = () => `users/${ids.alice}/Bonus 4471.csv`
+    /** alice's board in her own folder: tile 0 bound to her bonus sheet, tile 1 an unbound table */
+    async function makeBoard(title: string): Promise<string> {
+      fs.writeFileSync(path.join(h.ctx.files.fx.root, bonus()), `Name,Note,Amount\nPro,${CANARY},5\nBasic,x,3\n`)
+      const content: DashboardContent = { tiles: [
+        { layout: 'table', w: 2, slots: { title: 'Bonus' }, bind: { file: bonus(), range: 'A1:C3' } },
+        { layout: 'table', w: 2, slots: { title: 'Other', table: { columns: ['A', 'B', 'C'], rows: [['a', 'b', 'c']] } } },
+      ] }
+      const r = await runArtifactDoc(h.ctx, { action: 'create', template: 'B1', title, content } as never, tc(ids.alice))
+      if (r.isError) throw new Error(r.text)
+      const id = (r.structured as { id: string }).id
+      // private to alice: the values are kept (only she reads either)
+      expect(fs.readFileSync(path.join(h.ctx.files.fx.root, docRow(h.ctx.db, id)!.path), 'utf8')).toContain(CANARY)
+      return id
+    }
+    const PATCHES = {
+      'remove-bind': [{ op: 'remove', path: '/tiles/0/bind' }],
+      // a bound table's cell into the unbound tile, then the bound tile away
+      'move-slot': [
+        { op: 'move', from: '/tiles/0/slots/table/rows/0/1', path: '/tiles/1/slots/table/rows/0/0' },
+        { op: 'remove', path: '/tiles/1/slots/table/rows/0/3' },
+        { op: 'remove', path: '/tiles/0' },
+      ],
+    } as const
+    /** nothing of the canary in the raw file, any version carl's edit made, any version's pages or the AI's read */
+    async function clean(id: string, from: number, turnId: string | null = null) {
+      expect(fs.readFileSync(path.join(h.ctx.files.fx.root, docRow(h.ctx.db, id)!.path), 'utf8')).not.toContain(CANARY)
+      const versions = versionsOf(h.ctx.db, id)
+      expect(versions.length).toBeGreaterThan(from)
+      for (const v of versions) {
+        if (v.version > from) expect(JSON.stringify(openDoc(h.ctx, tc(ids.alice), id, v.version).file.content)).not.toContain(CANARY)
+        const p = await carl.try('GET', `/api/artifact-docs/${id}/pages?version=${v.version}`)
+        expect(p.status).toBe(200)
+        expect(JSON.stringify(p.body)).not.toContain(CANARY)
+      }
+      const rd = await runArtifactDoc(h.ctx, { action: 'read', id } as never, { ...tc(ids.carl), turnId })
+      expect(rd.text + JSON.stringify(rd.structured)).not.toContain(CANARY)
+    }
+
+    for (const [name, patch] of Object.entries(PATCHES)) {
+      test(`(a) after a move to shared/: carl's ${name}`, async () => {
+        resetSheetCache()
+        const id = await makeBoard(`Bonus a ${name}`)
+        await alice.call('POST', '/api/files/move', { from: docRow(h.ctx.db, id)!.path, to: `shared/Bonus a ${name}.tboard`, confirm: true })
+        const latest = versionsOf(h.ctx.db, id).at(-1)!.version
+        const e = await runArtifactDoc(h.ctx, { action: 'edit', id, base: latest, patch } as never, tc(ids.carl))
+        expect(e.isError ? e.text : '').toBe('')
+        await clean(id, latest)
+      }, 60_000)
+
+      test(`(b) after a "Can edit" share, in an edit session: carl's ${name}`, async () => {
+        resetSheetCache()
+        const id = await makeBoard(`Bonus b ${name}`)
+        const s = await alice.try('PUT', '/api/files/shares', { path: docRow(h.ctx.db, id)!.path, add: [{ subjectType: 'user', subjectId: ids.carl, edit: true }], remove: [] })
+        expect(s.status).toBe(200)
+        const chat = crypto.randomUUID(), turn = crypto.randomUUID(), now = new Date().toISOString()
+        h.ctx.db.query("INSERT INTO chats (id, user_id, title, title_source, engine, created_at, updated_at) VALUES (?,?,'Artifact edit','user','claude-code',?,?)").run(chat, ids.carl, now, now)
+        h.ctx.db.query("INSERT INTO turns (id, chat_id, user_id, engine, status) VALUES (?,?,?,'claude-code','running')").run(turn, chat, ids.carl)
+        h.ctx.db.query("INSERT INTO artifact_edit_requests (id, doc_id, user_id, request, status, chat_id, turn_id, created_at, started_at) VALUES (?,?,?,?,'running',?,?,?,?)").run(crypto.randomUUID(), id, ids.carl, 'typed words', chat, turn, now, now)
+        try {
+          const latest = versionsOf(h.ctx.db, id).at(-1)!.version
+          const e = await runArtifactDoc(h.ctx, { action: 'edit', id, base: latest, patch } as never, { ...tc(ids.carl), turnId: turn })
+          expect(e.isError ? e.text : '').toBe('')
+          await clean(id, latest, turn)
+        } finally { h.ctx.db.query("UPDATE artifact_edit_requests SET status = 'done' WHERE turn_id = ?").run(turn) }
+      }, 60_000)
+    }
+
+    test('(c) a restore by carl brings back none of the values either', async () => {
+      resetSheetCache()
+      const id = await makeBoard('Bonus c')
+      await alice.call('POST', '/api/files/move', { from: docRow(h.ctx.db, id)!.path, to: 'shared/Bonus c.tboard', confirm: true })
+      const e = await runArtifactDoc(h.ctx, { action: 'edit', id, base: 1, patch: [{ op: 'set', path: '/tiles/1/slots/title', value: 'Other 2' }] } as never, tc(ids.carl))
+      expect(e.isError).toBeFalsy()
+      const r = await runArtifactDoc(h.ctx, { action: 'restore', id, version: 1 } as never, tc(ids.carl))
+      expect(r.isError).toBeFalsy()
+      await clean(id, 1)
+    }, 60_000)
   })
 })

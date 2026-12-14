@@ -120,6 +120,14 @@ export async function checkWithSheets(ctx: AppContext, c: ToolCtx, t: ArtifactTe
   if (!checked.ok || !o.docPath) return checked
   return { ok: true, content: hideNarrower(ctx, t, checked.content, o.docPath).content }
 }
+/** What a patch (and a restore) applies to: the content as the artifact's readers may see it where it is now
+ * (sheet-bind.ts hideNarrower), never the raw file. A patch that drops a tile's `bind` or moves a bound slot elsewhere
+ * then moves a stand-in, never the sheet's saved values (which would be the dashboard's own data from there on, shown to
+ * everyone who reads it). A binding kept as it was is read again at the save for a saver who can open the sheet
+ * (fillAtSave). */
+export function patchBase(ctx: AppContext, t: ArtifactTemplate, content: ArtifactContent, docPath: string): ArtifactContent {
+  return t.kind === 'dashboard' ? hideNarrower(ctx, t, content, docPath).content : content
+}
 /** createDoc's `seal` for content checked by checkWithSheets: the values its place's readers may not see hidden */
 const sealFor = (ctx: AppContext, t: ArtifactTemplate) => (content: ArtifactContent) => (rel: string) => hideNarrower(ctx, t, content, rel).content
 
@@ -227,7 +235,7 @@ export async function runArtifactDoc(ctx: AppContext, a: ArtifactDocArgs, c: Too
       const t = templateOf(ctx, cur.doc)
       if (edits.length && cur.file.kind !== 'page') throw new ToolError('edits work on a free-form page only: use patch', 'bad_patch')
       let next: unknown
-      try { next = applyPatch(cur.file.content, ops) } catch (e) { if (e instanceof PatchError) throw new ToolError(`${e.message}. Nothing was saved.`, 'bad_patch'); throw e }
+      try { next = applyPatch(patchBase(ctx, t, cur.file.content, cur.doc.path), ops) } catch (e) { if (e instanceof PatchError) throw new ToolError(`${e.message}. Nothing was saved.`, 'bad_patch'); throw e }
       if (edits.length) next = applyPageEdits(next as PageContent, edits)
       const kept = new Set(picturesOf(t, cur.file.content).map((p) => p.path))
       const checked = await checkWithSheets(ctx, c, t, next, cur.file.content, groundingFor(ctx, c, kept), { docPath: cur.doc.path })
@@ -280,7 +288,7 @@ async function runInSession(ctx: AppContext, a: ArtifactDocArgs, c: ToolCtx, ses
   if (base !== cur.latest) throw new ToolError(`stale: you edited version ${base}, but the newest is version ${cur.latest}. Read the newest (action "read") and apply the change to it`, 'stale')
   const t = templateOf(ctx, cur.doc)
   let next: unknown
-  try { next = applyPatch(cur.file.content, ops) } catch (e) { if (e instanceof PatchError) return scrubResult({ text: `Error: ${e.message}. Nothing was saved.`, isError: true, summary: `${ARTIFACT_DOC_TOOL} edit ${id} -> bad patch` }, hidden); throw e }
+  try { next = applyPatch(patchBase(ctx, t, cur.file.content, cur.doc.path), ops) } catch (e) { if (e instanceof PatchError) return scrubResult({ text: `Error: ${e.message}. Nothing was saved.`, isError: true, summary: `${ARTIFACT_DOC_TOOL} edit ${id} -> bad patch` }, hidden); throw e }
   const kept = new Set(picturesOf(t, cur.file.content).map((p) => p.path))
   const checked = await checkWithSheets(ctx, c, t, next, cur.file.content, groundingFor(ctx, c, kept), { docPath: cur.doc.path })
   if (!checked.ok) return scrubResult({ text: problemsText(checked.stage, checked.problems), isError: true, summary: `${ARTIFACT_DOC_TOOL} edit ${id} v${base} -> ${checked.stage}: ${checked.problems.length} problems`, structured: { problems: checked.problems, stage: checked.stage } }, hidden)
@@ -316,7 +324,7 @@ export async function restoreChecked(ctx: AppContext, c: ToolCtx, id: string, wa
   const old = openDoc(ctx, c, id, want, { grants: o.grants })
   const t = templateOf(ctx, now.doc)
   const kept = new Set(picturesOf(t, now.file.content).map((p) => p.path))
-  const checked = await checkWithSheets(ctx, c, t, old.file.content, now.file.content, groundingFor(ctx, c, kept), { docPath: now.doc.path })
+  const checked = await checkWithSheets(ctx, c, t, patchBase(ctx, t, old.file.content, now.doc.path), now.file.content, groundingFor(ctx, c, kept), { docPath: now.doc.path })
   if (!checked.ok) {
     const at = new Set(checked.problems.map((p) => p.path))
     return { kind: 'problems', stage: checked.stage, problems: checked.problems, pictures: picturesOf(t, old.file.content).filter((p) => at.has(p.at)).map((p) => p.path) }
