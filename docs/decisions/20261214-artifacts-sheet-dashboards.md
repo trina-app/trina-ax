@@ -4,7 +4,8 @@
 - Status: accepted
 - Supersedes: none (phase 2 of [docs/design/artifacts.md](../design/artifacts.md), "Dashboard data from a Drive sheet
   (read with the viewer's rights, refresh on open)"; §3.3 "data inline (phase 1)")
-- Branch: feat/artifacts-sheet-dashboards (plan [20261214-1348-artifacts-sheet-dashboards](../AGENTS/plan/20261214-1348-artifacts-sheet-dashboards.md))
+- Branch: feat/artifacts-sheet-dashboards (plan
+  [20261214-1348-artifacts-sheet-dashboards](../AGENTS/plan/20261214-1348-artifacts-sheet-dashboards.md))
 
 - **Ask:** a dashboard's KPI tiles, charts and tables can come from a spreadsheet in Drive. Whoever opens it sees the
   sheet's values now, read with their own file rights; a line says "Updated <time> from <file>" and Refresh reads again.
@@ -24,24 +25,34 @@
   history draw a version the same every time. A new or changed binding must be a file of at most 10 MB the saver can
   read (else a problem, nothing saved). A binding kept as it was (the same file, sheet, range and slot as in the newest
   version, or the placeholder an edit session shows for it) keeps its saved values when the saver cannot read it now,
-  as a picture already in the artifact is kept. Make a copy leaves out the bindings the copier cannot open (what the
-  copy shows of them stays: values or stand-ins, as below).
+  as a picture already in the artifact is kept. Make a copy leaves out the bindings the copier cannot open by the
+  folder rules or that cannot be read now (failed, replaced): their slots become stand-ins, never values without a
+  binding. An edit's patch, an edit session's and a restore apply to the content as the dashboard's readers may see it
+  where it is now (the stand-ins below), never the raw file: a patch that removes a tile's `bind` or moves a bound
+  slot's cells into another tile moves a stand-in. A binding kept as it was is read again for a saver who can open
+  the sheet.
 - **Rule, never wider than the sheet:** saved values are the sheet's data. A version keeps them only where everyone who
-  reads the dashboard reads the sheet too: the dashboard's folder-rule readers, a folder share's people above it and the
-  people of the dashboard's own share (the rule of pictures in thumbnails, team-files/embed.ts embedNarrowerFor, plus
-  the dashboard's grantees). Where someone would read them who cannot open the sheet, the slot is a stand-in: the
-  tile's own words (a KPI's label and unit, a chart's type and title, a table's caption) and a dash for every value (a
-  chart's points 0). This is decided at every save against the dashboard's place (a new one's once its place is known)
-  and again on every page, export, copy, comment anchor and AI read against where the dashboard is now and who it is
-  shared with now: a dashboard moved to a wider folder or shared later shows the stand-ins, in every version. A team
-  template made from it always shows stand-ins for bound tiles (the whole team sees a sample). The saver loses nothing:
-  whoever can open the sheet sees it fresh on open. Thumbnails: dashboards have none.
+  reads the dashboard reads the sheet too. The dashboard's readers: its folder-rule readers, a folder share's people
+  above it (a paused one too: more readers is the safe side) and the people of the dashboard's own share (the rule of
+  pictures in thumbnails, team-files/embed.ts embedNarrowerFor, plus the dashboard's grantees). The sheet's readers are
+  who may open it (as on opening, below): its folder-rule readers, a live, unpaused folder share's people above it (a
+  paused share opens nothing) and the people of the sheet's own share while its owner still edits it. Where someone
+  would read them who cannot open the sheet, the slot is a stand-in: the tile's own words (a KPI's label and unit, a
+  chart's type and title, a table's caption) and a dash for every value (a chart's points 0). This is decided at every
+  save against the dashboard's place (a new one's once its place is known) and again on every page, export, copy,
+  comment anchor and AI read against where the dashboard is now and who it is shared with now: a dashboard moved to a
+  wider folder or shared later shows the stand-ins, in every version. A team template made from it always shows
+  stand-ins for bound tiles (the whole team sees a sample), and so does a comment's block label (it is kept with the
+  comment and outlives today's readers). The saver loses nothing: whoever can open the sheet sees it fresh on open.
+  Thumbnails: dashboards have none.
 - **Rule, the raw file:** the artifact's file keeps, per binding, the sheet's path, sheet, range and its pin (`link`).
   Who reads the raw file are its folder's readers (a share's people only ever reach the viewer, never the bytes:
-  files/shares.ts artifactViewerOnly), so they may see the sheet's path even when they cannot open the sheet; its
-  values never (the rule above, at every save). A version saved before the dashboard moved to a wider folder keeps what
-  it saved in the file versions (the move is the mover's: the app's move confirm counts the folder's people as for any
-  file); every surface of the app shows its stand-ins. The pin opens nothing by itself (FileShares.open checks the
+  files/shares.ts artifactViewerOnly), so they may see the sheet's path even when they cannot open the sheet; its values
+  never (the rule above, at every save). A version saved before the dashboard moved to a wider folder keeps what it
+  saved in the file versions (the move is the mover's: the app's move confirm counts the folder's people as for any
+  file); every surface of the app shows its stand-ins. Likewise when the SHEET becomes narrower (its share taken back, a
+  folder rule changed, the sheet moved to a narrower folder): the raw file keeps the values saved before, every surface
+  shows stand-ins, and the next save seals the file again. The pin opens nothing by itself (FileShares.open checks the
   reader every time).
 - **Rule, the pin:** a binding is pinned to its file by the file's link row (`file_shares`, the same row Copy link
   and the artifact's access request make; no grants are added), made only after the saver's read check and the size
@@ -52,27 +63,31 @@
   path now is told the file was replaced; binding it again (an edit that writes the binding again, rather than leaving
   it as it was) pins the new one. The link is the server's: one written into the content (by the AI or by hand) is
   never taken, and no reader or AI is ever shown one.
-- **Rule, opening:** only the newest version is drawn fresh; older versions show their saved values (or stand-ins).
-  Each binding is read as the viewer: first whether they may open the sheet themselves (the folder rules, or a grant on
-  the sheet's own share; never the dashboard's share, a folder share or the artifact's keeper; never a guest), and only
-  then is the link opened (so a viewer who may not never makes the server hash the file or mark a pin dead). A viewer
-  who cannot open the sheet, for whatever reason, sees the saved values or their stand-ins and a quiet note ("Data from
-  a file you can't open isn't shown here", or "showing the values saved on <date>"): no file name, no path, no reason.
-  Fresh values must fit the slot: its schema, the fitter and the template's layout (a cell too long for its box, a
-  sheet grown past it): else that tile shows the saved value. `refresh=1` reads again even when the file has not
-  changed: 30 a minute a person, after the read check.
+- **Rule, opening:** only the newest version is drawn fresh; older versions show their saved values (or stand-ins). Each
+  binding is read as the viewer: first whether they may open the sheet themselves (the folder rules, a grant on the
+  sheet's own share, or a live, unpaused folder share above the sheet; never the dashboard's share or the artifact's
+  keeper; never a guest), and only then is the link opened (FileShares.openPinned: the share's own checks, or the folder
+  share's FolderShares.openChild, for the very file the pin names; so a viewer who may not never makes the server hash
+  the file or mark a pin dead). A viewer who cannot open the sheet, for whatever reason, sees the saved values or their
+  stand-ins and a quiet note ("Data from a file you can't open isn't shown here", or "showing the values saved on
+  <date>"): no file name, no path, no reason. Fresh values must fit the slot: its schema, the fitter and the template's
+  layout (a cell too long for its box, a sheet grown past it): else that tile shows the saved value. `refresh=1` reads
+  again even when the file has not changed: 30 a minute a person, after the read check.
 - **Rule, reading and cache:** files are read one after another (the whole open or save within 10 s), inside the office
   worker's slot: a read waiting for a worker holds no bytes, and the bytes go straight into the worker's request. A
-  file's ranges are kept in memory by the file's identity (link, device, inode, size, change times), at most 200
-  files; viewers opening the same file at once share one read; a person's opens make at most 60 reads a minute that
-  miss the cache (past that, the saved values with the "couldn't read" note). The access check runs for every viewer
+  file's ranges are kept in memory by the file's identity (link, device, inode, size, change times), at most 200 files,
+  for opens and saves alike; viewers opening the same file at once share one read, which has its own 10 s limit (a
+  viewer whose own time runs out stops waiting; the others still get it); a person's opens make at most 60 reads a
+  minute that miss the cache (past that, the saved values with the "couldn't read" note), and their saves another 60 of
+  their own (past that, a kept binding keeps its values, a new one is a problem). The access check runs for every viewer
   on every open; the cache only saves the read.
 - **Rule, defined names:** a name must be one area on one sheet of the workbook ("Data!$A$1:$C$10"); several areas,
   another workbook or a formula are refused with the name alone, never what it refers to.
 - **Rule, the AI:** `artifact_doc` describes `bind` (minimal text in the tool description). Every read (the normal
   `read` and an edit session) shows a sheet the reader can open as its path, sheet and range, any other as
   `.artifact-hidden/sheet-<n>.xlsx` (no sheet, no range), never the link, and the values as the rule above allows; a
-  placeholder left as it was keeps its binding.
+  placeholder left as it was keeps its binding. An older version's placeholders are `.artifact-hidden/sheet.xlsx`, with
+  no number (their bindings are not the newest version's, which the number names); an edit refuses them.
 - **Google Sheets: left out.** The app has no Drive file for a Google Sheet that the file service reads: Google Sheets
   is only a per-person AI connector (docs/GOOGLE-APPS.md), with the person's own token, not a team file with folder
   rules. Binding to it would need its own reader with each viewer's Google sign-in; a follow-up if asked.

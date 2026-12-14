@@ -90,3 +90,17 @@ reader cannot open (`.artifact-hidden/sheet-<n>.xlsx`, kept by index); the raw f
 decision. M2 the pin is made after the read and size checks; rows without grants count nowhere (stated). L1 multi-area,
 external and formula names are refused without naming what they refer to. L2 the viewer's right is checked before the
 link is opened. L3 fresh values go through the schema, the fitter and the template's layout, tile by tile.
+
+Second review (before merge): fixed. Blocker: an AI edit (plain and in an edit session) and a restore apply their
+patch to the content as the dashboard's readers may see it now (tool.ts patchBase: hideNarrower's stand-ins), never
+the raw file, so removing a tile's `bind` or moving a bound slot's cells into an unbound tile moves a stand-in; security
+tests 8a/8b (after a move to shared/, and in an edit session through a later "Can edit" share; each fails without the
+fix) and 8c (restore). Medium: a paused folder share counts as the dashboard's readers but never the sheet's
+(readerCheck `unpaused`, embedNarrowerFor's file side); saves read through the identity cache on their own budget
+(BIND_SAVE_READS_PER_MINUTE, 60); the sheet's own share's people count as its readers, and a live, unpaused folder
+share above the sheet lets its people open it (mayOpen, FileShares.openPinned through FolderShares.openChild).
+Low: comment block labels come from the stand-ins (sheet-bind.ts standInAll: a KPI written value first was labelled
+by the sheet's number); the raw file after the sheet becomes narrower is stated in the decision; a copy that drops a
+binding keeps a stand-in (dropBind). Nits: an older version's placeholders carry no index (an edit refuses them); the
+shared read has its own 10 s limit and one viewer's abort stops only that viewer; security tests 2b and 5 have 60 s
+timeouts. Unit tests for each.
