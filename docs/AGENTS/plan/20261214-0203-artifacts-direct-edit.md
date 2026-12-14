@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-14 02:03
 - Branch: `feat/artifacts-direct-edit`
-- Status: in progress
+- Status: done
 - Where: trina-ax `server/src/artifacts/`, `shared/src/api/artifact-docs.ts`, `web/src/pages/ArtifactView.tsx`. Why: the
   artifact viewer and its store live there (docs/design/artifacts.md §11, phase 2 "Direct text editing for documents").
 - Version impact: minor, a new feature (a new edit mode and four new routes; nothing existing changes shape).
@@ -38,8 +38,8 @@ In:
   Limits as PR 8's: 10 saves per person per artifact per 10 minutes, 120 a day; 30 save attempts a minute.
 - Routes: `GET /api/artifact-docs/:id/text`, `PUT /api/artifact-docs/:id/text`, `POST/DELETE
   /api/artifact-docs/:id/text/hold`. Security matrix cases, features.ts entry, API reference regenerated.
-- UI: Edit / Cancel / Save in the header, Tab between fields (DOM order), Ctrl/Cmd+S, a warning on leaving with unsaved
-  text (browser leave and the page's Back and version buttons). Strings in all six languages. Phone: the same form
+- UI: Edit / Cancel / Save in the header, Tab between fields (DOM order), Ctrl/Cmd+S. Unsaved text: the browser's own
+  leave warning; Cancel and the page's Back leave at once with Undo in the toast (do-then-undo, no new confirm dialog). Strings in all six languages. Phone: the same form
   (plain inputs work there).
 
 Out: slides and dashboards, structure edits, live co-editing (phase 3), a merge of stale text.
@@ -62,4 +62,12 @@ Out: slides and dashboards, structure edits, live co-editing (phase 3), a merge 
 
 ## Result
 
-(filled in at the end)
+- Server: `artifacts/direct-edit.ts` (fields, allowed paths, problem codes, limits), the hold in `edit-session.ts`
+  (pump waits, `editBusy` refuses others, `withDirectSaveLock`), four routes in `http.ts` / `routes/artifact-docs.ts`,
+  `saveVersion({ direct })` and migration 376. Versions say `direct`.
+- Web: `components/DocTextEditor.tsx`, the edit mode in `pages/ArtifactView.tsx` (header buttons, phone bottom bar,
+  AI-running and stale notes, Copy my text, Undo after Cancel/Back), strings in six languages.
+- Changed from the plan: the "discard unsaved text?" dialog became leave-at-once with Undo (the web's confirm budget,
+  decision 20261123-do-then-undo); the browser's leave warning stays (ASKS `ui.artifact.directEdit.leave`).
+- Tests: `tests/unit/artifacts-direct-edit-api.test.ts` (18), `web/test/unit/artifact-direct-edit.test.ts`,
+  `web/test/e2e/artifact-direct-edit.spec.ts` (3), security matrix cases for the four routes, AI scenario CHT-26.

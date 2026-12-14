@@ -19,7 +19,9 @@
     number keeps a number when the typed text is one.
   - **Save is explicit,** one new version each (`PUT …/text` with the base version and the changed fields only). No
     autosave: a version every few seconds would fill the history (kept 50) and the per-person limits, and an explicit
-    Save matches "each save is a version". Ctrl/Cmd+S saves; leaving with typed text asks first.
+    Save matches "each save is a version". Ctrl/Cmd+S saves. Cancel or the page's Back with typed text leave at once
+    with Undo in the toast, which brings the edit mode back with the text (decision 20261123-do-then-undo; no new confirm
+    dialog); closing or reloading the tab gets the browser's own leave warning (ASKS `ui.artifact.directEdit.leave`).
   - **Checked like the AI's edit:** `validate.ts validateArtifact` (the schema with its control and direction character
     rule, the fit on the page, the template's rules). The problems come back per field path (`code` empty, too_long,
     control, fit or other) and show under that field; nothing is saved.
