@@ -14,5 +14,7 @@ android {
   defaultConfig {
     versionCode 1
     versionName '1.0.0'
+    // the app's release build minifies (android.enableMinifyInReleaseBuilds): keeps what sharedText reads by name
+    consumerProguardFiles 'consumer-rules.pro'
   }
 }
