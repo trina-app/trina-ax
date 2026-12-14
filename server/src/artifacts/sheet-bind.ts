@@ -39,8 +39,9 @@
 import type { AppContext } from '../context'
 import type fs from 'node:fs'
 import { officeWorkerWrite } from '../files/extract'
-import { fileSharesOf, REACHES } from '../files/shares'
-import { shareGrantees, shareReaders } from '../files/share-readers'
+import { fileSharesOf, REACHES, type ShareRow } from '../files/shares'
+import { shareAbove, shareGrantees, shareReaders } from '../files/share-readers'
+import { folderSharesOf } from '../files/folder-shares'
 import { readRegularAsync, readRegularPieces } from '../files/store'
 import { SHEET_RANGE_MODE, sheetRangeInput, type RangeAsk, type RangeCell, type RangeResult } from '../files/sheet-range'
 import { authorize } from '../policy/authorize'
@@ -142,14 +143,13 @@ function mayOpen(ctx: AppContext, user: Principal, row: { id: string; path: stri
   return shareReaders(ctx.db, row.path.split('/'), { unpaused: true }).has(user.id)
 }
 
-/** The people a grant of the sheet's own live file share lets in, while its owner (when known) still edits the sheet
- * (as FileShares.open counts them): readers of the sheet besides its folder rules and folder shares. */
-function sheetGrantees(ctx: AppContext, sheetPath: string): ReadonlySet<string> {
-  const row = ctx.db.query("SELECT id, owner_id FROM file_shares WHERE state = 'live' AND kind = 'file' AND path = ?").get(sheetPath) as { id: string; owner_id: string | null } | null
-  if (!row) return new Set()
+/** The people a grant of the sheet's own live file share `row` (the binding's link row) lets in, while its owner (when
+ * known) still edits the sheet (as FileShares.open counts them): readers of the sheet besides its folder rules and
+ * folder shares. Asked only once the pin was checked (FileShares.pinIntact): the row is still that file. */
+function sheetGrantees(ctx: AppContext, row: { id: string; path: string; owner_id: string | null }): ReadonlySet<string> {
   if (row.owner_id) {
     const o = loadPrincipal(ctx.db, row.owner_id)
-    if (!o || o.role === 'guest' || !atLeast(ctx.files.rules().access(o, sheetPath.split('/')), 'write')) return new Set()
+    if (!o || o.role === 'guest' || !atLeast(ctx.files.rules().access(o, row.path.split('/')), 'write')) return new Set()
   }
   return shareGrantees(ctx.db, row.id)
 }
@@ -330,19 +330,34 @@ export const hasBindings = (t: ArtifactTemplate, content: unknown) => boundTiles
 
 const sameBind = (a: SheetBind, b: SheetBind, slotA: string, slotB: string) => a.file === b.file && (a.sheet ?? '') === (b.sheet ?? '') && a.range === b.range && slotA === slotB
 const askOf = (b: SheetBind): RangeAsk => ({ ...(b.sheet ? { sheet: b.sheet } : {}), range: b.range })
-/** where a binding's sheet is now: its live link row's path, else the path it was bound at */
-function sheetPathOf(ctx: AppContext, b: SheetBind): string {
+/** Where a binding's sheet is, and where to check who reads it. `now`: its link row's path (live, or trashed: where it
+ * last was), else the path it was bound at. `check`: the paths whose readers must all read the dashboard's readers'
+ * way for its values to be shown: the live row's path; a trashed row's path and the path at the last save (the
+ * narrowest of both: its readers are not who reads it now); null (no row, a dead pin, a purged row, no link): nobody
+ * is known to read it, so its values are shown to nobody but as stand-ins. `row`: the live or trashed row. */
+function sheetWhere(ctx: AppContext, b: SheetBind): { now: string; check: string[] | null; row: ShareRow | null } {
   const row = b.link ? fileSharesOf(ctx).row(b.link) : null
-  return row && row.state === 'live' && row.kind === 'file' ? row.path : b.file
+  if (!row || row.kind !== 'file' || (row.state !== 'live' && row.state !== 'trashed')) return { now: b.file, check: null, row: null }
+  if (row.state === 'live') return { now: row.path, check: [row.path], row }
+  return { now: row.path, check: row.path === b.file ? [row.path] : [row.path, b.file], row }
 }
 
 /** Read the bindings grouped by file, one file after another, all within BIND_READ_MS. */
+/** Tests only: one open's or save's time limit (null: BIND_READ_MS) */
+let readMsForTests: number | null = null
+export const setBindReadMsForTests = (ms: number | null) => { readMsForTests = ms }
+
 async function readAll(ctx: AppContext, user: Principal, byLink: Map<string, RangeAsk[]>, o: { fresh: boolean; limit: 'open' | 'save' }): Promise<Map<string, FileRead>> {
   const ctl = new AbortController()
-  const timer = setTimeout(() => ctl.abort(), BIND_READ_MS)
+  const timer = setTimeout(() => ctl.abort(), readMsForTests ?? BIND_READ_MS)
   try {
     const out = new Map<string, FileRead>()
-    for (const [link, asks] of byLink) out.set(link, await readLinked(ctx, user, link, asks, { fresh: o.fresh, signal: ctl.signal, limit: o.limit }))
+    for (const [link, asks] of byLink) {
+      // past the time limit: no more files are read (nor counted against the person's reads); those left out keep their
+      // saved values, as a file not read in time does
+      if (ctl.signal.aborted) break
+      out.set(link, await readLinked(ctx, user, link, asks, { fresh: o.fresh, signal: ctl.signal, limit: o.limit }))
+    }
     return out
   } finally { clearTimeout(timer) }
 }
@@ -381,9 +396,49 @@ export function standInAll(t: ArtifactTemplate, content: ArtifactContent): Artif
  * one counts: more readers is the safe side) and the people of the dashboard's own file share (a grant reaches only the
  * viewer routes, which show what this allows). The sheet's readers, as mayOpen lets them open it: the folder rules, a
  * live unpaused folder share above it (a paused one opens nothing now) and the people of the sheet's own share. */
-function audienceNarrower(ctx: AppContext, docPath: string): (sheetSegs: readonly string[]) => boolean {
+function audienceNarrower(ctx: AppContext, docPath: string): (sheetSegs: readonly string[], grantees: ReadonlySet<string>, o?: { noFolderShares?: boolean }) => boolean {
   const share = ctx.db.query("SELECT id FROM file_shares WHERE state = 'live' AND kind = 'file' AND path = ?").get(docPath) as { id: string } | null
-  return embedNarrowerFor(ctx.db, ctx.files.rules(), docPath.split('/'), share ? shareGrantees(ctx.db, share.id) : new Set(), { unpaused: true, also: (segs) => sheetGrantees(ctx, segs.join('/')) })
+  let now: ReadonlySet<string> = new Set()
+  const narrower = embedNarrowerFor(ctx.db, ctx.files.rules(), docPath.split('/'), share ? shareGrantees(ctx.db, share.id) : new Set(), { unpaused: true, also: () => now })
+  return (segs, grantees, o) => { now = grantees; try { return narrower(segs, o) } finally { now = new Set() } }
+}
+
+/** Would the nearest live, unpaused folder share above the live sheet row `row` open that very file now
+ * (FolderShares.openChild, as its owner: the owner, the folder's pin, the place, a regular singly linked child, the
+ * same inode and device as the row's pin)? Only then do its people count as the sheet's readers (as openPinned lets
+ * them read it); else the folder rules alone. No folder share above: nothing to check. */
+function folderOpensSheet(ctx: AppContext, rowId: string): boolean {
+  const shares = fileSharesOf(ctx)
+  const row = shares.row(rowId)
+  if (!row || row.state !== 'live') return false
+  const segs = row.path.split('/')
+  const above = shareAbove(ctx.db, segs)
+  if (!above) return true
+  const folder = shares.row(above)
+  if (!folder?.owner_id) return false
+  const f = folderSharesOf(ctx).openChild(folder.owner_id, above, segs.slice(folder.path.split('/').length).join('/'))
+  return f.kind === 'open' && f.child.rel === row.path && f.st.isFile() && f.st.ino === row.ino && f.st.dev === row.dev
+}
+
+/** Can someone who reads the dashboard not read the binding's sheet (see sheetWhere)? The sheet's own share's people and
+ * a folder share's count only while its row is live and still its file by identity (FileShares.pinCheck 'same', and
+ * folderOpensSheet); a row whose pin would need its hash checked: the folder rules alone (nothing is read here); a
+ * trashed sheet opens through no share. A live row whose file is gone, replaced, a link or hard-linked: nobody is known
+ * to read it. */
+function bindNarrower(ctx: AppContext, narrower: ReturnType<typeof audienceNarrower>, b: SheetBind): boolean {
+  const w = sheetWhere(ctx, b)
+  if (!w.check || !w.row) return true
+  let grantees: ReadonlySet<string> = new Set()
+  if (w.row.state === 'live') {
+    const pin = fileSharesOf(ctx).pinCheck(w.row.id)
+    if (pin === 'no') return true
+    if (pin === 'unsure') return w.check.some((p) => narrower(p.split('/'), grantees, { noFolderShares: true }))
+    grantees = sheetGrantees(ctx, w.row)
+    const noFolderShares = !folderOpensSheet(ctx, w.row.id)
+    return w.check.some((p) => narrower(p.split('/'), grantees, { noFolderShares }))
+  }
+  // a trashed sheet opens through no share: the folder rules alone
+  return w.check.some((p) => narrower(p.split('/'), grantees, { noFolderShares: true }))
 }
 
 /**
@@ -398,11 +453,32 @@ export function hideNarrower(ctx: AppContext, t: ArtifactTemplate, content: Arti
   const narrower = audienceNarrower(ctx, docPath)
   const out = structuredClone(content) as DashboardContent
   for (const b of bound) {
-    if (!narrower(sheetPathOf(ctx, b.bind).split('/'))) continue
+    if (!bindNarrower(ctx, narrower, b.bind)) continue
     out.tiles[b.i]!.slots[b.slot] = standIn(b.spec, b.tile.slots[b.slot], b.bind)
     hidden.add(b.i)
   }
   return { content: hidden.size ? out : content, hidden }
+}
+
+/** A slot kept as it was that could not be read now: the values of the newest version's slot (`was`), with the tile's own
+ * words from what was sent (a KPI's label unless it is the sheet's, its unit; a chart's type and title; a table's
+ * caption). A `was` of another kind than the slot: its stand-in. */
+export function keptValues(slot: NumberSlot | ChartSlot | TableSlot, sent: unknown, was: unknown, labelFromSheet = false): unknown {
+  const s = (sent && typeof sent === 'object' ? sent : {}) as Record<string, unknown>
+  const w = (was && typeof was === 'object' ? was : null) as Record<string, unknown> | null
+  const words = (k: string) => (typeof s[k] === 'string' && s[k] ? { [k]: s[k] as string } : {})
+  if (slot.t === 'number') {
+    if (!w || !('value' in w)) return standIn(slot, sent, { labelFromSheet })
+    const label = labelFromSheet ? w.label : s.label
+    return { ...(typeof label === 'string' && label ? { label } : {}), value: w.value, ...(w.delta !== undefined ? { delta: w.delta } : {}), ...words('unit') }
+  }
+  if (slot.t === 'table') {
+    if (!w || !Array.isArray(w.columns) || !Array.isArray(w.rows)) return standIn(slot, sent)
+    return { ...words('caption'), columns: w.columns, rows: w.rows }
+  }
+  if (!w || !Array.isArray(w.labels) || !Array.isArray(w.series)) return standIn(slot, sent)
+  const type = typeof s.type === 'string' && (slot.types as string[]).includes(s.type) ? s.type : w.type
+  return { ...(type !== undefined ? { type } : {}), ...words('title'), labels: w.labels, series: w.series }
 }
 
 // ── saving ────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -422,7 +498,7 @@ export async function fillAtSave(ctx: AppContext, user: Principal, t: ArtifactTe
   const before = boundTiles(t, prev).filter((b) => b.bind.link)
   const problems: Problem[] = []
   const byLink = new Map<string, RangeAsk[]>()
-  const plan: { b: Bound; tile: DashboardTile; kept: boolean; fromSheet: boolean }[] = []
+  const plan: { b: Bound; tile: DashboardTile; kept: Bound | null; fromSheet: boolean }[] = []
   const rules = ctx.files.rules()
   // Make a copy leaving a binding out: its slot becomes the stand-in, never the values without their binding (they would
   // be the copy's own data from then on, shown wherever the copy goes, its sheet's readers no longer asked)
@@ -450,8 +526,8 @@ export async function fillAtSave(ctx: AppContext, user: Principal, t: ArtifactTe
     const was = same && (k !== null || b.bind.link === same.bind.link || fileSharesOf(ctx).row(same.bind.link!)?.state === 'live') ? same : undefined
     if (was) {
       const sheetLabel = fromSheet(b, was)
-      tile.bind = { ...(b.bind.slot ? { slot: b.bind.slot } : {}), file: sheetPathOf(ctx, was.bind), ...(was.bind.sheet ? { sheet: was.bind.sheet } : {}), range: was.bind.range, link: was.bind.link, ...(sheetLabel ? { labelFromSheet: true as const } : {}) }
-      plan.push({ b: { ...b, bind: tile.bind }, tile, kept: true, fromSheet: sheetLabel })
+      tile.bind = { ...(b.bind.slot ? { slot: b.bind.slot } : {}), file: sheetWhere(ctx, was.bind).now, ...(was.bind.sheet ? { sheet: was.bind.sheet } : {}), range: was.bind.range, link: was.bind.link, ...(sheetLabel ? { labelFromSheet: true as const } : {}) }
+      plan.push({ b: { ...b, bind: tile.bind }, tile, kept: was, fromSheet: sheetLabel })
     } else {
       // new or changed: the server pins it, never the link the content carried
       const bind: SheetBind = { ...b.bind }
@@ -476,7 +552,7 @@ export async function fillAtSave(ctx: AppContext, user: Principal, t: ArtifactTe
       if (!link) { problems.push({ path: `${at}.file`, message: `no spreadsheet you can read at "${bind.file}"` }); continue }
       const sheetLabel = fromSheet(b, undefined)
       tile.bind = { ...bind, file: r.rel, link, ...(sheetLabel ? { labelFromSheet: true as const } : {}) }
-      plan.push({ b: { ...b, bind: tile.bind }, tile, kept: false, fromSheet: sheetLabel })
+      plan.push({ b: { ...b, bind: tile.bind }, tile, kept: null, fromSheet: sheetLabel })
     }
     const link = tile.bind!.link!
     const asks = byLink.get(link) ?? []
@@ -490,8 +566,11 @@ export async function fillAtSave(ctx: AppContext, user: Principal, t: ArtifactTe
     const at = `tiles[${b.i}].bind`
     const r = got.get(tile.bind!.link!)
     const fail = (message: string) => {
-      // kept as it was: the saved values stay (as a picture already in the artifact); new: the saver fixes it
-      if (kept) return
+      // kept as it was: the saved values stay (as a picture already in the artifact), those of the newest version, never
+      // what the content sent put in the slot (an AI could plant made-up "saved" numbers under a real binding); a KPI's
+      // label of its own, a chart's type and title, a table's caption are the tile's words and stay as sent
+      // (`trustMarks`: a restore's content is a saved version's own, its values the server's: they stay)
+      if (kept) { if (!o.trustMarks) tile.slots[b.slot] = keptValues(b.spec, tile.slots[b.slot], kept.tile.slots[kept.slot], sheetLabel); return }
       if (o.dropUnreadable) { dropBind(tile, b); return }
       problems.push({ path: at, message })
     }
@@ -605,8 +684,11 @@ export function maskBindings(ctx: AppContext, t: ArtifactTemplate, content: Arti
   const out = structuredClone(content) as DashboardContent
   for (const b of all) {
     const tile = out.tiles[b.i]!
-    const file = sheetPathOf(ctx, b.bind)
-    if (keep(file)) { tile.bind = { ...(b.bind.slot ? { slot: b.bind.slot } : {}), file: b.bind.file, ...(b.bind.sheet ? { sheet: b.bind.sheet } : {}), range: b.bind.range }; continue }
+    // where the sheet is now, shown only to a reader of it there (and, for a trashed one, where it was at the save too):
+    // never the path of the last save, which may name a folder the reader cannot see
+    const w = sheetWhere(ctx, b.bind)
+    const file = w.now
+    if ((w.check ?? [file]).every(keep)) { tile.bind = { ...(b.bind.slot ? { slot: b.bind.slot } : {}), file, ...(b.bind.sheet ? { sheet: b.bind.sheet } : {}), range: b.bind.range }; continue }
     hidden.push(b.bind.file)
     if (file !== b.bind.file) hidden.push(file)
     const n = linked.indexOf(b)

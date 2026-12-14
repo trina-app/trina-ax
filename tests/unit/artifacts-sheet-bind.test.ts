@@ -16,7 +16,7 @@ import crypto from 'node:crypto'
 import * as XLSX from 'xlsx'
 import { sheetRanges, delimited } from '../../server/src/files/sheet-range'
 import { parseA1 } from '../../server/src/files/a1'
-import { BIND_READS_PER_MINUTE, BIND_SAVE_READS_PER_MINUTE, cellsToSlot, readLinked, HIDDEN_SHEET, hiddenSheet, hideNarrower, maskBindings, resetSheetCache, setSheetReaderForTests, standIn } from '../../server/src/artifacts/sheet-bind'
+import { BIND_READS_PER_MINUTE, BIND_SAVE_READS_PER_MINUTE, cellsToSlot, freshAtOpen, setBindReadMsForTests, readLinked, HIDDEN_SHEET, hiddenSheet, hideNarrower, maskBindings, resetSheetCache, setSheetReaderForTests, standIn } from '../../server/src/artifacts/sheet-bind'
 import { ARTIFACT_SHEET_REFRESHES_PER_MINUTE, resetArtifactDocRestores } from '../../server/src/artifacts/http'
 import { runArtifactDoc } from '../../server/src/artifacts/tool'
 import { docRow, openDoc } from '../../server/src/artifacts/store'
@@ -691,5 +691,84 @@ describe('8. what outlives today\'s readers: comment labels, copies', () => {
       expect(c2.tiles[0]!.bind).toBeUndefined()
       expect(JSON.stringify(c2)).not.toContain(HEAD)
     } finally { setSheetReaderForTests(null); resetSheetCache() }
+  })
+})
+
+describe('9. review of #1501: time limit, hard links, kept values', () => {
+  const CANARY3 = 'KEPT-CANARY-1501'
+  async function boardOf(title: string, files: string[], place?: string): Promise<string> {
+    for (const f of files) { fs.mkdirSync(path.join(A.team, path.dirname(f)), { recursive: true }); fs.writeFileSync(path.join(A.team, f), `Name,Note\nPro,${CANARY3}\nBasic,x\nTotal,42\n`) }
+    const c: DashboardContent = { tiles: [
+      ...files.map((f) => ({ layout: 'table', w: 2, slots: { title: 'T' }, bind: { file: f, range: 'A1:B3' } })),
+      { layout: 'kpi', w: 1, slots: { stat: { label: 'Total' } }, bind: { file: files[0]!, range: 'B4' } },
+    ] }
+    const r = await call({ action: 'create', template: 'B1', title, content: c, ...(place ? { place } : {}) })
+    if (r.isError) throw new Error(r.text)
+    return (r.structured as { id: string }).id
+  }
+
+  test('past the time limit no further file is read (nor counted against the reads)', async () => {
+    const id = await boardOf('Slow board', ['users/alice/slow/one.csv', 'users/alice/slow/two.csv'])
+    let n = 0
+    setSheetReaderForTests(async (_e, _b, asks) => { n++; await new Promise((r) => setTimeout(r, 150)); return asks.map(() => ({ ok: true as const, sheet: 'S', cells: [['a']] })) })
+    setBindReadMsForTests(30)
+    try {
+      resetSheetCache()
+      const o = openDoc(A.ctx, A.toolCtx('alice'), id)
+      const r = await freshAtOpen(A.ctx, A.ctx.files.principal('alice'), B1, o.file.content)
+      expect(r!.data.fresh).toBe(0)
+      expect(n).toBe(1)
+      await new Promise((r) => setTimeout(r, 200))
+      expect(n).toBe(1)
+    } finally { setBindReadMsForTests(null); setSheetReaderForTests(null); resetSheetCache() }
+  })
+
+  test('a folder share counts as the sheet\'s readers only while it would open the sheet: a hard-linked sheet is nobody\'s', async () => {
+    resetSheetCache()
+    const dir = 'users/alice/Linked data'
+    const rel = `${dir}/h.csv`
+    const id = await boardOf('Linked board', [rel], dir)
+    expect((await share('alice', dir, { add: [{ subjectType: 'user', subjectId: 'bob' }] })).status).toBe(200)
+    const o = openDoc(A.ctx, A.toolCtx('alice'), id)
+    expect([...hideNarrower(A.ctx, B1, o.file.content, o.doc.path).hidden]).toEqual([])
+    // a second link to the sheet (outside the app): open() and the folder share refuse it, so nobody counts
+    const extra = path.join(A.team, 'users/alice/h-link.csv')
+    fs.linkSync(path.join(A.team, rel), extra)
+    try {
+      const h = hideNarrower(A.ctx, B1, o.file.content, o.doc.path)
+      expect([...h.hidden].sort()).toEqual([0, 1])
+      expect(JSON.stringify(h.content)).not.toContain(CANARY3)
+      // and nothing was marked: the check reads no file and changes no row
+      expect((A.ctx.db.query("SELECT COUNT(*) n FROM file_shares WHERE path = ? AND state = 'live'").get(rel) as { n: number }).n).toBe(1)
+    } finally { fs.unlinkSync(extra) }
+    // the link gone, the sheet's ctime moved: its pin needs its hash checked, which a page never does: the folder rules
+    // alone until someone who opens the sheet re-checks it (alice's page)
+    expect([...hideNarrower(A.ctx, B1, o.file.content, o.doc.path).hidden].sort()).toEqual([0, 1])
+    expect((await pages(id, 'alice')).status).toBe(200)
+    expect([...hideNarrower(A.ctx, B1, o.file.content, o.doc.path).hidden]).toEqual([])
+  })
+
+  test('a binding kept as it was that cannot be read now keeps the newest version\'s values, never numbers the edit put there', async () => {
+    resetSheetCache()
+    const id = await boardOf('Kept board', ['users/alice/kept/k.csv'])
+    const o = openDoc(A.ctx, A.toolCtx('alice'), id)
+    expect((o.file.content as DashboardContent).tiles[1]!.slots.stat).toMatchObject({ label: 'Total', value: 42 })
+    setSheetReaderForTests(async () => { throw new Error('broken') })
+    try {
+      resetSheetCache()
+      const e = await call({ action: 'edit', id, base: o.latest, patch: [
+        { op: 'set', path: '/tiles/1/slots/stat', value: { label: 'Total now', value: 999999, delta: '+77%', unit: 'pts' } },
+        { op: 'set', path: '/tiles/0/slots/table/rows/0/1', value: 'PLANTED-1501' },
+      ] })
+      expect(e.isError ? e.text : '').toBe('')
+    } finally { setSheetReaderForTests(null); resetSheetCache() }
+    const after = openDoc(A.ctx, A.toolCtx('alice'), id)
+    const c = after.file.content as DashboardContent
+    expect(after.latest).toBe(o.latest + 1)
+    // the tile's own words as sent, the values as saved
+    expect(c.tiles[1]!.slots.stat).toEqual({ label: 'Total now', value: 42, unit: 'pts' })
+    expect(JSON.stringify(c)).not.toContain('PLANTED-1501')
+    expect(JSON.stringify(c)).not.toContain('999999')
+    expect(JSON.stringify(c.tiles[0]!.slots.table)).toContain(CANARY3)
   })
 })

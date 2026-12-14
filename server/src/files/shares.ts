@@ -502,6 +502,20 @@ export class FileShares {
     } catch { return null }
   }
 
+  /** Is the live file row `id` still its file, as far as open() would see without opening it: a regular, singly linked
+   * file at its path ('no': none, a folder, a link, a hard-linked file, a row not live) whose pin is the same by its
+   * identity ('same'), or would need its hash checked ('unsure'; pinState 'dead' is 'no'). Reads nothing of the file and
+   * changes no row: asked for every viewer of a dashboard bound to it (artifacts/sheet-bind.ts hideNarrower), who must
+   * never be the one whose page makes a pin dead. */
+  pinCheck(id: string): 'same' | 'unsure' | 'no' {
+    const s = this.row(id)
+    if (!s || s.state !== 'live' || s.kind !== 'file') return 'no'
+    const r = this.resolve(s.path, this.rules())
+    if (!r) return 'no'
+    const p = pinState(s, r.st!)
+    return p === 'same' ? 'same' : p === 'needs_hash' ? 'unsure' : 'no'
+  }
+
   /** The row is this file again: what is at the path now (the same file, written by the app). */
   private repin(id: string, rel: string, sha: string | null) {
     const set = () => {
