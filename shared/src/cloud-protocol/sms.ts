@@ -263,6 +263,10 @@ export const PHONE_CHECK_CLOSE_REASONS = [
   'rate_limited',
   /** the ticket expired, was used already, or failed its checks: the team page starts again with a new ticket */
   'bad_ticket',
+  /** Google's reCAPTCHA bot check refused to send the text (a robot verdict, or reCAPTCHA set up wrong). A page that
+   * says it follows it with `closed` `failed`, for a team page whose contract does not know it yet: a team page acts on
+   * the first `closed` and ignores the rest. */
+  'bot_check',
   /** anything else (network, Google error) */
   'failed',
 ] as const

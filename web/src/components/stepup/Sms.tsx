@@ -124,7 +124,11 @@ export function PhoneCheck({ check, finish, onClosed, onFailed, onTimeout, testI
         finished = true
         setBusy(true)
         on.current.finish(check.nonce).catch((err: unknown) => on.current.onFailed(err)).finally(() => setBusy(false))
-      } else if (act.do === 'closed' && !finished) on.current.onClosed(act.reason)
+      } else if (act.do === 'closed' && !finished) {
+        // the first `closed` counts: a newer page follows a reason an older team page does not know with `failed`
+        finished = true
+        on.current.onClosed(act.reason)
+      }
     }
     window.addEventListener('message', listen)
     return () => window.removeEventListener('message', listen)
@@ -161,7 +165,7 @@ function useCheckFlow(o: { restart: () => Promise<void>; onRefused?: () => void 
     if (reason === 'bad_ticket' && restarts.current < 1) { restarts.current++; void o.restart(); return }
     if (reason === 'cant_text' && o.onRefused) { o.onRefused(); return }
     if (reason === 'texts_off') void readMeForStepUp()
-    setError(t(reason === 'texts_off' ? 'sms.paused' : reason === 'cant_text' ? 'sms.refused' : reason === 'rate_limited' ? 'sms.tooManyLater' : 'sms.checkFailed'))
+    setError(t(reason === 'texts_off' ? 'sms.paused' : reason === 'cant_text' ? 'sms.refused' : reason === 'rate_limited' ? 'sms.tooManyLater' : reason === 'bot_check' ? 'sms.botCheck' : 'sms.checkFailed'))
   }
   const failed = (e: unknown) => {
     setCheck(null)
