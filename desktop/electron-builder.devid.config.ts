@@ -19,6 +19,11 @@
 // The reset also gave the helpers next to the program (dictation, chrome-host) a first signature, which codesign wants
 // when electron-builder signs the program before them: afterPack signs them ad hoc instead (re-signed right after).
 // The App Group it shares with the app is in entitlements.mac.plist.
+// Touch ID passkeys (src/common/passkeys.ts, the admin step-up): with MAC_DEVID_PROVISIONING_PROFILE (the Developer ID
+// provisioning profile of com.treesoop.mycel, a .provisionprofile file) the app embeds it and signs with
+// entitlements.mac.passkeys.plist, which adds the keychain group. keychain-access-groups is a restricted entitlement:
+// without the profile macOS would refuse to start the app, so without it the build keeps entitlements.mac.plist and
+// the Mac app offers the step-up's next way instead of a passkey (one warning line here).
 import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync } from 'node:fs'
 import path from 'node:path'
@@ -45,6 +50,11 @@ function signShareExtension(ctx: { appOutDir: string; packager: { appInfo: { pro
   })
 }
 
+/** the Developer ID provisioning profile, when the build has one (Touch ID passkeys) */
+const PROFILE = process.env.MAC_DEVID_PROVISIONING_PROFILE || ''
+if (PROFILE && !existsSync(PROFILE)) throw new Error(`MAC_DEVID_PROVISIONING_PROFILE names no file: ${PROFILE}`)
+if (!PROFILE) console.warn('[devid] no MAC_DEVID_PROVISIONING_PROFILE: this Mac app offers no Touch ID passkey (the step-up opens on its next way)')
+
 for (const k of ['APPLE_API_KEY', 'APPLE_API_KEY_ID', 'APPLE_API_ISSUER']) {
   if (!process.env[k]) throw new Error(`${k} is not set: notarization needs the App Store Connect API key (docs/RELEASE-CI.md "Mac app")`)
 }
@@ -68,7 +78,8 @@ export default {
     type: 'distribution',
     hardenedRuntime: true,
     gatekeeperAssess: false,
-    entitlements: 'build-resources/entitlements.mac.plist',
+    entitlements: PROFILE ? 'build-resources/entitlements.mac.passkeys.plist' : 'build-resources/entitlements.mac.plist',
+    ...(PROFILE ? { provisioningProfile: PROFILE } : {}),
     entitlementsInherit: 'build-resources/entitlements.mac.inherit.plist',
     // notarytool with the API key of the environment (APPLE_API_KEY / _ID / _ISSUER)
     notarize: true,

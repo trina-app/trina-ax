@@ -42,13 +42,23 @@ export function labelSetup(p: Pick<MobileProduct, 'bundleId' | 'appleTeamId'>): 
  * editions/<name>/branding/service.json) and the source repository (source.json), whose install guide is the "install
  * it yourself" link (a page with no signup or pricing link: App Review 3.1.1, Google Play payments). Read by
  * app.config.ts at build time; anything that does not look right is dropped (no bare names, no docs link). */
-export interface MobileService { teamDomain: string | null; repository: string | null }
+export interface MobileService {
+  teamDomain: string | null
+  repository: string | null
+  /** the host of the hosted service's phone-check page (service.json accountHost), which the team page may frame
+   * (src/protocol.ts navigationDecision): the admin step-up's text message. Not a link anywhere in the app. null: none. */
+  phoneCheckHost?: string | null
+}
 const HOST = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/
 export function mobileService(service: unknown, source: unknown): MobileService {
   const d = service && typeof service === 'object' ? (service as Record<string, unknown>).teamDomain : undefined
   const r = source && typeof source === 'object' ? (source as Record<string, unknown>).repository : undefined
+  // service.json names it accountHost; the app reads back this function's own answer (app.config.ts extra), phoneCheckHost
+  const o = service && typeof service === 'object' ? service as Record<string, unknown> : undefined
+  const a = o ? o.accountHost ?? o.phoneCheckHost : undefined
   return {
     teamDomain: typeof d === 'string' && HOST.test(d) ? d : null,
+    phoneCheckHost: typeof a === 'string' && HOST.test(a) ? a : null,
     repository: typeof r === 'string' && /^https:\/\/github\.com\/[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/.test(r) ? r : null,
   }
 }

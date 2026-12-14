@@ -131,6 +131,7 @@ export function redeemGoogleApp(c: Context<AppEnv>, ctx: AppContext, b: z.output
   if (c.req.header('authorization')) fail('bad_request')
   const current = c.get('auth')
   let stepUp = false
+  let authTime: number | null = null
   const userId = ctx.db.transaction(() => {
     const now = iso(a.now())
     const row = ctx.db.query('SELECT id, subject, client, secret_hash, google_mfa, auth_time FROM google_signin_codes WHERE code_hash = ? AND used_at IS NULL AND expires_at > ?')
@@ -157,13 +158,14 @@ export function redeemGoogleApp(c: Context<AppEnv>, ctx: AppContext, b: z.output
     ctx.db.query("UPDATE login_identities SET last_used_at = ? WHERE user_id = ? AND provider = 'google'").run(now, u.id)
     audit(ctx.db, { actor: u.id, action: 'auth.login', target: u.id, detail })
     // Google's 2-Step Verification, still recent enough now (auth/mfa.ts GOOGLE_MFA_SIGN_IN_MAX_MS from auth_time)
+    authTime = row.auth_time
     stepUp = !!row.google_mfa && row.auth_time !== null && googleMfa({ amr: ['mfa'], authTime: row.auth_time }, a.now(), GOOGLE_MFA_SIGN_IN_MAX_MS)
     return u.id
   }).immediate()
   if (!userId) return gone()
   const signed = a.signIn(c, userId, b.client, 'cookie')
   if (stepUp) {
-    googleSteppedUp(c, ctx, userId, signed.me.session.id, 'sign-in')
+    googleSteppedUp(c, ctx, userId, signed.me.session.id, 'sign-in', authTime)
     return { ...signed, me: a.me(userId, signed.me.session.id, reachedAt(c)) }
   }
   return signed

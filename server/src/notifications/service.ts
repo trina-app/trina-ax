@@ -1373,11 +1373,15 @@ export function notifyResetLink(ctx: AppContext, userId: string, resetId: string
 /** Never throws: the Google account is connected whether or not the notice could be recorded. */
 /** How a way to sign in changed (credential_change_notices.action; web Notifications.tsx has the words) */
 export type SignInChangeAction = 'signin_google_connected' | 'signin_google_replaced' | 'signin_google_disconnected' | 'signin_password_set'
-  /** two-step sign-in (auth/mfa.ts): an authenticator was added, new recovery codes made, or the authenticator removed */
-  | 'signin_mfa_enrolled' | 'signin_mfa_codes_renewed' | 'signin_mfa_reset'
+  /** two-step sign-in (auth/mfa.ts): an authenticator was added, new recovery codes made, every way reset (the owner, the
+   * server's command line), or the person removed their own authenticator app */
+  | 'signin_mfa_enrolled' | 'signin_mfa_codes_renewed' | 'signin_mfa_reset' | 'signin_mfa_app_removed'
   /** a text-message number for the step-up (auth/sms.ts) was added, changed or removed: a SIM swap or a hijacked admin
    * is seen */
   | 'signin_sms_added' | 'signin_sms_changed' | 'signin_sms_removed'
+  /** a passkey for the step-up (auth/passkeys.ts) was added or removed, or blocked because its counter went back (a
+   * copied key?) */
+  | 'signin_passkey_added' | 'signin_passkey_removed' | 'signin_passkey_suspect'
   /** many wrong sign-in codes (routes/auth.ts withCodeLimit): someone may hold the password */
   | 'signin_mfa_failures'
 /**

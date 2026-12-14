@@ -1,9 +1,11 @@
-// Text-message codes in the web app (components/stepup/Sms.tsx, lib/stepUp.ts; docs/AGENTS/plan/20261205-1319-admin-step-up-sms.md
-// "Web unit"): where text messages sit among the ways (after the authenticator and Google, never where a paused one
-// opens), the consent line word for word, the number as last 4 digits, the "Didn't get it?" delay and the phone check.
+// Text messages in the web app (components/stepup/Sms.tsx, lib/stepUp.ts; docs/AGENTS/plan/20261205-1319-admin-step-up-sms.md
+// "Web unit", docs/AGENTS/plan/20261213-0539-admin-mfa-passkey-sms.md section 6): where text messages sit among the ways
+// (after the authenticator and Google, never where a paused one opens), the consent line word for word, the number as
+// last 4 digits, the country the picker starts on and how a typed number becomes E.164.
 import { describe, expect, test } from 'bun:test'
 import { firstStepUpView, hasStepUpMethod, stepUpMethods, type StepUpState } from '../../src/lib/stepUp'
-import { DIDNT_GET_IT_SEC, masked, phoneLooksRight, SMS_PRIVACY_URL } from '../../src/components/stepup/Sms'
+import { defaultCountry, masked, SMS_PRIVACY_URL } from '../../src/components/stepup/Sms'
+import { callingCodeOf, onlyCountryOf, phoneE164, PHONE_COUNTRY_CODES } from '@mycel/shared/phone-countries'
 import { DICTS } from '../../src/i18n'
 
 const state = (o: Partial<StepUpState> = {}): StepUpState => ({
@@ -35,10 +37,14 @@ describe('the words', () => {
     // the plan's privacy-reviewed text (docs/AGENTS/plan/20261205-1319-admin-step-up-sms.md), same meaning in the app's
     // plain tone (review of #1160): purpose, keeping and choice on the tick; the processors one tap away
     expect(DICTS.en!['sms.consent']).toBe("Your mobile number is used only to text you two-step verification codes, and is kept encrypted on your team's server until you remove this method. You don't have to add one: an authenticator app or Google 2-Step Verification works the same.")
-    expect(DICTS.en!['sms.consentProcessors']).toBe('For each text, the number and code are sent to Amazon Web Services (Seoul) and, only if that fails, Plivo (USA).')
+    // Google sends and checks the code now (Firebase); no code passes through anyone else
+    expect(DICTS.en!['sms.consentProcessors']).toBe("For each check, the number goes to our hosting service and to Google (Firebase Authentication), which sends the text and checks the code.")
     expect(DICTS.ko!['sms.consent']).toBe('휴대전화번호는 2단계 인증번호 문자를 보낼 때만 쓰고, 이 방법을 지울 때까지 팀 서버에 암호화해서 보관해요. 번호를 등록하지 않아도 인증 앱이나 Google 2단계 인증으로 똑같이 쓸 수 있어요.')
-    expect(DICTS.ko!['sms.consentProcessors']).toBe('문자를 보낼 때마다 번호와 인증번호를 Amazon Web Services(서울)로, 보내기에 실패했을 때만 Plivo(미국)로 보내요.')
-    for (const d of Object.values(DICTS)) expect(d!['sms.consentProcessors']).toContain('Plivo')
+    expect(DICTS.ko!['sms.consentProcessors']).toBe('확인할 때마다 번호가 호스팅 서비스와 Google(Firebase Authentication)로 가요. Google이 문자를 보내고 인증번호를 확인해요.')
+    for (const d of Object.values(DICTS)) {
+      expect(d!['sms.consentProcessors']).toContain('Firebase')
+      expect(d!['sms.consentProcessors']).not.toContain('Plivo')
+    }
     expect(DICTS.en!['sms.privacy']).toBe('Privacy policy')
     expect(DICTS.ko!['sms.privacy']).toBe('개인정보 처리방침')
     expect(SMS_PRIVACY_URL).toMatch(/^https:\/\/[^/]+\/legal\/privacy$/)
@@ -55,10 +61,39 @@ describe('the words', () => {
       }
     }
   })
-  test('only the last 4 digits are shown; "Didn\'t get it?" after 30 s; Korean mobile numbers only', () => {
+  test('only the last 4 digits are shown', () => {
     expect(masked('5678')).toBe('•••• 5678')
-    expect(DIDNT_GET_IT_SEC).toBe(30)
-    for (const ok of ['010 1234 5678', '010-1234-5678', '01012345678', '10 1234 5678']) expect(phoneLooksRight(ok)).toBe(true)
-    for (const bad of ['02 123 4567', '011 123 4567', '+1 415 555 0100', '010 1234 567']) expect(phoneLooksRight(bad)).toBe(false)
+  })
+})
+
+describe('the country and the number', () => {
+  test('the picker starts on the browser\'s region, else the language\'s usual one, only where texts go', () => {
+    expect(defaultCountry(['KR', 'US', 'JP'], 'ko', ['ko-KR'])).toBe('KR')
+    expect(defaultCountry(['KR', 'US', 'JP'], 'en', ['en-GB', 'ja-JP'])).toBe('JP')
+    expect(defaultCountry(['KR', 'US'], 'en', ['en'])).toBe('US')
+    // the region is not on the list (China until a real test delivers), and neither is the language's: none picked
+    expect(defaultCountry(['KR', 'US'], 'zh', ['zh-CN'])).toBe('')
+    expect(defaultCountry([], 'ko', ['ko-KR'])).toBe('')
+  })
+  test('a typed number becomes E.164 for the picked country; the trunk 0 goes, but not in Italy', () => {
+    for (const raw of ['010 1234 5678', '010-1234-5678', '01012345678', '10 1234 5678', '+82 10 1234 5678', '+82 010 1234 5678', '0082 10 1234 5678'])
+      expect(phoneE164(raw, 'KR')).toBe('+821012345678')
+    expect(phoneE164('(415) 555-0100', 'US')).toBe('+14155550100')
+    expect(phoneE164('+1 416 555 0100', 'CA')).toBe('+14165550100')
+    expect(phoneE164('090 1234 5678', 'JP')).toBe('+819012345678')
+    expect(phoneE164('0812 3456 7890', 'ID')).toBe('+6281234567890')
+    expect(phoneE164('07700 900123', 'GB')).toBe('+447700900123')
+    expect(phoneE164('06 1234 5678', 'IT')).toBe('+390612345678')
+    // another country's code, letters, too short, an unknown country
+    for (const [raw, c] of [['+1 415 555 0100', 'KR'], ['010 abcd 5678', 'KR'], ['123', 'KR'], ['010 1234 5678', 'ZZ']] as const) expect(phoneE164(raw, c)).toBeNull()
+  })
+  test('calling codes: one country per code where only one has it; shared codes need the pick', () => {
+    expect(callingCodeOf('KR')).toBe('82')
+    expect(callingCodeOf('CN')).toBe('86')
+    expect(Object.keys(PHONE_COUNTRY_CODES).length).toBeGreaterThan(240)
+    expect(onlyCountryOf('+821012345678')).toBe('KR')
+    expect(onlyCountryOf('+819012345678')).toBe('JP')
+    expect(onlyCountryOf('+14155550100')).toBeNull()
+    expect(onlyCountryOf('+447700900123')).toBeNull()
   })
 })

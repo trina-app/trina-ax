@@ -1,0 +1,103 @@
+// Passkeys in the step-up (lib/stepUp.ts, lib/passkey.ts, components/stepup/Passkey.tsx;
+// docs/AGENTS/plan/20261213-0539-admin-mfa-passkey-sms.md sections 3 and 4): a passkey is the first way offered and
+// where the screen opens, except where this browser can't use one; it counts as a method; an address can't have one;
+// the desktop app offers one only where its system sheet answers (plan PR 5), the phone app only when it lists passkey-v1
+// (PR 6); the OS sheet's answer goes to the server in its
+// JSON form, base64url, and a closed sheet is "cancelled", not a wrong try.
+import { afterEach, describe, expect, test } from 'bun:test'
+import { firstStepUpView, hasStepUpMethod, stepUpMethods, type StepUpState } from '../../src/lib/stepUp'
+import { createPasskey, getPasskey, isAddressHost, PasskeyError, passkeyReach, phonePasskeys } from '../../src/lib/passkey'
+
+const state = (o: Partial<StepUpState> = {}): StepUpState => ({
+  verified: false, methods: { totp: false, google: false }, googleLinked: false, recoveryLeft: 0, ...o,
+})
+
+describe('the order of the ways', () => {
+  test('a passkey counts as a method and comes first; recovery codes follow it', () => {
+    const s = state({ methods: { totp: true, google: false, passkey: true }, googleLinked: true, sms: { last4: '1234', paused: false } })
+    expect(hasStepUpMethod(state({ methods: { totp: false, google: false, passkey: true } }))).toBe(true)
+    expect(stepUpMethods(s)).toEqual(['passkey', 'google', 'totp', 'sms', 'recovery'])
+    expect(stepUpMethods(state({ methods: { totp: false, google: false, passkey: true } }))).toEqual(['passkey', 'recovery'])
+  })
+
+  test('the screen opens on the passkey, the one used last, or the next way where this browser can\'t use it', () => {
+    const s = state({ methods: { totp: true, google: false, passkey: true } })
+    expect(firstStepUpView(s, null)).toBe('passkey')
+    expect(firstStepUpView(s, 'totp')).toBe('totp')
+    expect(firstStepUpView(s, null, false)).toBe('totp')
+    expect(firstStepUpView(s, 'passkey', false)).toBe('totp')
+    // a passkey alone on a browser that can't use it: the recovery code
+    expect(firstStepUpView(state({ methods: { totp: false, google: false, passkey: true } }), null, false)).toBe('recovery')
+  })
+})
+
+describe('lib/passkey', () => {
+  test('the phone app: only a platform authenticator (the phone\'s own lock), and only when it lists passkey-v1', () => {
+    const app = (capabilities: string[]) => ({ protocol: 1, appVersion: '1.0.18', platform: 'android', nonce: '0'.repeat(64), generation: 1, capabilities: ['file-share-v1', 'external-oauth-v1', ...capabilities] }) as never
+    expect(phonePasskeys(null)).toBe(false)
+    expect(phonePasskeys(app([]))).toBe(false)
+    expect(phonePasskeys(app(['passkey-v1']))).toBe(true)
+    expect(passkeyReach({ kind: 'mobile', mobilePasskeys: true })).toBe('platform')
+    expect(passkeyReach({ kind: 'mobile', mobilePasskeys: false })).toBe('none')
+    // the flag of one kind never opens another
+    expect(passkeyReach({ kind: 'desktop', mobilePasskeys: true })).toBe('none')
+    expect(passkeyReach({ kind: 'mobile', desktopPasskeys: 1 })).toBe('none')
+  })
+
+  const real = (globalThis as { navigator?: unknown }).navigator
+  afterEach(() => { Object.defineProperty(globalThis, 'navigator', { value: real, configurable: true }) })
+  const withCredentials = (c: { create?: (o: unknown) => Promise<unknown>; get?: (o: unknown) => Promise<unknown> }) =>
+    Object.defineProperty(globalThis, 'navigator', { value: { credentials: c, userAgent: 'test' }, configurable: true })
+  const buf = (...b: number[]) => new Uint8Array(b).buffer
+
+  test('where a passkey can come from: a browser any way, the desktop app only its system sheet and only when it says so, the phone app none without passkey-v1', () => {
+    expect(passkeyReach({ kind: 'web' })).toBe('any')
+    expect(passkeyReach({ kind: 'desktop', desktopPasskeys: 1 })).toBe('platform')
+    // Linux, the Mac App Store build, a desktop app from before PR 5
+    expect(passkeyReach({ kind: 'desktop', desktopPasskeys: 0 })).toBe('none')
+    expect(passkeyReach({ kind: 'desktop' })).toBe('none')
+    expect(passkeyReach({ kind: 'mobile' })).toBe('none')
+  })
+
+  test('an address is no relying party', () => {
+    expect(isAddressHost('127.0.0.1')).toBe(true)
+    expect(isAddressHost('::1')).toBe(true)
+    expect(isAddressHost('[::1]')).toBe(true)
+    expect(isAddressHost('acme.trina.app')).toBe(false)
+    expect(isAddressHost('localhost')).toBe(false)
+  })
+
+  test('create: the options\' byte strings go in as bytes; the answer comes back base64url with its transports', async () => {
+    let seen: any = null
+    withCredentials({ create: async (o) => {
+      seen = o
+      return { id: 'AQI', rawId: buf(1, 2), type: 'public-key', authenticatorAttachment: 'platform', getClientExtensionResults: () => ({}),
+        response: { clientDataJSON: buf(123, 125), attestationObject: buf(250, 251), getTransports: () => ['internal', 'hybrid'] } }
+    } })
+    const out = await createPasskey({ challenge: 'AAEC', rp: { id: 'acme.trina.app', name: 'Acme' }, user: { id: '_-8', name: 'olga', displayName: 'Olga' }, excludeCredentials: [{ id: 'AQI', type: 'public-key' }] })
+    expect(new Uint8Array(seen.publicKey.challenge)).toEqual(new Uint8Array([0, 1, 2]))
+    expect(new Uint8Array(seen.publicKey.user.id)).toEqual(new Uint8Array([255, 239]))
+    expect(new Uint8Array(seen.publicKey.excludeCredentials[0].id)).toEqual(new Uint8Array([1, 2]))
+    expect(seen.publicKey.rp).toEqual({ id: 'acme.trina.app', name: 'Acme' })
+    expect(out).toEqual({ id: 'AQI', rawId: 'AQI', type: 'public-key', clientExtensionResults: {}, authenticatorAttachment: 'platform', response: { clientDataJSON: 'e30', attestationObject: '-vs', transports: ['internal', 'hybrid'] } })
+  })
+
+  test('get: the answer with its user handle (none when empty)', async () => {
+    withCredentials({ get: async () => ({ id: 'AQI', rawId: buf(1, 2), type: 'public-key', getClientExtensionResults: () => ({}),
+      response: { clientDataJSON: buf(123, 125), authenticatorData: buf(1), signature: buf(2), userHandle: buf() } }) })
+    const out = await getPasskey({ challenge: 'AAEC', rpId: 'acme.trina.app', allowCredentials: [{ id: 'AQI', type: 'public-key' }] })
+    expect(out).toEqual({ id: 'AQI', rawId: 'AQI', type: 'public-key', clientExtensionResults: {}, response: { clientDataJSON: 'e30', authenticatorData: 'AQ', signature: 'Ag' } })
+  })
+
+  test('a closed sheet is cancelled (no wrong try); a passkey already on this device is "exists"', async () => {
+    const fail = (name: string) => async () => { throw Object.assign(new Error(name), { name }) }
+    withCredentials({ create: fail('NotAllowedError'), get: fail('NotAllowedError') })
+    await expect(getPasskey({ challenge: 'AA' })).rejects.toEqual(new PasskeyError('cancelled'))
+    withCredentials({ create: fail('InvalidStateError') })
+    await expect(createPasskey({ challenge: 'AA', user: { id: 'AA', name: 'o', displayName: 'o' } })).rejects.toMatchObject({ problem: 'exists' })
+    withCredentials({ create: fail('NotSupportedError') })
+    await expect(createPasskey({ challenge: 'AA', user: { id: 'AA', name: 'o', displayName: 'o' } })).rejects.toMatchObject({ problem: 'unsupported' })
+    withCredentials({ get: async () => null })
+    await expect(getPasskey({ challenge: 'AA' })).rejects.toMatchObject({ problem: 'cancelled' })
+  })
+})

@@ -70,11 +70,25 @@ test('navigation blocks custom/opaque schemes and external frames while permitti
   expect(navigationDecision('https://team.example', 'blob:https://team.example/id', true)).toBe('deny')
 })
 
+test('the step-up\'s phone check: the hosting service\'s page and reCAPTCHA load as child frames only, nothing else of those sites', async () => {
+  const { navigationDecision } = await import('../../mobile/src/protocol')
+  const host = 'account.trina.app'
+  for (const url of ['https://account.trina.app/phone-check?for=acme.trina.app', 'https://www.google.com/recaptcha/api2/anchor?k=x', 'https://recaptcha.google.com/recaptcha/api2/bframe', 'https://www.gstatic.com/recaptcha/releases/x/recaptcha__en.js'])
+    expect(navigationDecision('https://acme.trina.app', url, false, host)).toBe('internal')
+  // a top-level visit is outside the app as before; other pages of those hosts, http, credentials, no account host: denied as frames
+  expect(navigationDecision('https://acme.trina.app', 'https://account.trina.app/phone-check?for=acme.trina.app', true, host)).toBe('external')
+  for (const url of ['https://account.trina.app/', 'https://account.trina.app/phone-check/x', 'http://account.trina.app/phone-check', 'https://u:p@account.trina.app/phone-check', 'https://www.google.com/search?q=recaptcha', 'https://evil.example/recaptcha/'])
+    expect(navigationDecision('https://acme.trina.app', url, false, host)).toBe('deny')
+  expect(navigationDecision('https://acme.trina.app', 'https://account.trina.app/phone-check?for=acme.trina.app', false, null)).toBe('deny')
+})
+
 test('the edition gives the team domain and the install guide; anything odd is dropped', () => {
-  expect(mobileService({ teamDomain: 'trina.app' }, { repository: 'https://github.com/trina-app/trina-ax' })).toEqual({ teamDomain: 'trina.app', repository: 'https://github.com/trina-app/trina-ax' })
+  expect(mobileService({ teamDomain: 'trina.app' }, { repository: 'https://github.com/trina-app/trina-ax' })).toEqual({ teamDomain: 'trina.app', phoneCheckHost: null, repository: 'https://github.com/trina-app/trina-ax' })
+  expect(mobileService({ teamDomain: 'trina.app', accountHost: 'account.trina.app' }, {}).phoneCheckHost).toBe('account.trina.app')
+  for (const a of ['https://account.trina.app', 'account.trina.app/x', 42]) expect(mobileService({ accountHost: a }, {}).phoneCheckHost).toBeNull()
   for (const d of ['https://trina.app', 'trina', 'evil.example/x', 42, '']) expect(mobileService({ teamDomain: d }, {}).teamDomain).toBeNull()
   for (const r of ['http://github.com/a/b', 'https://evil.example/a/b', 'https://github.com/a/b?x', 'https://github.com/a/b/../c']) expect(mobileService({}, { repository: r }).repository).toBeNull()
-  expect(mobileService(undefined, undefined)).toEqual({ teamDomain: null, repository: null })
+  expect(mobileService(undefined, undefined)).toEqual({ teamDomain: null, phoneCheckHost: null, repository: null })
   // ③'s link: the repository's install guide (no signup or pricing link on it)
   expect(installGuide('https://github.com/trina-app/trina-ax', true)).toBe('https://github.com/trina-app/trina-ax/blob/main/docs/INSTALL-LINUX.md')
   expect(installGuide('https://github.com/trina-app/trina-ax', false)).toBe('https://github.com/trina-app/trina-ax/blob/main/docs/INSTALL-LINUX.en.md')
@@ -123,14 +137,17 @@ test('links open the app only through screen ④ (phase 2), a page link only on 
   try {
     const c = appConfig({ config: {}, projectRoot: root })
     expect(c.scheme).toBe('trina-ax')
-    expect(c.ios?.associatedDomains).toEqual(['applinks:*.trina.app'])
+    // and the team domain's passkeys in the WebView (passkey-v1, the admin step-up: tests/unit/mobile-passkey.test.ts)
+    expect(c.ios?.associatedDomains).toEqual(['applinks:*.trina.app', 'webcredentials:*.trina.app'])
     expect(c.android?.intentFilters).toEqual([{ action: 'VIEW', autoVerify: true, category: ['BROWSABLE', 'DEFAULT'], data: [
       { scheme: 'https', host: '*.trina.app', pathPrefix: '/invite/' }, { scheme: 'https', host: '*.trina.app', path: '/join' },
       // a link to one of the team's pages (shared/src/team-link.ts APP_PAGE_LINKS, #982): opens in the team the phone is in
       ...['/c/', '/rooms/', '/f/', '/projects/'].map((pathPrefix) => ({ scheme: 'https', host: '*.trina.app', pathPrefix })),
       ...['/files', '/files/view'].map((path) => ({ scheme: 'https', host: '*.trina.app', path })),
     ] }])
-    expect(c.extra?.teamAxService).toEqual({ teamDomain: 'trina.app', repository: 'https://github.com/trina-app/trina-ax' })
+    expect(c.extra?.teamAxService).toEqual({ teamDomain: 'trina.app', phoneCheckHost: 'account.trina.app', repository: 'https://github.com/trina-app/trina-ax' })
+    // the app reads the same answer back (App.tsx mobileService(extra.teamAxService))
+    expect(mobileService(c.extra?.teamAxService, c.extra?.teamAxService).phoneCheckHost).toBe('account.trina.app')
   } finally { delete process.env.MYCEL_MOBILE_EDITION }
   const neutral = appConfig({ config: {}, projectRoot: root })
   expect(neutral.ios?.associatedDomains).toBeUndefined()

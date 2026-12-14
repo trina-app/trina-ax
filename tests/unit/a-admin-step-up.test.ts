@@ -4,7 +4,7 @@
 // administrative interface answers it (403 params.reason step_up_required); members are never asked.
 //   - the contract table: every admin and owner endpoint refuses without a step-up, except the member-view reads and
 //     the Welcome's setup endpoints while the Welcome is open (a pinned list);
-//   - end to end: enrolment, recovery codes, trusted devices (sliding, 30 days unused), new devices asked, revokes;
+//   - end to end: enrolment, recovery codes, trusted devices (a fixed 30 days from the check), new devices asked, revokes;
 //   - wrong codes lock the step-up (one sign-in, one person), never the sign-in; the owners are told;
 //   - Google's own 2-Step Verification (amr "mfa" with auth_time) at sign-in;
 //   - the setup window, the member view, the self-hosted off switch, in-process management.
@@ -17,7 +17,7 @@ import { enforceAuth } from '../../server/src/http/route'
 import { HttpError } from '../../server/src/http/errors'
 import { base32Decode, expireCarriedStepUps, mfaOff, mfaOnForTests, revokeStepUp, sessionCanManage, stepOf, STEP_UP_PERSON_TRIES, totpAt, TRUSTED_DEVICE_MS, TRUSTED_DEVICE_RENEW_MS } from '../../server/src/auth/mfa'
 import { isManager } from '../../server/src/policy/access'
-import { ADMIN_STEP_UP_DEFAULTS_LIVE, setStepUpDefaultsLiveForTests, stepUpOffHonoured, stepUpOffNotice, stepUpOnAsked, stepUpServerState, trinaBrokerReason } from '../../server/src/auth/step-up-off'
+import { ADMIN_STEP_UP_DEFAULTS_LIVE, setStepUpDefaultsLiveForTests, stepUpOffHonoured, stepUpOffNotice, stepUpOffNotice as offNotice, stepUpOnAsked, stepUpServerState, trinaBrokerReason } from '../../server/src/auth/step-up-off'
 import { selfInstalledDefault } from '../../server/src/integrations/google-drive/broker'
 import { GOOGLE_ID_TOKEN_CLAIMS, googleClaims, googleMfa, REAUTH_SIGN_IN_MAX_MS } from '../../server/src/auth/google-login'
 import { GOOGLE_MFA_SIGN_IN_MAX_MS } from '../../server/src/auth/mfa'
@@ -142,7 +142,7 @@ describe('end to end: sign-in, enrolment, trusted devices', () => {
     const login = await c.login('olga', OWNER_PW)
     // nothing about a code in the sign-in itself
     expect(login.me.session.stepUp).toMatchObject({ verified: false })
-    expect((await c.call('GET', '/api/me')).session.stepUp).toEqual({ verified: false, methods: { totp: false, google: false, sms: false }, googleLinked: false, recoveryLeft: 0, sms: null, smsAvailable: false })
+    expect((await c.call('GET', '/api/me')).session.stepUp).toEqual({ verified: false, methods: { totp: false, google: false, sms: false, passkey: false }, googleLinked: false, recoveryLeft: 0, sms: null, smsAvailable: false })
     for (const p of ['/api/chats', '/api/projects', '/api/me/mfa/trusted-devices']) expect(`${p} ${(await c.try('GET', p)).status}`).toBe(`${p} 200`)
     for (const p of [ADMIN, ADMIN2, '/api/admin/users']) {
       const r = await c.try('GET', p)
@@ -161,7 +161,7 @@ describe('end to end: sign-in, enrolment, trusted devices', () => {
     expect(recovery).toHaveLength(10)
     expect(confirm.headers.getSetCookie().some((x) => /^mycel-dev-mfa_device=[A-Za-z0-9_-]{43}; .*Max-Age=2592000/.test(x))).toBe(true)
     expect(owner.device).toBeTruthy()
-    expect((await owner.call('GET', '/api/me')).session.stepUp).toEqual({ verified: true, methods: { totp: true, google: false, sms: false }, googleLinked: false, recoveryLeft: 10, sms: null, smsAvailable: false })
+    expect((await owner.call('GET', '/api/me')).session.stepUp).toEqual({ verified: true, methods: { totp: true, google: false, sms: false, passkey: false }, googleLinked: false, recoveryLeft: 10, sms: null, smsAvailable: false })
     expect((await owner.try('GET', ADMIN)).status).toBe(200)
     // a second authenticator: refused
     expect((await owner.try('POST', '/api/me/mfa/enrol', { password: OWNER_PW })).status).toBe(409)
@@ -206,14 +206,14 @@ describe('end to end: sign-in, enrolment, trusted devices', () => {
     // new recovery codes and removing the authenticator are admin endpoints: the same refusal
     expect((await adam.client.try('POST', '/api/me/mfa/recovery-codes')).body.error.params).toEqual({ reason: 'step_up_required' })
     expect((await adam.client.try('DELETE', '/api/me/mfa/totp')).body.error.params).toEqual({ reason: 'step_up_required' })
-    // stepped up (as Google's sign-in would): starts without the password
+    // stepped up by a check (as Google's sign-in would): starts without the password
     const sid = h.ctx.db.query('SELECT id FROM sessions WHERE user_id = ? AND connector = 0 ORDER BY created_at DESC LIMIT 1').get(adam.id) as { id: string }
-    h.ctx.db.query('UPDATE sessions SET mfa_at = ? WHERE id = ?').run(new Date(now()).toISOString(), sid.id)
+    h.ctx.db.query('UPDATE sessions SET mfa_at = ?, mfa_checked_at = ? WHERE id = ?').run(new Date(now()).toISOString(), new Date(now()).toISOString(), sid.id)
     expect((await adam.client.try('POST', '/api/me/mfa/enrol', {})).status).toBe(200)
   })
 })
 
-describe('sliding trusted devices', () => {
+describe('trusted devices: a fixed 30 days', () => {
   let h: Harness
   let secret = ''
   const expiresOf = (h: Harness) => (h.ctx.db.query('SELECT expires_at, last_used_at FROM mfa_trusted_devices ORDER BY created_at DESC LIMIT 1').get() as { expires_at: string; last_used_at: string | null })
@@ -239,28 +239,28 @@ describe('sliding trusted devices', () => {
   }
   const deviceCookie = (r: { headers: Headers }) => r.headers.getSetCookie().find((x) => x.startsWith('mycel-dev-mfa_device='))
 
-  test('any signed-in request renews it, written at most hourly, with the cookie\'s Max-Age re-issued', async () => {
+  test('use writes its last use at most hourly; its end and its cookie never move (a fixed 30 days)', async () => {
     const c = await trusted('10.0.1.1')
-    // the first request after the step-up renews (never used yet)
-    const r1 = await c.try('GET', '/api/chats')
-    expect(deviceCookie(r1)).toMatch(/; Max-Age=2592000$/)
     const first = expiresOf(h)
     const near = (iso: string) => Math.abs(Date.parse(iso) - (h.auth.now() + TRUSTED_DEVICE_MS)) < 5_000
     expect(near(first.expires_at)).toBe(true)
-    // ten minutes later: nothing written, no cookie
+    const r1 = await c.try('GET', '/api/chats')
+    expect(deviceCookie(r1)).toBeUndefined()
+    const used = expiresOf(h).last_used_at
+    expect(used).toBeTruthy()
+    // ten minutes later: nothing written
     h.advance(10 * 60_000)
-    const r2 = await c.try('GET', '/api/chats')
-    expect(deviceCookie(r2)).toBeUndefined()
-    expect(expiresOf(h)).toEqual(first)
-    // past the hour: renewed to 30 days from now, the cookie again with the same token
+    await c.try('GET', '/api/chats')
+    expect(expiresOf(h).last_used_at).toBe(used)
+    // past the hour: the last use moves, the end does not, no cookie
     h.advance(TRUSTED_DEVICE_RENEW_MS)
     const r3 = await c.try('GET', '/api/projects')
-    expect(deviceCookie(r3)).toBe(`${c.device}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000`)
-    expect(near(expiresOf(h).expires_at)).toBe(true)
-    expect(Date.parse(expiresOf(h).expires_at) - Date.parse(first.expires_at)).toBeGreaterThan(TRUSTED_DEVICE_RENEW_MS)
+    expect(deviceCookie(r3)).toBeUndefined()
+    expect(expiresOf(h).last_used_at).not.toBe(used)
+    expect(expiresOf(h).expires_at).toBe(first.expires_at)
   })
 
-  test('it ends after 30 days without use', async () => {
+  test('it ends 30 days after the check, used or not', async () => {
     const c = await trusted('10.0.1.2')
     await c.try('GET', '/api/chats')
     h.advance(TRUSTED_DEVICE_MS - 60_000)
@@ -271,14 +271,16 @@ describe('sliding trusted devices', () => {
     expect((await onDevice(d.device, '10.0.1.3')).verified).toBe(false)
   })
 
-  test('it is still trusted after 45 days of steady use (a sign-in on it every few days)', async () => {
+  test('steady use does not keep it past 30 days (docs/decisions/20261213-admin-mfa-passkey-sms.md)', async () => {
     const c = await trusted('10.0.1.4')
     const device = c.device
-    for (let day = 0; day < 45; day += 5) {
+    for (let day = 5; day <= 25; day += 5) {
       h.advance(5 * DAY)
       const s = await onDevice(device, '10.0.1.4')
-      expect(`day ${day + 5} ${s.verified}`).toBe(`day ${day + 5} true`)
+      expect(`day ${day} ${s.verified}`).toBe(`day ${day} true`)
     }
+    h.advance(6 * DAY)
+    expect((await onDevice(device, '10.0.1.4')).verified).toBe(false)
   })
 })
 
@@ -758,7 +760,8 @@ describe('MYCEL_ADMIN_STEP_UP=off', () => {
   const OFF = { MYCEL_ADMIN_STEP_UP: 'off' }
   const self = { mode: 'prod' } as Record<string, unknown>
   const hosted = { mode: 'prod', deployment: 'hosted' } as Record<string, unknown>
-  test('honoured only without any Trina broker; the start-up notice says which', () => {
+  test('honoured only without any Trina broker; the start-up notice says which (the 12-07 rule: defaults not live)', () => {
+    const stepUpOffNotice = (cfg: Record<string, unknown>, env: Record<string, string>) => offNotice(cfg, env, { live: false })
     expect(trinaBrokerReason(self, {})).toBeNull()
     expect(trinaBrokerReason(hosted, {})).toBe('hosted')
     expect(trinaBrokerReason(self, { MYCEL_GOOGLE_DRIVE_BROKER_URL: 'https://cp.example' })).toBe('google_broker')
@@ -819,8 +822,8 @@ const withEnv = async (v: string | undefined, fn: () => Promise<void>, key = 'MY
 
 // ---------------- where it is on ----------------
 // docs/decisions/20261213-admin-mfa-passkey-sms.md: always on a hosted server (MYCEL_ADMIN_STEP_UP ignored), on by default
-// on a self-install that uses a Trina broker (off honoured), off by default elsewhere (on honoured). Until the new card
-// ships (ADMIN_STEP_UP_DEFAULTS_LIVE) the 12-07 rule holds: on only with MYCEL_ADMIN_STEP_UP=on.
+// on a self-install that uses a Trina broker (off honoured), off by default elsewhere (on honoured). Live
+// (ADMIN_STEP_UP_DEFAULTS_LIVE) since the passkeys shipped; set false, the 12-07 rule holds: on only with =on.
 describe('where the step-up is on', () => {
   const self = { mode: 'prod' } as Record<string, unknown>
   const hosted = { mode: 'prod', deployment: 'hosted' } as Record<string, unknown>
@@ -829,7 +832,7 @@ describe('where the step-up is on', () => {
   const on = (cfg: Record<string, unknown>, env: Record<string, string>, o: { brokerDefault?: () => boolean } = {}) => stepUpServerState(cfg, env, { ...o, live: true })
 
   test('the new defaults: hosted always, broker self-installs unless off, others only with on', () => {
-    expect(ADMIN_STEP_UP_DEFAULTS_LIVE).toBe(false) // flipped by the PR that ships the new card (plan, PR split)
+    expect(ADMIN_STEP_UP_DEFAULTS_LIVE).toBe(true) // live since the passkeys shipped with the new card (plan, PR 4)
     for (const v of [{} as Record<string, string>, { MYCEL_ADMIN_STEP_UP: 'off' }, { MYCEL_ADMIN_STEP_UP: ' OFF ' }, { MYCEL_ADMIN_STEP_UP: 'maybe' }, { MYCEL_ADMIN_STEP_UP: 'on' }]) {
       expect(on(hosted, v)).toEqual({ on: true, why: 'hosted' })
     }

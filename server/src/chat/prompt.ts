@@ -177,8 +177,9 @@ export interface PromptInput {
   guest?: GuestPrompt | null
   /** the team's dev environment is on for this person but does not work on this server now (devenv/srt/runner.ts
    * devEnvDownReason): no box_shell this turn, and the AI says so once (devEnvDownRule); 'staff': the asker is the
-   * owner or an admin, 'member': anyone else (also every shared chat, which names no one's role) */
-  devEnvDown?: 'staff' | 'member' | null
+   * owner or an admin, 'guest': a guest from outside the team (no word of admins), 'member': anyone else (also every
+   * shared chat, which names no one's role) */
+  devEnvDown?: 'staff' | 'member' | 'guest' | null
   /** box_shell runs in documents mode this turn (devenv/setting.ts commandMode): offline, the chat's work folder only, so
    * a skill's bundled scripts (in the team folder) cannot run there */
   documentsOnly?: boolean
@@ -1556,13 +1557,16 @@ export const DEMO_BANNER_NOTE = "Banner words are a text layer drawn here on the
 
 /** The dev environment is on but broken (QA TC-4924: box_shell was offered, failed every call, and the AI said "try
  * again in a few minutes"). Said once, in plain words; the reason itself is for an admin, on the dev environment page. */
-export function devEnvDownRule(who: 'staff' | 'member', L: Locale): string {
+export function devEnvDownRule(who: 'staff' | 'member' | 'guest', L: Locale): string {
   const where = `${appLabel('admin.settings', L)} › ${appLabel('devEnv.title', L)}`
   return 'The dev environment (where you do heavier work yourself, e.g. totals, pivots or charts over a big data file) is turned on for this team but is not working right now, so you cannot use it in this answer. ' +
     'When the user asks for work that needs it, say once, in one or two plain sentences, which part cannot be done here right now and why (the dev environment is not working), then do what you can with your other tools. ' +
     (who === 'staff'
       ? `The user is an owner or admin: the reason is shown in ${where}, where they can fix it.`
-      : 'The team\'s owner or an admin can see the reason in their settings and fix it; do not give the user technical details.') +
+      // a guest from outside the team is never sent to the team's admins or their settings (tests/unit/b-guests-prompt.test.ts)
+      : who === 'guest'
+        ? 'Do not give the user technical details or say who could fix it.'
+        : 'The team\'s owner or an admin can see the reason in their settings and fix it; do not give the user technical details.') +
     ' Never say to try again in a few minutes, and do not mention it again in this chat unless asked.'
 }
 

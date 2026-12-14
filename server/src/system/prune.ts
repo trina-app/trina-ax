@@ -19,7 +19,10 @@
 //   removed   every other folder directly under app/versions whose name is a version; .staging-* and *.partial left
 //             by an update that died, once they are a day old; app/engines/<name>/<sha12> folders that
 //             <name>/current does not point to, once both current and the folder are a day old (a turn started on
-//             the engine before an installer run may still be using it)
+//             the engine before an installer run may still be using it), unless the engines.lock.json of a kept
+//             version (current, running, state.json's, previous, available) pins it: `mycel-ctl update` puts the
+//             previous engine back from that folder when the version is rolled back, and flips to the available
+//             one's with its switch (docs/decisions/20261213-engine-swap-on-update.md)
 //   left      links (never followed: lstat only), files, and names that are none of these
 //   skipped   the whole run while state.json has a pending update (the bootstrap still has to confirm it), or when
 //             app/current, state.json or app/versions are not what they should be
@@ -215,6 +218,23 @@ export async function pruneVersions(o: PruneOptions): Promise<PruneResult> {
     return why
   }
   const keep = keepSet(facts, names)
+  /** <name>/<sha12> of the engines the kept versions pin (their engines.lock.json, this processor) */
+  const pinnedEngines = (versionsKept: Iterable<string>) => {
+    const out = new Map<string, string>()
+    const arch = `linux-${process.arch === 'x64' ? 'amd64' : process.arch}`
+    for (const v of versionsKept) {
+      let lock: Record<string, Record<string, { sha256?: unknown; memberSha256?: unknown } | unknown>>
+      try { lock = JSON.parse(fs.readFileSync(path.join(versions, v, 'engines.lock.json'), 'utf8')) } catch { continue }
+      for (const [name, entry] of Object.entries(lock ?? {})) {
+        // the folder is named after the program: Codex's sha256 is its archive's, memberSha256 the program's inside it
+        const pin = (entry as Record<string, { sha256?: unknown; memberSha256?: unknown }> | null)?.[arch]
+        const sha = name === 'codex' ? pin?.memberSha256 : pin?.sha256
+        if (typeof sha === 'string' && /^[0-9a-f]{64}$/.test(sha)) out.set(`${name}/${sha.slice(0, 12)}`, v)
+      }
+    }
+    return out
+  }
+  const pinned = pinnedEngines(keep.keys())
   /** what the first look found: the folder must still be this one (dev, inode) when it is removed */
   interface Candidate { rel: string; kind: PruneItem['kind']; dev: number; ino: number; owner: number; version?: string; engine?: string }
   const candidates: Candidate[] = []
@@ -274,6 +294,7 @@ export async function pruneVersions(o: PruneOptions): Promise<PruneResult> {
         if (s.dev !== st.dev) { res.left.push({ path: rel, why: MOUNT }); continue }
         if (holdsMount(rel, mounts)) { res.left.push({ path: rel, why: HOLDS_MOUNT }); continue }
         if ((!trash && !old(ec.cur)) || !old(s)) { res.left.push({ path: rel, why: recentWhy('engine') }); continue }
+        if (!trash && pinned.has(`${name}/${sub}`)) { res.left.push({ path: rel, why: `pinned by version ${pinned.get(`${name}/${sub}`)} (kept for a roll-back)` }); continue }
         candidates.push({ rel, kind: trash ? 'trash' : 'engine', dev: s.dev, ino: s.ino, owner: st.uid, engine: name })
       }
     }
@@ -292,6 +313,7 @@ export async function pruneVersions(o: PruneOptions): Promise<PruneResult> {
     if (c.kind === 'engine') {
       const ec = engineCurrent(c.engine!)
       if (!ec || ec.target === path.basename(c.rel) || !old(ec.cur)) return 'the engine\'s current changed during the run'
+      if (pinnedEngines(keepSet(f, fs.readdirSync(versions)).keys()).has(`${c.engine}/${path.basename(c.rel)}`)) return 'pinned by a kept version (state.json changed during the run)'
     }
     return null
   }

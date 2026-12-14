@@ -331,6 +331,16 @@ description: 허용된 회의록의 결정과 할 일을 정리합니다.
   - 되돌려진 앱이 업데이트 시간을 알려 주지 못하는 옛 버전(0.2.18 이하)이면, root 부분 버전(`root/VERSION`)의 앱
     폴더에 있는 `admin.js`가 팀의 업데이트 시간과 시간대를 읽는다(읽기만). 그것도 안 되면 root가 마지막으로 받아 둔 시간,
     그다음은 `/etc/default/<id>`의 `MYCEL_TEAM_TZ`(없으면 서버 시계)로 03:00–05:00이다.
+- **AI 엔진은 앱을 따라간다**: 릴리스마다 Claude Code와 Codex 버전을 고정한다(`engines.lock.json`, 릴리스 서명에 포함).
+  `mycel-ctl update`(업데이트 타이머, 호스팅 서비스, 관리자)는 고정 버전이 설치된 엔진과 다르면 서버가 도는 동안 설치기와 같은
+  확인(호스트의 엔진 캐시 또는 공식 https 주소, SHA-256·크기, 이 프로세서의 리눅스 프로그램, 엔진 계정으로 샌드박스 안에서
+  `--version`)을 거쳐 받아 두고, 앱을 바꿀 때 `app/engines/<이름>/current`도 함께 바꾼다. 이전 엔진 폴더는 남고, 버전이
+  되돌려지면 그 엔진으로 돌아간다. 받기나 확인이 실패해도 앱 업데이트는 멈추지 않는다: 서버는 쓰던 엔진을 그대로 쓰고, 다음
+  확인이 다시 시도하며(타이머는 한 시간 뒤, `sudo mycel-ctl update`는 바로), `sudo mycel-ctl status`가 이유와 함께
+  `engine <이름>: NOT THE PIN …`을 보인다(호스팅: 검사 `engine_pin`). 호스팅 서버는 고정 버전과 다른 버전이라고 답하는
+  엔진을 거절하고, 자체 설치 서버는 그때 쓰던 엔진을 지킨다. 앱이 스스로 하는 업데이트는 엔진을 바꾸지 못한다: 앱만 바뀐
+  업데이트 뒤에는 업데이트 시간 안의 다음 타이머 확인이 바꾼다(답변이 돌지 않을 때). 사무실 맥은 아직 아니다.
+  [결정](decisions/20261213-engine-swap-on-update.md).
 - **The dev environment on srt is turned on by the installer** (`docs/DECISIONS.md` "Dev environment: the installer
   turns srt on"). On Debian 13 and Ubuntu 24.04 with the default groups and systemd, `install-linux.sh` runs
   `<base>/root/dev-env-srt/install-srt.sh` after the server answers. `--no-dev-env` keeps it off; `--dev-env` stops the
@@ -396,7 +406,7 @@ description: 허용된 회의록의 결정과 할 일을 정리합니다.
     버전이 확인을 통과하지 못할 때 bootstrap이 돌아가는 곳), 받아 두고 아직 적용하지 않은 가장 새 버전, 지금 버전보다 새롭고 하루 안에
     바뀐 버전 폴더(`mycel-ctl update`나 설치기가 막 넣고 전환하려는 것), 지금 버전보다 오래되고 한 시간 안에 바뀐 버전 폴더(진행 중인 되돌리기).
   - 지움: 그 밖의 버전 폴더, 끊긴 업데이트가 남긴 `.staging-*`·`*.partial`(하루 지난 것), `current`가 가리키지 않는 엔진 폴더
-    `app/engines/<이름>/<sha12>`(설치기로 엔진을 바꾸고 하루 뒤). 링크는 따라가지 않고, 버전 이름이 아닌 것은 그대로 둔다.
+    `app/engines/<이름>/<sha12>`(엔진을 바꾸고 하루 뒤. 남기는 버전이 고정한 엔진은 남긴다: 되돌리기에 쓰는 이전 버전의 엔진). 링크는 따라가지 않고, 버전 이름이 아닌 것은 그대로 둔다.
     지울 폴더는 먼저 `.prune-<hex>`로 이름을 바꾼 뒤 지우고, 지우다 끊겨 남은 것은 하루 뒤에 지운다.
     그사이 바뀌었는데 원래 이름으로 돌릴 수 없는 폴더는 `.prune-hold-<hex>`로 남기고(지우지 않음), 이름을 바꾸거나 지울 때까지 진단에 보인다.
     다른 계정 소유 폴더(예: 중간에 멈춘 설치기가 남긴 root 폴더)는 진단에 알리고 root가 지우도록 남긴다.

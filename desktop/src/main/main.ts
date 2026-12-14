@@ -48,8 +48,9 @@ import { DOCK_DOT, dockBadgeOf } from '../common/notify'
 import { overlayPng } from '../common/taskbar-badge'
 import { clipboardPng } from '../common/context-menu'
 import { storeBuild } from '../common/update'
-import { INSTALLED_TOAST_ACTIVATOR_CLSID, windowsIdentity } from '../common/app-id'
-import { macShareExtensionPath, macShareGroupDir, SEND_TO_MARKER, sendToPaths, ShareInbox, shareLinkId } from '../common/share-in'
+import { DESKTOP_APP_ID, INSTALLED_TOAST_ACTIVATOR_CLSID, windowsIdentity } from '../common/app-id'
+import { macWebAuthnGroup, passkeysVersion } from '../common/passkeys'
+import { MAC_TEAM_ID, macShareExtensionPath, macShareGroupDir, SEND_TO_MARKER, sendToPaths, ShareInbox, shareLinkId } from '../common/share-in'
 import { refusesUnsandboxed, registersLinkHandler } from '../common/linux'
 import { macRegistersBundle } from '../common/link-handler'
 import { AppWindow, type AllowAllOutcome } from './app-window'
@@ -786,9 +787,9 @@ function registerIpc() {
   ipcMain.on('ui:pane-sites-clear', (e) => fromChrome(e) && win!.pane?.revokeAllSites())
 
   // team page bridge (shared/src/desktop-bridge.ts); store: a Mac App Store or Microsoft Store build, where Settings >
-  // Apps offers no installer
+  // Apps offers no installer; passkeys: the system's own passkey sheet answers the page (common/passkeys.ts)
   ipcMain.on('bridge:info', (e) => {
-    e.returnValue = fromApp(e) ? { global: DESKTOP_BRIDGE_GLOBAL, bridgeVersion: DESKTOP_BRIDGE_VERSION, appVersion: app.getVersion(), platform: process.platform, store: storeBuild(process), workFiles: workFilesVersion({ platform: process.platform, mas: process.mas }), workFilesWide: workFilesVersion({ platform: process.platform, mas: process.mas }) ? WORK_FILES_WIDE_VERSION : 0, downloads: !process.mas, localApps: process.mas ? 0 : LOCAL_APPS_BRIDGE_VERSION, dictation: process.mas ? 0 : dictation.version(), dictationScope: whisperWorker ? 'blocked' : 'all', googleSignIn: GOOGLE_SIGNIN_BRIDGE_VERSION, paneVersion: terminal.available ? TERMINAL_BRIDGE_VERSION_AUTO : BROWSER_BRIDGE_VERSION, chromeProfiles: chromeProfiles ? 1 : 0, chromeLocal: chromeLocal?.available() ? 1 : 0, locale: chosenLocale(), shareIn: shareInbox ? 1 : 0, terminalRules: terminal.available ? 1 : 0, terminalChat: terminal.available ? TERMINAL_CHAT_BRIDGE_VERSION : 0, device: deviceInfo({ userData: app.getPath('userData'), dataDirName: PRODUCT.desktopDataDir, systemVersion: process.getSystemVersion() }) } : null
+    e.returnValue = fromApp(e) ? { global: DESKTOP_BRIDGE_GLOBAL, bridgeVersion: DESKTOP_BRIDGE_VERSION, appVersion: app.getVersion(), platform: process.platform, store: storeBuild(process), workFiles: workFilesVersion({ platform: process.platform, mas: process.mas }), workFilesWide: workFilesVersion({ platform: process.platform, mas: process.mas }) ? WORK_FILES_WIDE_VERSION : 0, downloads: !process.mas, localApps: process.mas ? 0 : LOCAL_APPS_BRIDGE_VERSION, dictation: process.mas ? 0 : dictation.version(), dictationScope: whisperWorker ? 'blocked' : 'all', googleSignIn: GOOGLE_SIGNIN_BRIDGE_VERSION, paneVersion: terminal.available ? TERMINAL_BRIDGE_VERSION_AUTO : BROWSER_BRIDGE_VERSION, chromeProfiles: chromeProfiles ? 1 : 0, chromeLocal: chromeLocal?.available() ? 1 : 0, locale: chosenLocale(), passkeys: passkeysVersion({ platform: process.platform, mas: process.mas }), shareIn: shareInbox ? 1 : 0, terminalRules: terminal.available ? 1 : 0, terminalChat: terminal.available ? TERMINAL_CHAT_BRIDGE_VERSION : 0, device: deviceInfo({ userData: app.getPath('userData'), dataDirName: PRODUCT.desktopDataDir, systemVersion: process.getSystemVersion() }) } : null
   })
   // voice input on this Mac (main/dictation.ts): the team page's top frame only; the sound comes in as samples, the
   // words go back to that page alone, and a reload or another page ends its recording
@@ -1305,6 +1306,16 @@ let lastTeam: string | undefined
 // only the app that holds the lock
 if (primary) {
   app.whenReady().then(async () => {
+    // Touch ID for the team page's passkeys (the admin step-up; common/passkeys.ts), before any session makes a request.
+    // Answers only in the Developer ID build that carries the keychain group; anywhere else Chromium still says no
+    // platform authenticator and the page offers the next way. Windows Hello needs nothing; Linux has none.
+    if (process.platform === 'darwin' && !process.mas) {
+      try {
+        app.configureWebAuthn({ touchID: { keychainAccessGroup: macWebAuthnGroup(MAC_TEAM_ID, DESKTOP_APP_ID) } })
+      } catch (err) {
+        console.warn('[desktop] passkeys: Touch ID not set up', String((err as Error)?.message ?? err))
+      }
+    }
     const uiSes = session.fromPartition('mycel-ui')
     uiSes.protocol.handle(UI_SCHEME, serveUi)
     for (const s of [uiSes, session.defaultSession]) {

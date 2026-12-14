@@ -10,8 +10,8 @@ Run with `sudo`. The base folder defaults to `/var/lib/mycel`.
 | Command | What it does |
 |---|---|
 | `preflight [--json]` | Check this machine: kernel, Landlock, cgroup v2, user namespaces, nftables, Yama |
-| `status [--json]` | Versions, units, firewall, disk, health and update history |
-| `update [--version V \| --bundle FILE]` | Update the root files and the app now |
+| `status [--json]` | Versions, units, firewall, disk, health, update history, and whether each AI engine is the version the app pins |
+| `update [--version V \| --bundle FILE]` | Update the root files, the app and the AI engines it pins now |
 | `auto-update on\|off\|status` | Turn automatic updates on or off |
 | `allow-unsigned on\|off\|status` | Accept unsigned development builds, or signed releases only |
 | `verify-bundle DIR\|FILE` | Check a release's manifest and signature |

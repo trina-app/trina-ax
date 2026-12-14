@@ -91,8 +91,10 @@ admin asks for a personal tool; it only sorts the list (`shared/src/api/team-too
   on the click. One exception: connecting the team's **first AI**, or signing a ChatGPT team connection in again to the
   same account, never asks (contract `stepUp: 'exempt-ai'`); a second AI connection, a change to who uses one or their
   order, or a Claude sign-in again asks. A person's own connections never ask. Where it is on: always on hosted
-  servers, by default on a self-install that uses our brokers, off by default elsewhere (`MYCEL_ADMIN_STEP_UP`); until
-  the release that ships the passkey card, only `MYCEL_ADMIN_STEP_UP=on` turns it on. An owner's or admin's password
+  servers (`MYCEL_ADMIN_STEP_UP` is ignored there), by default on a self-install that uses our brokers
+  (`MYCEL_ADMIN_STEP_UP=off` turns it off), off by default elsewhere (`MYCEL_ADMIN_STEP_UP=on` turns it on). The ways to
+  confirm are a passkey, a texted code (hosted teams), the authenticator app, Google's 2-Step Verification and the
+  recovery codes; none is a connection. An owner's or admin's password
   reset or reset link for a person (when made and when used) drops that person's own Google tokens (Drive removed,
   Google apps "Reconnect"; [20261204-admin-mfa-team-google-only](decisions/20261204-admin-mfa-team-google-only.md)). On
   a hosted team an owner or admin may also confirm with a texted code; the text is sent through the hosting service,

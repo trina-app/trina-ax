@@ -19,6 +19,13 @@ export const CODEX_DISABLED_FEATURES = ['shell_tool', 'unified_exec', 'unified_e
   'tool_suggest', 'goals', 'shell_snapshot', 'workspace_dependencies', 'worktrees', 'mentions_v2', 'realtime_conversation', 'daemon_auto_start',
   'tool_call_mcp_elicitation', 'memories']
 
+/** Codex's own tools that a config key (not a feature) turns on, switched off in every locked launch. `request_user_input`
+ * (a question to the person, Plan mode only) never had a use in `codex exec`; Codex 0.177 moved it from `functions` into
+ * its own `message_user` namespace (openai/codex#65952), which the model proxy refuses (proxy/codex-path.ts). The key
+ * exists since Codex 0.165; an older Codex ignores it and still sends the tool in `functions`, where the proxy keeps
+ * allowing it. */
+export const CODEX_LOCK_CONFIG = ['tools.experimental_request_user_input.enabled=false']
+
 export interface CodexConf {
   bin: string
   /** engine's CODEX_HOME (no config.toml, no AGENTS.md, no skills). Both modes use the chat folder per turn
@@ -201,6 +208,7 @@ export function codexArgs(conf: CodexConf, o: { extraTools?: string[]; model?: s
     '-c', `model=${JSON.stringify(o.model ?? conf.model)}`,
     ...(o.effort ? ['-c', `model_reasoning_effort="${CODEX_REASONING[o.effort]}"`] : []),
     ...CODEX_DISABLED_FEATURES.flatMap((f) => ['-c', `features.${f}=false`]),
+    ...CODEX_LOCK_CONFIG.flatMap((c) => ['-c', c]),
     '-c', 'mcp_servers.team.command="{BRIDGE}"',
     '-c', 'mcp_servers.team.args=["--turn-dir","{CHAT_DIR}","--sock","{TOOLS_SOCK}"]',
     '-c', 'mcp_servers.team.startup_timeout_sec=20',
@@ -290,6 +298,7 @@ export function buildCodexReaderLaunch(i: {
     '-c', `model_catalog_json=${JSON.stringify(c.catalog)}`,
     '-c', `model=${JSON.stringify(i.model ?? c.model)}`,
     ...CODEX_DISABLED_FEATURES.flatMap((f) => ['-c', `features.${f}=false`]),
+    ...CODEX_LOCK_CONFIG.flatMap((c) => ['-c', c]),
   ]
   const tmp = path.join(i.chatDir, '.tmp')
   return {
