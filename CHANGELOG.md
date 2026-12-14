@@ -17,6 +17,13 @@ This file summarizes user-visible changes; it is not a list of every commit.
 - Rooms have a `/` command menu, as in Slack. **`/invite @name`** (one or more names) adds those team members to the conversation, where **Add people** is offered; after `/invite ` the `@` list shows the people who are not here yet. The conversation shows its usual "invited" line. Someone already here, a name nobody on the team has, a guest whose one place is taken, or a conversation that takes no invites gets one short line in the box instead.
 - Sharing to Trina AX from another app on a phone (or the Mac share menu): one tap on a conversation sends what you shared. There is no "Add a note" step any more; a shared link or text goes as the message.
 - Photos and files shared from an iPhone or Android phone now arrive in the conversation. Before, the phone left them out and only the note was sent. Needs the next phone app update.
+- **Reports, documents, slides and dashboards become artifacts.** When you ask the AI for a report, a document, a slide deck or a dashboard without naming a file type, it now makes an artifact from the best-fitting template (your team's templates included), saved in My files › Artifacts and opened in the artifact viewer, instead of a plain Word or PowerPoint file. Say "Word file", ".docx", "PowerPoint", "Excel" or "PDF" to get that file as before.
+- Artifact comments now show the block's own words in the block picker and on each comment ("지난주 요약"). They showed the internal field name in front ("title · 지난주 요약").
+- In artifact comments, the @ list now shows people the artifact isn't shared with after the others, dimmed and marked "아직 공유 안 됨". Sending to them is still refused.
+- "AI에게 반영 요청" no longer shows on a comment the AI has already applied, and the server refuses a second apply.
+- Direct edit: a save that works now replaces the red "저장하지 못했어요" notice from the previous attempt.
+- The template picker now shows a word for every layout ("큰 숫자", "비교" and others) instead of names like "big-number".
+- The message after proposing a team template is plainer and no longer repeats "관리자".
 
 ## 0.52.0 — 2026-12-14 (tagged, not published: its changes reached teams in 0.53.0)
 
