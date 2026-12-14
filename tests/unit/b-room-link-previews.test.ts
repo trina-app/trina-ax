@@ -272,7 +272,7 @@ test('remove preview: the sender only, for everyone, the snapshot goes, no "(edi
   expect((await seen(nora.client, all.id, m.id)).linkPreviews.map((p: any) => [p.messageId, !!p.removed])).toEqual([[d.id, true], [t.id, false]])
 })
 
-test('a person\'s send or edit never puts a link someone here cannot see without showing it (the owner, 2026-12-14)', async () => {
+test('a person\'s send never skips the question: a link someone here cannot see goes shown, or as a link only when they said so (the owner, 2026-12-14)', async () => {
   const { mia, nora, otto, dm, all, team, chat, send, old, seen, stored } = await setup('b-link-previews-gate')
   const d = await send(nora.client, dm.id, 'secret')
   const t = await send(nora.client, team.id, 'team words')
@@ -288,15 +288,21 @@ test('a person\'s send or edit never puts a link someone here cannot see without
   const five = await Promise.all(Array.from({ length: 5 }, (_, i) => send(mia.client, team.id, `t${i}`)))
   const six = [...five.map((x: any) => link(team.id, x.id)), link(dm.id, d.id)].join(' ')
   expect(reason(await mia.client.try('POST', `/api/rooms/${all.id}/messages`, { body: six, clientMessageId: 'gate-4-xxxxxxxx', showMessages: five.map((x: any) => x.id) }))).toEqual([409, 'link_not_shared'])
-  // more than 20 linked messages: refused before any check
+  // more than 20 linked messages: more than can be checked, refused without an answer
   const many = Array.from({ length: 21 }, (_, i) => link(team.id, `019a5f00-0000-7000-8000-${String(i).padStart(12, '0')}`)).join(' ')
-  expect(reason(await mia.client.try('POST', `/api/rooms/${all.id}/messages`, { body: many, clientMessageId: 'gate-5-xxxxxxxx' }))).toEqual([400, 'link_too_many'])
-  // an AI answer cannot be shown: refused with its own reason
+  expect(reason(await mia.client.try('POST', `/api/rooms/${all.id}/messages`, { body: many, clientMessageId: 'gate-5-xxxxxxxx' }))).toEqual([409, 'link_not_shared'])
+  // an AI answer cannot be shown: without an answer refused too
   const ai = newId()
   h.ctx.db.query(`INSERT INTO room_messages (id, room_id, seq, author_kind, author_id, asked_by, visibility, body, mentions, created_at) VALUES (?, ?, (SELECT last_seq + 1 FROM rooms WHERE id = ?), 'ai', NULL, ?, 'room', 'an AI answer', '[]', ?)`).run(ai, chat.id, chat.id, mia.id, new Date().toISOString())
   h.ctx.db.query('UPDATE rooms SET last_seq = last_seq + 1 WHERE id = ?').run(chat.id)
-  expect(reason(await mia.client.try('POST', `/api/rooms/${all.id}/messages`, { body: link(chat.id, ai), clientMessageId: 'gate-6-xxxxxxxx', showMessages: [ai] }))).toEqual([409, 'link_cannot_share'])
-  expect((h.ctx.db.query('SELECT COUNT(*) n FROM room_messages WHERE room_id = ?').get(all.id) as { n: number }).n).toBe(before)
+  expect(reason(await mia.client.try('POST', `/api/rooms/${all.id}/messages`, { body: link(chat.id, ai), clientMessageId: 'gate-6-xxxxxxxx', showMessages: [ai] }))).toEqual([409, 'link_not_shared'])
+  // a link to a deleted original, or one naming the wrong thread, shows nothing to anyone: nothing to ask
+  const gone = await send(nora.client, dm.id, 'gone soon')
+  await nora.client.call('DELETE', `/api/rooms/${dm.id}/messages/${gone.id}`)
+  await send(mia.client, all.id, link(dm.id, gone.id))
+  await send(mia.client, all.id, link(dm.id, d.id, t.id))
+  const sentSoFar = (h.ctx.db.query('SELECT COUNT(*) n FROM room_messages WHERE room_id = ?').get(all.id) as { n: number }).n
+  expect(sentSoFar).toBe(before + 2)
   // a link a reader here cannot see but that I cannot see either: not mine to show, sent as it is (no trace for otto)
   const o = await send(otto.client, all.id, link(dm.id, d.id))
   expect('linkPreviews' in (await seen(nora.client, all.id, o.id))).toBe(true)
@@ -311,6 +317,14 @@ test('a person\'s send or edit never puts a link someone here cannot see without
   // shown: sent, with the snapshots
   const ok = await send(mia.client, all.id, `${link(dm.id, d.id)} ${link(team.id, t.id)}`, { showMessages: [d.id, t.id] })
   expect((await seen(otto.client, all.id, ok.id)).linkPreviews.map((p: any) => p.messageId)).toEqual([d.id, t.id])
+  // "Send link only" (linkOnly: the question was answered): sent as a link; otto sees no trace of it. The AI answer and
+  // a sixth hidden link go the same way
+  const only = await send(mia.client, all.id, `${link(dm.id, d.id)} ${link(chat.id, ai)}`, { linkOnly: true })
+  expect(stored(only.id)).toBeNull()
+  // (otto is in the group chat: the AI answer's card is his own live one; of the DM, nothing)
+  expect(((await seen(otto.client, all.id, only.id)).linkPreviews ?? []).map((p: any) => p.messageId)).toEqual([ai])
+  const sixOnly = await send(mia.client, all.id, six, { showMessages: five.map((x: any) => x.id), linkOnly: true })
+  expect((await seen(otto.client, all.id, sixOnly.id)).linkPreviews.map((p: any) => p.messageId)).toEqual(five.map((x: any) => x.id))
   // the AI connector's send (not the person's route) is not gated: a bare link, no trace for otto
   const viaAi = await old(mia.client, all.id, link(dm.id, d.id))
   expect('linkPreviews' in (await seen(otto.client, all.id, viaAi.id))).toBe(false)

@@ -83,7 +83,7 @@ export const roomsRoutes: RouteModule = {
     // (room storage: files that stayed when a conversation was made a project), and has none without them (404)
     kit.handle(API.listRoomFiles, ({ c, auth, params, query }) => { c.header('Cache-Control', 'no-store'); return rooms.listFiles(auth.user.id, params.id, query) })
     // the screen's language for a refusal ("@트리나" asks nothing: docs/DECISIONS.md "Room @트리나 code removed")
-    kit.handle(API.sendRoomMessage, ({ c, auth, params, body }) => rooms.send(auth.user.id, params.id, body, { locale: c.get('locale'), linkGate: true, ...(body.showMessages?.length ? { showMessages: body.showMessages } : {}) }))
+    kit.handle(API.sendRoomMessage, ({ c, auth, params, body }) => rooms.send(auth.user.id, params.id, body, { locale: c.get('locale'), linkGate: true, ...(body.linkOnly ? { linkOnly: true } : {}), ...(body.showMessages?.length ? { showMessages: body.showMessages } : {}) }))
     // message links (docs/DECISIONS.md "Message links and their previews", rooms/link-previews.ts): the composer's
     // "someone here can't see that message" question, and the sender's "Remove preview"
     kit.handle(API.roomMessageLinkAudience, ({ auth, params, body }) => rooms.linkAudience(auth.user.id, params.id, body))

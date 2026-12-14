@@ -110,22 +110,22 @@ test('the box asks about every message link of its text (any host, any room), on
 
 const item = (messageId: string, o: Partial<{ snapshotAllowed: boolean; why: 'kind' | 'many' }> = {}) => ({ messageId, someoneCannotSee: true as const, snapshotAllowed: true, ...o })
 
-test('Send: asks to show what some here cannot see; stops on what cannot be shown, too many links and a failed check', () => {
+test('Send: asks to show what some here cannot see (Slack); a link that cannot be shown says so; a failed check asks with Try again', () => {
   const links = [{ roomId: R2, messageId: M2 }, { roomId: R2, messageId: M3 }]
   // nothing to ask: sent as it is
-  expect(linkSendPlan([], [])).toEqual({ kind: 'send', share: [] })
-  expect(linkSendPlan(links, [])).toEqual({ kind: 'send', share: [] })
-  // some cannot see: the question, sharing every one of them on yes (there is no "link only")
+  expect(linkSendPlan([], [])).toEqual({ kind: 'send' })
+  expect(linkSendPlan(links, [])).toEqual({ kind: 'send' })
+  // some cannot see: the question, Show to everyone sharing every one of them
   expect(linkSendPlan(links, [item(M2), item(M3)])).toEqual({ kind: 'ask', share: [M2, M3] })
   // an answer about a link no longer in the text is not asked about
   expect(linkSendPlan([links[0]!], [item(M2), item(M3)])).toEqual({ kind: 'ask', share: [M2] })
-  // one that cannot be shown stops the send, with its reason (an older server says none: its kind)
-  expect(linkSendPlan(links, [item(M2), item(M3, { snapshotAllowed: false, why: 'many' })])).toEqual({ kind: 'blocked', why: 'many' })
-  expect(linkSendPlan(links, [item(M2, { snapshotAllowed: false })])).toEqual({ kind: 'blocked', why: 'kind' })
-  // the check failed twice: no send (never a bare link by default)
+  // one that cannot be shown: a note beside the question, or the reason and Send link only (an older server: its kind)
+  expect(linkSendPlan(links, [item(M2), item(M3, { snapshotAllowed: false, why: 'many' })])).toEqual({ kind: 'ask', share: [M2], note: 'many' })
+  expect(linkSendPlan(links, [item(M2, { snapshotAllowed: false })])).toEqual({ kind: 'linkOnly', note: 'kind' })
+  // the check failed twice: asked (Try again or Send link only), never a link sent by default
   expect(linkSendPlan(links, null)).toEqual({ kind: 'failed' })
-  // more links than the server checks: stopped before asking
-  expect(linkSendPlan(Array.from({ length: MESSAGE_LINK_CHECK_MAX + 1 }, () => ({ roomId: R2, messageId: uuidv7() })), [])).toEqual({ kind: 'blocked', why: 'tooMany' })
+  // more links than the server checks: asked, links only
+  expect(linkSendPlan(Array.from({ length: MESSAGE_LINK_CHECK_MAX + 1 }, () => ({ roomId: R2, messageId: uuidv7() })), [])).toEqual({ kind: 'linkOnly', note: 'tooMany' })
 })
 
 test('the check is tried once more after a failure: a 429 after its Retry-After (at most 3 s); two failures give null', async () => {

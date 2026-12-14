@@ -407,7 +407,7 @@ export function RoomComposer({ roomId, threadRootId = null, members, meId, onSen
 
   // links to messages some readers here cannot see: at Send, "Show this message to everyone here?" or the reason it
   // cannot go (MessageLinkChoice.tsx). A reply that also goes to the room is read by the whole room
-  const linkChoice = useLinkChoice(roomId, threadRootId && !alsoInRoom ? threadRootId : null, text)
+  const linkChoice = useLinkChoice(roomId, threadRootId && !alsoInRoom ? threadRootId : null, editing ? '' : text)
   const [linkAsk, setLinkAsk] = useState<{ text: string; plan: Exclude<LinkPlan, { kind: 'send' }> } | null>(null)
   // the text changed: the question goes (the next Send asks about the text as it is)
   const linkPlan = linkAsk && linkAsk.text === text ? linkAsk.plan : null
@@ -420,33 +420,35 @@ export function RoomComposer({ roomId, threadRootId = null, members, meId, onSen
   useEffect(() => {
     if (!all) { setAsking(false); setNoAsk(false) }
   }, [all])
-  /** `sure`: "@전체" answered; `shown`: the link question answered with Show to everyone */
-  const submit = async (sure = false, shown = false) => {
+  /** `sure`: "@전체" answered; `answer`: the link question answered (Show to everyone, or Send link only) */
+  const submit = async (sure = false, answer?: 'share' | 'link') => {
     if (!canSend) return
     if (all && askAll && members.length >= MENTION_ALL_CONFIRM && !sure) {
       setAsking(true)
       return
     }
-    // links some here cannot see: never sent without being shown (the owner, 2026-12-14). The answer of the check made
-    // while typing, else the one on its way or a new one (the send waits for it)
+    // links some here cannot see: Slack's question at Send, never skipped (the owner, 2026-12-14). The answer is checked
+    // now (check(): the one made while typing if still fresh, else the one on its way or a new one)
     let showMessages: string[] = []
+    let linkOnly = false
     if (linkChoice.links.length) {
       const now = text
-      let items: Parameters<typeof linkSendPlan>[1] | undefined = linkChoice.fresh ? linkChoice.items : undefined
-      if (items === undefined) {
-        if (checking.current) return
-        checking.current = true
-        try { items = await linkChoice.check() } finally { checking.current = false }
-        // typed on meanwhile: the next Send asks about the new text
-        if (typed.current !== now) return
+      if (checking.current) return
+      checking.current = true
+      let items: Awaited<ReturnType<typeof linkChoice.check>>
+      try { items = await linkChoice.check() } finally { checking.current = false }
+      // typed on meanwhile: the next Send asks about the new text
+      if (typed.current !== now) return
+      const plan = linkSendPlan(linkChoice.links, items)
+      if (plan.kind !== 'send') {
+        if (!answer || (answer === 'share' && plan.kind !== 'ask')) {
+          setAsking(false)
+          setLinkAsk({ text: now, plan })
+          return
+        }
+        showMessages = answer === 'share' && plan.kind === 'ask' ? plan.share : []
+        linkOnly = true
       }
-      const plan = linkSendPlan(linkChoice.links, items ?? null)
-      if (plan.kind !== 'send' && !(plan.kind === 'ask' && shown)) {
-        setAsking(false)
-        setLinkAsk({ text: now, plan })
-        return
-      }
-      showMessages = plan.share
     }
     setLinkAsk(null)
     // sent with "Don't ask again" ticked: from now on "@전체" goes without the question, in every room (a refusal says so
@@ -458,7 +460,8 @@ export function RoomComposer({ roomId, threadRootId = null, members, meId, onSen
     setAsking(false)
     // "stopped" before the message, so nobody sees it arrive under "… is typing"
     typing.stop()
-    useRooms.getState().send(roomId, { body, mentions: mention.mentions(), ...(all ? { mentionsAll: true } : {}), files: ready.map((f) => f.roomFile!), threadRootId, alsoInRoom: !!threadRootId && alsoInRoom, ...(showMessages.length ? { showMessages } : {}) })
+    useRooms.getState().send(roomId, { body, mentions: mention.mentions(), ...(all ? { mentionsAll: true } : {}), files: ready.map((f) => f.roomFile!), threadRootId, alsoInRoom: !!threadRootId && alsoInRoom, ...(showMessages.length ? { showMessages } : {}), ...(linkOnly ? { linkOnly: true } : {}) })
+    linkChoice.invalidate()
     setText('')
     setFiles([])
     mention.reset()
@@ -525,6 +528,13 @@ export function RoomComposer({ roomId, threadRootId = null, members, meId, onSen
       return true
     }
     // the question about "@전체": Esc puts it away, Enter answers it as 보내기
+    // the link question: Esc in the text puts it away too (nothing is sent)
+    if (linkPlan && e.key === 'Escape' && !composing(e)) {
+      e.preventDefault()
+      e.stopPropagation()
+      setLinkAsk(null)
+      return true
+    }
     if (ask && e.key === 'Escape' && !composing(e)) {
       e.preventDefault()
       e.stopPropagation()
@@ -667,7 +677,8 @@ export function RoomComposer({ roomId, threadRootId = null, members, meId, onSen
           <MessageLinkPrompt
             plan={linkPlan}
             items={linkChoice.items}
-            onShare={() => void submit(true, true)}
+            onShare={() => void submit(true, 'share')}
+            onLinkOnly={() => void submit(true, 'link')}
             onRetry={() => void submit(true)}
             onCancel={() => { setLinkAsk(null); input.current?.focus() }}
           />

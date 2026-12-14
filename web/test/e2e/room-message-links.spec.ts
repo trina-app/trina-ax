@@ -2,8 +2,8 @@
 // and the phone's long-press sheet copies the message's address on the team address; a link the server gave a preview
 // for is a chip with the place's name and a card under the words, and a click opens the message in the app, marked; a
 // link without one stays the plain link; the sender removes a card with its ✕; at Send the box asks "Show this message
-// to everyone here?" about a link some people here cannot see (yes sends it with its card, Cancel sends nothing), and
-// stops a send it cannot make (a link that cannot be shown, a failed check). The room is
+// to everyone here?" about a link some people here cannot see (Show to everyone sends it with its card, Send link only
+// the link, Cancel nothing), says when one cannot be shown, and asks again after a failed check. The room is
 // answered through page.route (rooms-mock.ts), the previews as the server would decide them.
 // SHOTS_DIR=<folder>: the room with a chip and cards, and the box's question, 1440 and 390, light and dark.
 import { expect, test, type Page } from '@playwright/test'
@@ -111,7 +111,7 @@ test('Copy link copies the message on the team address; the sender removes a car
   await expect(page.getByTestId('room-message').nth(3).getByTestId('message-link-card-remove')).toHaveCount(0)
 })
 
-test('Send asks "show it to everyone here?": yes sends it with its card, Cancel sends nothing; what cannot be shown and a failed check stop the send', async ({ page }) => {
+test('Send asks "show it to everyone here?" (Slack): Show to everyone sends its card, Send link only the link, Cancel nothing; never skipped', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   const target = id(95)
   const audience: Record<string, unknown>[] = [{ messageId: target, someoneCannotSee: true, snapshotAllowed: true, preview: preview(target, { place: { kind: 'dm', name: null, peers: [] }, body: '우리끼리 얘기', files: { count: 0 }, sharedBy: OLGA }) }]
@@ -141,13 +141,27 @@ test('Send asks "show it to everyone here?": yes sends it with its card, Cancel 
   await page.keyboard.press('Escape')
   await expect(prompt).toHaveCount(0)
   expect(room.sent.length).toBe(0)
-  // Enter on the question: Show to everyone, sent with its snapshot
+  // the Enter that sent, pressed again at once, is no answer (a private message is never shown by a double Enter)
   await box.press('Enter')
   await expect(page.getByTestId('message-link-show')).toBeFocused()
   await page.keyboard.press('Enter')
+  await page.waitForTimeout(300)
+  expect(room.sent.length).toBe(0)
+  // Enter on the question a moment later: Show to everyone, sent with its snapshot
+  await page.waitForTimeout(300)
+  await page.keyboard.press('Enter')
   await expect.poll(() => room.sent.length).toBe(1)
-  expect(room.sent[0]!.showMessages).toEqual([target])
+  expect(room.sent[0]!).toMatchObject({ showMessages: [target], linkOnly: true })
   await expect(box).toHaveValue('')
+  // Send link only: the link goes without a snapshot
+  await box.fill(`링크만 ${link(target)}`)
+  await box.press('Enter')
+  await expect(prompt).toHaveAttribute('data-kind', 'ask')
+  await page.waitForTimeout(450)
+  await page.getByTestId('message-link-only').click()
+  await expect.poll(() => room.sent.length).toBe(2)
+  expect(room.sent[1]!.showMessages).toBeUndefined()
+  expect(room.sent[1]!.linkOnly).toBe(true)
   // the text changed while the question is up: it goes, and the next Send asks about the new text
   await box.fill(`다시 ${link(target)}`)
   await box.press('Enter')
@@ -155,18 +169,23 @@ test('Send asks "show it to everyone here?": yes sends it with its card, Cancel 
   await box.fill(`다시 고쳐서 ${link(target)}`)
   await expect(prompt).toHaveCount(0)
   await box.fill('')
-  // a link that cannot be shown (an AI answer): the send stops with the reason
+  // a link that cannot be shown (an AI answer): the reason, and Send link only
   const ai = id(96)
   audience.splice(0, 1, { messageId: ai, someoneCannotSee: true, snapshotAllowed: false, why: 'kind' })
   await box.fill(`AI 답 ${link(ai)}`)
   await expect.poll(() => room.asked.length).toBeGreaterThan(1)
   await box.press('Enter')
-  await expect(prompt).toHaveAttribute('data-kind', 'blocked')
+  await expect(prompt).toHaveAttribute('data-kind', 'linkOnly')
+  await expect(page.getByTestId('message-link-note')).toBeVisible()
   await expect(page.getByTestId('message-link-show')).toHaveCount(0)
-  await shoot(page, 'message-links-blocked-1440')
-  expect(room.sent.length).toBe(1)
-  await page.getByTestId('message-link-prompt-close').click()
-  // the check fails (tried twice): the send stops with Try again, which asks again
+  await expect(page.getByTestId('message-link-only')).toBeFocused()
+  await shoot(page, 'message-links-cannot-show-1440')
+  expect(room.sent.length).toBe(2)
+  await page.waitForTimeout(450)
+  await page.getByTestId('message-link-only').click()
+  await expect.poll(() => room.sent.length).toBe(3)
+  expect(room.sent[2]!).toMatchObject({ linkOnly: true })
+  // the check fails (tried twice): asked with Try again (or Send link only), never sent by itself
   let fail = true
   await page.route(`**/api/rooms/${ROOM_ID}/message-links/audience`, (r) => (fail ? r.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: { code: 'unavailable', message: 'down' } }) }) : r.fallback()))
   const later = id(97)
@@ -174,20 +193,22 @@ test('Send asks "show it to everyone here?": yes sends it with its card, Cancel 
   await box.fill(`실패 ${link(later)}`)
   await box.press('Enter')
   await expect(prompt).toHaveAttribute('data-kind', 'failed', { timeout: 10_000 })
-  expect(room.sent.length).toBe(1)
+  expect(room.sent.length).toBe(3)
   await shoot(page, 'message-links-failed-1440')
   fail = false
   await page.getByTestId('message-link-retry').click()
   await expect(prompt).toHaveAttribute('data-kind', 'ask')
+  await page.waitForTimeout(450)
   await page.getByTestId('message-link-show').click()
-  await expect.poll(() => room.sent.length).toBe(2)
-  expect(room.sent[1]!.showMessages).toEqual([later])
+  await expect.poll(() => room.sent.length).toBe(4)
+  expect(room.sent[3]!.showMessages).toEqual([later])
   // nothing to ask (the server says everyone here sees it): sent at once
   audience.splice(0, 1)
   await box.fill(`여기 ${link(id(1), ROOM_ID)}`)
   await box.press('Enter')
-  await expect.poll(() => room.sent.length).toBe(3)
-  expect(room.sent[2]!.showMessages).toBeUndefined()
+  await expect.poll(() => room.sent.length).toBe(5)
+  expect(room.sent[4]!.showMessages).toBeUndefined()
+  expect(room.sent[4]!.linkOnly).toBeUndefined()
 })
 
 test.describe('a phone', () => {
