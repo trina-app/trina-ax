@@ -63,6 +63,29 @@ export function sharedName(name: string | null | undefined, mime: string, index:
   return safeFileName(out) === out ? out : fallback
 }
 
+/** A file path of a `file://` address or a plain path: decoded, and with the iPhone's "/private" in front of
+ * "/var" taken off. The iPhone names the App Group both ways: FileManager (the share extension's copy, the address it
+ * hands over) says file:///private/var/mobile/…, while expo-file-system's Paths.appleSharedContainers standardizes it
+ * to /var/mobile/… (URL.standardizedFileURL drops "/private"). Compared as is, no shared file was ever in the App
+ * Group on a real iPhone, so every picture was left out and only the text went (2026-12-14). The simulator's paths
+ * have no "/private", which is why it never showed there. Null: not a file address. */
+export function filePath(uri: string): string | null {
+  let p = uri
+  if (/^file:/i.test(p)) {
+    p = p.replace(/^file:(\/\/[^/]*)?/i, '')
+    try { p = decodeURI(p) } catch { return null }
+  } else if (/^[a-z][a-z0-9+.-]*:/i.test(p)) return null
+  if (!p.startsWith('/') || p.split('/').includes('..')) return null
+  return p.replace(/^\/private(?=\/var\/)/, '').replace(/\/+$/, '')
+}
+/** Whether `uri` is a file inside one of `dirs` (file addresses or paths), compared as filePath does: a folder's own
+ * address is not a file in it, and "/a/bc" is not in "/a/b". */
+export function inFolders(uri: string, dirs: readonly string[]): boolean {
+  const p = filePath(uri)
+  if (!p) return false
+  return dirs.some(d => { const dir = filePath(d); return !!dir && p.startsWith(`${dir}/`) })
+}
+
 /** The texts and links of a share, one per line, at most MAX_SHARE_TEXT; and its files. */
 export function splitShare(items: readonly SharedItem[]): { text: string | null; files: { uri: string; mime: string }[] } {
   const texts: string[] = [], files: { uri: string; mime: string }[] = []

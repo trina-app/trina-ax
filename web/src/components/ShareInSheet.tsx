@@ -6,15 +6,15 @@
 // (a new chat only the person sees, with the files and the text in its box; nothing is sent by itself), then my
 // conversations, recent first, under a search (while the team hides its general rooms and DMs, lib/teamChat.ts: the
 // project rooms only).
-// TC-9546: a greyed Send with nothing to send it to); the shared text shows with what came. Picking one opens the
-// message field with the shared text in it and Send; Send uploads the
-// files as that conversation's files (ROOM_FILES_MAX a message: more go as further messages) and sends, then a toast says
-// where with Open. A conversation that takes no files (a project's room for someone who may only read it) is shown but
-// cannot be picked while files are shared. ✕ (and Back) puts the share away: the app deletes its copies. With the app's
-// team screen (change-team-v1, or the Mac app's team list) one quiet line names the team and offers another: the share
-// waits for the team chosen.
+// The shared text shows with what came, and is the message. One tap on a conversation sends (owner, 2026-12-14: no
+// note to add first, no Send button): the files go up as that conversation's files (ROOM_FILES_MAX a message: more go
+// as further messages) with the shared text, then a toast says where with Open. A failure keeps the sheet; a second
+// tap there does not upload the files already up. A conversation that takes no files (a project's room for someone
+// who may only read it) is shown but cannot be tapped while files are shared. ✕ (and Back) puts the share away: the
+// app deletes its copies. With the app's team screen (change-team-v1, or the Mac app's team list) one quiet line names
+// the team and offers another: the share waits for the team chosen.
 import clsx from 'clsx'
-import { Check, FileText, Search } from 'lucide-react'
+import { FileText, Search } from 'lucide-react'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { ROOM_FILES_MAX, ROOM_MESSAGE_MAX, type Room, type RoomFile } from '@mycel/shared/api'
 import { useLocale, useT } from '../i18n'
@@ -38,14 +38,14 @@ import { useGuestNoAi } from './GuestView'
 import { useRoomTitle } from './rooms/RoomIcon'
 import { useRoomsHidden } from '../lib/teamChat'
 import { TrinaStar } from './TrinaStar'
-import { Button, inputCls, Modal, Spinner, useMediaQuery } from './ui'
+import { inputCls, Modal, Spinner, useMediaQuery } from './ui'
 
 /** Whether I may send files from this device to the room (a project's room needs write on its Chat attachments
  * folder: rooms/RoomComposer.tsx `attach`). */
 export const roomTakesFiles = (r: Pick<Room, 'project' | 'projectRoom'>): boolean =>
   (r.project?.room ? (r.project.attach ?? (r.project.canSave ? 'ok' : 'read_only')) : r.projectRoom ? 'read_only' : 'ok') === 'ok'
 
-/** The files of one share in the messages they go in: at most ROOM_FILES_MAX each, the note with the first. */
+/** The files of one share in the messages they go in: at most ROOM_FILES_MAX each, the shared text with the first. */
 export function shareBatches<T>(files: readonly T[], max = ROOM_FILES_MAX): T[][] {
   const out: T[][] = []
   for (let i = 0; i < files.length; i += max) out.push(files.slice(i, i + max))
@@ -77,19 +77,21 @@ function Sheet() {
   // the team hides its general rooms and DMs (lib/teamChat.ts): "Ask <AI>" and the project rooms only
   const roomsHidden = useRoomsHidden()
   const [query, setQuery] = useState('')
-  const [picked, setPicked] = useState<string | null>(null)
-  const [note, setNote] = useState(share.text ?? '')
-  const [busy, setBusy] = useState(false)
+  // the conversation it is going to (one tap sends)
+  const [busy, setBusy] = useState<string | null>(null)
   // the files already up in a conversation: trying Send again there does not send them twice
   const sent = useRef<{ roomId: string; files: (RoomFile | undefined)[] } | null>(null)
   // a phone (a touch screen, or a phone-wide window): the keyboard does not come up over the list before anything is
   // touched (QA TC-9546)
   const touch = useMediaQuery('(pointer: coarse), (max-width: 639.98px)')
   const files = share.files.length > 0
+  // the shared text is the message (owner, 2026-12-14: no note to add first)
+  const body = (share.text ?? '').trim().slice(0, ROOM_MESSAGE_MAX)
+  // nothing to send (every file was left out, no text): the conversations show, greyed
+  const nothing = !files && !body
 
   useEffect(() => { if (!loaded) void useRooms.getState().loadRooms() }, [loaded])
   const hits = useMemo(() => matchRooms(roomsOffered(rooms, roomsHidden), query, title, 50), [rooms, query, title, roomsHidden])
-  const room = hits.find((r) => r.id === picked && (!files || roomTakesFiles(r))) ?? null
   const label = (r: Room) => (r.kind === 'dm' ? t('composer.roomDm', { name: title(r) }) : title(r))
   const ai = aiName(t)
   // the app's own team screen: the phone's (change-team-v1) or the Mac app's team list; the share waits for the team
@@ -100,16 +102,15 @@ function Sheet() {
   const ask = () => {
     if (busy) return
     // the new-chat box (Home, draft "new"): the files go up there as if picked, the text into the box
-    handFilesToComposer('new', share.files, note.trim() || null)
+    handFilesToComposer('new', share.files, share.text?.trim() || null)
     finishShareIn()
     navigateTo(newChatPath())
   }
 
   const send = async (to: Room) => {
     if (busy) return
-    const body = note.trim()
-    if (!body && !files) return
-    setBusy(true)
+    if (nothing) return
+    setBusy(to.id)
     try {
       if (sent.current?.roomId !== to.id) sent.current = { roomId: to.id, files: [] }
       const done = sent.current.files
@@ -126,7 +127,7 @@ function Sheet() {
       toast({ level: 'success', text: up.length ? t('shareRoom.sentFiles', { room: label(to), n: up.length }) : t('shareRoom.sent', { room: label(to) }), action: { label: t('shareRoom.open'), run: () => navigateTo(`/rooms/${to.id}`) } })
     } catch (e) {
       toast({ level: 'error', text: errorText(e, locale, t('error.network')) })
-      setBusy(false)
+      setBusy(null)
     }
   }
 
@@ -136,30 +137,11 @@ function Sheet() {
       onClose={() => { if (!busy) finishShareIn() }}
       width={420}
       title={t('shareIn.title')}
-      footer={
-        room && (
-          <>
-            <label className="w-full">
-              <span className="sr-only">{t('shareRoom.note')}</span>
-              <textarea
-                value={note}
-                onChange={(e) => setNote(e.target.value)}
-                maxLength={ROOM_MESSAGE_MAX}
-                rows={note.includes('\n') || note.length > 40 ? 3 : 1}
-                placeholder={t('shareRoom.note')}
-                className={clsx(inputCls, 'resize-none')}
-                data-testid="share-in-note"
-              />
-            </label>
-            <Button variant="primary" busy={busy} disabled={!files && !note.trim()} onClick={() => void send(room)} data-testid="share-in-send">
-              {t('shareRoom.send')}
-            </Button>
-          </>
-        )
-      }
     >
-      <div className="-mx-5 -mt-5 space-y-3 border-b border-line px-5 py-3 max-sm:-mx-4 max-sm:px-4">
-        <Shared text={!room} />
+      {/* a phone: the focus starts here, on what came (not the search, whose keyboard would cover the list, nor ✕, whose
+          tip would show); not on the list, which the browser scrolled into view so the pictures were out of sight */}
+      <div tabIndex={-1} data-autofocus={touch ? '' : undefined} className="-mx-5 -mt-5 space-y-3 border-b border-line px-5 py-3 outline-none max-sm:-mx-4 max-sm:px-4" data-testid="share-in-head">
+        <Shared />
         {switchTeam && me && (
           <p className="flex min-w-0 items-center gap-1 text-xs text-muted" data-testid="share-in-team">
             <span className="min-w-0 truncate">{t('shareIn.team', { team: me.team.name })}</span>
@@ -182,8 +164,7 @@ function Sheet() {
           />
         </label>
       </div>
-      {/* a phone: the focus starts on the list (not the search, whose keyboard would cover it, nor ✕, whose tip would show) */}
-      <ul id={`${id}-list`} role="listbox" aria-label={t('shareIn.title')} tabIndex={-1} data-autofocus={touch ? '' : undefined} className="pt-3 outline-none" data-testid="share-in-list">
+      <ul id={`${id}-list`} role="listbox" aria-label={t('shareIn.title')} tabIndex={-1} className="pt-3 outline-none" data-testid="share-in-list">
         {askShown && (
           <li role="option" aria-selected={false} onClick={ask} className={clsx(ROOM_OPTION_CLS, 'cursor-pointer hover:bg-hover')} data-testid="share-in-ask">
             <span className="flex size-[22px] shrink-0 items-center justify-center rounded-md bg-accent-soft text-accent-text"><TrinaStar size={14} /></span>
@@ -199,20 +180,21 @@ function Sheet() {
           query.trim() && !askShown ? <li className="list-none pt-1 text-sm text-muted">{t('shareRoom.noMatch')}</li> : null
         ) : (
           hits.map((r) => {
-            const takes = !files || roomTakesFiles(r)
-            const on = r.id === room?.id
+            const takes = !nothing && (!files || roomTakesFiles(r)) && (!busy || busy === r.id)
+            const going = busy === r.id
             return (
               <li
                 key={r.id}
                 role="option"
-                aria-selected={on}
+                aria-selected={going}
                 aria-disabled={!takes || undefined}
-                onClick={() => { if (takes) setPicked(r.id) }}
-                className={clsx(ROOM_OPTION_CLS, takes ? 'cursor-pointer' : 'opacity-50', on ? 'bg-accent-soft' : takes && 'hover:bg-hover')}
+                aria-busy={going || undefined}
+                onClick={() => { if (takes) void send(r) }}
+                className={clsx(ROOM_OPTION_CLS, takes ? 'cursor-pointer' : 'opacity-50', going ? 'bg-accent-soft' : takes && 'hover:bg-hover')}
                 data-testid="share-in-room"
                 data-room-id={r.id}
               >
-                <RoomOptionLabel room={r} end={takes ? <Check size={16} strokeWidth={2.5} aria-hidden className={clsx('shrink-0 text-accent-text', !on && 'invisible')} /> : <span className="shrink-0 text-xs text-faint">{t('shareIn.noFiles')}</span>} />
+                <RoomOptionLabel room={r} end={going ? <Spinner className="shrink-0" /> : !files || roomTakesFiles(r) ? null : <span className="shrink-0 text-xs text-faint">{t('shareIn.noFiles')}</span>} />
               </li>
             )
           })
@@ -222,9 +204,9 @@ function Sheet() {
   )
 }
 
-/** What came: pictures as small squares (four at most, then +n), other files by name, the text (two lines, `text`:
- * while no conversation is picked; then it is in the message field), and the files the app left out. */
-function Shared({ text }: { text: boolean }) {
+/** What came: pictures as small squares (four at most, then +n), other files by name, the text (two lines: it goes as
+ * the message), and the files the app left out. */
+function Shared() {
   const t = useT()
   const share = useShareIn((s) => s.share)!
   const pictures = share.files.filter((f) => f.type.startsWith('image/') && f.type !== 'image/heic' && f.type !== 'image/heif')
@@ -259,7 +241,7 @@ function Shared({ text }: { text: boolean }) {
           {others.length > 3 && <li className="text-xs text-muted">{t('shareIn.moreFiles', { n: others.length - 3 })}</li>}
         </ul>
       )}
-      {text && share.text && <p className="line-clamp-2 text-sm break-words text-ink" data-testid="share-in-text">{share.text}</p>}
+      {share.text && <p className="line-clamp-2 text-sm break-words text-ink" data-testid="share-in-text">{share.text}</p>}
       {share.leftOut.length > 0 && <p role="note" className="text-xs text-muted">{t('shareIn.leftOut', { n: share.leftOut.length })}</p>}
     </div>
   )

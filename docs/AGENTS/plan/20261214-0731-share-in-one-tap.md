@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-14 07:31
 - Branch: `fix/share-in-one-tap`
-- Status: in progress
+- Status: done
 - Where: web/src/components/ShareInSheet.tsx (the sheet), mobile/src (the phone's copy of a share),
   mobile/modules/share-name (Android). Why: the share sheet is the page's; the copy of what came is the phone app's
   (docs/decisions/20261130-share-into-trina.md).
@@ -57,4 +57,5 @@ web/test/e2e/phone-share-in.spec.ts. By hand: iPhone simulator (Photos: PNG, 7.7
 
 ## Result
 
-Filled in at the end.
+Built as planned. The iPhone cause cannot show in the simulator (its paths have no `/private`); macOS Foundation shows
+the same `standardizedFileURL` behaviour. A real iPhone check after the next store build.

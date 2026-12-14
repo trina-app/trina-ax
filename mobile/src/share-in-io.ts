@@ -8,13 +8,17 @@ import * as Sharing from 'expo-sharing'
 import { requireOptionalNativeModule } from 'expo'
 import { Platform } from 'react-native'
 import { base64Bytes } from './photos'
-import type { ShareIO, SharedItem } from './share-in'
+import { inFolders, type ShareIO, type SharedItem } from './share-in'
 
 const cache = () => new Directory(Paths.cache, 'share-in')
 /** Android (modules/share-name): whether an address is another app's shared file (a content:// address of a provider
- * that is not this app's; anything else could hand the app its own private files), and the name that app gives it
- * (expo-file-system names it after the last part of its address). Null in a build without it: nothing is taken. */
-const shareName = Platform.OS === 'android' ? requireOptionalNativeModule<{ look(uri: string): Promise<{ name: string | null } | null> }>('ShareName') : null
+ * that is not this app's; anything else could hand the app its own private files), the name that app gives it
+ * (expo-file-system names it after the last part of its address), and its copy as a stream (`copy`: a pipe, which
+ * many providers hand over, reads as 0 bytes through a file handle). Null in a build without it: nothing is taken. */
+const shareName = Platform.OS === 'android' ? requireOptionalNativeModule<{
+  look(uri: string): Promise<{ name: string | null } | null>
+  copy(uri: string, dest: string, max: number): Promise<number>
+}>('ShareName') : null
 /** One read or write of a copy. */
 const STEP = 1024 * 1024
 /** Startup empties it: a share no page took before the app was closed is no one's. */
@@ -24,7 +28,8 @@ export function clearShareCache() { try { const dir = cache(); if (dir.exists) d
 function inAppGroup(uri: string): boolean {
   if (Platform.OS !== 'ios') return false
   try {
-    return Object.values(Paths.appleSharedContainers ?? {}).some(dir => uri.startsWith(dir.uri))
+    // by path, "/private/var" and "/var" alike (share-in.ts filePath: a plain prefix never matched on a real iPhone)
+    return inFolders(uri, Object.values(Paths.appleSharedContainers ?? {}).map(dir => dir.uri))
   } catch { return false }
 }
 
@@ -71,7 +76,13 @@ export function shareInIO(): ShareIO {
       try {
         const to = new File(dir, name)
         to.create()
-        // in steps, and never past `max` (a provider may say no size, or a wrong one, and send on)
+        // Android: the module streams it, never past `max`
+        if (shareName) {
+          const size = await shareName.copy(uri, to.uri, max)
+          return { uri: to.uri, size }
+        }
+        // the iPhone (the extension's copy in the App Group): in steps, and never past `max` (a provider may say no size,
+        // or a wrong one, and send on)
         const src = new File(uri).open(FileMode.ReadOnly)
         try {
           const out = to.open(FileMode.WriteOnly)
