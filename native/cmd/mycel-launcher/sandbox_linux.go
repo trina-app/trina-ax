@@ -47,8 +47,7 @@ var lx struct {
 	landlockAbi  int
 	seccomp      bool
 	kernel       string
-	ldso         map[string]string // allowed engine path -> real path of its ELF interpreter ("" = static)
-	bridgeReal   string            // --bridge resolved at start (the start check); every run resolves it again (turnEnv.bridgeReal)
+	bridgeReal   string // --bridge resolved at start (the start check); every run resolves it again (turnEnv.bridgeReal)
 	libs         []libMount
 	usrLib64     bool
 	plans        *plan.Cache
@@ -181,16 +180,10 @@ func setupBwrap() error {
 	if lx.bridgeReal, err = filepath.EvalSymlinks(*bridgePath); err != nil {
 		return fmt.Errorf("--bridge: %v", err)
 	}
-	lx.ldso = map[string]string{}
+	// the start check of every engine; each turn checks the program its path names then again (engineInterp)
 	for _, c := range allowCmd {
-		interp, err := elfInterpreter(c)
-		if err != nil {
+		if _, _, err := engineInterp(c); err != nil {
 			return fmt.Errorf("--allow-cmd %s: %v", c, err)
-		}
-		lx.ldso[c] = interp
-		real, _ := filepath.EvalSymlinks(c)
-		if inside(filepath.Clean(*agentRoot), real) || real == filepath.Clean(*agentRoot) {
-			return fmt.Errorf("--allow-cmd %s lives in the agent root", c)
 		}
 	}
 	lx.libs, lx.usrLib64 = hostLibMounts()
@@ -232,6 +225,23 @@ func rootOwnedPath(p string) error {
 	}
 }
 
+// engineInterp: the program cmdPath names now (resolved) and the real path of its ELF interpreter ("" = static). Read
+// at every turn, never cached: `mycel-ctl update` switches app/engines/<name>/current under the running launcher, and
+// the new program may have another interpreter (a static program -> the glibc Claude Code); with the old value Landlock
+// refuses to execute the new interpreter (release 0.52.0's install test: "exec .../claude: permission denied").
+func engineInterp(cmdPath string) (real, interp string, err error) {
+	if real, err = filepath.EvalSymlinks(cmdPath); err != nil {
+		return "", "", err
+	}
+	if root := filepath.Clean(*agentRoot); real == root || inside(root, real) {
+		return "", "", fmt.Errorf("%s lives in the agent root", real)
+	}
+	if interp, err = elfInterpreter(real); err != nil {
+		return "", "", err
+	}
+	return real, interp, nil
+}
+
 // elfInterpreter returns the real path of the program's ELF interpreter (PT_INTERP), "" for a static program.
 // Landlock checks the interpreter's execute right too, so a dynamically linked engine (Claude Code: glibc) needs it
 // on the allow list; Codex and the bridge are static.
@@ -270,9 +280,9 @@ type bwrapParams struct {
 	// NetProxy > 0: the turn gets its own network namespace and the helper forwards 127.0.0.1:NetProxy to the host's
 	// model proxy (mycel-sandbox netns_linux.go, QA TC-309: host abstract unix sockets out of reach)
 	NetProxy int
-	Libs                                                                                                          []libMount
-	UsrLib64                                                                                                      bool
-	Args                                                                                                          []string
+	Libs     []libMount
+	UsrLib64 bool
+	Args     []string
 }
 
 func checkArgPath(name, p string) error {
@@ -529,15 +539,9 @@ func (t *turnEnv) command(cmdPath string, args []string, chat, sessDir string) (
 		}
 		return cmd, cleanup, err
 	}
-	real, err := filepath.EvalSymlinks(cmdPath)
+	real, ldso, err := engineInterp(cmdPath)
 	if err != nil {
 		return nil, nil, fmt.Errorf("engine: %v", err)
-	}
-	ldso, ok := lx.ldso[cmdPath]
-	if !ok {
-		if ldso, err = elfInterpreter(cmdPath); err != nil {
-			return nil, nil, fmt.Errorf("engine: %v", err)
-		}
 	}
 	argv, err := buildBwrapArgs(bwrapParams{
 		EngineDir: filepath.Dir(real), EngineReal: real, Bridge: filepath.Clean(*bridgePath), BridgeReal: t.bridgeReal(),

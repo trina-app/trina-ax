@@ -368,10 +368,11 @@ socket.once('connect', () => {
 
   // ---- turns through the installed launcher, as the server would send them ----
   const claude = `${BASE}/app/engines/claude/current/claude`
-  const turn = (chat: string, ...a: string[]) => {
-    const r = sh([BUN, path.join(W, 'launcher-probe.js'), `${BASE}/run-launcher/launcher.sock`, `${BASE}/agent`, claude, chat, ...a], { user: SRV })
+  const turnWith = (cmd: string, chat: string, ...a: string[]) => {
+    const r = sh([BUN, path.join(W, 'launcher-probe.js'), `${BASE}/run-launcher/launcher.sock`, `${BASE}/agent`, cmd, chat, ...a], { user: SRV })
     try { return JSON.parse(r.out.trim().split('\n').pop()!) as { code?: number; error?: string; stderr?: string } } catch { return { error: tail(r) } }
   }
+  const turn = (chat: string, ...a: string[]) => turnWith(claude, chat, ...a)
   const t1 = turn('c_t2a', 'write', '{CHAT_DIR}/mine.txt')
   check('a turn runs in its chat folder through the installed launcher', t1.code === 0, JSON.stringify(t1))
   const tb = turn('c_t2a', 'stat', '{BRIDGE}')
@@ -445,9 +446,32 @@ socket.once('connect', () => {
   const stSync = sh([CTL, 'status', '--base', BASE]).out
   check('mycel-ctl status: the sync record is of this system and this list (nothing pending)', /^ {2}system packages: synced /m.test(stSync),
     stSync.split('\n').find((l) => l.includes('system packages')) ?? tail({ out: stSync, err: '' }))
-  // an update switches app/current under the running launcher: the next turn must get the new version's bridge
+  // the update installed the kit's pinned engines (engines.lock.json) and switched app/engines/<name>/current under the
+  // running launcher: the static fake engine became the glibc Claude Code (another ELF interpreter). The next turn must
+  // run the new program (the launcher reads its interpreter per turn; release 0.52.0 failed here with "permission denied")
+  // (every kit's engines.lock.json is a copy of this checkout's, scripts/build-bundle.ts)
+  const pins = readJson(path.join(REPO, 'scripts', 'linux', 'engines.lock.json'))
+  for (const n of ['claude', 'codex']) {
+    const sha = pins?.[n]?.[`linux-${ARCH}`]?.memberSha256 ?? pins?.[n]?.[`linux-${ARCH}`]?.sha256 ?? ''
+    const cur = sh(['readlink', `${BASE}/app/engines/${n}/current`]).out.trim()
+    const tv = turnWith(`${BASE}/app/engines/${n}/current/${n}`, `c_t2v_${n}`, '--version')
+    check(`after an update: the pinned ${n} ${pins?.[n]?.version} is current and runs in the sandbox (the launcher keeps running)`,
+      sha.length === 64 && cur === sha.slice(0, 12) && tv.code === 0, `${cur} ${JSON.stringify(tv)}`)
+  }
+  // an update switches app/current under the running launcher: the next turn must get the new version's bridge. The
+  // bridge check needs the fake engine (a real one cannot stat): current goes back to it for this check, as a roll-back
+  // would (the static program again, under the same launcher), then forward to the pin
+  const engSha = new Bun.CryptoHasher('sha256').update(fs.readFileSync(engine)).digest('hex').slice(0, 12)
+  const pointCurrent = (to: string) => {
+    const d = `${BASE}/app/engines/claude`
+    return sh(['ln', '-sfn', to, `${d}/.current-t2`]).code === 0 && sh(['chown', '-h', `${SRV}:${AGT}`, `${d}/.current-t2`]).code === 0
+      && sh(['mv', '-Tf', `${d}/.current-t2`, `${d}/current`]).code === 0
+  }
+  const pinned = sh(['readlink', `${BASE}/app/engines/claude/current`]).out.trim()
+  const back = fs.existsSync(`${BASE}/app/engines/claude/${engSha}/claude`) && pointCurrent(engSha)
   const tb4 = turn('c_t2d', 'stat', '{BRIDGE}')
-  check('after an update the engine still reaches the bridge (the launcher resolves it per turn)', tb4.code === 0, JSON.stringify(tb4))
+  const fwd = pointCurrent(pinned)
+  check('after an update the engine still reaches the bridge (the launcher resolves it per turn)', back && fwd && tb4.code === 0, JSON.stringify({ back, fwd, engSha, pinned, tb4 }))
   const cu5 = sh([CTL, 'update', '--base', BASE, '--bundle', path.join(kit(5), `${V(5)}-linux-${ARCH}.tar.zst`), '--json'])
   const c5 = lastJson(cu5.out)
   const h5 = await healthIs(V(4), 30_000)
