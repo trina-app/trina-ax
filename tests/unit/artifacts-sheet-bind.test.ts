@@ -16,7 +16,7 @@ import crypto from 'node:crypto'
 import * as XLSX from 'xlsx'
 import { sheetRanges, delimited } from '../../server/src/files/sheet-range'
 import { parseA1 } from '../../server/src/files/a1'
-import { BIND_READS_PER_MINUTE, cellsToSlot, HIDDEN_SHEET, hiddenSheet, hideNarrower, maskBindings, resetSheetCache, setSheetReaderForTests, standIn } from '../../server/src/artifacts/sheet-bind'
+import { BIND_READS_PER_MINUTE, BIND_SAVE_READS_PER_MINUTE, cellsToSlot, readLinked, HIDDEN_SHEET, hiddenSheet, hideNarrower, maskBindings, resetSheetCache, setSheetReaderForTests, standIn } from '../../server/src/artifacts/sheet-bind'
 import { ARTIFACT_SHEET_REFRESHES_PER_MINUTE, resetArtifactDocRestores } from '../../server/src/artifacts/http'
 import { runArtifactDoc } from '../../server/src/artifacts/tool'
 import { docRow, openDoc } from '../../server/src/artifacts/store'
@@ -400,6 +400,32 @@ describe('6. reading: checks first, one read at a time, limits', () => {
       const r = await pages(board, 'alice')
       expect(n).toBe(before)
       expect(r.body.data).toMatchObject({ fresh: 0, failed: [path.basename(SHEET)] })
+    } finally { setSheetReaderForTests(null); resetSheetCache() }
+  })
+
+  test('saves have their own budget of cache-missing reads, and use the cache too', async () => {
+    let n = 0
+    setSheetReaderForTests(async (_e, _b, asks) => { n++; return asks.map(() => ({ ok: true as const, sheet: 'Data', cells: [[1]] })) })
+    try {
+      resetSheetCache()
+      const link = (openDoc(A.ctx, A.toolCtx('alice'), board).file.content as DashboardContent).tiles[0]!.bind!.link!
+      const alice = A.ctx.files.principal('alice')
+      const read = (limit: 'open' | 'save') => readLinked(A.ctx, alice, link, [{ range: 'B6:B7' }], { signal: new AbortController().signal, limit })
+      for (let i = 0; i < BIND_SAVE_READS_PER_MINUTE; i++) { resetSheetCache(true); expect((await read('save')).kind).toBe('open') }
+      resetSheetCache(true)
+      expect(await read('save')).toMatchObject({ kind: 'failed', error: expect.stringContaining('too often') })
+      // opens keep their own budget
+      expect((await read('open')).kind).toBe('open')
+      // a save after it takes the cache (the same file): no read, and its spent budget does not matter
+      const before = n
+      expect((await read('save')).kind).toBe('open')
+      expect(n).toBe(before)
+      // so does a save through the tool, after an open read every range
+      await pages(board, 'alice')
+      const after = n
+      const o = openDoc(A.ctx, A.toolCtx('alice'), board)
+      expect((await call({ action: 'edit', id: board, base: o.latest, patch: [{ op: 'set', path: '/tiles/1/slots/title', value: 'Cached' }] })).isError).toBeFalsy()
+      expect(n).toBe(after)
     } finally { setSheetReaderForTests(null); resetSheetCache() }
   })
 

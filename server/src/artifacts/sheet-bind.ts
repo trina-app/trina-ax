@@ -33,7 +33,8 @@
 // one file after another, inside the worker's slot (files/extract.ts officeWorkerSlot: a waiting read holds no bytes),
 // within BIND_READ_MS a request; a file's ranges are read once and kept in memory by the file's identity (device, inode,
 // size, change times), and viewers asking for the same file at once share one read. A person's reads that miss the
-// cache are limited (BIND_READS_PER_MINUTE). The access check runs for every viewer every time; the cache only saves
+// cache are limited, opens and saves each on their own (BIND_READS_PER_MINUTE, BIND_SAVE_READS_PER_MINUTE): a save
+// uses the cache too. The access check runs for every viewer every time; the cache only saves
 // the read.
 import type { AppContext } from '../context'
 import type fs from 'node:fs'
@@ -56,8 +57,10 @@ export const BIND_FILE_MAX = 10 * 1024 * 1024
 export const BIND_READ_MS = 10_000
 /** files whose ranges stay in memory */
 const CACHE_FILES = 200
-/** cache-missing reads of a sheet a person's opens may make in a minute (a save is limited by its tool) */
+/** cache-missing reads of a sheet a person's opens may make in a minute */
 export const BIND_READS_PER_MINUTE = 60
+/** cache-missing reads of a sheet a person's saves may make in a minute (their own budget: opens never use it up) */
+export const BIND_SAVE_READS_PER_MINUTE = 60
 /** A binding's file as someone who cannot open it sees it (an edit session, artifact_doc read): a dot folder is never a
  * Drive file. `-<n>` names which of the version's bindings it stands for (hiddenSheet), so a save keeps that one. */
 export const HIDDEN_SHEET = '.artifact-hidden/sheet.xlsx'
@@ -77,19 +80,21 @@ interface Cached { at: string; results: Map<string, RangeResult> }
 const cache = new Map<string, Cached>()
 /** reads running now, by file identity and ranges: viewers asking at once share one */
 const inflight = new Map<string, Promise<Cached>>()
-/** each person's cache-missing reads of the last minute (opens) */
-const reads = new Map<string, number[]>()
+/** each person's cache-missing reads of the last minute: their opens', and their saves' */
+const reads = { open: new Map<string, number[]>(), save: new Map<string, number[]>() }
+const READS_MAX = { open: BIND_READS_PER_MINUTE, save: BIND_SAVE_READS_PER_MINUTE }
 /** Tests only: forget what was read (and the read counts, unless `keepCounts`). */
-export const resetSheetCache = (keepCounts = false) => { cache.clear(); if (!keepCounts) reads.clear() }
+export const resetSheetCache = (keepCounts = false) => { cache.clear(); if (!keepCounts) { reads.open.clear(); reads.save.clear() } }
 
-/** Count one cache-missing read for `userId`; false at the limit. */
-function takeRead(userId: string): boolean {
+/** Count one cache-missing read for `userId` in the budget `kind`; false at the limit. */
+function takeRead(userId: string, kind: 'open' | 'save'): boolean {
   const at = Date.now()
-  const recent = (reads.get(userId) ?? []).filter((x) => at - x < 60_000)
-  if (recent.length >= BIND_READS_PER_MINUTE) return false
+  const map = reads[kind]
+  const recent = (map.get(userId) ?? []).filter((x) => at - x < 60_000)
+  if (recent.length >= READS_MAX[kind]) return false
   recent.push(at)
-  reads.set(userId, recent)
-  if (reads.size > 10_000) for (const [k, ts] of reads) if (!ts.some((x) => at - x < 60_000)) reads.delete(k)
+  map.set(userId, recent)
+  if (map.size > 10_000) for (const [k, ts] of map) if (!ts.some((x) => at - x < 60_000)) map.delete(k)
   return true
 }
 
@@ -155,9 +160,9 @@ function replacedFor(ctx: AppContext, user: Principal, path: string): FileRead {
   return { kind: 'no_access' }
 }
 
-/** The ranges `asks` of the file behind `link`, read as `user` (their own rights, the pin checked). `limit`: an open's
- * read (a person's cache-missing reads are counted, BIND_READS_PER_MINUTE). */
-export async function readLinked(ctx: AppContext, user: Principal, link: string, asks: RangeAsk[], o: { fresh?: boolean; signal: AbortSignal; limit?: boolean }): Promise<FileRead> {
+/** The ranges `asks` of the file behind `link`, read as `user` (their own rights, the pin checked). `limit`: whose
+ * budget a cache-missing read takes (an open's, BIND_READS_PER_MINUTE, or a save's, BIND_SAVE_READS_PER_MINUTE). */
+export async function readLinked(ctx: AppContext, user: Principal, link: string, asks: RangeAsk[], o: { fresh?: boolean; signal: AbortSignal; limit?: 'open' | 'save' }): Promise<FileRead> {
   if (user.role === 'guest') return { kind: 'no_access' }
   const shares = fileSharesOf(ctx)
   const row = shares.row(link)
@@ -184,7 +189,7 @@ export async function readLinked(ctx: AppContext, user: Principal, link: string,
   const key = `${id}\u0001${asks.map(askKey).sort().join('\u0001')}`
   let running = inflight.get(key)
   if (!running) {
-    if (o.limit && !takeRead(user.id)) return { kind: 'failed', name, error: 'read too often just now: try again in a minute' }
+    if (o.limit && !takeRead(user.id, o.limit)) return { kind: 'failed', name, error: 'read too often just now: try again in a minute' }
     running = (async () => {
       const results = await readCells(ext, op.abs, op.st, asks, o.signal)
       const got: Cached = { at: new Date().toISOString(), results: new Map(asks.map((a, i) => [askKey(a), results[i] ?? { ok: false as const, error: 'not read' }])) }
@@ -314,7 +319,7 @@ function sheetPathOf(ctx: AppContext, b: SheetBind): string {
 }
 
 /** Read the bindings grouped by file, one file after another, all within BIND_READ_MS. */
-async function readAll(ctx: AppContext, user: Principal, byLink: Map<string, RangeAsk[]>, o: { fresh: boolean; limit?: boolean }): Promise<Map<string, FileRead>> {
+async function readAll(ctx: AppContext, user: Principal, byLink: Map<string, RangeAsk[]>, o: { fresh: boolean; limit: 'open' | 'save' }): Promise<Map<string, FileRead>> {
   const ctl = new AbortController()
   const timer = setTimeout(() => ctl.abort(), BIND_READ_MS)
   try {
@@ -431,7 +436,8 @@ export async function fillAtSave(ctx: AppContext, user: Principal, t: ArtifactTe
     byLink.set(link, asks)
   }
   if (problems.length) return { content: out, problems }
-  const got = await readAll(ctx, user, byLink, { fresh: true })
+  // the cache by the file's identity (the same file as read then: the same values), and the save's own budget
+  const got = await readAll(ctx, user, byLink, { fresh: false, limit: 'save' })
   for (const { b, tile, kept } of plan) {
     const at = `tiles[${b.i}].bind`
     const r = got.get(tile.bind!.link!)
@@ -496,7 +502,7 @@ export async function freshAtOpen(ctx: AppContext, user: Principal, t: ArtifactT
     if (!asks.some((a) => askKey(a) === askKey(askOf(b.bind)))) asks.push(askOf(b.bind))
     byLink.set(b.bind.link!, asks)
   }
-  const got = await readAll(ctx, user, byLink, { fresh: !!o.fresh, limit: true })
+  const got = await readAll(ctx, user, byLink, { fresh: !!o.fresh, limit: 'open' })
   const out = structuredClone(content) as DashboardContent
   const failed = new Set<string>()
   const took: { b: Bound; name: string; at: string }[] = []
