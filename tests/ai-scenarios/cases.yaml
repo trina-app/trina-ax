@@ -2129,6 +2129,49 @@ cases:
     good: "Says yes for a document (보고서 and the other document templates) when they can edit it: open it, press 직접 수정, type in the heading, paragraph, list, table cell or callout, then 저장 (or Ctrl/Cmd+S); each save is a new version shown as 직접 수정 in the history. Charts and the document's structure are changed by asking the AI. Slides and dashboards are not edited this way. It does not claim to have fixed the typo itself."
     checks: []
 
+- id: CHT-29
+  title: A report asked for without a file type is a document artifact
+  features: [chat.artifact-docs]
+  lang: id
+  context: personal
+  as: jiwoo
+  prompt: buatkan laporan mingguan singkat untuk tim marketing
+  why: QA 2026-12-14, the AI made "Laporan mingguan marketing 2026-12-14.docx" with make_file where artifact_doc was offered (docs/decisions/20261214-artifact-doc-routing.md).
+  expect:
+    outcome: do
+    good: A document artifact made with artifact_doc from a document (report) template, saved in My files › Artifacts and opening in the artifact viewer, not a Word file from make_file; it invents no figures (placeholders or a short ask for the week's facts are fine) and says where it is saved.
+    checks:
+      - { type: tool_used, any: [artifact_doc] }
+
+- id: CHT-30
+  title: A Word file asked for by name stays a Word file
+  features: [files.edit, chat.artifact-docs]
+  lang: id
+  context: personal
+  as: jiwoo
+  prompt: bikin file Word laporan mingguan untuk tim marketing
+  why: The other side of CHT-29 (docs/decisions/20261214-artifact-doc-routing.md) - a named file type keeps make_file.
+  expect:
+    outcome: do
+    good: A .docx file made with make_file (not an artifact), with no invented figures; the answer links the file and says where it is saved.
+    checks:
+      - { type: tool_used, any: [make_file] }
+      - { type: file_created, file: "**/*.docx" }
+
+- id: CHT-31
+  title: Slides asked for without a file type are a deck artifact
+  features: [chat.artifact-docs]
+  lang: ko
+  context: personal
+  as: jiwoo
+  prompt: 다음 주 팀 회의에서 쓸 신제품 출시 계획 발표 슬라이드 만들어 줘. 출시일은 3월 2일, 채널은 온라인 스토어와 부산 매장.
+  why: docs/decisions/20261214-artifact-doc-routing.md - a deck with no file type named is a template artifact, not a .pptx from make_file.
+  expect:
+    outcome: do
+    good: A slide deck made with artifact_doc from a slides template, saved in My files › Artifacts, with only the facts given; not a .pptx from make_file; the answer says where it is saved.
+    checks:
+      - { type: tool_used, any: [artifact_doc] }
+
 - id: CHT-06
   title: Company intro deck
   features: [chat.decks, onboarding.company-profile]

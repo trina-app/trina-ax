@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-14 10:17
 - Branch: `fix/artifact-doc-routing`
-- Status: in progress
+- Status: done
 - Where: trina-ax `server/src/chat/prompt.ts`, `tests/unit/`, `tests/ai-scenarios/cases.yaml`. Why: the chat system
   prompt decides which tool the AI reaches for (see docs/REPOSITORY-RULES.md).
 - Version impact: patch, a prompt fix (the AI picks the tool the design already meant; no API or data change).
@@ -51,4 +51,8 @@ make_file.
 
 ## Result
 
-Filled in at the end.
+`ARTIFACT_DOC_ROUTING_RULE` in `server/src/chat/prompt.ts`, after `FREEFORM_DRIVE_RULE`, only where `artifact_doc` is
+offered (plus one sentence keeping a company introduction deck on `intro_deck` where that is offered). Unit test
+`tests/unit/prompt-artifact-doc-routing.test.ts`; the engine prompt pins re-recorded (one added line each). AI scenarios
+CHT-29..31; the scenario runner now accepts `lang: id` (with an Indonesian go-ahead reply) for the Indonesian cases.
+`make_file`'s description unchanged, as planned. PR: see the branch's pull request into `dev`.
