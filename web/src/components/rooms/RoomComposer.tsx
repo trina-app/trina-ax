@@ -30,6 +30,12 @@
 // button's place, and the clip, the mic, the files, "Also send to the room" and the "@전체" question step aside. ✓ saves
 // (not while the text is empty or unchanged), ✕ or Esc cancels; either way the reply that was being written comes back.
 // Return makes a new line on a touch screen, Enter saves with a keyboard, as sending does.
+// "/" at the start of an empty box lists the commands (useSlashMenu.tsx, lib/roomCommands.ts): "/invite @name …", as in
+// Slack, adds those team members to the room with the call Add people makes (POST /api/rooms/:id/members), where Add
+// people is offered (a group chat, not a project's room, never for a guest; the server checks again). After "/invite"
+// the "@" list lists the team's people who are not here; send runs it instead of sending a message, and a refusal is one
+// short line in the box with the text kept (docs/decisions/20261214-room-slash-invite.md). The room shows the server's
+// "invited" line. No "typing" is told for a command.
 // Two boxes can write the same place at once (a thread on the room page and beside one of its files in the viewer): the
 // one that stays takes the other's draft when it goes, and a refused send comes back into one of them.
 import { composerInset } from '../chat/composerBox'
@@ -75,6 +81,12 @@ import { enterSends, composing } from '../composer/keys'
 import { sendTyping, TypingSender } from '../../lib/roomTyping'
 import { RoomTypingLine } from './RoomTypingLine'
 import { MessageLinkChoice, useLinkChoice } from './MessageLinkChoice'
+import { useSlashMenu } from './useSlashMenu'
+import { isInvite, parseInvite, slashQuery, type RoomCommand } from '../../lib/roomCommands'
+import { isProjectRoom } from '../../lib/rooms'
+import { isGuestMe } from '../../lib/guests'
+import { guestElsewhere, onePlaceOf } from '../GuestInvite'
+import { roomTakenText } from './PeoplePicker'
 
 type Upload = RoomUpload
 
@@ -85,6 +97,8 @@ const picture = (u: Upload) => isLocalImage(u.file) || isHeicName(u.file.name) |
 
 /** the boxes on screen for each place (placeKey), each with how it reads the place's draft again */
 const boxesOf = new Map<string, Set<() => void>>()
+const NO_COMMANDS: readonly RoomCommand[] = []
+const INVITE: readonly RoomCommand[] = ['invite']
 // another tab of mine changed a place's draft (sent it, typed in it): the boxes of that place here show it too
 onRoomDraftElsewhere((key) => {
   for (const f of boxesOf.get(key) ?? []) f()
@@ -128,7 +142,7 @@ export function RoomComposer({ roomId, threadRootId = null, members, meId, onSen
     typedBefore.current = text
     // an edit tells nobody "typing"
     if (editingNow.current) return
-    if (!text.trim()) typing.stop()
+    if (!text.trim() || isInvite(text) || slashQuery(text, null) !== null) typing.stop()
     else if (typeof document !== 'undefined' && document.activeElement === input.current) typing.input(text)
   }, [text, typing])
   // a reply typed here (store/rooms.ts roomDrafts, kept on this device too): while there is one, the page does not
@@ -154,8 +168,21 @@ export function RoomComposer({ roomId, threadRootId = null, members, meId, onSen
   const editId = useRoomEdit((s) => s.editing[key] ?? null)
   const editMsg = useRooms((s) => (editId ? findMessage(s, roomId, editId) ?? null : null))
   const editing = phone && !!editMsg && !editMsg.deletedAt
+  // "/invite …" (not in an edit): the "@" list offers the team's people who are not here, and no "@전체"
+  const command = !editing && isInvite(text)
+  const directory = usePeople((s) => s.people)
+  useEffect(() => {
+    if (command && !directory) void usePeople.getState().load()
+  }, [command, directory])
+  const addable = useMemo(() => (command ? (directory ?? []).filter((p) => p.id !== meId && !members.some((m) => m.id === p.id)) : null), [command, directory, members, meId])
   // an edit keeps "@전체" or takes it out, never adds one: it notifies nobody (the server refuses it)
-  const mention = useMentionMenu({ text, setText, input, members, meId, initial: roomDraftMentions.get(key), everyone: editing ? (editMsg!.mentionsAll ? { count: others } : null) : everyone })
+  const mention = useMentionMenu({ text, setText, input, members: addable ?? members, meId, initial: roomDraftMentions.get(key), everyone: addable ? null : editing ? (editMsg!.mentionsAll ? { count: others } : null) : everyone })
+  // where "/invite" runs: exactly where Add people is offered for a group chat (RoomMenu.tsx, MembersDialog.tsx)
+  const mayInvite = !!roomNow && roomNow.kind === 'group' && !isProjectRoom(roomNow) && !roomNow.gone && !isGuestMe(me)
+  const slash = useSlashMenu({ text, setText, input, offered: mayInvite && !editing ? INVITE : NO_COMMANDS, afterPick: () => mention.inputProps.onSelect() })
+  // a command's one line in the box (a refusal, or who was here already), shown while the box holds the text it was for
+  const [note, setNote] = useState<{ text: string; for: string; tone: 'error' | 'info' } | null>(null)
+  const [inviting, setInviting] = useState(false)
   const [asking, setAsking] = useState(false)
   // "Don't ask again" ticked on the question (saved with the send); the person said so before: no question at all
   const [noAsk, setNoAsk] = useState(false)
@@ -182,7 +209,7 @@ export function RoomComposer({ roomId, threadRootId = null, members, meId, onSen
     },
     blocked: voiceBlockedInRoom(me),
     enabled: mic === 'on',
-    menuOpen: mention.open,
+    menuOpen: mention.open || slash.open,
     onError: setVoiceError,
     afterFocus: mention.inputProps.onSelect,
   })
@@ -403,7 +430,8 @@ export function RoomComposer({ roomId, threadRootId = null, members, meId, onSen
 
   const body = text.trim()
   const ready = files.filter((f) => f.status === 'done')
-  const canSend = (body.length > 0 || ready.length > 0) && files.every((f) => f.status === 'done') && text.length <= ROOM_MESSAGE_MAX && !voice.busy
+  // a command runs with the files left where they are (they go with the next message)
+  const canSend = command ? !inviting && !voice.busy : (body.length > 0 || ready.length > 0) && files.every((f) => f.status === 'done') && text.length <= ROOM_MESSAGE_MAX && !voice.busy
 
   // links to messages some readers here cannot see: Slack's "Only show link" / "Show message" (MessageLinkChoice.tsx)
   const linkChoice = useLinkChoice(roomId, threadRootId, text)
@@ -413,8 +441,63 @@ export function RoomComposer({ roomId, threadRootId = null, members, meId, onSen
   useEffect(() => {
     if (!all) { setAsking(false); setNoAsk(false) }
   }, [all])
+  /** "/invite @name …": the people named are added (the call Add people makes); each refusal is one line in the box */
+  const runInvite = async () => {
+    const typed = text
+    const say = (words: string, tone: 'error' | 'info' = 'error', forText = typed) => setNote({ text: words, for: forText, tone })
+    const room = roomNow
+    if (!room) return
+    if (!mayInvite) {
+      const why = isGuestMe(me) ? 'rooms.slash.notGuest' : isProjectRoom(room) ? 'rooms.slash.notProject' : room.kind === 'dm' ? 'rooms.slash.notDm' : room.kind === 'all' ? 'rooms.slash.notAll' : room.kind === 'team' ? 'rooms.slash.notChannel' : 'rooms.slash.notGuest'
+      return say(t(why))
+    }
+    setInviting(true)
+    try {
+      // who is here and who is on the team, read now when not yet (the info's list, the people directory)
+      const rooms = useRooms.getState()
+      if (!rooms.members[roomId]) await rooms.loadMembers(roomId).catch(() => {})
+      if (!usePeople.getState().people) await usePeople.getState().load().catch(() => {})
+      const here = (useRooms.getState().members[roomId] ?? []).map((m) => m.user)
+      const team = usePeople.getState().people ?? []
+      const known = [...team, ...here, ...(me ? [{ id: me.user.id, name: me.user.name }] : [])]
+      const { ids, unknown } = parseInvite(typed, mention.inputProps.tokens, known)
+      if (unknown.length) return say(t('rooms.slash.unknown', { names: unknown.join(', ') }))
+      if (!ids.length) return say(t('rooms.slash.inviteEmpty'))
+      const nameOf = (id: string) => team.find((p) => p.id === id)?.name ?? known.find((p) => p.id === id)?.name ?? id
+      const already = ids.filter((id) => id === meId || here.some((m) => m.id === id))
+      const fresh = ids.filter((id) => !already.includes(id))
+      const alreadyText = already.length ? t('rooms.slash.already', { names: already.map(nameOf).join(', ') }) : ''
+      if (!fresh.length) return say(alreadyText, 'info')
+      // a guest whose one group-chat place is taken: Add people's words, before anything is sent (the server refuses too)
+      for (const id of fresh) {
+        const p = team.find((x) => x.id === id)
+        const place = p ? guestElsewhere(p, { kind: 'room', id: roomId }) : null
+        if (p && place) return say(roomTakenText(t, p.name, place, staff))
+      }
+      try {
+        await useRooms.getState().invite(roomId, fresh)
+      } catch (e) {
+        const one = onePlaceOf(e)
+        if (one) {
+          const p = team.find((x) => x.id === one.guestId)
+          return say(p ? roomTakenText(t, p.name, guestElsewhere(p, { kind: 'room', id: roomId }) ?? { kind: 'room' }, staff) : t('guest.picker.rule'))
+        }
+        return say(errorText(e, locale, t('error.network')))
+      }
+      // done: the room shows the "invited" line; the box is empty again, with who was here already
+      if (latest.current === typed) {
+        setText('')
+        mention.reset()
+      }
+      if (alreadyText) say(alreadyText, 'info', latest.current === typed ? '' : latest.current)
+      input.current?.focus()
+    } finally {
+      setInviting(false)
+    }
+  }
   const submit = (sure = false) => {
     if (!canSend) return
+    if (command) return void runInvite()
     if (all && askAll && members.length >= MENTION_ALL_CONFIRM && !sure) {
       setAsking(true)
       return
@@ -481,6 +564,7 @@ export function RoomComposer({ roomId, threadRootId = null, members, meId, onSen
   // the box's own keys before the field's (composer/ComposerField.tsx: voice, then Enter sends): the "@" list, then an
   // edit (Esc cancels, Enter saves with a keyboard; nothing else of the box's), then the "@전체" question's Esc
   const keys = (e: React.KeyboardEvent<HTMLTextAreaElement>): boolean => {
+    if (slash.onKeyDown(e)) return true
     if (mention.onKeyDown(e)) return true
     if (editing) {
       if (composing(e)) return true
@@ -508,7 +592,7 @@ export function RoomComposer({ roomId, threadRootId = null, members, meId, onSen
     <ComposerField
       ref={input}
       value={text}
-      tokens={mention.inputProps}
+      tokens={slash.aria ? { ...mention.inputProps, ...slash.aria } : mention.inputProps}
       keys={keys}
       voice={editing ? undefined : voice}
       onSend={() => submit(ask)}
@@ -594,7 +678,7 @@ export function RoomComposer({ roomId, threadRootId = null, members, meId, onSen
       dropProps={editing ? undefined : dropProps}
       above={<>
         {/* who else is writing here; out of the way while the "@" list floats over the messages on a phone */}
-        <RoomTypingLine roomId={roomId} threadRootId={threadRootId} members={members} meId={meId} hidden={!!mention.list && phone} />
+        <RoomTypingLine roomId={roomId} threadRootId={threadRootId} members={members} meId={meId} hidden={!!(mention.list ?? slash.list) && phone} />
         {above}
       </>}
       files={files.length > 0}
@@ -612,7 +696,13 @@ export function RoomComposer({ roomId, threadRootId = null, members, meId, onSen
         )}
         {/* a phone: the "@" list floats over the newest messages, right above the box, instead of pushing the box (and,
             with the keyboard up, the messages) out of sight */}
-        {!voice.recording && mention.list && <div className="max-md:absolute max-md:inset-x-0 max-md:bottom-full max-md:z-10 max-md:border-t max-md:border-line max-md:bg-canvas max-md:pb-1 max-md:shadow-[0_-4px_12px_rgb(0_0_0/0.06)]">{mention.list}</div>}
+        {!voice.recording && (slash.list ?? mention.list) && <div className="max-md:absolute max-md:inset-x-0 max-md:bottom-full max-md:z-10 max-md:border-t max-md:border-line max-md:bg-canvas max-md:pb-1 max-md:shadow-[0_-4px_12px_rgb(0_0_0/0.06)]">{slash.list ?? mention.list}</div>}
+        {/* a command's one line: a refusal (the text stays for a fix) or who was here already */}
+        {note && note.for === text && !editing && !voice.recording && (
+          <p role={note.tone === 'error' ? 'alert' : 'status'} className={clsx('px-3 pt-2.5 text-sm break-words max-md:px-4', note.tone === 'error' ? 'text-danger' : 'text-muted')} data-testid="room-command-note" data-tone={note.tone}>
+            {note.text}
+          </p>
+        )}
         {/* the question about "@전체" (hidden while recording, like the "@" list) */}
         {ask && !voice.recording && !editing && (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 pt-2.5 max-md:px-4" data-testid="room-mention-all-confirm">
