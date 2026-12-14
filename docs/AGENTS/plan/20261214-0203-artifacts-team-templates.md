@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-14 02:03
 - Branch: `feat/artifacts-team-templates`
-- Status: in progress
+- Status: done
 - Where: server/src/artifacts, shared/src/api, web (viewer, Admin › Brand, chat template picker). Why: phase 2 of
   `docs/design/artifacts.md` (§3.3 "phase 2: 'team:<uuid>'", §11 Phase 2 first row) (see docs/REPOSITORY-RULES.md)
 - Version impact: minor, a new feature (a table, new routes, new screens), nothing removed
@@ -97,4 +97,12 @@ per-project templates.
 
 ## Result
 
-(at the end)
+Built as planned: migration 377, `server/src/artifacts/team-templates.ts`, the contract
+`shared/src/api/artifact-templates.ts` (six routes), the viewer's save dialog, Admin › Brand › Templates (a second tab),
+and the picker's "우리 팀" group in six languages. Differences from the plan:
+- An owner or admin publishes at once only after their admin step-up (`canManage`); without it their save is a draft,
+  so the user-level save route never skips the step-up the admin routes ask for.
+- The `templates` action shows every sample while the team has at most 6 templates, else the one named by `template`.
+- `team-files/embed.ts teamNarrowerFor` is a sibling of `embedNarrowerFor` (the same reader check, with every active
+  non-guest member as the readers) rather than a call with a made-up page path.
+PR: see the branch's pull request into `dev`.
