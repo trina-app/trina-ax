@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-14 01:35
 - Branch: `chore/company-name-trina`
-- Status: in progress
+- Status: done
 - Where: licence and notice files, publication note. Why: owner decision 2026-12-14, Potenlab is an unrelated company, we are Trina (see docs/REPOSITORY-RULES.md)
 - Version impact: none, licence and doc text only
 
@@ -35,4 +35,4 @@ None for the build. The MIT copyright line now reads "Trina".
 
 ## Result
 
-pending
+Three lines changed; check:docs passes.
