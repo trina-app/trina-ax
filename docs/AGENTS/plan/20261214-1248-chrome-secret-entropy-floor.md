@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-14 12:48
 - Branch: `fix/chrome-secret-entropy-floor`
-- Status: in progress
+- Status: done
 - Where: chrome-extension/src/secrets.ts. Why: the secret-taint guard missed about one random key in 285,000 and its
   unit test failed about one CI run in a hundred (see docs/REPOSITORY-RULES.md)
 - Version impact: patch, a fix in the extension's secret detection (extension patch bump)
@@ -41,3 +41,5 @@ Such values are rare and only make a later send to another site stop and ask, th
 `bun run chrome:check`, `bun run check:prepush`.
 
 ## Result
+
+Floor 2.2 for prefixed keys, a test for an unlucky key and a near-constant one, extension 0.16.31. No change from the plan.
