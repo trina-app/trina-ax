@@ -137,12 +137,14 @@ export function RoomComposer({ roomId, threadRootId = null, members, meId, onSen
   const typing = useMemo(() => new TypingSender((on) => sendTyping(roomId, threadRootId, on)), [roomId, threadRootId])
   useEffect(() => () => typing.stop(), [typing])
   const typedBefore = useRef(text)
+  // (a command tells nobody "typing", where commands run: set below, once the room is known)
+  const mayInviteNow = useRef(false)
   useEffect(() => {
     if (text === typedBefore.current) return
     typedBefore.current = text
     // an edit tells nobody "typing"
     if (editingNow.current) return
-    if (!text.trim() || isInvite(text) || slashQuery(text, null) !== null) typing.stop()
+    if (!text.trim() || (mayInviteNow.current && (isInvite(text) || slashQuery(text, null) !== null))) typing.stop()
     else if (typeof document !== 'undefined' && document.activeElement === input.current) typing.input(text)
   }, [text, typing])
   // a reply typed here (store/rooms.ts roomDrafts, kept on this device too): while there is one, the page does not
@@ -170,19 +172,22 @@ export function RoomComposer({ roomId, threadRootId = null, members, meId, onSen
   const editing = phone && !!editMsg && !editMsg.deletedAt
   // "/invite …" (not in an edit): the "@" list offers the team's people who are not here, and no "@전체"
   const command = !editing && isInvite(text)
+  // where "/invite" runs: exactly where Add people is offered for a group chat (RoomMenu.tsx, MembersDialog.tsx);
+  // elsewhere the "@" list stays the room's (the send says why nobody is added)
+  const mayInvite = !!roomNow && roomNow.kind === 'group' && !isProjectRoom(roomNow) && !roomNow.gone && !isGuestMe(me)
   const directory = usePeople((s) => s.people)
   useEffect(() => {
-    if (command && !directory) void usePeople.getState().load()
-  }, [command, directory])
-  const addable = useMemo(() => (command ? (directory ?? []).filter((p) => p.id !== meId && !members.some((m) => m.id === p.id)) : null), [command, directory, members, meId])
+    if (command && mayInvite && !directory) void usePeople.getState().load()
+  }, [command, mayInvite, directory])
+  const addable = useMemo(() => (command && mayInvite ? (directory ?? []).filter((p) => p.id !== meId && !members.some((m) => m.id === p.id)) : null), [command, mayInvite, directory, members, meId])
   // an edit keeps "@전체" or takes it out, never adds one: it notifies nobody (the server refuses it)
   const mention = useMentionMenu({ text, setText, input, members: addable ?? members, meId, initial: roomDraftMentions.get(key), everyone: addable ? null : editing ? (editMsg!.mentionsAll ? { count: others } : null) : everyone })
-  // where "/invite" runs: exactly where Add people is offered for a group chat (RoomMenu.tsx, MembersDialog.tsx)
-  const mayInvite = !!roomNow && roomNow.kind === 'group' && !isProjectRoom(roomNow) && !roomNow.gone && !isGuestMe(me)
+  mayInviteNow.current = mayInvite
   const slash = useSlashMenu({ text, setText, input, offered: mayInvite && !editing ? INVITE : NO_COMMANDS, afterPick: () => mention.inputProps.onSelect() })
   // a command's one line in the box (a refusal, or who was here already), shown while the box holds the text it was for
   const [note, setNote] = useState<{ text: string; for: string; tone: 'error' | 'info' } | null>(null)
   const [inviting, setInviting] = useState(false)
+  const invitingNow = useRef(false)
   const [asking, setAsking] = useState(false)
   // "Don't ask again" ticked on the question (saved with the send); the person said so before: no question at all
   const [noAsk, setNoAsk] = useState(false)
@@ -444,13 +449,15 @@ export function RoomComposer({ roomId, threadRootId = null, members, meId, onSen
   /** "/invite @name …": the people named are added (the call Add people makes); each refusal is one line in the box */
   const runInvite = async () => {
     const typed = text
-    const say = (words: string, tone: 'error' | 'info' = 'error', forText = typed) => setNote({ text: words, for: forText, tone })
+    if (invitingNow.current) return
+    // (a line after the server answers goes with the text in the box then: the person may have typed meanwhile)
+    const say = (words: string, tone: 'error' | 'info' = 'error', forText = latest.current) => setNote({ text: words, for: forText, tone })
     const room = roomNow
-    if (!room) return
-    if (!mayInvite) {
-      const why = isGuestMe(me) ? 'rooms.slash.notGuest' : isProjectRoom(room) ? 'rooms.slash.notProject' : room.kind === 'dm' ? 'rooms.slash.notDm' : room.kind === 'all' ? 'rooms.slash.notAll' : room.kind === 'team' ? 'rooms.slash.notChannel' : 'rooms.slash.notGuest'
+    if (!mayInvite || !room) {
+      const why = isGuestMe(me) ? 'rooms.slash.notGuest' : !room ? 'rooms.slash.notHere' : isProjectRoom(room) ? 'rooms.slash.notProject' : room.kind === 'dm' ? 'rooms.slash.notDm' : room.kind === 'all' ? 'rooms.slash.notAll' : room.kind === 'team' ? 'rooms.slash.notChannel' : 'rooms.slash.notHere'
       return say(t(why))
     }
+    invitingNow.current = true
     setInviting(true)
     try {
       // who is here and who is on the team, read now when not yet (the info's list, the people directory)
@@ -492,6 +499,7 @@ export function RoomComposer({ roomId, threadRootId = null, members, meId, onSen
       if (alreadyText) say(alreadyText, 'info', latest.current === typed ? '' : latest.current)
       input.current?.focus()
     } finally {
+      invitingNow.current = false
       setInviting(false)
     }
   }

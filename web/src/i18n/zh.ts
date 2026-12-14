@@ -5749,6 +5749,7 @@ export const zh: Record<MessageKey, string> = {
   "rooms.slash.notChannel": "加入这个频道所属的小组，就会进入这个频道。",
   "rooms.slash.notAll": "团队里的每个人都已经在这个对话里了。",
   "rooms.slash.notGuest": "访客不能添加成员。",
+  "rooms.slash.notHere": "不能向这个对话添加成员。",
   "rooms.mentionAllConfirm": "{n, plural, one {将通知#人。要发送吗？} other {将通知#人。要发送吗？}}",
   "rooms.mentionAllNoAsk": "不再询问",
   "rooms.picker.people": "成员",

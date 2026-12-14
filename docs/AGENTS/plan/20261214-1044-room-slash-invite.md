@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-14 10:44
 - Branch: `feat/room-slash-invite`
-- Status: in progress
+- Status: done
 - Where: web (rooms composer). Why: a web-only shortcut to an existing API (see docs/REPOSITORY-RULES.md)
 - Version impact: minor, a new user-facing feature (a slash command in room message boxes); no API or data change
 
@@ -58,4 +58,8 @@ command (`/usr/bin`) is sent as before. Phones: the send button runs it; the men
 
 ## Result
 
-(filled in at the end)
+Built as planned, web only (no server change: the server already writes the "invited" line). After the independent
+review: the `@` list switches to the team only where `/invite` may run; a refusal that comes back after more typing
+still shows; a neutral "can't add people here" in place of a wrong reason; `/invite` after a leading space is a
+message. Walked on a local dev copy at 1440 and 390, light and dark (slash list, people list, the invited line, already
+here, unknown name, a DM's refusal).

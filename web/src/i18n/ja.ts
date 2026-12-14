@@ -5763,6 +5763,7 @@ export const ja: Record<MessageKey, string> = {
   "rooms.slash.notChannel": "このチャンネルには、グループのメンバーが自動で入ります。",
   "rooms.slash.notAll": "チームの全員がすでにこのトークにいます。",
   "rooms.slash.notGuest": "ゲストはメンバーを追加できません。",
+  "rooms.slash.notHere": "このトークにはメンバーを追加できません。",
   "rooms.mentionAllConfirm": "{n, plural, one {#人} other {#人}}に通知されます。送信しますか？",
   "rooms.mentionAllNoAsk": "今後は確認しない",
   "rooms.picker.people": "メンバー",

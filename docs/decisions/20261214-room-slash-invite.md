@@ -21,7 +21,8 @@
     has, everyone named is here already (when some are new, they are added and the others are named), a DM, a channel
     that follows its group, the everyone room, a project's room, a guest, a guest whose one group-chat place is taken
     (Add people's words), and any other server refusal.
-  - A message that only starts with `/` (`/usr/bin is full`) is sent as a message. A command tells nobody "typing".
+  - A message that only starts with `/` (`/usr/bin is full`) is sent as a message, and so is `/invite` after a space
+    (` /invite is broken?`). Where `/invite` may not run, the `@` list stays the room's. A command tells nobody "typing".
 - **Why:** Slack's habit, one line and no dialog. Reusing Add people's call keeps one rule for who may add people.
 - **Left out:** other commands (`/remove`, `/leave`, `/topic`), `/invite` in a DM making a new group chat (Add people
   does it from the info), the AI side chat's box.

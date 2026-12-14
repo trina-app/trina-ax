@@ -10,7 +10,7 @@ import { uuidv7, type Me, type Person, type Room, type UserRef } from '@mycel/sh
 import { LOCALES, translate, useLocaleStore } from '../../src/i18n'
 import { RoomComposer } from '../../src/components/rooms/RoomComposer'
 import { isInvite, matchCommands, parseInvite, slashQuery } from '../../src/lib/roomCommands'
-import { useRooms } from '../../src/store/rooms'
+import { placeKey, roomDrafts, useRooms } from '../../src/store/rooms'
 import { usePeople } from '../../src/store/people'
 import { useSession } from '../../src/store/session'
 import { FakeElement, FakeEvent, installDom, mount as mountInDom, removeDom, type Mounted } from './dom-host'
@@ -34,8 +34,8 @@ describe('the words (lib/roomCommands.ts)', () => {
   })
 
   test('only "/invite" as a word is an invite', () => {
-    for (const s of ['/invite', '/invite @Ben', '  /Invite @Ben', '/invite\n@Ben']) expect({ s, yes: isInvite(s) }).toEqual({ s, yes: true })
-    for (const s of ['/invited', 'invite @Ben', '/usr/bin', 'hi /invite @Ben', '']) expect({ s, yes: isInvite(s) }).toEqual({ s, yes: false })
+    for (const s of ['/invite', '/invite @Ben', '/Invite @Ben', '/invite\n@Ben']) expect({ s, yes: isInvite(s) }).toEqual({ s, yes: true })
+    for (const s of ['/invited', 'invite @Ben', '/usr/bin', 'hi /invite @Ben', ' /invite is broken?', '']) expect({ s, yes: isInvite(s) }).toEqual({ s, yes: false })
   })
 
   test('picked names count as themselves; typed ones by the whole name, the longest first, not case-sensitive', () => {
@@ -67,6 +67,8 @@ let sent: { body: string }[] = []
 let invited: { userIds: string[] }[] = []
 /** what POST /api/rooms/:id/members answers instead of the room: a refusal */
 let inviteRefusal: { status: number; body: unknown } | null = null
+/** POST /api/rooms/:id/members waits for this before it answers */
+let inviteGate: Promise<void> | null = null
 
 beforeAll(() => { installDom() })
 beforeEach(() => { useLocaleStore.setState({ locale: 'en' }) })
@@ -78,6 +80,7 @@ afterEach(async () => {
   usePeople.getState().reset()
   useLocaleStore.setState({ locale })
   inviteRefusal = null
+  inviteGate = null
 })
 afterAll(() => { removeDom() })
 
@@ -102,6 +105,7 @@ async function open(o: { kind?: Room['kind']; role?: 'owner' | 'admin' | 'member
     if (init?.method === 'POST' && path === `/api/rooms/${r.id}/members`) {
       const b = JSON.parse(String(init.body))
       invited.push(b)
+      if (inviteGate) await inviteGate
       if (inviteRefusal) return json(inviteRefusal.body, inviteRefusal.status)
       return json({ ...r, memberCount: members.length + b.userIds.length })
     }
@@ -219,7 +223,11 @@ test('where Add people is not offered: no command list, and /invite says why ins
     await typeText(box, '/')
     await m.settle()
     expect({ o, list: !!m.find('slash-menu') }).toEqual({ o, list: false })
-    await typeText(box, 'invite @Dan Lee')
+    // the "@" list stays the room's: nobody it could not add
+    await typeText(box, 'invite @')
+    await m.settle()
+    expect({ o, dan: mentionRows(m).some((r) => r.includes('Dan Lee')) }).toEqual({ o, dan: false })
+    await typeText(box, 'Dan Lee')
     await key(box, 'Escape')
     await key(box, 'Enter')
     await m.until(() => note(m), `the reason for ${JSON.stringify(o)}`, WAIT)
@@ -263,4 +271,26 @@ test('in a thread too; a message that only starts with "/" is sent as before', a
   await key(box, 'Enter')
   await m.until(() => sent.length > 0, 'the message', WAIT)
   expect(sent[0]!.body).toBe('/usr/bin is full')
+}, DOM_TEST_MS)
+
+test('the box empties and its draft goes after an invite; a refusal that comes after more typing still shows', async () => {
+  const { m, box, r } = await open()
+  await typeText(box, '/invite @Dan Lee')
+  await key(box, 'Escape')
+  await key(box, 'Enter')
+  await m.until(() => box.value === '', 'the box empty', WAIT)
+  expect(roomDrafts.has(placeKey(r.id, null))).toBe(false)
+  // the server refuses (any reason) after the person typed on: the line is there, with what they typed
+  let release = () => {}
+  inviteGate = new Promise<void>((ok) => { release = ok })
+  inviteRefusal = { status: 403, body: { error: { code: 'forbidden', message: 'Not allowed here' } } }
+  await typeText(box, '/invite @Eve')
+  await key(box, 'Escape')
+  await key(box, 'Enter')
+  await m.until(() => invited.length === 2, 'the second invite on its way', WAIT)
+  await typeText(box, ' ')
+  await act(async () => { release() })
+  await m.until(() => note(m), 'the refusal', WAIT)
+  expect(note(m)!.textContent).toBe('Not allowed here')
+  expect(box.value).toBe('/invite @Eve ')
 }, DOM_TEST_MS)

@@ -5763,6 +5763,7 @@ export const es: Record<MessageKey, string> = {
   "rooms.slash.notChannel": "Las personas entran en este canal cuando entran en su grupo.",
   "rooms.slash.notAll": "Todo el equipo ya está en esta conversación.",
   "rooms.slash.notGuest": "Los invitados no pueden añadir personas.",
+  "rooms.slash.notHere": "No se pueden añadir personas a esta conversación.",
   "rooms.mentionAllConfirm": "{n, plural, one {Se avisará a # persona. ¿Enviarlo?} other {Se avisará a # personas. ¿Enviarlo?}}",
   "rooms.mentionAllNoAsk": "No volver a preguntar",
   "rooms.picker.people": "Personas",

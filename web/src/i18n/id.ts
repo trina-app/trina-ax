@@ -5807,6 +5807,7 @@ export const id: Record<MessageKey, string> = {
   "rooms.slash.notChannel": "Orang masuk ke saluran ini saat mereka masuk ke grupnya.",
   "rooms.slash.notAll": "Semua orang di tim sudah ada di percakapan ini.",
   "rooms.slash.notGuest": "Tamu tidak bisa menambah orang.",
+  "rooms.slash.notHere": "Anda tidak bisa menambah orang ke percakapan ini.",
   "rooms.mentionAllConfirm": "{n} orang akan diberi tahu. Kirim?",
   "rooms.mentionAllNoAsk": "Jangan tanya lagi",
   "rooms.picker.people": "Orang",

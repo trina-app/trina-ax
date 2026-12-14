@@ -19,9 +19,9 @@ export function slashQuery(text: string, caret: number | null): string | null {
 /** The commands whose name starts with what was typed after "/". */
 export const matchCommands = (query: string, offered: readonly RoomCommand[]): RoomCommand[] => offered.filter((c) => c.startsWith(query.toLowerCase()))
 
-/** "/invite" and a space (or only "/invite"): the box is an invite, not a message. Leading spaces are allowed, as in
- * Slack; the word is not case-sensitive. */
-export const INVITE_RE = /^\s*\/invite(?=\s|$)/i
+/** "/invite" and a space (or only "/invite") at the very start: the box is an invite, not a message. The word is not
+ * case-sensitive. A space before it sends the words as a message (" /invite is broken?"). */
+export const INVITE_RE = /^\/invite(?=\s|$)/i
 export const isInvite = (text: string): boolean => INVITE_RE.test(text)
 
 /** Where the people of an invite start in the box (right after "/invite"), or -1. */
@@ -56,13 +56,13 @@ export function parseInvite(text: string, tokens: readonly MentionToken[], peopl
     rest = rest.slice(0, tk.start) + ' '.repeat(tk.end - tk.start) + rest.slice(tk.end)
   }
   const byLength = [...people].filter((p) => p.name.trim()).sort((a, b) => b.name.length - a.name.length)
-  const lower = rest.toLocaleLowerCase()
   const parted = (i: number) => i >= rest.length || /[\s,]/.test(rest[i]!)
   let i = from
   while (i < rest.length) {
     if (/[\s,]/.test(rest[i]!)) { i++; continue }
     const at = rest[i] === '@' && mentionCanStart(rest, i) ? i + 1 : i
-    const hit = byLength.find((p) => lower.startsWith(p.name.toLocaleLowerCase(), at) && parted(at + p.name.length))
+    // (piece by piece: lower-casing a whole text can change its length and move every place after it)
+    const hit = byLength.find((p) => rest.slice(at, at + p.name.length).toLocaleLowerCase() === p.name.toLocaleLowerCase() && parted(at + p.name.length))
     if (hit) {
       add(hit.id)
       i = at + hit.name.length
