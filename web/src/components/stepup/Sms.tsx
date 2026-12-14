@@ -10,7 +10,7 @@
 // The number is never shown back beyond its last 4 digits.
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { APP_PRIVACY_PATH } from '@mycel/shared/cloud-protocol/owner-claim'
-import { parsePhoneCheckMessage, PHONE_CHECK_MESSAGE, type PhoneCheckCloseReason } from '@mycel/shared/cloud-protocol/sms'
+import type { PhoneCheckCloseReason } from '@mycel/shared/cloud-protocol/sms'
 import { callingCodeOf, phoneE164 } from '@mycel/shared/phone-countries'
 import { SERVICE_HOSTS } from '@mycel/shared/service-hosts'
 import type { SmsCheck } from '@mycel/shared/api'
@@ -25,6 +25,7 @@ import { StepFlow } from './StepFlow'
 import { FlowLink } from './FlowLink'
 import { CheckRow } from './SharedComputer'
 import { ChevronLeft } from 'lucide-react'
+import { phoneCheckListener, sendTicket } from './phone-check-frame'
 
 /** the hosting service's privacy policy (the console's page: its SMS section names the processors) */
 export const SMS_PRIVACY_URL = SERVICE_HOSTS.accountHost ? `https://${SERVICE_HOSTS.accountHost}${APP_PRIVACY_PATH}` : ''
@@ -66,26 +67,6 @@ function sendError(e: unknown, locale: ReturnType<typeof useLocale>, t: ReturnTy
 /** how long the page may take to say `ready` before the screen says it did not open */
 export const PHONE_CHECK_READY_MS = 20_000
 
-/** What one window message means for the check in the frame `frame` (at `origin`): only a message from that very
- * window, at that origin, about this check counts; anything else (another window or frame, another origin, another
- * check's nonce, not a phone-check message) is null. */
-export type PhoneCheckAction = { do: 'ticket' } | { do: 'height'; px: number } | { do: 'done' } | { do: 'closed'; reason: PhoneCheckCloseReason }
-export function phoneCheckAction(e: { source: unknown; origin: string; data: unknown }, frame: unknown, origin: string, nonce: string): PhoneCheckAction | null {
-  if (!frame || e.source !== frame || e.origin !== origin) return null
-  const m = parsePhoneCheckMessage(e.data)
-  if (!m) return null
-  if (m.event === 'ready') return { do: 'ticket' }
-  if (m.event === 'height') return { do: 'height', px: Math.min(900, Math.max(160, m.px)) }
-  if (m.event === 'done') return m.nonce === nonce ? { do: 'done' } : null
-  if (m.event === 'closed') return m.nonce === null || m.nonce === nonce ? { do: 'closed', reason: m.reason } : null
-  return null
-}
-
-/** The ticket, to the frame's window only and only at the page's origin (a frame that navigated elsewhere gets nothing). */
-export function sendTicket(win: Pick<Window, 'postMessage'>, origin: string, ticket: string): void {
-  win.postMessage({ type: PHONE_CHECK_MESSAGE, v: 1, event: 'ticket', ticket }, origin)
-}
-
 /**
  * The phone check in a frame: the hosting service's page (check.frameUrl) says `ready`, gets the ticket (only from and
  * to that frame, at its origin: never in an address), Google texts and checks the code there, and the page says
@@ -111,21 +92,16 @@ export function PhoneCheck({ check, finish, onClosed, onFailed, onTimeout, testI
   const on = useRef({ finish, onClosed, onFailed, onTimeout })
   on.current = { finish, onClosed, onFailed, onTimeout }
   useEffect(() => {
-    let finished = false
-    const listen = (e: MessageEvent) => {
-      const win = frame.current?.contentWindow
-      const act = phoneCheckAction(e, win, origin, check.nonce)
-      if (!act || !win) return
-      if (act.do === 'ticket') {
-        setReady(true)
-        sendTicket(win, origin, check.ticket)
-      } else if (act.do === 'height') setHeight(act.px)
-      else if (act.do === 'done' && !finished) {
-        finished = true
+    const listen = phoneCheckListener({
+      frame: () => frame.current?.contentWindow, origin, nonce: check.nonce,
+      ticket: (win) => { setReady(true); sendTicket(win, origin, check.ticket) },
+      height: setHeight,
+      done: () => {
         setBusy(true)
         on.current.finish(check.nonce).catch((err: unknown) => on.current.onFailed(err)).finally(() => setBusy(false))
-      } else if (act.do === 'closed' && !finished) on.current.onClosed(act.reason)
-    }
+      },
+      closed: (reason) => on.current.onClosed(reason),
+    })
     window.addEventListener('message', listen)
     return () => window.removeEventListener('message', listen)
   }, [origin, check.ticket, check.nonce])
@@ -161,7 +137,7 @@ function useCheckFlow(o: { restart: () => Promise<void>; onRefused?: () => void 
     if (reason === 'bad_ticket' && restarts.current < 1) { restarts.current++; void o.restart(); return }
     if (reason === 'cant_text' && o.onRefused) { o.onRefused(); return }
     if (reason === 'texts_off') void readMeForStepUp()
-    setError(t(reason === 'texts_off' ? 'sms.paused' : reason === 'cant_text' ? 'sms.refused' : reason === 'rate_limited' ? 'sms.tooManyLater' : 'sms.checkFailed'))
+    setError(t(reason === 'texts_off' ? 'sms.paused' : reason === 'cant_text' ? 'sms.refused' : reason === 'rate_limited' ? 'sms.tooManyLater' : reason === 'bot_check' ? 'sms.botCheck' : 'sms.checkFailed'))
   }
   const failed = (e: unknown) => {
     setCheck(null)
