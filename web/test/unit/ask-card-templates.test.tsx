@@ -89,3 +89,29 @@ test('templates of several kinds are grouped under the kind; a plain question ke
     await n.unmount()
   }
 })
+
+// team templates (decision 20261214-artifacts-team-templates): their cards come first under "Our team", with the kind's
+// icon (no preview file is asked for a team id), then the built-ins under their kind; a press answers with the team id
+test('team templates come first under "Our team"; a press answers with the team id', async () => {
+  const id = 'team:0193b7a2-0000-7000-8000-000000000001'
+  const answers: unknown[] = []
+  const req = picker({
+    options: [{ label: 'Our weekly', value: id }, ...picker().options!],
+    templates: [{ id, kind: 'slides', name: 'Our weekly', layouts: ['cover', 'update', 'closing'], team: true }, ...picker().templates!],
+  })
+  const m = await mount(<AskCard req={{ request: req }} onAnswer={async (_id, body) => void answers.push(body)} />)
+  try {
+    const group = m.find('template-group-team')!
+    expect(group.textContent).toContain('Our team')
+    const inGroup = group.querySelectorAll('[data-testid="template-option"]')
+    expect([...inGroup].map((c) => c.getAttribute('data-value'))).toEqual([id])
+    expect(inGroup[0]!.querySelector('img')).toBeNull()
+    expect([...m.container.querySelectorAll('[data-testid="template-option"]')].map((c) => c.getAttribute('data-value'))).toEqual([id, 'S1', 'S3'])
+    // the built-ins say their kind once the team's group is above them
+    expect(m.container.textContent).toContain('Slides')
+    await m.click(inGroup[0]!)
+    expect(answers).toEqual([{ kind: 'ask_user', provenance: { kind: 'typed' }, answer: id }])
+  } finally {
+    await m.unmount()
+  }
+})
