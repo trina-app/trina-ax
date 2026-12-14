@@ -391,8 +391,8 @@ export function hideNarrower(ctx: AppContext, t: ArtifactTemplate, content: Arti
  * version's content (null for a new artifact or a copy). Every well-formed binding is read as `user` and its values
  * written into its slot; a new or changed binding is pinned (`link`) to the file the saver read, after the read check
  * and the size check. Problems for what the saver cannot read or what does not fit, with exact paths; nothing else
- * changes. `dropUnreadable`: Make a copy leaves out the bindings the copier cannot open (their saved values, already
- * shown as stand-ins where the copier may not see them: tool.ts copyChecked, stay).
+ * changes. `dropUnreadable`: Make a copy leaves out the bindings the copier cannot open or that cannot be read now
+ * (failed, replaced): their slots become stand-ins (dropBind), never values without a binding.
  */
 export async function fillAtSave(ctx: AppContext, user: Principal, t: ArtifactTemplate, content: unknown, prev: ArtifactContent | null, o: { dropUnreadable?: boolean } = {}): Promise<{ content: unknown; problems: Problem[] }> {
   const bound = boundTiles(t, content)
@@ -403,6 +403,9 @@ export async function fillAtSave(ctx: AppContext, user: Principal, t: ArtifactTe
   const byLink = new Map<string, RangeAsk[]>()
   const plan: { b: Bound; tile: DashboardTile; kept: boolean }[] = []
   const rules = ctx.files.rules()
+  // Make a copy leaving a binding out: its slot becomes the stand-in, never the values without their binding (they would
+  // be the copy's own data from then on, shown wherever the copy goes, its sheet's readers no longer asked)
+  const dropBind = (tile: DashboardTile, b: Bound) => { delete tile.bind; tile.slots[b.slot] = standIn(b.spec, tile.slots[b.slot]) }
   for (const b of bound) {
     const tile = out.tiles[b.i]!
     const at = `tiles[${b.i}].bind`
@@ -425,13 +428,13 @@ export async function fillAtSave(ctx: AppContext, user: Principal, t: ArtifactTe
         r = authorize(ctx.files.fx, rules, user, bind.file, 'read')
         if (!r.exists || !r.st!.isFile()) throw new Error('none')
       } catch {
-        if (o.dropUnreadable) { delete tile.bind; continue }
+        if (o.dropUnreadable) { dropBind(tile, b); continue }
         problems.push({ path: `${at}.file`, message: `no spreadsheet you can read at "${bind.file}": bind a file the person asking can open` })
         continue
       }
       // the size before anything else touches the file (the pin hashes it)
       if (r.st!.size > BIND_FILE_MAX) {
-        if (o.dropUnreadable) { delete tile.bind; continue }
+        if (o.dropUnreadable) { dropBind(tile, b); continue }
         problems.push({ path: `${at}.file`, message: `"${bind.file}" is larger than ${BIND_FILE_MAX / 1024 / 1024} MB` })
         continue
       }
@@ -454,7 +457,7 @@ export async function fillAtSave(ctx: AppContext, user: Principal, t: ArtifactTe
     const fail = (message: string) => {
       // kept as it was: the saved values stay (as a picture already in the artifact); new: the saver fixes it
       if (kept) return
-      if (o.dropUnreadable) { delete tile.bind; return }
+      if (o.dropUnreadable) { dropBind(tile, b); return }
       problems.push({ path: at, message })
     }
     if (!r || r.kind === 'no_access') { fail(`no spreadsheet you can read at "${b.bind.file}"`); continue }

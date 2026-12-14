@@ -554,4 +554,35 @@ describe('8. what outlives today\'s readers: comment labels, copies', () => {
     expect(seen).not.toContain(HEAD)
     expect(seen).not.toContain('87123')
   })
+
+  test('a copy that leaves a binding out keeps a stand-in there, never the values: no access by the rules (a folder share only), or a read that failed', async () => {
+    resetSheetCache()
+    resetArtifactDocRestores()
+    const dir = 'users/alice/Copy data'
+    const rel = `${dir}/c.csv`
+    fs.mkdirSync(path.join(A.team, dir), { recursive: true })
+    fs.writeFileSync(path.join(A.team, rel), `Name,Note\nPro,${HEAD}\nBasic,x\n`)
+    const r = await call({ action: 'create', template: 'B1', title: 'Copy board', content: { tiles: [{ layout: 'table', w: 2, slots: { title: 'T' }, bind: { file: rel, range: 'A1:B3' } }] }, place: dir })
+    if (r.isError) throw new Error(r.text)
+    const id = (r.structured as { id: string }).id
+    expect((await share('alice', dir, { add: [{ subjectType: 'user', subjectId: 'bob' }] })).status).toBe(200)
+    // bob reads both through the folder share (the values shown to him), but a copy binds as the folder rules let him
+    const cp = await A.json(`/api/artifact-docs/${id}/copy`, { as: 'bob', ...jsonBody({}) })
+    expect(cp.status).toBe(200)
+    const copy = openDoc(A.ctx, A.toolCtx('bob'), cp.body.id).file.content as DashboardContent
+    expect(copy.tiles[0]!.bind).toBeUndefined()
+    expect(JSON.stringify(copy)).not.toContain(HEAD)
+    expect(copy.tiles[0]!.slots.table).toEqual(standIn(B1.layouts.table!.slots.table as never, {}))
+    // alice's own copy while the sheet cannot be read: the binding goes, a stand-in stays
+    setSheetReaderForTests(async () => { throw new Error('broken') })
+    try {
+      resetSheetCache()
+      resetArtifactDocRestores()
+      const mine = await A.json(`/api/artifact-docs/${id}/copy`, { as: 'alice', ...jsonBody({}) })
+      expect(mine.status).toBe(200)
+      const c2 = openDoc(A.ctx, A.toolCtx('alice'), mine.body.id).file.content as DashboardContent
+      expect(c2.tiles[0]!.bind).toBeUndefined()
+      expect(JSON.stringify(c2)).not.toContain(HEAD)
+    } finally { setSheetReaderForTests(null); resetSheetCache() }
+  })
 })

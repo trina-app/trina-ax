@@ -347,8 +347,9 @@ export async function copyChecked(ctx: AppContext, c: ToolCtx, id: string, versi
   // maskPageSource, review of #1327), as the viewer shows it to them
   // a dashboard's saved values only as the source shows them where it is now (sheet-bind.ts hideNarrower)
   const content = src.via === 'grant' && src.file.kind === 'page' ? pageForReader(ctx, c.user, src.file.content as PageContent) : src.file.kind === 'dashboard' ? hideNarrower(ctx, t, src.file.content, src.doc.path).content : src.file.content
-  // a binding the copier cannot open is left out of the copy (its saved values, or their stand-ins, stay): sheet-bind.ts
-  // fillAtSave; the copy's own place decides again what it keeps (seal)
+  // a binding the copier cannot open (or that cannot be read now) is left out of the copy, its slot a stand-in, never
+  // values without their binding: sheet-bind.ts fillAtSave dropBind; the copy's own place decides again what it keeps
+  // (seal)
   const checked = await checkWithSheets(ctx, c, t, content, null, groundingFor(ctx, c), { dropUnreadable: true })
   if (!checked.ok) {
     const at = new Set(checked.problems.map((p) => p.path))
