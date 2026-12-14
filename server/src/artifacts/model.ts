@@ -15,6 +15,7 @@ import type { Rendered } from './engine/display'
 import type { BrandTokens, LayoutProblem, Template as EngineTemplate } from './engine/template'
 import type { TypstDoc } from './engine/typst'
 import type { RoleName } from './engine/text'
+import { DEFINED_NAME, parseA1 } from '../files/a1'
 
 /** `page`: a free-form artifact (html, react, svg, mermaid, markdown, code; §4.4, PR 13, artifacts/page.ts): its source
  * and type, run in the viewer's script sandbox, made from the built-in pseudo-template `page`. */
@@ -217,7 +218,27 @@ export const BASE_BLOCKS: readonly DocBlockType[] = ['heading', 'para', 'bullets
 /** a RACI cell: empty, or letters of R, A, C, I joined by "/" ("A/R") */
 export const RACI_CELL = /^(?:[RACI](?:\/[RACI])*)?$/
 export interface DocumentContent { meta: { title: string; date: string; author: string; docNo?: string }; blocks: DocBlock[] }
-export interface DashboardContent { filters?: string[]; tiles: { layout: string; slots: SlotValues; w: number }[] }
+/** A dashboard tile's data from a spreadsheet in Drive (phase 2, artifacts/sheet-bind.ts; decision
+ * docs/decisions/20261214-artifacts-sheet-dashboards.md): the tile's `slot` (default its one number, chart or table slot)
+ * takes the cells of `range` (A1 notation or a defined name) on `sheet` (default the first) of the file at `file`.
+ * `link`: set by the server only (the file's file_shares id, its pin), never taken from the AI. */
+export interface SheetBind { slot?: string; file: string; sheet?: string; range: string; link?: string }
+export interface DashboardTile { layout: string; slots: SlotValues; w: number; bind?: SheetBind }
+export interface DashboardContent { filters?: string[]; tiles: DashboardTile[] }
+/** the slot kinds a binding fills */
+export const BINDABLE: readonly Slot['t'][] = ['number', 'chart', 'table']
+/** The slot a tile's binding fills: the one it names, or the layout's only number, chart or table slot; else why not. */
+export function boundSlotOf(l: Layout, b: Pick<SheetBind, 'slot'>): { name: string; slot: NumberSlot | ChartSlot | TableSlot } | string {
+  const data = Object.entries(l.slots).filter(([, sl]) => BINDABLE.includes(sl.t))
+  if (b.slot !== undefined) {
+    const sl = Object.hasOwn(l.slots, b.slot) ? l.slots[b.slot]! : null
+    if (!sl) return `no slot "${b.slot}" in this layout; its slots: ${Object.keys(l.slots).join(', ')}`
+    if (!BINDABLE.includes(sl.t)) return `slot "${b.slot}" is ${sl.t}: only a number, chart or table slot takes a sheet's cells`
+    return { name: b.slot, slot: sl as NumberSlot | ChartSlot | TableSlot }
+  }
+  if (data.length === 1) return { name: data[0]![0], slot: data[0]![1] as NumberSlot | ChartSlot | TableSlot }
+  return data.length ? `this layout has ${data.length} data slots (${data.map(([k]) => k).join(', ')}): name one as "slot"` : 'this layout has no number, chart or table slot to fill from a sheet'
+}
 /** The types a free-form artifact may be: those of the chat panel's pages (shared ArtifactType). */
 export const PAGE_TYPES = ['html', 'react', 'svg', 'mermaid', 'markdown', 'code'] as const
 export type PageType = (typeof PAGE_TYPES)[number]
@@ -226,6 +247,17 @@ export interface PageContent { type: PageType; source: string; language?: string
 export type ArtifactContent = SlidesContent | DocumentContent | DashboardContent | PageContent
 
 const slotsBag = z.record(z.string(), z.unknown())
+/** the spreadsheets a dashboard tile may be bound to */
+export const BIND_EXT = ['xlsx', 'xls', 'ods', 'csv', 'tsv'] as const
+/** bindings a dashboard may have at most */
+export const BIND_MAX = 20
+export const BindShape = z.object({
+  slot: z.string().trim().min(1).max(40).optional(),
+  file: DrivePath.refine((p) => (BIND_EXT as readonly string[]).includes((/\.([^./]+)$/.exec(p)?.[1] ?? '').toLowerCase()), 'a spreadsheet in Drive: .xlsx, .xls, .ods, .csv or .tsv'),
+  sheet: line(100).optional(),
+  range: z.string().trim().min(1).max(260).refine((r) => !!parseA1(r) || DEFINED_NAME.test(r), 'a range like "A1:D13" (or "B:C", "C5") or a name defined in the workbook'),
+  link: z.string().regex(/^[A-Za-z0-9_-]{22}$/).optional(),
+}).strict()
 const D = LIMITS.document
 /** The outer shape of each kind. The slots are checked against their layout afterwards (validate.ts), so a problem
  * names the slide and the slot. */
@@ -273,9 +305,12 @@ export const SHAPE = {
   }),
   dashboard: z.object({
     filters: z.array(line(40)).max(LIMITS.dashboard.filters).optional(),
-    tiles: z.array(z.object({ layout: z.string().min(1).max(40), slots: slotsBag, w: z.number().int().min(1).max(4) }).strict())
+    tiles: z.array(z.object({ layout: z.string().min(1).max(40), slots: slotsBag, w: z.number().int().min(1).max(4), bind: BindShape.optional() }).strict())
       .min(1, 'at least one tile').max(LIMITS.dashboard.tiles, `at most ${LIMITS.dashboard.tiles} tiles`),
-  }).strict(),
+  }).strict().superRefine((v, c) => {
+    const n = v.tiles.filter((t) => t.bind).length
+    if (n > BIND_MAX) c.addIssue({ code: 'custom', path: ['tiles'], message: `${n} tiles bound to a sheet, at most ${BIND_MAX}` })
+  }),
   // free-form (§4.4): the source is the page itself, run only in the viewer's script sandbox; no slot, no layout. The
   // whole file stays within ARTIFACT_MAX_BYTES (checked after the shape). A NUL never belongs in a page.
   page: z.object({

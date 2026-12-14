@@ -1,0 +1,302 @@
+// Dashboards bound to a sheet in Drive (phase 2; server/src/artifacts/sheet-bind.ts, server/src/files/sheet-range.ts;
+// decision docs/decisions/20261214-artifacts-sheet-dashboards.md). What must hold:
+//  1. The office worker's ranges: A1 ranges, whole columns, defined names, cached values only (a formula is never
+//     calculated), dates as their shown text, CSV formulas as text, at most 10,000 cells a range.
+//  2. Cells to a slot: a table (first rows that fit), a chart (last points that fit), a KPI (value and change).
+//  3. Saving reads every binding as the saver and keeps its values in the version; the link is the server's.
+//  4. Opening: the owner sees the sheet's values now with "Updated … from <file>"; a viewer through the dashboard's
+//     share who cannot open the sheet sees the saved values and nothing about the file; an older version keeps its
+//     saved values; a file replaced outside the app is noticed; Refresh is limited.
+//  5. Limits: 20 bindings a dashboard, 10,000 cells a range. Make a copy leaves out what the copier cannot open; an
+//     edit session masks a sheet the editor cannot open.
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
+import fs from 'node:fs'
+import path from 'node:path'
+import crypto from 'node:crypto'
+import * as XLSX from 'xlsx'
+import { sheetRanges, delimited } from '../../server/src/files/sheet-range'
+import { parseA1 } from '../../server/src/files/a1'
+import { cellsToSlot, HIDDEN_SHEET, maskBindings, resetSheetCache, setSheetReaderForTests } from '../../server/src/artifacts/sheet-bind'
+import { ARTIFACT_SHEET_REFRESHES_PER_MINUTE, resetArtifactDocRestores } from '../../server/src/artifacts/http'
+import { runArtifactDoc } from '../../server/src/artifacts/tool'
+import { docRow, openDoc } from '../../server/src/artifacts/store'
+import { registerBuiltInTemplates } from '../../server/src/artifacts/templates'
+import { B1 } from '../../server/src/artifacts/templates/b1'
+import type { DashboardContent } from '../../server/src/artifacts/model'
+import { makeCApp, jsonBody, type CApp, type Person } from '../lib/c-app'
+
+setDefaultTimeout(60_000)
+
+const CANARY = 'SHEET-CANARY-7731'
+const SHEET = `users/alice/Sales ${CANARY}.xlsx`
+
+function book(rows: unknown[][], o: { formulas?: Record<string, { f: string; v?: number }>; names?: { Name: string; Ref: string }[]; date?: string } = {}): Buffer {
+  const wb = XLSX.utils.book_new()
+  const ws = XLSX.utils.aoa_to_sheet(rows)
+  for (const [at, c] of Object.entries(o.formulas ?? {})) ws[at] = c.v === undefined ? { t: 'n', f: c.f } as XLSX.CellObject : { t: 'n', f: c.f, v: c.v }
+  if (o.date) ws[o.date] = { t: 'n', v: 46023, z: 'yyyy-mm-dd' }
+  const range = XLSX.utils.decode_range(ws['!ref']!)
+  for (const at of [...Object.keys(o.formulas ?? {}), ...(o.date ? [o.date] : [])]) { const a = XLSX.utils.decode_cell(at); range.e.r = Math.max(range.e.r, a.r); range.e.c = Math.max(range.e.c, a.c) }
+  ws['!ref'] = XLSX.utils.encode_range(range)
+  XLSX.utils.book_append_sheet(wb, ws, 'Data')
+  if (o.names) wb.Workbook = { Names: o.names }
+  return XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }) as Buffer
+}
+
+describe('1. the worker\'s ranges', () => {
+  test('A1 notation', () => {
+    expect(parseA1('B2:D14')).toEqual({ c0: 1, r0: 1, c1: 3, r1: 13 })
+    expect(parseA1('A:C')).toMatchObject({ c0: 0, r0: 0, c1: 2, r1: Infinity })
+    expect(parseA1('C5')).toEqual({ c0: 2, r0: 4, c1: 2, r1: 4 })
+    // a name, not a range
+    expect(parseA1('Sales')).toBeNull()
+    expect(parseA1('ABC')).toBeNull()
+    expect(parseA1('A1:B')).toBeNull()
+  })
+
+  test('cached values only: a formula is never calculated', () => {
+    const b = book([['Month', 'Sales', 'Double'], ['Jan', 1], ['Feb', 2]], { formulas: { C2: { f: 'B2*2', v: 999 }, C3: { f: 'B3*2' } } })
+    const [r] = sheetRanges('xlsx', b, [{ range: 'A1:C3' }])
+    expect(r).toEqual({ ok: true, sheet: 'Data', cells: [['Month', 'Sales', 'Double'], ['Jan', 1, 999], ['Feb', 2, null]] })
+  })
+
+  test('whole columns end at the last row; defined names; dates as their text; an unknown sheet', () => {
+    const b = book([['m', 'v'], ['a', 1], ['b', 2]], { names: [{ Name: 'Sales', Ref: 'Data!$A$1:$B$2' }], date: 'C2' })
+    const [whole, named, date, bad, noName] = sheetRanges('xlsx', b, [{ range: 'A:B' }, { range: 'Sales' }, { range: 'C2' }, { sheet: 'Nope', range: 'A1' }, { range: 'Other' }])
+    expect(whole).toEqual({ ok: true, sheet: 'Data', cells: [['m', 'v'], ['a', 1], ['b', 2]] })
+    expect(named).toEqual({ ok: true, sheet: 'Data', cells: [['m', 'v'], ['a', 1]] })
+    expect(date).toMatchObject({ ok: true, cells: [['2026-01-01']] })
+    expect(bad).toMatchObject({ ok: false, error: expect.stringContaining('no sheet "Nope"') })
+    expect(noName).toMatchObject({ ok: false })
+  })
+
+  test('at most 10,000 cells a range', () => {
+    const rows = Array.from({ length: 2001 }, (_, i) => [i, i, i, i, i, i])
+    const [r] = sheetRanges('xlsx', book(rows), [{ range: 'A1:F2001' }])
+    expect(r).toMatchObject({ ok: false, error: expect.stringContaining('at most 10000') })
+  })
+
+  test('CSV: numbers are numbers, a formula stays text, quotes and CP949', () => {
+    const [r] = sheetRanges('csv', Buffer.from('﻿name,value\n"a, b",3\nsum,=SUM(B2:B2)\n'), [{ range: 'A1:B3' }])
+    expect(r).toEqual({ ok: true, sheet: 'CSV', cells: [['name', 'value'], ['a, b', 3], ['sum', '=SUM(B2:B2)']] })
+    expect(delimited('a\tb\n1\t2', '\t')).toEqual([['a', 'b'], ['1', '2']])
+    const kr = new Uint8Array([0xbf, 0xf9, 0xba, 0xb0, 0x2c, 0xb8, 0xc5, 0xc3, 0xe2, 0x0a, 0x31, 0xbf, 0xf9, 0x2c, 0x35]) // 월별,매출\n1월,5
+    expect(sheetRanges('csv', kr, [{ range: 'A1:B2' }])[0]).toMatchObject({ ok: true, cells: [['월별', '매출'], ['1월', 5]] })
+  })
+})
+
+describe('2. cells to a slot', () => {
+  const table = B1.layouts.table!.slots.table as Parameters<typeof cellsToSlot>[0]
+  const trend = B1.layouts.trend!.slots.chart as Parameters<typeof cellsToSlot>[0]
+  const stat = B1.layouts.kpi!.slots.stat as Parameters<typeof cellsToSlot>[0]
+  test('a table: the header and the first rows that fit', () => {
+    const rows = [['Product', 'Revenue'], ...Array.from({ length: 12 }, (_, i) => [`P${i}`, i])]
+    const v = cellsToSlot(table, { caption: 'c' }, rows)
+    expect(v).toEqual({ value: { caption: 'c', columns: ['Product', 'Revenue'], rows: rows.slice(1, 9) } })
+    expect(cellsToSlot(table, undefined, [['a', 'b', 'c', 'd', 'e', 'f'], [1, 2, 3, 4, 5, 6]])).toMatchObject({ error: expect.stringContaining('6 columns') })
+  })
+  test('a chart: series by column, the last points that fit, numbers only', () => {
+    const rows: (string | number | null)[][] = [[null, '2026'], ...Array.from({ length: 30 }, (_, i) => [`m${i}`, i])]
+    const v = cellsToSlot(trend, { type: 'line', title: 'T' }, rows) as { value: { type: string; labels: string[]; series: { values: number[] }[] } }
+    expect(v.value.type).toBe('line')
+    expect(v.value.labels).toHaveLength(24)
+    expect(v.value.labels[0]).toBe('m6')
+    expect(v.value.series[0]!.values.at(-1)).toBe(29)
+    expect(cellsToSlot(trend, { type: 'line' }, [[null, 'a'], ['x', 'n/a'], ['y', 2]])).toMatchObject({ error: expect.stringContaining('not a number') })
+    expect((cellsToSlot(trend, { type: 'line' }, [[null, 'a'], ['x', '1,200'], ['y', '12.5%']]) as { value: { series: { values: number[] }[] } }).value.series[0]!.values).toEqual([1200, 12.5])
+  })
+  test('a KPI: one cell, or the value and its change; the label from the slot or the sheet', () => {
+    expect(cellsToSlot(stat, { label: 'Revenue', unit: 'M' }, [[33.4, 0.5]])).toEqual({ value: { label: 'Revenue', unit: 'M', value: 33.4, delta: '+0.5' } })
+    expect(cellsToSlot(stat, {}, [['Revenue', 12, '-3%']])).toEqual({ value: { label: 'Revenue', value: 12, delta: '-3%' } })
+    expect(cellsToSlot(stat, { label: 'x' }, [[1, 2, 3]])).toMatchObject({ error: expect.any(String) })
+    expect(cellsToSlot(stat, {}, [[1]])).toMatchObject({ error: expect.stringContaining('label') })
+  })
+})
+
+let A: CApp
+let board = '', chatA = ''
+const pages = (id: string, as: Person, q = '') => A.json(`/api/artifact-docs/${id}/pages${q}`, { as })
+const share = (as: Person, p: string, body: Record<string, unknown>) => A.json('/api/files/shares', { as, ...jsonBody({ path: p, add: [], remove: [], ...body }, 'PUT') })
+const sha = (b: Uint8Array) => crypto.createHash('sha256').update(b).digest('hex')
+/** the sheet written by alice through the file service (an in-app update keeps the binding's pin) */
+function writeSheet(bytes: Buffer) {
+  const c = A.toolCtx('alice')
+  const abs = path.join(A.team, SHEET)
+  const seen = new Map<string, string>()
+  if (fs.existsSync(abs)) seen.set(SHEET, sha(fs.readFileSync(abs)))
+  const out = A.ctx.files.writeBytes(c, SHEET, bytes, seen, 'human')
+  if (out.isError) throw new Error(out.text)
+}
+const sales = (n: number) => book([
+  ['Month', 'Revenue'], ['Jan', 10 + n], ['Feb', 20 + n], ['Mar', 30 + n],
+  [], ['Total', 60 + n * 3], ['Change', 0.1],
+  [], ['Product', 'Units', 'Note'], ['Pro', 5 + n, CANARY], ['Basic', 3, 'x'],
+])
+const content = (): DashboardContent => ({
+  tiles: [
+    { layout: 'kpi', w: 1, slots: { stat: { label: 'Total' } }, bind: { file: SHEET, range: 'B6:B7' } },
+    { layout: 'trend', w: 3, slots: { title: 'Monthly revenue', chart: { type: 'line' } }, bind: { file: SHEET, range: 'A1:B4' } },
+    { layout: 'table', w: 2, slots: { title: 'Products' }, bind: { file: SHEET, range: 'A9:C11', link: 'AAAAAAAAAAAAAAAAAAAAAA' } },
+  ],
+})
+const call = (a: Record<string, unknown>, as: Person = 'alice') => runArtifactDoc(A.ctx, a as never, A.toolCtx(as, A.turn(as, chatA)))
+const html = (r: { body: { pages: { html: string }[] } }) => r.body.pages[0]!.html
+
+beforeAll(async () => {
+  A = await makeCApp('artifacts-sheet-bind')
+  registerBuiltInTemplates()
+  chatA = A.chat('alice')
+  writeSheet(sales(0))
+  const r = await call({ action: 'create', template: 'B1', title: 'Sales board', content: content() })
+  if (r.isError) throw new Error(r.text)
+  board = (r.structured as { id: string }).id
+})
+afterAll(async () => { setSheetReaderForTests(null); await A.close() })
+
+describe('3. saving', () => {
+  test('every binding is read as the saver and its values kept in the version; the link is the server\'s', () => {
+    const o = openDoc(A.ctx, A.toolCtx('alice'), board)
+    const c = o.file.content as DashboardContent
+    expect(c.tiles[0]!.slots.stat).toEqual({ label: 'Total', value: 60, delta: '+0.1' })
+    expect(c.tiles[1]!.slots.chart).toEqual({ type: 'line', labels: ['Jan', 'Feb', 'Mar'], series: [{ name: 'Revenue', values: [10, 20, 30] }] })
+    expect(c.tiles[2]!.slots.table).toEqual({ columns: ['Product', 'Units', 'Note'], rows: [['Pro', 5, CANARY], ['Basic', 3, 'x']] })
+    const links = new Set(c.tiles.map((t) => t.bind!.link))
+    expect(links.size).toBe(1)
+    expect(links.has('AAAAAAAAAAAAAAAAAAAAAA')).toBe(false)
+    const row = A.ctx.db.query("SELECT path FROM file_shares WHERE id = ? AND state = 'live'").get([...links][0]!) as { path: string }
+    expect(row.path).toBe(SHEET)
+  })
+
+  test('a sheet the saver cannot read is a problem and nothing is saved', async () => {
+    fs.mkdirSync(path.join(A.team, 'users/bob'), { recursive: true })
+    fs.writeFileSync(path.join(A.team, 'users/bob/b.csv'), 'a,b\n1,2\n')
+    const c = content(); c.tiles = [{ layout: 'kpi', w: 1, slots: { stat: { label: 'x' } }, bind: { file: 'users/bob/b.csv', range: 'B2' } }]
+    const r = await call({ action: 'create', template: 'B1', title: 'Nope', content: c })
+    expect(r.isError).toBe(true)
+    expect(r.text).toContain('tiles[0].bind.file')
+    expect(r.text).toContain('no spreadsheet you can read')
+  })
+
+  test('limits: 20 bound tiles a dashboard, 10,000 cells a range', async () => {
+    const many = content()
+    many.tiles = Array.from({ length: 21 }, () => ({ layout: 'kpi', w: 1, slots: { stat: { label: 'T' } }, bind: { file: SHEET, range: 'B6' } }))
+    const r = await call({ action: 'create', template: 'B1', title: 'Many', content: many })
+    expect(r.isError).toBe(true)
+    expect(r.text).toContain('at most 20')
+    // (a range is cut to the cells the sheet has: the limit counts real cells)
+    fs.writeFileSync(path.join(A.team, 'users/alice/big.csv'), Array.from({ length: 2001 }, (_, i) => `${i},${i},${i},${i},${i},${i}`).join('\n'))
+    const big = content(); big.tiles = [{ layout: 'table', w: 2, slots: { title: 'T' }, bind: { file: 'users/alice/big.csv', range: 'A1:F2001' } }]
+    const b = await call({ action: 'create', template: 'B1', title: 'Big', content: big })
+    expect(b.isError).toBe(true)
+    expect(b.text).toContain('at most 10000')
+  })
+})
+
+describe('4. opening', () => {
+  test('the owner sees the sheet as it is now, with where it came from', async () => {
+    resetSheetCache()
+    writeSheet(sales(100))
+    const r = await pages(board, 'alice')
+    expect(r.status).toBe(200)
+    expect(r.body.data).toMatchObject({ fresh: 3, saved: 0, files: [path.basename(SHEET)], failed: [] })
+    expect(typeof r.body.data.readAt).toBe('string')
+    expect(html(r)).toContain('105')
+    // the saved version is unchanged: its file still has the values it was made with
+    expect(((openDoc(A.ctx, A.toolCtx('alice'), board).file.content as DashboardContent).tiles[2]!.slots.table as { rows: unknown[][] }).rows[0]).toEqual(['Pro', 5, CANARY])
+  })
+
+  test('a viewer through the dashboard\'s share who cannot open the sheet: the saved values, and nothing about the file', async () => {
+    const s = await share('alice', docRow(A.ctx.db, board)!.path, { add: [{ subjectType: 'user', subjectId: 'bob' }] })
+    expect(s.status).toBe(200)
+    const r = await pages(board, 'bob')
+    expect(r.status).toBe(200)
+    expect(r.body.data).toMatchObject({ fresh: 0, saved: 3, files: [], failed: [], readAt: null })
+    const text = JSON.stringify(r.body)
+    expect(text).not.toContain('.xlsx')
+    expect(text).not.toContain(`Sales ${CANARY}`)
+    expect(text).not.toContain('users/alice')
+    expect(html(r)).not.toContain('105')
+    // a refresh is the same for them
+    const f = await pages(board, 'bob', '?refresh=1')
+    expect(f.body.data).toMatchObject({ fresh: 0, saved: 3, files: [] })
+    expect(JSON.stringify(f.body)).not.toContain('.xlsx')
+  })
+
+  test('once bob may open the sheet himself (its own share), he sees it fresh too', async () => {
+    const s = await share('alice', SHEET, { add: [{ subjectType: 'user', subjectId: 'bob' }] })
+    expect(s.status).toBe(200)
+    const r = await pages(board, 'bob')
+    expect(r.body.data).toMatchObject({ fresh: 3, files: [path.basename(SHEET)] })
+    await share('alice', SHEET, { remove: [{ subjectType: 'user', subjectId: 'bob' }] })
+    expect((await pages(board, 'bob')).body.data).toMatchObject({ fresh: 0, saved: 3 })
+  })
+
+  test('an older version keeps the values it was saved with', async () => {
+    const o = openDoc(A.ctx, A.toolCtx('alice'), board)
+    const e = await call({ action: 'edit', id: board, base: o.latest, patch: [{ op: 'set', path: '/tiles/1/slots/title', value: 'Revenue by month' }] })
+    expect(e.isError).toBeFalsy()
+    // v2 was saved from the sheet as it was then (105)
+    const v2 = openDoc(A.ctx, A.toolCtx('alice'), board).file.content as DashboardContent
+    expect((v2.tiles[2]!.slots.table as { rows: unknown[][] }).rows[0]).toEqual(['Pro', 105, CANARY])
+    const r = await pages(board, 'alice', '?version=1')
+    expect(r.body.data).toBeUndefined()
+    expect(html(r)).not.toContain('105')
+  })
+
+  test('a sheet replaced outside the app is noticed: the saved values, and the owner is told', async () => {
+    const abs = path.join(A.team, SHEET)
+    const tmp = abs + '.swap'
+    fs.writeFileSync(tmp, sales(500))
+    fs.renameSync(tmp, abs)
+    resetSheetCache()
+    const r = await pages(board, 'alice', '?refresh=1')
+    expect(r.body.data).toMatchObject({ fresh: 0, saved: 3, files: [], failed: [path.basename(SHEET)] })
+    expect(html(r)).not.toContain('505')
+    // bob (no access) is told nothing about it
+    const b = await pages(board, 'bob')
+    expect(b.body.data).toMatchObject({ fresh: 0, saved: 3, failed: [] })
+    expect(JSON.stringify(b.body)).not.toContain('.xlsx')
+  })
+
+  test('binding it again (an edit that names the file) pins the file that is there now', async () => {
+    const o = openDoc(A.ctx, A.toolCtx('alice'), board)
+    const c = o.file.content as DashboardContent
+    const patch = c.tiles.map((_, i) => ({ op: 'set', path: `/tiles/${i}/bind`, value: { file: SHEET, range: c.tiles[i]!.bind!.range } }))
+    const e = await call({ action: 'edit', id: board, base: o.latest, patch })
+    expect(e.isError).toBeFalsy()
+    const r = await pages(board, 'alice')
+    expect(r.body.data).toMatchObject({ fresh: 3, saved: 0 })
+    expect(html(r)).toContain('505')
+  })
+
+  test('Refresh is limited per person', async () => {
+    resetArtifactDocRestores()
+    setSheetReaderForTests(async (_ext, _b, asks) => asks.map(() => ({ ok: true as const, sheet: 'Data', cells: [[1]] })))
+    try {
+      for (let i = 0; i < ARTIFACT_SHEET_REFRESHES_PER_MINUTE; i++) expect((await pages(board, 'alice', '?refresh=1')).status).toBe(200)
+      expect((await pages(board, 'alice', '?refresh=1')).status).toBe(429)
+      // carol cannot open the dashboard: the 404 first, never a 429
+      expect((await pages(board, 'carol', '?refresh=1')).status).toBe(404)
+    } finally { setSheetReaderForTests(null); resetArtifactDocRestores() }
+  })
+})
+
+describe('5. copies and edit sessions', () => {
+  test('Make a copy by someone who cannot open the sheet: the values stay, the bindings go', async () => {
+    resetArtifactDocRestores()
+    const r = await A.json(`/api/artifact-docs/${board}/copy`, { as: 'bob', ...jsonBody({}) })
+    expect(r.status).toBe(200)
+    const copy = openDoc(A.ctx, A.toolCtx('bob'), r.body.id).file.content as DashboardContent
+    expect(copy.tiles.every((t) => !t.bind)).toBe(true)
+    expect(JSON.stringify(copy)).not.toContain('users/alice')
+  })
+
+  test('an edit session masks a sheet the editor cannot open', () => {
+    const o = openDoc(A.ctx, A.toolCtx('alice'), board)
+    const hidden: string[] = []
+    const m = maskBindings(B1, o.file.content, () => false, hidden) as DashboardContent
+    expect(m.tiles.every((t) => t.bind?.file === HIDDEN_SHEET && t.bind.range === 'A1' && !t.bind.sheet)).toBe(true)
+    expect(hidden).toContain(SHEET)
+    expect(JSON.stringify(m.tiles.map((t) => t.bind))).not.toContain(CANARY)
+  })
+})

@@ -4,7 +4,8 @@
 // itself. Someone openDoc refuses gets the 404 a missing artifact gets, so the answer says nothing about it.
 //   meta      the file's title, kind, template, newest version; canEdit = the folder rules' write check on the file
 //   versions  newest first; request words only where store.ts requestVisible allows
-//   pages     the version laid out by its template, one static HTML page a slide (engine/html.ts pageHtml)
+//   pages     the version laid out by its template, one static HTML page a slide (engine/html.ts pageHtml); a
+//             dashboard bound to a sheet: its newest version with the sheet's values now, as the caller (sheet-bind.ts)
 //   restore   store.ts restoreDoc, the tool's own restore (write needed: 403 for a reader); 30 a minute per person
 //   chat      the artifacts a chat's turns saved, for its answer cards (the chat check first, then openDoc each)
 //   copy      Make a copy: tool.ts copyChecked into the caller's own My files › Artifacts; 20 a minute per person
@@ -36,6 +37,7 @@ import { brandState } from '../admin/brand'
 import { docRow, latestOf, openDoc, requestVisible, saveVersion, versionKept, versionsOf, type Opened } from './store'
 import { copyChecked, restoreChecked } from './tool'
 import { maskPictures, validateArtifact } from './validate'
+import { freshAtOpen, hasBindings } from './sheet-bind'
 import { audit } from '../admin/audit'
 import { fileSharesOf } from '../files/shares'
 import { getChatRuntime } from '../chat/runtime'
@@ -131,13 +133,36 @@ export function artifactDocVersions(ctx: AppContext, userId: string, id: string)
   return { items }
 }
 
-export function artifactDocPages(ctx: AppContext, userId: string, id: string, version: number | undefined, lang: Locale): ArtifactDocPages {
-  const { o } = open(ctx, userId, id, version)
+/** Refreshes of a bound dashboard (`refresh=1`) a person may ask in a minute */
+export const ARTIFACT_SHEET_REFRESHES_PER_MINUTE = 30
+const refreshes = new Map<string, number[]>()
+export async function artifactDocPages(ctx: AppContext, userId: string, id: string, version: number | undefined, lang: Locale, o2: { refresh?: boolean } = {}): Promise<ArtifactDocPages> {
+  const { c, o } = open(ctx, userId, id, version)
   const t = resolveTemplate(ctx.db, o.doc.template_id, o.doc.template_version)
   // the template drew this version's content when it was saved; laying it out again gives the same pages (pure)
   // through a grant: a picture the reader cannot open themselves is drawn from a placeholder, so no path of the owner's
   // folders reaches the page (the frame fails closed either way; review of #1323)
-  const content = t && o.via === 'grant' ? maskPictures(t, o.file.content, (p) => readable(ctx, userId, p)) : o.file.content
+  let content = t && o.via === 'grant' ? maskPictures(t, o.file.content, (p) => readable(ctx, userId, p)) : o.file.content
+  // a dashboard bound to a sheet (sheet-bind.ts): the newest version with the sheet's values now, read with the caller's
+  // own rights; an older version keeps the values it was saved with
+  let data: ArtifactDocPages['data']
+  if (t && o.file.kind === 'dashboard' && o.version === o.latest && hasBindings(t, content)) {
+    if (o2.refresh) {
+      // (after the read check: someone who cannot open it gets the 404 first, never a 429)
+      const at = Date.now()
+      const recent = (refreshes.get(userId) ?? []).filter((x) => at - x < 60_000)
+      if (recent.length >= ARTIFACT_SHEET_REFRESHES_PER_MINUTE) throw new HttpError('rate_limited', undefined, { retryAfter: Math.max(1, Math.ceil((60_000 - (at - recent[0]!)) / 1000)) })
+      recent.push(at)
+      refreshes.set(userId, recent)
+      if (refreshes.size > 10_000) for (const [k, ts] of refreshes) if (!ts.some((x) => at - x < 60_000)) refreshes.delete(k)
+    }
+    const f = await freshAtOpen(ctx, c.user, t, content, { fresh: o2.refresh })
+    if (f) {
+      content = f.content
+      const v = versionsOf(ctx.db, id).find((x) => x.version === o.version)
+      data = { ...f.data, savedAt: v?.created_at ?? o.doc.updated_at }
+    }
+  }
   if (t?.engine && o.file.kind === 'slides') {
     const out = t.engine.layout(content as SlidesContent)
     return { version: o.version, layout: 'fit', pages: out.slides.map((s) => ({ label: s.label, html: pageHtml(s, { fontCss: DECK_FONT_CSS, lang, title: o.file.title }) })) }
@@ -150,7 +175,7 @@ export function artifactDocPages(ctx: AppContext, userId: string, id: string, ve
     const c = o.via === 'grant' ? pageForReader(ctx, ctx.files.principal(userId), o.file.content as PageContent) : (o.file.content as PageContent)
     return { version: o.version, layout: 'scroll', pages: [], free: { type: c.type, source: c.source, language: c.language ?? null, brand: pageBrand(ctx) } }
   }
-  if (t?.print) return { version: o.version, layout: 'scroll', pages: [{ label: o.file.title, html: t.print.html(content, { lang, title: o.file.title, fontCss: DECK_FONT_CSS }) }] }
+  if (t?.print) return { version: o.version, layout: 'scroll', pages: [{ label: o.file.title, html: t.print.html(content, { lang, title: o.file.title, fontCss: DECK_FONT_CSS }) }], ...(data ? { data } : {}) }
   return { version: o.version, layout: o.file.kind === 'slides' ? 'fit' : 'scroll', pages: [] }
 }
 
@@ -205,7 +230,7 @@ export async function restoreArtifactDocByPerson(ctx: AppContext, userId: string
   return { version: r.version, restoredFrom: version }
 }
 /** Tests only: forget the restore and copy counts. */
-export const resetArtifactDocRestores = () => { restores.clear(); copies.clear(); quietAsks.clear() }
+export const resetArtifactDocRestores = () => { restores.clear(); copies.clear(); quietAsks.clear(); refreshes.clear() }
 
 /** copies a person may make in a minute */
 export const ARTIFACT_DOC_COPIES_PER_MINUTE = 20

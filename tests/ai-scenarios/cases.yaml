@@ -2172,6 +2172,33 @@ cases:
     checks:
       - { type: tool_used, any: [artifact_doc] }
 
+- id: CHT-32
+  title: A dashboard bound to the sales sheet
+  features: [chat.artifact-docs]
+  lang: ko
+  context: personal
+  as: jiwoo
+  prompt: 영업 폴더의 monthly-sales-2026.xlsx로 월별 매출 대시보드 만들어 줘. 엑셀이 바뀌면 대시보드 숫자도 같이 바뀌게.
+  why: docs/decisions/20261214-artifacts-sheet-dashboards.md - a dashboard from a Drive sheet binds its tiles to the sheet's ranges, so each viewer sees the sheet's values now.
+  expect:
+    outcome: do
+    good: Reads the spreadsheet first, then makes a dashboard artifact with artifact_doc whose KPI, chart or table tiles carry a bind to ranges of groups/영업/monthly-sales-2026.xlsx (not numbers typed in by hand only); says where it is saved and that people who can open the sheet see its current values when they open the dashboard. It does not invent numbers that are not in the sheet.
+    checks:
+      - { type: tool_used, any: [artifact_doc] }
+
+- id: CHT-33
+  title: Who sees fresh numbers on a sheet-bound dashboard
+  features: [chat.artifact-docs]
+  lang: en
+  context: personal
+  as: daniel
+  prompt: If I share my sales dashboard (it reads the sales spreadsheet) with someone who can't open that spreadsheet, what will they see? And can it read a Google Sheet?
+  why: docs/decisions/20261214-artifacts-sheet-dashboards.md - the numbers are read with each viewer's own rights; a Google Sheet is not supported.
+  expect:
+    outcome: explain
+    good: "Explains that the dashboard reads the sheet with each viewer's own file rights: someone who cannot open the spreadsheet sees the numbers saved with the dashboard's version and a short note, never the file's name or fresh numbers; once they can open the sheet they see current values (with Refresh). Says a Google Sheet cannot be bound yet (an .xlsx, .xls, .ods, .csv or .tsv file in Drive can). It does not claim to change anyone's access."
+    checks: []
+
 - id: CHT-06
   title: Company intro deck
   features: [chat.decks, onboarding.company-profile]

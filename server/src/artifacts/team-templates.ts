@@ -221,6 +221,8 @@ export function scrubSample(base: ArtifactTemplate, content: ArtifactContent): A
   const rows = base.kind === 'slides' ? (c as SlidesContent).slides : base.kind === 'dashboard' ? (c as DashboardContent).tiles : []
   for (const r of rows) {
     if ('notes' in r) delete (r as { notes?: string }).notes
+    // a tile bound to a sheet (artifacts/sheet-bind.ts): the sample keeps the values, never the file, its path or its link
+    if ('bind' in r) delete (r as { bind?: unknown }).bind
     const l = base.layouts[r.layout]
     if (!l) continue
     for (const [name, slot] of Object.entries(l.slots)) {
