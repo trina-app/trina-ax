@@ -1,0 +1,74 @@
+# Dashboard artifacts read their numbers from a sheet in Drive
+
+- Date (UTC): 2026-12-14 13:48
+- Branch: `feat/artifacts-sheet-dashboards`
+- Status: in progress
+- Where: server/src/artifacts (C), server/src/files (the office worker's new mode), shared/src/api/artifact-docs.ts,
+  web/src/pages/ArtifactView.tsx, web/src/i18n. Why: phase 2 of docs/design/artifacts.md (§11 phase 2 table, "Dashboard
+  data from a Drive sheet (read with the viewer's rights, refresh on open)").
+- Version impact: minor. A new feature (bound dashboards, an optional `data` field on the pages answer and an optional
+  `refresh` query); nothing old changes shape.
+
+## Goal
+
+A dashboard (B1, B2) holds its numbers in its content, typed by the AI. People keep the numbers in a spreadsheet. With
+this change a dashboard's KPI tiles, charts and tables can be bound to a range of an .xlsx, .csv or .tsv file in the
+team drive: whoever opens the dashboard sees the sheet's values as they are now, read with their own file rights, with
+a line "Updated <time> from <file>" and a Refresh button. Someone who cannot open the sheet sees the values saved with
+the version and a quiet note, never the file's name.
+
+## Scope
+
+In:
+1. Content: a dashboard tile may carry `bind: { slot, file, sheet?, range }` (A1 range or a defined name). Limits: 20
+   bindings a dashboard, 10,000 cells a binding, 16 MiB a file, 10 s a read. The server adds `link`, the file's
+   `file_shares` id: the pin (it follows moves, takes in-app updates, and goes dead when another file takes the path).
+2. Reading: a new office worker mode `sheet-range` (isolated child process, SheetJS on the zip-checked bytes, cached
+   values only, formulas never calculated). Cells map to a table (header row + rows), a chart (first column labels,
+   other columns series) or a number (one cell, or two: value and change).
+3. Saving (create, edit, restore, an edit session, Make a copy): the server reads every binding as the person saving
+   and writes the values into the slots, so each version keeps the numbers it was made with (exports, thumbnails and
+   history stay reproducible). A binding the saver cannot read is a problem, except one kept unchanged from the
+   version before (as kept pictures). Make a copy drops bindings the copier cannot read.
+4. Opening: the newest version of a bound dashboard is drawn with fresh values per viewer (folder rules as the viewer,
+   never the artifact's keeper, never a grant); the pages answer says `data` (read time, the files read, how many
+   bindings kept their saved values, files replaced). `?refresh=1` reads again (30 a minute a person). Older versions
+   show their saved values.
+5. The AI: `artifact_doc` takes `bind` on dashboard tiles; description and the templates listing say how.
+6. Edit sessions mask a binding's path the editor cannot read; team template samples drop bindings.
+7. Web: the line, the Refresh button and the note above the dashboard; five app languages (+ English).
+
+Out: Google Sheets (only a per-person AI connector exists, no Drive file the file service reads; a follow-up), Excel
+tables by name (SheetJS reads defined names only), reading a sheet shared to the viewer by a grant (folder rules only).
+
+## Steps
+
+1. Plan (this file), decision, changes file.
+2. `server/src/files/sheet-range.ts` worker mode + registration; `server/src/artifacts/sheet-bind.ts` (schema, mapping,
+   reads, cache, fill at save, fresh at open).
+3. model.ts / validate.ts: `bind` in the dashboard shape and checks; tool.ts, http.ts, team-templates.ts wiring.
+4. Contract (`data`, `refresh`), route, `bun run docs:api`.
+5. Web viewer line + i18n.
+6. Tests: unit (mapping, limits, formulas, swapped file, no-access, share link), security (alice-only canary sheet),
+   AI scenarios (next CHT ids).
+7. Screenshots with the web mock server.
+
+## Decisions
+
+- New: [docs/decisions/20261214-artifacts-sheet-dashboards.md](../../decisions/20261214-artifacts-sheet-dashboards.md).
+
+## Risks
+
+- No migration (the pin is a `file_shares` row, like the artifact's own access request makes one).
+- Security: fresh values only with the viewer's own folder rules; no name or path to someone who cannot read the
+  sheet; untrusted spreadsheet bytes only in the isolated worker.
+- Five languages for the new strings; phone width for the line.
+
+## Tests
+
+`bun run typecheck`, `bun run check:prepush`, `bun run check:i18n`, `bun run check:docs`, the artifacts unit tests,
+the new security test, the matrix route coverage.
+
+## Result
+
+(at the end)
