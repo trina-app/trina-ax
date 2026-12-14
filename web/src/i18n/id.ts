@@ -9108,7 +9108,7 @@ export const id: Record<MessageKey, string> = {
   "artifactDoc.comments.apply": "Terapkan dengan AI",
   "artifactDoc.comments.applyHint": "Kirim komentar ini ke AI sebagai permintaan perubahan Anda.",
   "artifactDoc.comments.applySent": "Terkirim ke AI. Anda dapat mengikutinya di Minta perubahan.",
-  "artifactDoc.comments.alreadyApplied": "AI sudah menerapkan komentar ini.",
+  "artifactDoc.comments.alreadyApplied": "AI sedang menerapkan komentar ini.",
   "artifactDoc.comments.alreadyDone": "AI sudah menerapkan komentar ini.",
   "artifactDoc.comments.notShared": "Belum dibagikan",
   "artifactDoc.comments.appliedQueued": "Menunggu AI",

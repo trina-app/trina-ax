@@ -103,6 +103,8 @@ export function ArtifactComments({ id, kind, state, latest, shown, page, meId, c
         : reason === 'outside' ? t('artifactDoc.outside')
         : errorText(e, locale, t('error.network'))
       toast({ level: 'error', text })
+      // applied meanwhile (another tab or person): show it as it is now, without the button
+      if (reason === 'already_done' || reason === 'already_applied') void onReload().catch(() => {})
     } finally {
       setBusy(null)
     }
