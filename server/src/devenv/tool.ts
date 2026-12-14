@@ -117,7 +117,7 @@ export const srtShellDescription = (preview: boolean) => 'Run a shell command in
   + 'node_modules, .venv and build output are in that folder and use team disk. '
   + 'The network reaches only allowed sites (npm, PyPI, GitHub, the team\'s sites and the sites this person allowed), or nothing (the team setting No network). '
   + 'A site that is not allowed answers HTTP 403 (curl: "CONNECT tunnel failed, response 403"). Set request_sites to the host names a command needs (up front, or again with the same command after a 403): the person is asked once on a card, and the command runs when they allow it. Never ask for an IP address, localhost or the team server; those stay blocked. '
-  + 'There are NO credentials: git push, npm publish and other commands that need a login do not work; tell the person to do them on their own computer. '
+  + 'There are NO credentials: git push, npm publish and other commands that need a login do not work, and neither does a CLI\'s own login (x auth login: it waits for a browser on this machine). For a service the person wants to use, sign in through its MCP connector on the server instead (connect_service with the service\'s name when it is in the app\'s list); tell the person to do a login on their own computer only when the service has no such connector. '
   + 'You cannot change .git/config or .git/hooks, and git runs no repository hooks here. '
   + devServerText(preview)
   + 'For a long command (a render, a large build) use job=true: the call returns at once; if other jobs of the team run, it waits in a queue. '
@@ -139,7 +139,7 @@ export const sharedShellDescription = (project: boolean) => 'Run a shell command
   + finishedFileText(previewReady())
   + 'The network reaches only allowed sites (npm, PyPI, GitHub, the team\'s sites and the sites this person allowed), or nothing (the team setting No network). '
   + 'A site that is not allowed answers HTTP 403 (curl: "CONNECT tunnel failed, response 403"). Set request_sites to the host names a command needs (up front, or again with the same command after a 403): the person is asked once on a card, and the command runs when they allow it. Never ask for an IP address, localhost or the team server; those stay blocked. '
-  + 'There are NO credentials, and commands that need a login (git push, npm publish, ssh ...) are refused here: tell the person to do them on their own computer. '
+  + 'There are NO credentials, and commands that need a login (git push, npm publish, ssh ...) are refused here: tell the person to do them on their own computer. A service the person wants to use signs in through its MCP connector on the server (connect_service), not a CLI login. '
   + PUBLIC_CLONE_TEXT
   + 'Jobs and dev servers run here too, with the same folders: everyone in this chat sees their results, and they stop when the people of this chat or what they may open change. '
   + 'You cannot change .git/config or .git/hooks, and git runs no repository hooks here. '

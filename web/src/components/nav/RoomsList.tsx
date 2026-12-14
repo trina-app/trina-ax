@@ -12,7 +12,6 @@ import { isPrivateChannel, isProjectRoom, pinnedRooms, roomBadge, roomCounts } f
 import { RoomIcon, RoomName, useRoomTitle } from '../rooms/RoomIcon'
 import { RoomMenu, useRowMenu } from '../rooms/RoomMenu'
 import { CountPill } from '../CountPill'
-import { PresenceText } from '../Presence'
 import { dragRow, SectionAddButton } from './NavFolders'
 import { ChannelsAddMenu } from './SidebarSections'
 import { PeoplePicker } from '../rooms/PeoplePicker'
@@ -20,11 +19,13 @@ import { useMe } from '../../store/session'
 import { isGuestMe } from '../../lib/guests'
 import { rowBox, rowName } from '../list/List'
 
-/** The kinds' sections of the 대화 list, in this order: channels (전체, the groups' rooms and the named group rooms, which
- * are private channels), then projects (each team project's own chat room: docs/decisions/20261121-sidebar-projects-group.md),
- * then direct messages (1:1s and the unnamed group rooms, as Slack lists group DMs:
- * docs/decisions/20261116-sidebar-channels-dms.md, docs/decisions/20261117-named-groups-private-channels.md). */
-export const ROOM_SECTIONS = ['team', 'project', 'dm'] as const
+/** The kinds' sections of the 대화방 list, in this order: projects first (each team project's own chat room:
+ * docs/decisions/20261121-sidebar-projects-group.md; first since the owner's 2026-12-09 review, as project rooms are the
+ * ones never hidden: docs/decisions/20261209-simple-member-ui.md), then channels (전체, the groups' rooms and the named
+ * group rooms, which are private channels), then direct messages (1:1s and the unnamed group rooms, as Slack lists group
+ * DMs: docs/decisions/20261116-sidebar-channels-dms.md, docs/decisions/20261117-named-groups-private-channels.md). The
+ * computer's panel and the phone's 대화방 tab both follow it (panels/RoomsByKind.tsx withKinds). */
+export const ROOM_SECTIONS = ['project', 'team', 'dm'] as const
 export type RoomSection = (typeof ROOM_SECTIONS)[number]
 export const SECTION_WORD = { team: 'rooms.section.team', project: 'rooms.section.project', dm: 'rooms.section.dm' } as const
 /** A project's room by its flag (Room.projectRoom, told to every member: one who cannot open the project's folder now has
@@ -157,8 +158,6 @@ export function RoomRow({ room, onNavigate, section }: { room: Room; onNavigate:
             'flex items-center gap-2 rounded-lg px-3 hover:bg-hover pointer-coarse:select-none pointer-coarse:[-webkit-touch-callout:none]',
             rowBox,
             'pointer-fine:group-hover:pr-9 group-has-[:focus-visible]:pr-9 group-has-[[aria-expanded=true]]:pr-9 group-has-[[aria-expanded=true]]:bg-hover',
-            // the ring of a DM's online dot takes the row's colour (index.css .presence-dot)
-            '[--presence-bg:var(--c-subtle)] hover:[--presence-bg:var(--c-hover)] aria-[current=page]:[--presence-bg:var(--c-hover)] group-has-[[aria-expanded=true]]:[--presence-bg:var(--c-hover)]',
             isActive && 'bg-hover',
             rowName({ selected: isActive, unread: bold }),
           )
@@ -168,12 +167,11 @@ export function RoomRow({ room, onNavigate, section }: { room: Room; onNavigate:
         {({ isActive }) => (
           <>
             {/* an unnamed group room: its people's faces (FaceStack), ringed in the row's colour; a named one: a lock */}
-            <RoomIcon room={room} size={20} presence faces on="subtle" selected={isActive} />
+            <RoomIcon room={room} size={20} faces on="subtle" selected={isActive} />
             {/* a long name is cut; the whole of it on hover */}
             <span className="truncate" title={title}>
               <RoomName room={room} />
             </span>
-            {room.kind === 'dm' && room.peers[0] && <PresenceText userId={room.peers[0].id} />}
             <GroupCount room={room} />
             {room.muted && (
               <>

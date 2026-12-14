@@ -16,7 +16,9 @@
 //                   callers from the internet (through the relay or the office internet address) get 404, like
 //                   /api/health gives them no version; never stored by a cache. LICENSE, NOTICE and the package notices
 //                   stay public.
-//   a missing file with an extension: 404 (never the app page as an icon, image or script)
+//   a missing /assets/ file: from the web folder of another build this server keeps (app/versions/<v>/web), so a tab
+//                   opened before an update keeps loading its lazy parts; else, as any missing file with an
+//                   extension: 404 (never the app page as an icon, image or script)
 //   everything else index.html with the app's Content-Security-Policy (no-cache, so a new build shows up)
 // In dev without a build, it points to the Vite dev server (bun run --cwd web dev, port 19140) instead.
 import path from 'node:path'
@@ -28,7 +30,7 @@ import { fromOutside } from '../http/tunnel'
 import type { AppContext } from '../context'
 import type { RouteModule } from './module'
 import { downloadRoute } from './downloads'
-import { isNoticeIndex, serveWeb, type WebOptions } from './web-static'
+import { cachedOlderWebRoots, isNoticeIndex, serveWeb, type WebOptions } from './web-static'
 import { readTeamIcon } from '../admin/team-icon'
 import { downloadsDirOf } from '../system/windows-app'
 
@@ -40,12 +42,16 @@ export const webRoutes: RouteModule = {
   name: 'web',
   owner: 'D',
   register(kit, ctx) {
+    const dist = envDist() ?? WEB_DIST_DEFAULT
     const opts: WebOptions = {
-      dist: envDist() ?? WEB_DIST_DEFAULT,
+      dist,
       // a free-roam demo instance never shows the developer's page (docs/decisions/20261119-demo-free-roam-a.md)
       dev: ctx.config.mode === 'dev' && !isFreeRoam(ctx.config),
       devPort: ctx.config.listen.port,
       teamIcon: () => readTeamIcon(ctx.config.dataDir),
+      // the builds kept besides this one: a tab opened before the last update still loads its lazy parts (asked only
+      // for a missing /assets/ file; the list is kept 30 s and while app/current points to the same build)
+      older: cachedOlderWebRoots(dist),
     }
     const downloads = downloadsDirOf(ctx.config.dataDir)
     kit.raw('GET', '*', async (c, next) => {

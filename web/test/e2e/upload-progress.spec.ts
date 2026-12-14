@@ -299,6 +299,25 @@ test.describe('without the service worker', () => {
     await expect(row.getByRole('alert')).toContainText('저장 공간')
   })
 
+  test('a picked file the browser cannot read: the row says so, not "could not reach the team server" (QA 12-11)', async ({ page, browserName }) => {
+    test.skip(browserName !== 'chromium', 'a file picked by path is a Chromium (DevTools) tool')
+    await reset(page)
+    await signIn(page)
+    await page.goto('/files?path=marketing')
+    await expect(page.getByTestId('files-input')).toBeAttached()
+    let sent = 0
+    page.on('request', (r) => { if (/\/api\/files\/upload/.test(r.url())) sent++ })
+    // what a browser automation's "upload <path>" does: the input gets a path, and the file is gone when the page reads it
+    const cdp = await page.context().newCDPSession(page)
+    const { root } = await cdp.send('DOM.getDocument', { depth: -1, pierce: true })
+    const { nodeId } = await cdp.send('DOM.querySelector', { nodeId: root.nodeId, selector: '[data-testid="files-input"]' })
+    await cdp.send('DOM.setFileInputFiles', { nodeId, files: [path.join(test.info().outputDir, 'gone.pdf')] })
+    const row = page.locator(ROW)
+    await expect(row.getByRole('alert')).toContainText('이 파일을 읽을 수 없어요')
+    await expect(row).not.toContainText('팀 서버에 연결하지')
+    expect(sent).toBe(0)
+  })
+
   test('sign-out: the next person in this tab sees no row of the last one', async ({ page }) => {
     await reset(page)
     await signIn(page)

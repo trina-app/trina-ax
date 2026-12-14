@@ -499,6 +499,22 @@ export function openHome(navigate: (to: string) => void, user: string, o: { drop
   navigate(compose ? '/new' : '/')
 }
 
+/**
+ * A page of 트리나's opened from another tab's screen (a file's 트리나에게 묻기 in 드라이브: phone review 12-11). On a
+ * phone whose stack is another tab's it is a switch to 트리나 at its root first, then `to` there, so the bar marks 트리나
+ * and the tab left keeps its own stack (a tap on 드라이브 shows 드라이브 again, not 트리나's page). Elsewhere a
+ * navigation to `to`.
+ */
+export function openOnAi(navigate: (to: string) => void, user: string, to: string) {
+  const tab = stackNow()?.tab
+  if (made && isPhone() && tab && tab !== 'ai') {
+    made.switchTab('ai', user, { root: true })
+    if (to !== TAB_ROOT.ai) navigate(to)
+    return
+  }
+  navigate(to)
+}
+
 /** The signed-in app shows its first entry (components/BottomTabs.tsx): see ScreenHistory.settleOpened. */
 export const settleOpened = () => made?.settleOpened()
 

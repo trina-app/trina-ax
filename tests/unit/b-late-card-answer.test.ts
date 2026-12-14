@@ -22,6 +22,7 @@ import { CHANGED_MARK, declined, sameCard } from '../../server/src/chat/open-que
 import { ALWAYS_VALUE } from '../../server/src/chat/always-allow'
 import { tr } from '../../server/src/chat/i18n'
 import { updateTeamSettings } from '../../server/src/admin/settings'
+import { strictSharedChats } from '../lib/strict-shared'
 
 setDefaultTimeout(90_000)
 
@@ -40,6 +41,8 @@ const put = (rel: string, body = 'x\n') => { const abs = path.join(h.ctx.files.f
 
 beforeAll(async () => {
   h = await startHarness({ name: 'b-late-card-answer', askUserTimeoutMs: 1500, stallTimeoutMs: 60_000, safetyCardsWait: true })
+  // the strict shared-chat rules are the subject here (a chat only one person wrote in: tests/unit/g-solo-chat.test.ts)
+  strictSharedChats(h.ctx.db)
   // the contract's group ids (and a team room's groupId) are UUIDv7; the fixture's are short
   db().exec('PRAGMA foreign_keys = OFF')
   for (const g of ['marketing', 'finance']) {
@@ -256,7 +259,9 @@ describe('a room post card', () => {
     // (the recipient not named in the person's own words, so the post card shows: a named one from their own folder
     // goes without a card since docs/decisions/20261123-do-then-undo.md)
     const w = await askAndWait(chatId, `Send the sum to my teammate\n${fake({ tool: 'read', args: { file_path: 'users/alice/QA-late/note.txt' } }, { tool: 'post_to_room', args: { room: 'Bob Lee', text }, sayResult: true })}`)
-    expect(w.card.question).toContain("can't see some of the sources")
+    // (no line about sources some people cannot see since docs/decisions/20261210-answer-share-just-sends.md)
+    expect(w.card.question).toContain('Bob Lee')
+    expect(w.card.question).not.toContain("can't see some of the sources")
     expect(dmHas()).toBe(0)
     await Bun.sleep(1800)
     expect((await post(w.turnId, w.card.requestId, w.card.options![0]!.value)).status).toBe(204)

@@ -44,12 +44,16 @@ async function withGoogle(page: Page) {
 }
 /** "Let Trina use your Chrome" (optional): on a computer only (docs/decisions/20261130-chrome-extension-guide.md) */
 const chromeRow = (width: number) => (width === 1440 ? ['member-welcome-chrome'] : [])
+/** This computer's files (optional): a computer only; a phone-width window has no desktop-app step (launch walk P11,
+ * MemberWelcome.tsx FilesRow) */
+const filesRow = (width: number) => (width === 1440 ? ['member-welcome-files'] : [])
 const rows = (page: Page) => page.getByTestId('member-welcome-rows').locator(':scope > li').evaluateAll((els) => els.map((e) => e.getAttribute('data-testid')))
 
 for (const width of [1440, 390] as const) {
   test.describe(`${width}`, () => {
     test.use({ viewport: { width, height: width === 390 ? 844 : 900 }, locale: 'en-US' })
     const chrome = chromeRow(width)
+    const files = filesRow(width)
     // Home scrolls inside itself: a phone's shot takes a taller window so the whole card is in it
     const shot = async (page: Page, name: string) => {
       if (!dir) return
@@ -82,7 +86,7 @@ for (const width of [1440, 390] as const) {
       await expect(page.getByTestId('member-welcome-line')).toHaveText('These are just for you.')
       await expect(page.getByTestId('member-welcome-setup-text')).toHaveText(/^Continue team setup · \d\/\d$/)
       await expect(page.getByTestId('member-welcome-progress')).toHaveText('Get started · 0 of 2 required')
-      expect(await rows(page)).toEqual(['member-welcome-tools', 'member-welcome-ask', 'member-welcome-photo', ...chrome, 'member-welcome-files'])
+      expect(await rows(page)).toEqual(['member-welcome-tools', 'member-welcome-ask', 'member-welcome-photo', ...chrome, ...files])
       // one thing: no standalone setup row, no list-panel row on Home, no goal, no "Ready in your team"
       await expect(page.getByTestId('welcome-resume')).toHaveCount(0)
       await expect(page.getByTestId('setup-row')).toHaveCount(0)
@@ -127,10 +131,12 @@ for (const width of [1440, 390] as const) {
       await expect(page.getByTestId('member-welcome-line')).toHaveText('The team is set up. These are just for you.')
       await expect(page.getByTestId('member-welcome-progress')).toHaveText('Get started · 0 of 2 required')
       await expect(page.getByTestId('member-welcome-setup')).toHaveCount(0)
-      expect(await rows(page)).toEqual(['member-welcome-tools', 'member-welcome-ask', 'member-welcome-photo', ...chrome, 'member-welcome-files'])
-      // this browser (Windows): the files row opens the desktop app
-      await expect(page.getByTestId('member-welcome-files')).toContainText('Open the desktop app')
-      await expect(page.getByTestId('member-welcome-open-app')).toHaveAttribute('href', '/open-app')
+      expect(await rows(page)).toEqual(['member-welcome-tools', 'member-welcome-ask', 'member-welcome-photo', ...chrome, ...files])
+      if (files.length) {
+        // this browser (Windows): the files row opens the desktop app
+        await expect(page.getByTestId('member-welcome-files')).toContainText('Open the desktop app')
+        await expect(page.getByTestId('member-welcome-open-app')).toHaveAttribute('href', '/open-app')
+      } else await expect(page.getByTestId('member-welcome-open-app')).toHaveCount(0)
       await expect(page.getByTestId('my-tools')).toBeVisible()
       await expect(page.getByTestId('my-tools-item').first()).toBeVisible()
       await expect(page.getByTestId('team-goal')).toHaveCount(0)
@@ -142,12 +148,11 @@ for (const width of [1440, 390] as const) {
       await page.getByTestId('member-welcome-hide').click()
       await expect(c).toHaveCount(0)
       await expect(page.getByTestId('team-goal')).toBeVisible()
-      // Settings › Profile brings it back
+      // Settings › Profile brings it back, any time, and opens Home with it (QA #75, CardHide.tsx MySetupShowAgain)
       await page.goto('/settings/profile')
-      await expect(page.getByTestId('profile-my-setup-show')).toHaveText('Show my setup on Home again')
+      await expect(page.getByTestId('profile-my-setup-show')).toHaveText('Show the welcome tour again')
       await page.getByTestId('profile-my-setup-show').click()
-      await expect(page.getByTestId('profile-my-setup')).toHaveCount(0)
-      await page.goto('/')
+      await expect.poll(() => new URL(page.url()).pathname).toBe('/')
       await expect(page.getByTestId('member-welcome')).toHaveAttribute('data-kind', 'owner')
       await expect(page.getByTestId('team-goal')).toHaveCount(0)
     })
@@ -167,7 +172,7 @@ for (const width of [1440, 390] as const) {
       await expect(page.getByTestId('member-welcome-line')).toHaveText("Olga Berg invited you · 4 people are here · You're in Everyone")
       await expect(page.getByTestId('member-welcome-rooms')).toHaveAttribute('href', '/rooms')
       await expect(page.getByTestId('member-welcome-progress')).toHaveText('Get started · 0 of 3 required')
-      expect(await rows(page)).toEqual(['member-welcome-tools', 'member-welcome-hi', 'member-welcome-ask', 'member-welcome-photo', ...chrome, 'member-welcome-files'])
+      expect(await rows(page)).toEqual(['member-welcome-tools', 'member-welcome-hi', 'member-welcome-ask', 'member-welcome-photo', ...chrome, ...files])
       // every tool has its own Connect (or says it is connected)
       const items = page.getByTestId('my-tools-item')
       await expect(items.first()).toBeVisible()

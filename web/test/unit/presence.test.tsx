@@ -5,9 +5,8 @@
 // - lib/realtime.ts: the `presence` control frame reaches onPresence (it is no event: no seq is taken); this window's
 //   own `presence` frame is never queued while disconnected (a browser result still is).
 // - store/presence.ts: the whole list replaces, changes merge, offline takes a person out.
-// - components/Presence.tsx and RoomIcon: a filled dot while online, a hollow one while away, none while offline; the
-//   words after the name for screen readers (offline only where asked) and as a tooltip on a computer; a DM's picture
-//   has the dot, a group chat's and the AI's never.
+// - no dot on any picture (Phase 1b of docs/decisions/20261209-simple-member-ui.md removed them from the screen; the
+//   window's activity above still quiets pushes).
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test'
 import { act } from 'react'
 import { MemoryRouter } from 'react-router-dom'
@@ -15,12 +14,10 @@ import type { Room, WindowActivity } from '@mycel/shared/api'
 import { ActivityTracker, IDLE_AFTER_MS, type ActivityEnv } from '../../src/lib/presence'
 import { readPresence, RealtimeClient, type Timers, type WsLike } from '../../src/lib/realtime'
 import { usePresence } from '../../src/store/presence'
-import { PresenceFace, PresenceText } from '../../src/components/Presence'
 import { RoomIcon } from '../../src/components/rooms/RoomIcon'
 import { AiFace } from '../../src/components/rooms/AiFace'
-import { TOOLTIP_DELAY_MS } from '../../src/components/Tooltip'
 import { useLocaleStore } from '../../src/i18n'
-import { FakeEvent, installDom, mount, removeDom } from './dom-host'
+import { installDom, mount, removeDom } from './dom-host'
 
 class FakeTimers implements Timers {
   t = 0
@@ -296,84 +293,23 @@ const room = (kind: Room['kind'], peers = [BOB]) => ({
   id: '01900000-0000-7000-8000-0000000000d1', kind, name: kind === 'group' ? '디자인 리뷰' : null, peers, memberCount: peers.length + 1,
 }) as unknown as Room
 const set = (state: 'online' | 'away' | 'offline') => act(() => usePresence.getState().apply({ type: 'presence', full: true, people: state === 'offline' ? [] : [{ id: 'bob', state }] }))
-const fire = (el: unknown, type: string, o: Record<string, unknown> = {}) => act(() => { (el as { dispatchEvent: (e: unknown) => void }).dispatchEvent(Object.assign(new FakeEvent(type, { bubbles: true, cancelable: true }), o)) })
 
-describe('the dot (components/Presence.tsx)', () => {
-  test('online: a filled dot; away: a hollow one; offline: none; the words after the name', async () => {
-    const page = await mount(<span data-testid="row"><PresenceFace user={BOB} size={20} /><span>Bob</span><PresenceText userId="bob" /></span>)
-    try {
-      const face = () => page.get('presence-face')
-      expect(face().getAttribute('data-presence')).toBe('offline')
-      expect(page.find('presence-dot')).toBeNull()
-      // in a list, offline is not said
-      expect(page.find('presence-text')).toBeNull()
-      await set('online')
-      expect(face().getAttribute('data-presence')).toBe('online')
-      const dot = page.get('presence-dot')
-      expect(dot.getAttribute('data-presence-dot')).toBe('online')
-      expect(dot.getAttribute('class')).toContain('presence-dot')
-      // 8 px on a 20 px picture, on its lower right
-      expect((dot as unknown as { style: { width: string } }).style.width).toBe('8px')
-      expect(dot.getAttribute('class')).toContain('-right-px')
-      // the picture says nothing itself: the name and the words after it do
-      expect(face().getAttribute('aria-hidden')).toBe('true')
-      expect(page.get('row').textContent).toBe('BBob, 접속 중')
-      await set('away')
-      expect(page.get('presence-dot').getAttribute('data-presence-dot')).toBe('away')
-      expect(page.get('presence-text').textContent).toBe(', 자리 비움')
-      await set('offline')
-      expect(page.find('presence-dot')).toBeNull()
-    } finally { await page.unmount() }
-  })
-
-  test('10 px on a 32 px picture; offline is said where asked (a header, a member list); five languages', async () => {
-    await set('online')
-    const page = await mount(<span><PresenceFace user={BOB} size={32} /><PresenceText userId="bob" offline /></span>)
-    try {
-      expect((page.get('presence-dot') as unknown as { style: { width: string } }).style.width).toBe('10px')
-      await set('offline')
-      expect(page.get('presence-text').textContent).toBe(', 오프라인')
-      for (const [l, words] of [['en', 'Offline'], ['id', 'Offline'], ['ja', 'オフライン'], ['es', 'Desconectado']] as const) {
-        await act(() => useLocaleStore.setState({ locale: l }))
-        expect(page.get('presence-text').textContent).toBe(`, ${words}`)
-      }
-    } finally {
-      useLocaleStore.setState({ locale: 'ko' })
-      await page.unmount()
-    }
-  })
-
-  test('on a computer the state is the picture\'s tooltip; none while offline', async () => {
-    media(true)
-    await set('away')
-    const page = await mount(<PresenceFace user={BOB} size={24} />)
-    try {
-      fire(page.get('presence-face'), 'pointerover', { pointerType: 'mouse', relatedTarget: null })
-      await page.settle(TOOLTIP_DELAY_MS + 50)
-      expect(document.body.querySelector('[role="tooltip"]')?.textContent).toBe('자리 비움')
-      fire(page.get('presence-face'), 'pointerout', { pointerType: 'mouse', relatedTarget: null })
-      await set('offline')
-      fire(page.get('presence-face'), 'pointerover', { pointerType: 'mouse', relatedTarget: null })
-      await page.settle(TOOLTIP_DELAY_MS + 50)
-      expect(document.body.querySelector('[role="tooltip"]')).toBeNull()
-    } finally { await page.unmount() }
-  })
-
-  test('a DM\'s picture has the dot where asked; a group chat, a team room and the AI never', async () => {
+describe('no online dots on the screen (docs/decisions/20261209-simple-member-ui.md, Phase 1b)', () => {
+  test('a DM\'s picture, a group chat, a team room and the AI show no dot, even while the person is online or away', async () => {
     await set('online')
     const page = await mount(
       <MemoryRouter>
-        <span data-testid="dm"><RoomIcon room={room('dm')} size={20} presence /></span>
-        <span data-testid="dm-plain"><RoomIcon room={room('dm')} size={20} /></span>
-        <span data-testid="group"><RoomIcon room={room('group', [BOB, { id: 'cho', name: 'Cho' }])} size={20} presence /></span>
-        <span data-testid="team"><RoomIcon room={room('team')} size={20} presence /></span>
+        <span data-testid="dm"><RoomIcon room={room('dm')} size={20} /></span>
+        <span data-testid="group"><RoomIcon room={room('group', [BOB, { id: 'cho', name: 'Cho' }])} size={20} /></span>
+        <span data-testid="team"><RoomIcon room={room('team')} size={20} /></span>
         <span data-testid="ai"><AiFace size={32} /></span>
       </MemoryRouter>,
     )
     try {
       await page.settle()
-      expect(page.get('dm').querySelector('[data-testid="presence-dot"]')).not.toBeNull()
-      for (const id of ['dm-plain', 'group', 'team', 'ai']) expect(page.get(id).querySelector('[data-testid="presence-dot"]')).toBeNull()
+      for (const id of ['dm', 'group', 'team', 'ai']) expect(page.get(id).querySelector('[data-testid="presence-dot"], [data-testid="presence-face"]')).toBeNull()
+      await set('away')
+      expect(page.get('dm').querySelector('[data-testid="presence-dot"]')).toBeNull()
     } finally { await page.unmount() }
   })
 })

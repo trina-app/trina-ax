@@ -640,7 +640,7 @@ idle minutes; a 404 for it starts a new one.
   exchange sends it (refresh sends none) and the answer says `loopback: true`. From the web or the phone app (no port),
   one probe registration for 127.0.0.1 tells whether the desktop app would get in: then `oauth_desktop_only` ("Canva
   only lets you sign in from an app on your computer. Open the Trina desktop app and connect it there."; Get the desktop
-  app → Settings › Get the apps on the web, "Connect Canva on a computer." in the phone app), else `oauth_approved_apps_only`
+  app → Settings › Apps and about on the web, "Connect Canva on a computer." in the phone app), else `oauth_approved_apps_only`
   (Figma refuses that too). Whether a sign-in server takes 127.0.0.1 (keyed by its issuer and registration address,
   never the team's address) is remembered an hour in memory, and only after a clear answer: it spares the web's probe
   and a desktop try at a server that refused 127.0.0.1. Both reasons count as refused tries. A desktop app from before
@@ -865,6 +865,10 @@ process), unlike the Google apps' library.
   with my own app": the company's Entra app; its client ID and secret are enough for a multitenant app, Microsoft's
   `common` addresses and these scopes are filled in; a single-tenant app also gives its sign-in and token addresses
   with its directory ID, since Entra refuses `common` for it).
+- **A server without the file** (a self-hosted one): Admin › Connectors' Microsoft 365 page says it is not ready on
+  this server, and the add dialog (team connection or template) says so and asks for the company's own Entra app up
+  front (client ID and secret required, no switch), so Save never makes a connection that cannot sign in (issue #733;
+  the same for GitHub without the server's GitHub App). The server still refuses such a sign-in (`microsoftNotSetUp`).
 - **Where the browser comes back**, by where Connect was pressed:
 
   All of them go under the **Web** platform: the app has a client secret, and Entra refuses a secret for an address
@@ -954,7 +958,7 @@ connections with their address and the first 1,000 characters of their notes.
   the service marks read-only still run at once, and their arguments go to the connected service, unless the arguments
   hold a web address or a long random-looking part: then the room card asks first. `api_request` keeps the room card
   there, GET and HEAD included: the method is the AI's choice, and some APIs change something on a GET. A write asks on this card alone, the room's line on top
-  ("여기에 대화방 메시지(다른 사람이 쓴 글)가 들어와서, 무언가를 바꾸기 전에 먼저 물어봐요."), also for an `allow` team
+  ("여기에 대화 메시지(다른 사람이 쓴 글)가 들어와서, 무언가를 바꾸기 전에 먼저 물어봐요."), also for an `allow` team
   connection; `deny` still refuses. Scheduled runs are unchanged.
 - The person's own connection in a scheduled run: only when the schedule's card listed it with the recipients it may
   send to (`schedule_create`'s `send_to`, "보낼 수 있는 곳: <connection> · '<recipient>'" on the card), and only when every
@@ -999,7 +1003,7 @@ Decision: [Apps on your own computer as connectors](decisions/20261118-local-app
 - **Adding one.** Only the person adds it, in Settings › Connectors in the desktop app: Aside and ego lite have cards of their own in Discover (+ connects their preset command, no picker; web/src/lib/localApps.ts), and any other program is Add custom connector › On this computer (a member, who adds no server by its address, gets only that choice). It cannot be added through `POST /api/integrations/local`'s team counterparts, templates, requests or the connect card.
 - **How calls travel.** The calls go through the local relay (`server/src/realtime/local-relay.ts`, the sibling of the browser relay) to the desktop window the message was sent from. They never go out over the network.
   - From anywhere else, the AI says that the app works only from the desktop app on that computer.
-  - Scheduled runs, shared chats, rooms and sub-agents never get its tools.
+  - Scheduled runs and sub-agents never get its tools. In a shared or project chat it works for the person who asks, with their own app and from their own desktop window; another person's turn never reaches it. Before its first use in any shared chat, a notice only they see says that the others there can see what the AI gets from it (once per person and app, [decision](decisions/20261130-shared-notice-once-team-change-always.md)).
 - **On the computer** (`desktop/src/common/local-apps.ts`):
   - The desktop app asks once in its own dialog ("Connect this program?"), and again only when the command changes.
   - It starts the program from an argument list, never through a shell, and never runs as root.

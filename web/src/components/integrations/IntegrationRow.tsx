@@ -415,7 +415,7 @@ export function SignInPanel({ flow, onRetry, onCancel, name, url, phone = !!mobi
         {failed && flow.desktopOnly && phone ? (
           name ? <span className="text-muted" data-testid="integration-signin-on-computer">{t('integrations.onComputer', { name })}</span> : null
         ) : failed && flow.desktopOnly ? (
-          <Link to="/settings/apps" className={buttonClass({ variant: 'primary', size: 'sm' })} data-testid="integration-signin-desktop">
+          <Link to="/settings/about" className={buttonClass({ variant: 'primary', size: 'sm' })} data-testid="integration-signin-desktop">
             {t('integrations.signIn.getDesktop')}
           </Link>
         ) : (

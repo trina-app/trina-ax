@@ -13,6 +13,7 @@ import { Search } from 'lucide-react'
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useLocale, useT } from '../i18n'
+import { unscaledRect } from '../lib/popoverFit'
 import { EMOJI_GROUPS, hasHangul, loadEmoji, loadedEmoji, readRecent, searchEmoji, type Emoji } from '../lib/emoji'
 import { useMe } from '../store/session'
 import { menuSpot } from './rooms/MenuButton'
@@ -203,7 +204,7 @@ function Popover({ anchor, title, onClose, children }: { anchor: HTMLElement; ti
     const a = anchor.getBoundingClientRect()
     // the button is gone from the page: so is the picker
     if (!anchor.isConnected || (!a.width && !a.height)) return close.current()
-    setSpot(menuSpot(a, b.getBoundingClientRect(), { width: document.documentElement.clientWidth, height: document.documentElement.clientHeight }))
+    setSpot(menuSpot(a, unscaledRect(b), { width: document.documentElement.clientWidth, height: document.documentElement.clientHeight }))
   }
   useLayoutEffect(place, [anchor])
   useEffect(() => {
@@ -255,7 +256,7 @@ function Popover({ anchor, title, onClose, children }: { anchor: HTMLElement; ti
       }}
       // (measured at 0,0 before it is placed: unseen, yet its search can take the keyboard already)
       style={spot ? { left: spot.x, top: spot.y } : { left: 0, top: 0, opacity: 0 }}
-      className={clsx('fixed z-[60] flex max-h-[calc(100dvh-1rem)] flex-col rounded-xl border border-line bg-surface p-2 text-ink shadow-lg', PANEL_W)}
+      className={clsx('fixed z-[60] flex max-h-[calc(100dvh-1rem)] flex-col rounded-xl border border-line-soft bg-surface p-2 text-ink shadow-pop animate-pop-in', PANEL_W)}
       data-testid="emoji-popover"
     >
       {children}

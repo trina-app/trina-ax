@@ -208,6 +208,9 @@ export const FREE_ROAM_REFUSED_TOOLS: Readonly<Record<string, string>> = {
   search_chats: 'other visitors\' past chats on the shared demo team',
   // (docs/decisions/20261206-terminal-auto-mode.md) a file on the computer of the person who asks, in Auto mode only
   terminal_write: 'it writes on the computer of the person who asks',
+  // (docs/decisions/20261209-artifacts-content-model.md) new and not reviewed for a public visitor yet: every artifact is
+  // a file of the shared demo team, kept with its history, and the viewer and sharing are later releases
+  artifact_doc: 'artifacts are not reviewed for the public demo yet (each one stays as a file of the shared demo team)',
 }
 /**
  * The turn tools a free-roam demo may offer: an allow-list, so a tool added later is closed here until someone decides
@@ -226,6 +229,9 @@ export const FREE_ROAM_TOOLS: ReadonlySet<string> = new Set([
   'unzip_file', 'who_can_open', 'write',
   // the app's own docs on the demo's server (docs-help/tool.ts): public pages, nothing fetched
   'trina_docs',
+  // a new project as the visitor (chat/create-project-tool.ts): a folder of the shared fake team, like make_file's files,
+  // only the visitor in it; nothing fetched, nobody outside reached (people go in with change_project_members, allowed above)
+  'create_project',
   // offered only in some chats, or with the demo's fakes or a plugin
   'answer_comments', 'chat_file', 'save_chat_file', 'restore_chat_file', 'change_banner_text', 'drive_list', 'drive_read',
   'drive_search', 'edit_hwp', 'hwp_render',

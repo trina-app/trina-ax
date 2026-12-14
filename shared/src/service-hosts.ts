@@ -21,3 +21,9 @@ export function isServiceHost(hostname: string): boolean {
   const h = hostname.toLowerCase()
   return h === SERVICE_HOSTS.teamDomain || h.endsWith(`.${SERVICE_HOSTS.teamDomain}`)
 }
+
+/** The origin of the hosting service's phone-check page (the admin step-up's text message: Google sends and checks the
+ * code there, docs/AGENTS/plan/20261213-0539-admin-mfa-passkey-sms.md section 6). The team page may frame it (the app's
+ * CSP frame-src, the desktop app's and the phone app's frame rules), and a team server offers texts only when the
+ * hosting service names a page at this origin. null: an edition without a hosted service. */
+export const PHONE_CHECK_ORIGIN: string | null = SERVICE_HOSTS.accountHost ? `https://${SERVICE_HOSTS.accountHost}` : null

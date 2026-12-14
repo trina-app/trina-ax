@@ -4,8 +4,8 @@
 // Slack permissions" ("I updated them" asks Slack again); the tools read only conversations the bot was invited to AND
 // the linked person is in (anything else: "/invite @app" or "not in that conversation"); no search; a question from
 // Slack carries where it was asked and the thread so far, in the turn's instructions only (not in what a resumed session
-// keeps); the user tokens the earlier design kept are revoked at Slack and deleted at start; "Post to channel" shows its
-// notice for Slack messages from another conversation; connect_service refuses Slack. No real Slack is contacted.
+// keeps); the user tokens the earlier design kept are revoked at Slack and deleted at start; connect_service refuses
+// Slack. ("Post to channel" checks nothing of what the answer read: tests/unit/c-slack.test.ts.) No real Slack is contacted.
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { sealSecret } from '../../web/src/lib/seal'
@@ -14,13 +14,12 @@ import { credentialsOf } from '../../server/src/credentials/store'
 import { slackOf } from '../../server/src/integrations/slack/service'
 import { SlackApiError } from '../../server/src/integrations/slack/api'
 import { askedContext, messageLines, messageRaw, slackPlain, slackReadProvider } from '../../server/src/integrations/slack/read'
-import { postCheck } from '../../server/src/integrations/slack/post-check'
 import { BOT_SCOPES, READ_BOT_SCOPES, slackManifest } from '../../server/src/integrations/slack/manifest'
 import { SLACK_BROKER_BOT_SCOPES, SLACK_BROKER_PATHS, SLACK_BROKER_USER_SCOPES } from '@mycel/shared/cloud-protocol'
 import { SecretBox } from '../../server/src/integrations/connections/store'
 import { resolveLayout } from '../../server/src/system/layout'
 import { isSlack } from '../../server/src/chat/connect-service'
-import { addSources, readScope } from '../../server/src/chat/read-scope'
+import { readScope } from '../../server/src/chat/read-scope'
 import { outsideSeen } from '../../server/src/integrations/connections/tools'
 import type { TurnToolContext } from '../../server/src/services'
 import { startHarness, type Harness } from '../lib/b-harness'
@@ -470,24 +469,6 @@ describe('a question from Slack', () => {
     expect(system).not.toContain('reply number 100 ')
     expect(system.indexOf('reply number 449')).toBeLessThan(system.indexOf(`(ts=${q})`))
     expect(system).toContain('(the last is the question)')
-  })
-})
-
-describe('"Post to channel" and Slack messages', () => {
-  test('messages of the conversation it is posted back to need no notice; another channel\'s do', async () => {
-    const ts = mention('U0ALICE', fakeSay({ say: 'post check answer' }))
-    const r = await waitFor(() => h.ctx.db.query("SELECT r.* FROM slack_requests r JOIN turns t ON t.id = r.turn_id WHERE r.user_id = 'alice' AND r.thread_ts = ? AND t.status = 'done'").get(ts) as any, { timeoutMs: 20_000 })
-    expect(r).toBeTruthy()
-    await waitFor(() => (h.ctx.db.query('SELECT state FROM slack_requests WHERE id = ?').get(r.id) as { state: string }).state === 'delivered')
-    addSources(h.ctx.db, r.chat_id, [{ type: 'slack', id: C, userId: 'alice', kind: 'channel', name: 'general' }])
-    const same = await postCheck(h.ctx, r)
-    expect(same.places.filter((p) => p.kind === 'service')).toEqual([])
-    addSources(h.ctx.db, r.chat_id, [{ type: 'slack', id: R, userId: 'alice', kind: 'channel', name: 'random' }])
-    const other = await postCheck(h.ctx, r)
-    expect(other.teamWide).toBe(false)
-    expect(other.places).toContainEqual({ kind: 'service', name: 'Slack #random' })
-    addSources(h.ctx.db, r.chat_id, [{ type: 'slack', id: DM, userId: 'alice', kind: 'dm' }])
-    expect((await postCheck(h.ctx, r)).places).toContainEqual({ kind: 'service', name: 'Slack direct messages' })
   })
 })
 

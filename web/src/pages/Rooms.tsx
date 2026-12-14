@@ -40,8 +40,11 @@ import { RoomMenu, useRowMenu } from '../components/rooms/RoomMenu'
 import { Button, Skeleton, useMediaQuery } from '../components/ui'
 import { LoadError } from '../components/LoadError'
 import { useNameOf } from '../store/people'
+import { sentFilesText } from '../lib/groupChat'
 import { useResumeOnLanding } from '../components/onboarding/WelcomeResume'
-import { PresenceText } from '../components/Presence'
+import { useKeptScroll } from '../lib/keptScroll'
+import { useTeamChatOff } from '../lib/teamChat'
+import { TeamChatOff } from '../components/rooms/TeamChatOff'
 
 
 export default function Rooms() {
@@ -76,13 +79,19 @@ export default function Rooms() {
   }, [asked, setParams])
   // the phone's rows, sized by the list tokens (index.css): at least a ListRow's height, faces as big as a ListIcon
   const row = 'flex min-h-row-min items-center gap-3 px-4 py-2 hover:bg-hover sm:px-6'
+  // a phone: the list comes back where it was after a conversation opened from it (lib/keptScroll.ts)
+  const keep = useKeptScroll<HTMLDivElement>('rooms')
   // a computer: the 대화 panel beside the page is the list (with its ⊕ 새 대화), so the page says to pick one and keeps
   // only what the panel has not: the hidden conversations
   const computer = useMediaQuery('(min-width: 768px)')
   const titleOf = useRoomTitle()
   const locale = useLocale()
   const folders = useSections('rooms', !computer)
+  const roomsOff = useTeamChatOff()
   if (resuming) return <div className="h-full" />
+  // the team's chat is off (docs/decisions/20261213-team-chat-switch.md): an old /rooms link says so, with no list and
+  // no 새 메시지 (the server lists a project's own rooms only; those open from their projects)
+  if (roomsOff) return <TeamChatOff />
   const hidden = everyRoom.filter((r) => r.hidden)
   if (noChats && guestHome) return <Navigate to={guestHome} replace />
   // (not while they have hidden conversations: this page is where those are)
@@ -91,7 +100,7 @@ export default function Rooms() {
     return (
       <div className="flex h-full flex-col overflow-y-auto" data-testid="rooms-page" data-rail="">
         <div className="mx-auto flex w-full max-w-2xl flex-1 flex-col">
-          <p className="px-6 pt-24 pb-8 text-center text-sm text-muted" data-testid="rooms-pick">{t(canStart ? 'rail.pickConversation' : 'rail.pickConversationOnly')}</p>
+          <p className="px-6 pt-24 pb-8 text-center text-sm text-muted" data-testid="rooms-pick">{canStart ? t('rail.pickConversation', { button: t('rooms.newChat') }) : t('rail.pickConversationOnly')}</p>
           {hidden.length > 0 && <HiddenRooms rooms={hidden} />}
         </div>
         {/* /rooms?new=1 (a link that asks for a new conversation) opens the people list here too */}
@@ -99,7 +108,7 @@ export default function Rooms() {
       </div>
     )
   return (
-    <div className="flex h-full flex-col overflow-y-auto" data-testid="rooms-page">
+    <div ref={keep} className="flex h-full flex-col overflow-y-auto" data-testid="rooms-page">
       <div className="mx-auto w-full max-w-2xl">
         <GuestOnlyLine className="px-4 pt-3" />
         {(() => {
@@ -213,7 +222,8 @@ function RoomListRow({ room, className }: { room: Room; className: string }) {
   const m = room.lastMessage
   // a message is Markdown (a person's too: the room shows **굵게** bold): one plain line of it, no marks
   const line = !m ? '' : plainLine(m.excerpt)
-  const what = !m ? '' : m.deleted ? t('rooms.deleted') : line || (m.fileCount ? t('rooms.lastFiles', { n: m.fileCount }) : '')
+  // a message with files and no words: what was sent ("Sent a file", "Sent 2 files"; QA 12-10), as a group chat says it
+  const what = !m ? '' : m.deleted ? t('rooms.deleted') : line || (m.fileCount ? sentFilesText(t, { n: m.fileCount, photos: !!m.photos }) : '')
   const nameOf = useNameOf()
   // an app's message: the app's name (docs/DECISIONS.md "Apps posting in rooms")
   const who = !m ? null : m.app ? m.app.name : m.author?.id === me?.user.id ? t('rooms.you') : room.kind === 'dm' ? null : nameOf(m.author)
@@ -222,16 +232,13 @@ function RoomListRow({ room, className }: { room: Room; className: string }) {
   return (
     <li className="group relative" {...menu.row}>
     <Link to={`/rooms/${room.id}`} onClick={menu.guard} className={clsx(className, 'pointer-coarse:select-none pointer-coarse:[-webkit-touch-callout:none] group-has-[[aria-expanded=true]]:bg-hover',
-      // the ring of a DM's online dot takes the row's colour (index.css .presence-dot)
-      '[--presence-bg:var(--c-canvas)] hover:[--presence-bg:var(--c-hover)] group-has-[[aria-expanded=true]]:[--presence-bg:var(--c-hover)]',
       // while the "⋯" shows over the row's end, the preview stops before it (the time and the count give way)
       'pointer-fine:group-hover:pr-14 group-has-[:focus-visible]:pr-14 pointer-fine:group-has-[[aria-expanded=true]]:pr-14')} data-testid="rooms-row">
-      <RoomIcon room={room} size={32} glyph={18} tile presence faces />
+      <RoomIcon room={room} size={32} glyph={18} tile faces />
       {/* the time on the name's line and the count on the preview's, so the preview has the whole width */}
       <span className="min-w-0 flex-1">
         <span className="flex min-w-0 items-center gap-1.5">
           <span className={clsx('truncate', rowName({ unread: bold }))}><RoomName room={room} /></span>
-          {room.kind === 'dm' && room.peers[0] && <PresenceText userId={room.peers[0].id} />}
           <GroupCount room={room} />
           {room.muted && (
             <>

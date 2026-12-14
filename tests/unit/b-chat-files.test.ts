@@ -33,6 +33,9 @@ const db = () => h.ctx.db
 type Sub = { subjectType: 'user' | 'group'; subjectId: string }
 const bob: Sub = { subjectType: 'user', subjectId: 'bob' }
 const marketing: Sub = { subjectType: 'group', subjectId: 'marketing' }
+/** the preview's count of earlier uploads (the side chat dialog's check; the Share dialog shows none since docs/decisions/
+ * 20261210-answer-share-just-sends.md) */
+const earlierOf = async (user: string, chatId: string, subjects: Sub[]) => (await h.api(user).call(API.previewChatAudience, { params: { id: chatId }, body: { subjects } })).check.earlierFiles
 const put = (user: string, chatId: string, subjects: Sub[], confirmKey?: string): Promise<PutChatAudienceResult> =>
   h.api(user).call(API.putChatAudience, { params: { id: chatId }, body: { subjects, ...(confirmKey ? { confirmKey } : {}) } })
 async function share(user: string, chatId: string, subjects: Sub[]) {
@@ -154,10 +157,9 @@ describe('a file from the computer in a chat shared with people', () => {
     const own = await upload('alice', c, 'earlier.txt', 'from before the share')
     expect(own.body.path).toMatch(/^users\/alice\/\.attachments\//)
     await ask('alice', c, `before\n${fake({ say: 'ok' })}`, [own.body.id])
-    // the check says the file will be visible to them, and asks even when nothing else would
-    const asked = await put('alice', c, [bob])
-    expect(asked).toMatchObject({ status: 'confirm', check: { earlierFiles: 1 } })
-    const saved = await put('alice', c, [bob], asked.status === 'confirm' ? asked.confirmKey : undefined)
+    // the check counts it; the press shares (no key)
+    expect(await earlierOf('alice', c, [bob])).toBe(1)
+    const saved = await put('alice', c, [bob])
     expect(saved.status).toBe('saved')
     expect(saved.status === 'saved' && saved.filesNotCopied).toBeFalsy()
     const att = (await lastMessage('bob', c)).attachments[0]!
@@ -205,9 +207,8 @@ describe('a file from the computer in a chat shared with people', () => {
     const edited = await upload('alice', c, 'edited-later.txt', 'as attached')
     await ask('alice', c, `two\n${fake({ say: 'ok' })}`, [kept.body.id, edited.body.id])
     fs.writeFileSync(path.join(h.team, ...edited.body.path.split('/')), 'changed later')
-    const asked = await put('alice', c, [bob])
-    expect(asked).toMatchObject({ status: 'confirm', check: { earlierFiles: 1 } })
-    const saved = await put('alice', c, [bob], asked.status === 'confirm' ? asked.confirmKey : undefined)
+    expect(await earlierOf('alice', c, [bob])).toBe(1)
+    const saved = await put('alice', c, [bob])
     expect(saved.status === 'saved' && saved.filesNotCopied).toBe(1)
     const seen = (await lastMessage('bob', c)).attachments
     expect(seen.map((a) => a.name)).toEqual(['kept.txt'])
@@ -224,14 +225,14 @@ describe('a file from the computer in a chat shared with people', () => {
     // written since but the same bytes again: counted (read, its verdict kept)
     fs.writeFileSync(p, 'abcdefgh')
     fs.utimesSync(p, later, later)
-    expect(await put('alice', c, [bob])).toMatchObject({ status: 'confirm', check: { earlierFiles: 1 } })
+    expect(await earlierOf('alice', c, [bob])).toBe(1)
     // edited to other bytes of the same size: read again (another state), not counted; the save says it did not go
     fs.writeFileSync(p, 'ABCDEFGH')
     const later2 = new Date(Date.now() + 9000)
     fs.utimesSync(p, later2, later2)
-    const asked = await put('alice', c, [bob])
-    if (asked.status === 'confirm') expect(asked.check.earlierFiles).toBeUndefined()
-    const saved = asked.status === 'confirm' ? await put('alice', c, [bob], asked.confirmKey) : asked
+    // (another list than the first check's: the preview keeps a check for a minute)
+    expect(await earlierOf('alice', c, [bob, { subjectType: 'group', subjectId: 'marketing' }])).toBeUndefined()
+    const saved = await put('alice', c, [bob])
     expect(saved.status === 'saved' && saved.filesNotCopied).toBe(1)
     expect((await lastMessage('bob', c)).attachments).toEqual([])
   })

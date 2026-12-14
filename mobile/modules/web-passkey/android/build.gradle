@@ -1,0 +1,22 @@
+// The app's own Expo module for Android (mobile/modules/web-passkey, linked by Expo's autolinking from mobile/modules):
+// passkeys for the team page in the app's WebView (passkey-v1, src/protocol.ts). androidx.webkit 1.12+ has
+// setWebAuthenticationSupport; react-native-webview already brings 1.14.0, named here so the module builds on its own.
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'app.teamax'
+version = '1.0.0'
+
+android {
+  namespace "app.trina.webpasskey"
+  defaultConfig {
+    versionCode 1
+    versionName '1.0.0'
+  }
+}
+
+dependencies {
+  implementation 'androidx.webkit:webkit:1.14.0'
+}

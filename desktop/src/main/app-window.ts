@@ -172,7 +172,21 @@ export class AppWindow {
   private lastCheck = 0
   private configuredSessions = new WeakSet<Session>()
   /** the team page's downloads: straight into Downloads, the page shows the notice (main/downloads.ts) */
-  readonly downloads = new DirectDownloads({ dir: () => this.o.downloadsDir?.() ?? null })
+  readonly downloads = new DirectDownloads({
+    dir: () => this.o.downloadsDir?.() ?? null,
+    // 열기 on a download's notice needs a real press on the team page just before (main/downloads.ts open)
+    lastInput: () => this.appInputAt,
+    // the running downloads on the taskbar (Windows) or the Dock (Mac); Linux only where the dock has the Unity
+    // launcher API. The team page is a view in this BaseWindow, so BrowserWindow.fromWebContents finds nothing: the
+    // window that owns the page shows it. A size nobody knows: Windows' moving bar, nothing on a Mac
+    progressBar: (f) => {
+      if (this.win.isDestroyed()) return
+      if (f === null) {
+        if (process.platform === 'win32') this.win.setProgressBar(2, { mode: 'indeterminate' })
+        else this.win.setProgressBar(-1)
+      } else this.win.setProgressBar(f)
+    },
+  })
   /** each team page session's folder window picks (common/folder-access.ts), forgotten when the person changes */
   private folderGrants = new WeakMap<Session, FolderGrants>()
   /** "Find work files on this computer" (./work-files.ts): the app's own consent dialog, the look, the reads by id */
@@ -437,6 +451,7 @@ export class AppWindow {
     })
     this.win.on('blur', () => this.sendFocus(false))
     this.win.on('close', () => {
+      this.downloads.clearBar()
       this.saveWindow()
       // close the views while the window still exists (WebContentsView contents are not closed with it)
       this.disposeTeam()

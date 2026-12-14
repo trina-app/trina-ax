@@ -1,14 +1,13 @@
 // "Your own paste is yours to send" (docs/decisions/20261118-dm-own-paste.md, chat/own-paste.ts): text the person
 // pasted in their own message goes to the teammate they name as their own words, even in a chat that read rooms where
-// that teammate has earlier answers hidden from them (answer_share_hidden). Looking up a room or a person by name (the
-// rooms list) does not count as reading room messages. Content the AI brought in from a room is still never sent past
-// a member with hidden answers, and the refusal says what the person can do instead.
+// that teammate has earlier answers hidden from them. Looking up a room or a person by name (the rooms list) does not
+// count as reading room messages. Content the AI brought in from a room goes on the card, whose Send is the person's
+// yes (docs/decisions/20261210-answer-share-just-sends.md).
 // The fixture team (b-harness): alice and erin in marketing, bob in finance.
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { API, uuidv7, type Room, type RoomMessage } from '@mycel/shared/api'
 import { startHarness, type Harness, type TestSocket } from '../lib/b-harness'
 import { roomsOf } from '../../server/src/rooms/service'
-import { OWN_PASTE_NEXT } from '../../server/src/chat/post-to-room'
 import { ownPaste } from '../../server/src/chat/own-paste'
 import { ROOM_NAMES_ONLY, roomMessagesSeen } from '../../server/src/chat/read-rooms'
 
@@ -117,33 +116,27 @@ describe('the person\'s own paste', () => {
   })
 })
 
-describe('room content the AI brought in is still guarded', () => {
-  test('a summary of a room where Erin has hidden answers is refused, confirmed or not, and the refusal offers the own-words step', async () => {
-    const before = (await lastDm())!.id
-    const r = await turn(['마케팅방 요약해서 Erin에게 보내줘', fake({ tool: 'room_read', args: { room: marketing } }), post({ room: 'Erin', text: 'Summary: MKT-OLD-ANSWER budget 4,200' })].join('\n'))
-    expect(r.content).toContain('Nothing was posted')
-    expect(r.content).toContain(OWN_PASTE_NEXT)
-    expect((await lastDm())!.id).toBe(before)
+describe('room content the AI brought in goes on the card (the person\'s Send is the yes)', () => {
+  // docs/decisions/20261210-answer-share-just-sends.md: hidden answers in a room the chat read no longer refuse a post
+  test('a summary of a room where Erin has hidden answers: shown on the card, and the Send posts it', async () => {
+    const r = await turn(['마케팅방 요약해서 Erin에게 보내줘', fake({ tool: 'room_read', args: { room: marketing } }), post({ room: 'Erin', text: 'Summary: MKT-OLD-ANSWER budget 4,200' })].join('\n'), 'send')
+    expect(r.card).not.toBeNull()
+    expect(JSON.parse(r.content)).toMatchObject({ status: 'sent', room_id: dm })
+    expect((await lastDm())!.body).toContain('MKT-OLD-ANSWER budget 4,200')
   })
 
-  test('own_words with room content the person never wrote is refused the same way', async () => {
-    const before = (await lastDm())!.id
-    const r = await turn(['Erin한테 그대로 전해줘', fake({ tool: 'room_read', args: { room: marketing } }), post({ room: 'Erin', text: 'MKT-OLD-ANSWER budget 4,200', own_words: true })].join('\n'))
-    expect(r.content).toContain('Nothing was posted')
-    expect((await lastDm())!.id).toBe(before)
-  })
-
-  test('a paste with one word changed, with room content added, or inside a quote line is not the person\'s own', async () => {
+  test('a paste with one word changed, with room content added, or inside a quote line is not the person\'s own: it waits for the card', async () => {
     const before = (await lastDm())!.id
     for (const [said, text] of [
       [EMAIL, EMAIL.replace('8.0.431', '8.0.499')],
       [EMAIL, `${EMAIL}\nMKT-OLD-ANSWER budget 4,200`],
       [EMAIL.split('\n').map((l) => `> ${l}`).join('\n'), EMAIL],
       // an invisible character the AI put in
-      [EMAIL, EMAIL.replace('보안', '보​안')],
+      [EMAIL, EMAIL.replace('보안', '보\u200b안')],
     ]) {
-      const r = await turn([said, 'Erin에게 보내줘', fake({ tool: 'room_read', args: { room: marketing } }), post({ room: 'Erin', text, own_words: true })].join('\n'))
-      expect(r.content).toContain('Nothing was posted')
+      const r = await turn([said, 'Erin에게 보내줘', fake({ tool: 'room_read', args: { room: marketing } }), post({ room: 'Erin', text, own_words: true })].join('\n'), 'no')
+      expect(r.card).not.toBeNull()
+      expect(r.content).not.toContain('"status":"sent"')
     }
     expect((await lastDm())!.id).toBe(before)
   })

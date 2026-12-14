@@ -6,7 +6,11 @@
 //   - the card row: the exact command (package names only, quoted), "Just me", the twin rule's caution;
 //   - the run: npm's prefix and uv's tools in the run's home, their bin LAST on PATH after the git wrapper;
 //   - what the AI hears: installed and the programs it added, or not installed with the command's end;
-//   - refused with the reason, no card: brew (the team server's words, the Mac's only from the desktop app on a Mac), team scope, the dev environment off; "Everyone" with an install line.
+//   - refused with the reason, no card: brew (the team server's words, the Mac's only from the desktop app on a Mac), team scope, the dev environment off; "Everyone" with an install line;
+//   - an install line that does not run here: its real cause (confidential or shared chat, off for the team, the person
+//     not in scope, no dev environment), told to the AI and shown on the card, never "the server is broken";
+//   - a pasted program that never answers MCP (a setup step such as `npx skills add …`): not saved, the AI told it is a
+//     setup command (owner 2026-12-10).
 import { afterAll, beforeAll, beforeEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -19,7 +23,12 @@ import { devenvPaths, personHome, unitName } from '../../server/src/devenv/srt/c
 import type { SrtSystem, SpawnSpec, UnitInfo } from '../../server/src/devenv/srt/system'
 import type { DevEnvPlan } from '../../server/src/devenv/srt/plan'
 import { newConsent, saveTeamSetting, teamSetting } from '../../server/src/devenv/setting'
-import { brewRefusal, installCommand, installLine, installOutcome } from '../../server/src/chat/connect-paste'
+import { brewRefusal, commandsOff, installCommand, installLine, installOutcome, NOT_CONNECTOR_NOTE } from '../../server/src/chat/connect-paste'
+import { tr } from '../../server/src/chat/i18n'
+import { B_TOOL_DESCRIPTIONS } from '../../server/src/chat/tools'
+import { TERMINAL_HEAVY_JOBS_RULE } from '../../server/src/chat/prompt'
+import { sharedShellDescription, srtShellDescription } from '../../server/src/devenv/tool'
+import { DEV_ENV_DEFAULT_DOMAINS } from '@mycel/shared'
 import { integrationsOf } from '../../server/src/integrations/connections/service'
 import { fakeRun } from '../lib/connector-fakes'
 
@@ -64,7 +73,8 @@ beforeAll(async () => {
   const publish = hub.publish.bind(hub), publishTo = hub.publishTo.bind(hub)
   hub.publish = (userId, ev) => { published.push({ userId, ev: JSON.parse(JSON.stringify(ev)) }); publish(userId, ev) }
   hub.publishTo = (userId, w, ev) => { published.push({ userId, ev: JSON.parse(JSON.stringify(ev)) }); return publishTo(userId, w, ev) }
-  integrationsOf(h.ctx, { programs: { start: async (s) => fakeRun({ hide: s.hide }), cap: () => 6, problem: async () => '' } })
+  // a program whose arguments name `skills` exits at once, as `npx skills add …` does (a setup step, not an MCP server)
+  integrationsOf(h.ctx, { programs: { start: async (s) => { const r = fakeRun({ hide: s.hide }); if (s.spec.args.includes('skills')) queueMicrotask(() => r.crash()); return r }, cap: () => 6, problem: async () => '' } })
   base = fs.mkdtempSync(path.join(os.tmpdir(), 'pcli-'))
 })
 afterAll(async () => { setSrtSystem(null); delete process.env.MYCEL_DEV_ENV; await integrationsOf(h.ctx).programs.close(); await h?.close(); fs.rmSync(base, { recursive: true, force: true }) })
@@ -94,6 +104,33 @@ async function post(user: string, turnId: string, body: unknown) {
   const text = await r.text()
   return { status: r.status, body: text ? JSON.parse(text) : null }
 }
+
+describe('a setup recipe goes to the server\'s own ways, never to connect_service pasted (owner 2026-12-10: "이게 서버에선 안되나?")', () => {
+  test('connect_service: pasted is only an MCP server\'s command or config; a recipe signs in by name, installs with box_shell, adds skills as the person\'s own', () => {
+    const d = B_TOOL_DESCRIPTIONS.connect_service
+    expect(d).toContain("pasted is only for an MCP server's command or config")
+    expect(d).toContain('A setup recipe (install a command-line tool, log in with it, add skills')
+    expect(d).toContain('is not a connector: never pass it as pasted')
+    expect(d).toContain('connect it by its name alone')
+    expect(d).toContain('if a connection to it exists, this reconnects it')
+    expect(d).toContain('install the command-line tool with box_shell')
+    expect(d).toContain("as the person's own skills")
+    expect(d).toContain("Use the person's computer only when the server has no way to do it.")
+  })
+  test('box_shell and the heavy-jobs rule: a login goes through the service\'s MCP connector on the server; the computer only without one', () => {
+    for (const t of [srtShellDescription(false), srtShellDescription(true)]) {
+      expect(t).toContain("sign in through its MCP connector on the server instead (connect_service with the service's name when it is in the app's list)")
+      expect(t).toContain('tell the person to do a login on their own computer only when the service has no such connector')
+    }
+    expect(sharedShellDescription(false)).toContain('signs in through its MCP connector on the server (connect_service), not a CLI login')
+    expect(TERMINAL_HEAVY_JOBS_RULE).toContain('Setting up a service is not heavy work')
+    expect(TERMINAL_HEAVY_JOBS_RULE).toContain('use the computer for it only when the server has no way to do it')
+  })
+  test('GitHub release downloads reach their host now (release-assets), as before (objects)', () => {
+    expect(DEV_ENV_DEFAULT_DOMAINS).toContain('release-assets.githubusercontent.com')
+    expect(DEV_ENV_DEFAULT_DOMAINS).toContain('objects.githubusercontent.com')
+  })
+})
 
 describe('install lines, pure parts', () => {
   test('the line runs only the package names, quoted; pip and pipx install with uv tool; brew never', () => {
@@ -236,7 +273,85 @@ describe('install lines on the paste card', () => {
 
     turnOn(false)
     const off = await start('alice', 'npm i -g cowsay', { name: 'cowsay', pasted: 'npm i -g cowsay' })
-    expect((await doneOf(off.messageId)).content).toContain('own dev environment')
+    const offSaid = (await doneOf(off.messageId)).content
+    expect(offSaid).toContain('the team has the dev environment turned off')
+    expect(offSaid).toContain('never that the server is broken')
     expect(cards(off.turnId)).toHaveLength(0)
+  })
+})
+
+describe('an install line that does not run here: the real cause, for the AI and on the card', () => {
+  const stub = (o: { devEnv?: object; host?: boolean; down?: 'member' | 'staff'; chatId?: string; userId?: string; L?: 'en' | 'ko' }) => ({
+    devEnv: o.devEnv, boxShellHost: o.host ? {} : null, devEnvDown: o.down ?? null,
+    spec: { locale: o.L ?? 'en', chatId: o.chatId ?? 'chat-none', userId: o.userId ?? 'alice' }, rt: { db: h.ctx.db, files: h.rt().files },
+  }) as any
+  test('each cause has its own words; box_shell offered in a home of the person\'s own is none', async () => {
+    expect(commandsOff(stub({ devEnv: { project: null }, host: true }))).toBeNull()
+    expect(commandsOff(stub({ devEnv: { project: null, shared: {} }, host: true }))?.key).toBe('installOffShared')
+    // the dev environment on, box_shell left out for another reason: no confidential chat is inferred from it
+    expect(commandsOff(stub({ devEnv: { project: null } }))?.key).toBe('installOffHere')
+    const secret = (await h.api('alice').call(API.createChat, { body: {} })).id
+    h.ctx.db.query('INSERT INTO safe_ops_chats(chat_id, material) VALUES (?, 1) ON CONFLICT(chat_id) DO UPDATE SET material=1').run(secret)
+    try { expect(commandsOff(stub({ chatId: secret }))?.key).toBe('installOffConfidential'); expect(commandsOff(stub({ chatId: secret, devEnv: { project: null } }))?.key).toBe('installOffConfidential') } finally { h.ctx.db.query('DELETE FROM safe_ops_chats WHERE chat_id = ?').run(secret) }
+    expect(commandsOff(stub({ down: 'member' }))?.key).toBe('installOffServer')
+    turnOn(false)
+    expect(commandsOff(stub({}))).toMatchObject({ key: 'installOffTeam', vars: { where: expect.stringContaining('›') } })
+    turnOn()
+    saveTeamSetting(h.ctx.db, { ...teamSetting(h.ctx.db), scope: { mode: 'selected', groupIds: [], userIds: ['bob'] } })
+    expect(commandsOff(stub({ userId: 'alice' }))?.key).toBe('installOffScope')
+    expect(commandsOff(stub({ userId: 'bob' }))?.key).toBe('installOffHere')
+    delete process.env.MYCEL_DEV_ENV
+    try { expect(commandsOff(stub({}))?.key).toBe('installOffServer') } finally { process.env.MYCEL_DEV_ENV = '1' }
+  })
+
+  test('the words: the cause and who fixes it, in every app language, never "broken"', () => {
+    const keys = ['installOffConfidential', 'installOffShared', 'installOffScope', 'installOffTeam', 'installOffServer', 'installOffHere'] as const
+    for (const L of ['en', 'ko', 'ja', 'zh', 'es', 'id'] as const) {
+      const said = keys.map((k) => tr(k, L, { where: 'W' }))
+      expect(new Set(said).size).toBe(keys.length)
+      for (const t of said) expect(t).not.toMatch(/broken|not accepting|\{where\}/i)
+      expect(tr('installOffScope', L, { where: 'W' })).toContain('W')
+      expect(tr('installOffTeam', L, { where: 'W' })).toContain('W')
+    }
+    expect(tr('installOffConfidential', 'en')).toContain('confidential chat')
+    expect(tr('installOffScope', 'en', { where: 'Admin' })).toContain("You're not among the people your team lets run commands")
+  })
+
+  test('a program and an install line, the person out of scope: the card shows the cause, the AI hears it', async () => {
+    saveTeamSetting(h.ctx.db, { ...teamSetting(h.ctx.db), scope: { mode: 'selected', groupIds: [], userIds: ['bob'] } })
+    const said = 'npx -y @acme/scoped-mcp\nnpm i -g cowsay'
+    const t = await start('alice', said, { name: 'Scoped', pasted: said })
+    const card = await cardOf(t.turnId)
+    expect(card.program.items.map((i: { install?: true }) => !!i.install)).toEqual([false])
+    expect(card.program.notes).toEqual([expect.stringContaining("You're not among the people your team lets run commands")])
+    await post('alice', t.turnId, { action: 'skip', requestId: card.requestId })
+    const out = resultOf(await doneOf(t.messageId))
+    expect(out.note).toContain('this person is not among the people the team lets run commands')
+    expect(out.note).not.toContain('commands do not run for this person here')
+  })
+})
+
+describe('a pasted program that never answers MCP is not a connector', () => {
+  test('`npx skills add …` exits at once: nothing saved, the card closes, the AI hears it is a setup command', async () => {
+    const said = 'npx skills add acme/skills'
+    const t = await start('alice', said, { name: 'skills', pasted: said })
+    const card = await cardOf(t.turnId)
+    const res = await post('alice', t.turnId, { action: 'connect', requestId: card.requestId, program: { items: [0], place: 'server', who: 'me' } })
+    expect(res.status).toBe(200)
+    expect(res.body).toMatchObject({ state: 'skipped', lastError: expect.stringContaining("isn't a connector") })
+    const out = resultOf(await doneOf(t.messageId))
+    expect(out.programs).toEqual([{ name: 'skills', connected: false, status: 'not_a_connector', happened: NOT_CONNECTOR_NOTE }])
+    expect(NOT_CONNECTOR_NOTE).toContain('box_shell')
+    expect(h.ctx.db.query("SELECT count(*) AS n FROM integrations WHERE local_app IS NOT NULL AND name = 'skills'").get()).toEqual({ n: 0 })
+  })
+
+  test('one that answers initialize is saved and connected', async () => {
+    const said = 'npx -y @acme/answers-mcp'
+    const t = await start('alice', said, { name: 'Answers', pasted: said })
+    const card = await cardOf(t.turnId)
+    expect((await post('alice', t.turnId, { action: 'connect', requestId: card.requestId, program: { items: [0], place: 'server', who: 'me' } })).body).toMatchObject({ state: 'connected' })
+    const out = resultOf(await doneOf(t.messageId))
+    expect(out.programs).toEqual([expect.objectContaining({ connected: true })])
+    expect(h.ctx.db.query("SELECT count(*) AS n FROM integrations WHERE local_app IS NOT NULL AND status = 'connected' AND local_app LIKE '%answers-mcp%'").get()).toEqual({ n: 1 })
   })
 })

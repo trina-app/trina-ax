@@ -148,6 +148,29 @@ describe('a post to a room the person sent on its card', () => {
     const elsewhere = await run('alice', chat2, `hmm\n${post(marketing, 'summary five')}`)
     expect(elsewhere.cards).toHaveLength(1)
   })
+
+  // the card no longer says that some people there cannot see a source (docs/decisions/20261210-answer-share-just-sends.md),
+  // but the earlier yes covered the AI's text without one: content from a source someone there cannot see asks again
+  test('a later post whose text came from a source someone there cannot see: the card again', async () => {
+    const list = (await h.api('alice').call(API.listRooms)).items as Room[]
+    const marketing = list.find((r) => r.kind === 'team' && r.name === 'Marketing')!.id
+    const post = (room: string, text: string) => fake({ tool: 'post_to_room', args: { room, text }, sayResult: true })
+    // a group chat of alice and bob: erin is not in it
+    const pair = (await h.api('alice').call(API.createRoom, { body: { kind: 'group', userIds: ['bob'], name: `pair-${uuidv7().slice(-6)}` } })).id
+    await send('bob', pair, 'Q4 numbers: 42')
+    const chat = await newChat('alice')
+    const first = await run('alice', chat, `hmm\n${post(marketing, 'summary one')}`, yes)
+    expect(first.cards).toHaveLength(1)
+    const plain = await run('alice', chat, `hmm\n${post(marketing, 'summary two')}`)
+    expect(plain.cards).toHaveLength(0)
+    const before = ((await h.api('erin').call(API.listRoomMessages, { params: { id: marketing }, query: {} })).items as RoomMessage[]).length
+    // an answer that read that chat (erin cannot see it), then a post of what it said
+    await run('alice', chat, `read it\n${fake(roomRead(pair), { say: 'Q4 numbers' })}`)
+    const fromMine = await run('alice', chat, `hmm\n${post(marketing, 'Q4 numbers')}`)
+    expect(fromMine.cards).toHaveLength(1)
+    // declined: nothing went
+    expect(((await h.api('erin').call(API.listRoomMessages, { params: { id: marketing }, query: {} })).items as RoomMessage[]).length).toBe(before)
+  })
 })
 
 describe('the store (chat/card-approvals.ts)', () => {

@@ -10,8 +10,8 @@ Run with `sudo`. The base folder defaults to `/var/lib/mycel`.
 | Command | What it does |
 |---|---|
 | `preflight [--json]` | Check this machine: kernel, Landlock, cgroup v2, user namespaces, nftables, Yama |
-| `status [--json]` | Versions, units, firewall, disk, health and update history |
-| `update [--version V \| --bundle FILE]` | Update the root files and the app now |
+| `status [--json]` | Versions, units, firewall, disk, health, update history, and whether each AI engine is the version the app pins |
+| `update [--version V \| --bundle FILE]` | Update the root files, the app and the AI engines it pins now |
 | `auto-update on\|off\|status` | Turn automatic updates on or off |
 | `allow-unsigned on\|off\|status` | Accept unsigned development builds, or signed releases only |
 | `verify-bundle DIR\|FILE` | Check a release's manifest and signature |
@@ -52,7 +52,7 @@ Call it as `~/TeamAX/teamax <command>`.
 | `update channel stable\|beta`, `update time HH:MM` | Pick the channel and the update time |
 | `public-address set HOST TOKEN-FILE\|off\|status` | The optional internet address |
 | `tailscale-address on [--port N]\|off\|status` | The optional Tailscale address for devices on your tailnet |
-| `desktop list\|add\|remove` | Desktop installers offered under Settings › Get the apps |
+| `desktop list\|add\|remove` | Desktop installers offered under Settings › Apps and about |
 | `check-ports`, `claude-mcp check` | Diagnostics |
 
 ## Admin tool (Linux)

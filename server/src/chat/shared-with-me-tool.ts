@@ -16,7 +16,7 @@
 //   or a call without a chat turn (the remote connector). A sub-agent of a turn that has it has it too
 //   (docs/decisions/20261129-subagent-read-tools.md): the same person, the same gates, the same read card.
 import { SharedWithMeInput } from '@mycel/shared'
-import { FILE_SHARE_EVERYONE, fileLinkUrl } from '@mycel/shared/api'
+import { artifactDocUrl, FILE_SHARE_EVERYONE, fileLinkUrl } from '@mycel/shared/api'
 import { z } from 'zod'
 import { isGuestUser } from '../credentials/guest-ai'
 import { fileSharesOf } from '../files/shares'
@@ -107,7 +107,7 @@ export function sharedWithMeTool(exec: TurnExec): Tool {
           let where = ''
           if (o.by !== 'grant') { try { where = `, also in the user's folders: ${q(exec.place(o.share.path.split('/').slice(0, -1).join('/')), 120)}` } catch {} }
           places.push(sourceOf(db, rules, o.share.path))
-          lines.push(`- ${q(o.name)}${it.sharedBy ? ` from ${q(it.sharedBy, 60)}` : ' from a former member'}, ${to}, ${day(it.sharedAt)}${where}: ${fileLinkUrl(it.linkId)}`)
+          lines.push(`- ${q(o.name)}${it.sharedBy ? ` from ${q(it.sharedBy, 60)}` : ' from a former member'}, ${to}, ${day(it.sharedAt)}${where}: ${it.artifact ? `${artifactDocUrl(it.artifact)} (an artifact: it opens in its viewer only, not with read)` : fileLinkUrl(it.linkId)}`)
         }
         if (!r.next) break
         cursor = r.next

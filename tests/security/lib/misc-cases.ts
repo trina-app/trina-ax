@@ -128,6 +128,18 @@ export const MISC_SPECS: Record<string, Spec> = {
   // a run of this project nobody has (who started a run, who may use it, admins: tests/unit/dev-env-queue.test.ts)
   devEnvRunStop: { build: (c, w) => devEnvOn(() => c.post(`/api/projects/${w.ids.projFalcon}/dev-env/runs/${NO_RUN}/stop`)), scope: 'nobody' },
   devEnvTeam: { build: (c) => devEnvOn(() => c.get('/api/admin/dev-env')), scope: 'byLevel' },
+  // the team's CLI tools (routes/team-cli.ts): the list is an owner's or admin's; a member's own read-only list; adding
+  // is refused for the body (no token) after the role gate; every action on a tool the team does not have is 4xx for
+  // everyone (an owner or admin: 404 after the role gate)
+  teamCliTools: { build: (c) => c.get('/api/admin/team-cli-tools'), scope: 'byLevel' },
+  myTeamCliTools: { build: (c) => c.get('/api/team-cli-tools'), scope: 'self',
+    check: (r, _w, who) => { if (r.status === 200 && r.json.items.length) throw new Error(`${who} sees a team CLI tool no admin added`) } },
+  addTeamCliTool: { build: (c) => c.post('/api/admin/team-cli-tools', { tool: 'gh' }), scope: 'byLevel', check: bodyCheck('body.token', 'adding a team CLI tool') },
+  installTeamCliTool: { build: (c) => c.post('/api/admin/team-cli-tools/gh/install'), scope: 'nobody' },
+  replaceTeamCliToken: { build: (c) => c.put('/api/admin/team-cli-tools/gh/token', { token: { kid: '0123456789abcdef', epk: 'A'.repeat(87), iv: 'B'.repeat(16), ct: 'C'.repeat(40) } }), scope: 'nobody' },
+  setTeamCliAccess: { build: (c) => c.put('/api/admin/team-cli-tools/gh/access', { access: { everyone: false, groups: [UNKNOWN_GROUP], users: [] } }), scope: 'nobody' },
+  testTeamCliTool: { build: (c) => c.post('/api/admin/team-cli-tools/gh/test'), scope: 'nobody' },
+  removeTeamCliTool: { build: (c) => c.del('/api/admin/team-cli-tools/gh'), scope: 'nobody' },
   updateDevEnvTeam: { build: (c) => devEnvOn(() => c.put('/api/admin/dev-env', { scope: { ...badScope, groupIds: [UNKNOWN_GROUP] } })), scope: 'byLevel',
     check: bodyCheck('body.scope.groupIds', 'a team dev environment change') },
   // each person's own runs and sites (only their own: the request names nobody)
@@ -182,6 +194,12 @@ export const MISC_SPECS: Record<string, Spec> = {
   // the brand step: owner only; a body that cannot be valid (an empty path), so no folder or file is made
   welcomeBrand: { build: (c) => c.post('/api/onboarding/welcome/brand', { files: [''] }), scope: 'byLevel',
     check: (r, _w, who) => { if (r.status < 300) throw new Error(`${who}: the brand step ran with an empty file path`) } },
+  // 회사 소개's company card: owner only; reads only what the owner's own reading kept (none here), so nothing to show
+  welcomeBrandPreview: { build: (c) => c.get('/api/onboarding/welcome/brand/preview'), scope: 'byLevel' },
+  // one stored picture by its number (never a path): the owner passes the permission check and finds none in this
+  // world (no website reading), so 404 not_found is the owner's allowed answer; members and guests stay refused (403)
+  welcomeBrandPicture: { build: (c) => c.get('/api/onboarding/welcome/brand/picture?n=1'), scope: 'byLevel', allowNotFound: true,
+    check: (r, _w, who) => { if (r.status < 300) throw new Error(`${who}: a brand picture was served with no reading`) } },
   // one suggestion under an answer of the caller's own chat: alice's answer, for alice only (404 for anyone else)
   getResultSuggestion: { build: (c, w) => c.get(`/api/onboarding/suggestion?chatId=${w.ids.chatA}&messageId=${w.ids.assistantMsg}`), scope: 'own-alice' },
   // closing a suggestion: the caller's own (the body names nobody; one that names a person is refused)
@@ -283,7 +301,7 @@ export const MISC_SPECS: Record<string, Spec> = {
   demoBuilderWelcome: { skipPositive: true, build: (c) => c.post('/api/demo/builder/welcome', { userId: 'nobody', inviterId: 'nobody' }), scope: 'nobody', check: (r, _w, who) => builderOff(r.status, who) },
   demoBuilderConnection: { skipPositive: true, build: (c) => c.post('/api/demo/builder/connections', { service: 'higgsfield', account: { name: 'X', email: 'x@team.example' } }), scope: 'nobody', check: (r, _w, who) => builderOff(r.status, who) },
   demoBuilderChatTurns: { skipPositive: true, build: (c) => c.post('/api/demo/builder/chat-turns', { chatId: DEMO_UUID7, turns: [{ ask: 'a', answer: 'b', at: '2026-01-01T00:00:00.000Z' }] }), scope: 'nobody', check: (r, _w, who) => builderOff(r.status, who) },
-  demoBuilderThreadTimes: { skipPositive: true, build: (c) => c.post('/api/demo/builder/thread-times', { chatId: DEMO_UUID7, times: [{ replyId: DEMO_UUID7, at: '2026-01-01T00:00:00.000Z' }] }), scope: 'nobody', check: (r, _w, who) => builderOff(r.status, who) },
+  demoBuilderPeopleMessageTimes: { skipPositive: true, build: (c) => c.post('/api/demo/builder/people-message-times', { chatId: DEMO_UUID7, times: [{ messageId: DEMO_UUID7, at: '2026-01-01T00:00:00.000Z' }] }), scope: 'nobody', check: (r, _w, who) => builderOff(r.status, who) },
   demoBuilderFileTimes: { skipPositive: true, build: (c) => c.post('/api/demo/builder/file-times', { times: [{ path: 'shared/a.md', at: '2026-01-01T00:00:00.000Z' }], hideFromRecent: ['skills'] }), scope: 'nobody', check: (r, _w, who) => builderOff(r.status, who) },
 
   // ---- after-update to-dos (owners and admins); a to-do nobody has: 404 after the check

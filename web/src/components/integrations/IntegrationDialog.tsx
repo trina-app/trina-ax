@@ -23,11 +23,11 @@
 // In the phone app a new connection of one's own is made on a computer (its sign-in has no way back to the app, and
 // its key and advanced settings are a computer's work): the dialog is then one line that says so, with no form.
 import clsx from 'clsx'
-import { Check, ChevronRight, Copy, Plus, Search, TriangleAlert, UserPlus } from 'lucide-react'
+import { Check, ChevronRight, Copy, Plus, TriangleAlert, UserPlus } from 'lucide-react'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import type { Group, Integration, IntegrationAccess, RemoteIntegrationKind as IntegrationKind, IntegrationTemplate, IntegrationTemplatePatch, User, WritePolicy } from '@mycel/shared/api'
 import { api, API, errorText } from '../../lib/api'
-import { connectorLogo, connectorTeamApp, type Connector } from '../../lib/connectors'
+import { connectorLogo, connectorTeamApp, serverAppMissing, serverAppOwn, type Connector, type ServerAppsReady } from '../../lib/connectors'
 import {
   appInput, appPatch, authOf, storedSecretStays, CLIENT_ID_MAX, CLIENT_SECRET_MAX, covers, dropsSecret, emptyForm, formFrom, formFromTemplate, isEmptyAccess, methodsFor, normalAccess, NOBODY, NOTES_MAX, sameAccess, SCOPE_MAX, serverFieldErrors, toInput, toPatch, URL_MAX, usesApp, validate, withKind,
   type FormErrors, type FormField, type IntegrationForm, type SignInMethod,
@@ -38,8 +38,9 @@ import { useMeStrict } from '../../store/session'
 import { SettingRow } from '../../pages/admin/common'
 import { Button, Field, Modal, Switch, inputCls, useCopy } from '../ui'
 import { Tooltip } from '../Tooltip'
-import type { OAuthClientView } from '@mycel/shared/api'
+import { ApiError, type OAuthClientView } from '@mycel/shared/api'
 import { reserveSignInWindow } from './IntegrationRow'
+import { CatalogPicker, type CatalogItem } from '../catalog/CatalogPicker'
 import { useLocalProgram } from './LocalApp'
 import { PasteProgram } from './PasteProgram'
 import { useAdminGroups, useAdminUsers } from '../../store/adminPeople'
@@ -57,7 +58,7 @@ type Place = 'internet' | 'computer' | 'server'
 /** Who a new team connection or template is for until the admin chooses: the whole team. */
 export const TEAM_DEFAULT_ACCESS: IntegrationAccess = { everyone: true, groups: [], users: [] }
 
-export function IntegrationDialog({ scope, existing, template, connector, choices, others, startAs, local, programs, onClose, onSaved, onSavedTemplate }: {
+export function IntegrationDialog({ scope, existing, template, connector, choices, others, startAs, local, programs, serverApps, onClose, onSaved, onSavedTemplate, onOpenExisting }: {
   scope: 'personal' | 'team'
   existing?: Integration
   /** editing this template (Admin) */
@@ -78,11 +79,17 @@ export function IntegrationDialog({ scope, existing, template, connector, choice
    * a program on the team server, from a pasted command or config ('choice'), or only that ('only': a member on the web
    * or the phone, who adds no server by its address) */
   programs?: 'choice' | 'only'
+  /** whether this server holds the app GitHub and Microsoft 365 sign in through (the connections list's `github` and
+   * `microsoft`): without it such a service signs in only with the company's own app, asked for up front (issue #733) */
+  serverApps?: ServerAppsReady | null
   onClose: () => void
   /** saved. `signIn`: sign in at the service next, in the window reserved during the click (null: none could open) */
   onSaved: (i: Integration, signIn: { window: Window | null } | null) => void
   /** a template was made or changed (Admin) */
   onSavedTemplate?: (t: IntegrationTemplate) => void
+  /** the server refused a second team connection beside one at the same address that does not work (409 with its id,
+   * server service.ts noDeadTwin): the error offers to open that one, to reconnect or delete it */
+  onOpenExisting?: (id: string) => void
 }) {
   const t = useT()
   const locale = useLocale()
@@ -92,7 +99,7 @@ export function IntegrationDialog({ scope, existing, template, connector, choice
   const fromTeam = !!existing?.templateId
   const [who, setWho] = useState<Who>(template || startAs === 'template' ? 'template' : 'team')
   const asTemplate = team && who === 'template'
-  const [f, setF] = useState<IntegrationForm>(() => {
+  const [typed, setF] = useState<IntegrationForm>(() => {
     if (template) return formFromTemplate(template)
     if (existing) return formFrom(existing)
     // a team connection ("For the team") and a template both start with the whole team; the admin may narrow it under
@@ -105,10 +112,17 @@ export function IntegrationDialog({ scope, existing, template, connector, choice
   const [picked, setPicked] = useState<Connector | undefined>()
   // the "who" before a pick of an app that set it to template by itself (null: none did)
   const autoTemplate = useRef<Who | null>(null)
-  const [query, setQuery] = useState('')
   const conn = connector ?? picked
   // a listed service that signs in only through the team's own app (Asana, HubSpot, Box): its app up front, not optional
   const teamApp = conn && !fromTeam ? connectorTeamApp(conn) : null
+  // GitHub or Microsoft 365 on a server without its app (serverAppMissing): no sign-in works without the company's own
+  // app, so the dialog asks for it like the team's own app above instead of saving a connection that cannot sign in
+  const noServerApp = !!conn && !fromTeam && serverAppMissing(conn, serverApps)
+  const needsApp = !!teamApp || noServerApp
+  // the form as it is saved and checked: such a service always uses the own app, read from what is known now, not only
+  // from when the form was made (the server's answer may come after the service was picked: the own app would be
+  // shown as required but left out of the save, issue #733 review)
+  const f: IntegrationForm = needsApp && !typed.ownApp ? { ...typed, ownApp: true } : typed
   // where a new custom connector runs: the internet (this form), this computer (useLocalProgram) or the team server (a
   // pasted command or config, PasteProgram.tsx)
   const fresh = scope === 'personal' && !existing && !template && !connector
@@ -139,6 +153,8 @@ export function IntegrationDialog({ scope, existing, template, connector, choice
   const [submitted, setSubmitted] = useState(false)
   const [server, setServer] = useState<Partial<Record<FormField, string | null>>>({})
   const [error, setError] = useState<string | null>(null)
+  // the connection a 409 named (the broken one at this address): the error offers to open it
+  const [twinId, setTwinId] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const body = useRef<HTMLDivElement>(null)
   // Advanced starts closed, except when what needs fixing is in it
@@ -152,7 +168,7 @@ export function IntegrationDialog({ scope, existing, template, connector, choice
   const errors0: FormErrors = asTemplate ? (({ secret: _secret, ...rest }: FormErrors) => rest)(checked) : checked
   // these services sign in only through a confidential app: without its secret every member's sign-in would fail at the
   // token exchange, so Save asks for it (a new connection or template: nothing is stored yet)
-  const errors: FormErrors = teamApp && f.method === 'oauth' && usesApp(f) && !f.clientSecret.trim() && !errors0.clientSecret
+  const errors: FormErrors = needsApp && f.method === 'oauth' && usesApp(f) && !f.clientSecret.trim() && !errors0.clientSecret
     ? { ...errors0, clientSecret: 'integrations.error.clientSecret' } : errors0
   const phone = !!mobileApp()
   const dropped = dropsSecret(f, existing)
@@ -223,6 +239,8 @@ export function IntegrationDialog({ scope, existing, template, connector, choice
       onSaved(r, signInNext ? { window: win } : null)
     } catch (e) {
       win?.close()
+      const twin = e instanceof ApiError && e.code === 'conflict' ? e.body.params?.integrationId : undefined
+      setTwinId(typeof twin === 'string' ? twin : null)
       const fields = serverFieldErrors(e)
       setServer(fields)
       if (advancedFields(f).some((k) => k in fields)) setAdvanced(true)
@@ -329,51 +347,37 @@ export function IntegrationDialog({ scope, existing, template, connector, choice
         </span>
       )
         : team ? t('integrations.addTeamTitle') : offerLocal || offerServer ? t('connectorsPage.addCustom') : t('integrations.addTitle')
-  // the list of apps (Admin's Add): a search, the apps with their icons, a custom app by its address last
+  // the list of apps (Admin's Add): the shared catalog grid (components/catalog/CatalogPicker.tsx): a search, the apps
+  // with their icons (those with a setup of their own first); a custom app by its address is a row under the grid,
+  // always in sight however the grid is scrolled or searched
   if (picking) {
-    const q = query.trim().toLowerCase()
-    const shown = (choices ?? []).filter((c) => !q || c.name.toLowerCase().includes(q))
-    const own = (others ?? []).filter((o) => !q || o.name.toLowerCase().includes(q))
-    const itemCls = 'flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left text-sm hover:bg-hover max-md:min-h-11'
+    const logo = (src: string) => <img src={src} alt="" width={28} height={28} className="size-7 rounded object-contain" />
+    const items: CatalogItem[] = [
+      // Google's apps and Slack have a setup of their own: picking one opens it
+      ...(others ?? []).map((o) => ({ id: `own:${o.id}`, name: o.name, icon: logo(o.logo), testId: `integration-pick-${o.id}` })),
+      ...(choices ?? []).map((c) => ({ id: `app:${c.id}`, name: c.name, icon: logo(connectorLogo(c)), keywords: 'aliases' in c ? (c.aliases as readonly string[]) : undefined, testId: `integration-pick-${c.id}` })),
+    ]
+    const onPick = (id: string) => {
+      const o = id.startsWith('own:') ? others?.find((x) => `own:${x.id}` === id) : null
+      if (o) { onClose(); o.onPick(); return }
+      const c = choices?.find((x) => `app:${x.id}` === id)
+      if (c) pick(c)
+    }
     // the list's own title, also after Back from a picked app (that app's "Add …" belongs to its form; QA TC-2837)
     return (
-      <Modal open onClose={onClose} width={600} title={team ? t('integrations.addTeamTitle') : t('integrations.addTitle')}
+      <Modal open onClose={onClose} size="catalog" title={team ? t('integrations.addTeamTitle') : t('integrations.addTitle')}
         footer={<Button variant="ghost" onClick={onClose}>{t('common.cancel')}</Button>}>
-        <div ref={body} data-testid="integration-pick">
-          <div className="relative">
-            <Search size={15} aria-hidden className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-faint" />
-            <input type="search" className={clsx(inputCls, 'pl-9')} value={query} placeholder={t('integrations.pick.search')} aria-label={t('integrations.pick.search')}
-              onChange={(e) => setQuery(e.target.value)} data-autofocus data-testid="integration-pick-search" />
-          </div>
-          {/* how many apps the search found, said once the typing pauses */}
-          <p className="sr-only" role="status" aria-live="polite" data-testid="integration-pick-count">{q ? t('integrations.pick.count', { n: own.length + shown.length }) : ''}</p>
-          <ul className="-mx-2 mt-3" aria-label={t('integrations.pick.label')}>
-            {/* Google's apps and Slack have a setup of their own: picking one opens it */}
-            {own.map((o) => (
-              <li key={o.id}>
-                <button type="button" className={itemCls} onClick={() => { onClose(); o.onPick() }} data-testid={`integration-pick-${o.id}`}>
-                  <img src={o.logo} alt="" width={20} height={20} className="size-5 shrink-0 rounded object-contain" />
-                  <span className="min-w-0 truncate">{o.name}</span>
+        <div ref={body}>
+          <CatalogPicker testId="integration-pick" fixed focusSearch items={items} onPick={onPick}
+            searchLabel={t('catalog.search')} countLabel={(n) => t('integrations.pick.count', { n })}
+            footer={(
+              <div className="-mt-2 border-t border-line pt-1">
+                <button type="button" onClick={() => pick()} className="-mx-2 flex w-[calc(100%+1rem)] items-center gap-3 rounded-lg px-2 py-2 text-left text-sm text-ink hover:bg-hover max-md:min-h-11" data-testid="integration-pick-custom">
+                  <span className="flex size-7 shrink-0 items-center justify-center text-muted"><Plus size={16} aria-hidden /></span>
+                  <span className="min-w-0">{t('integrations.pick.custom')}</span>
                 </button>
-              </li>
-            ))}
-            {shown.map((c) => (
-              <li key={c.id}>
-                <button type="button" className={itemCls} onClick={() => pick(c)} data-testid={`integration-pick-${c.id}`}>
-                  <img src={connectorLogo(c)} alt="" width={20} height={20} className="size-5 shrink-0 rounded object-contain" />
-                  <span className="min-w-0 truncate">{c.name}</span>
-                </button>
-              </li>
-            ))}
-            {q && !shown.length && !own.length && <li className="px-2 py-2 text-sm text-muted" data-testid="integration-pick-none">{t('integrations.noMatch', { q: query.trim() })}</li>}
-            {/* always in sight at the bottom, however long the list */}
-            <li className="sticky -bottom-5 mt-1 border-t border-line bg-surface pt-1 pb-1 max-sm:-bottom-5">
-              <button type="button" className={itemCls} onClick={() => pick()} data-testid="integration-pick-custom">
-                <span className="flex size-5 shrink-0 items-center justify-center text-muted"><Plus size={16} aria-hidden /></span>
-                <span className="min-w-0">{t('integrations.pick.custom')}</span>
-              </button>
-            </li>
-          </ul>
+              </div>
+            )} />
         </div>
       </Modal>
     )
@@ -449,6 +453,15 @@ export function IntegrationDialog({ scope, existing, template, connector, choice
               <p className="text-sm text-muted">
                 {t('integrations.teamApp.guide', { name: conn.name })}{' '}
                 <a href={teamApp.guide} target="_blank" rel="noopener noreferrer" className="font-medium text-accent-text hover:underline" data-testid="integration-team-app-guide">{t('integrations.teamApp.howTo', { name: conn.name })}</a>
+              </p>
+              <AppSection f={f} stored={template ? template.oauthClient : existing?.oauthClient} storedUrl={template?.url ?? existing?.url} change={change} errorOf={errorOf} blur={blur} template={asTemplate} required />
+            </div>
+          )}
+          {noServerApp && conn && f.method === 'oauth' && f.kind === 'mcp' && (
+            <div className="space-y-3" data-testid="integration-server-app-missing">
+              <p className="text-sm text-muted">
+                {t('integrations.serverAppMissing.guide', { name: conn.name, app: serverAppOwn(conn)?.app ?? conn.name })}
+                {serverAppOwn(conn) && <>{' '}<a href={serverAppOwn(conn)!.guide} target="_blank" rel="noopener noreferrer" className="font-medium text-accent-text hover:underline" data-testid="integration-server-app-guide">{t('integrations.serverAppMissing.howTo', { app: serverAppOwn(conn)!.app })}</a></>}
               </p>
               <AppSection f={f} stored={template ? template.oauthClient : existing?.oauthClient} storedUrl={template?.url ?? existing?.url} change={change} errorOf={errorOf} blur={blur} template={asTemplate} required />
             </div>
@@ -543,7 +556,7 @@ export function IntegrationDialog({ scope, existing, template, connector, choice
               {/* most MCP servers register an app by themselves: their own app is the exception, one click away. GitHub is
                   listed but registers none: a server without the GitHub App, or a company that wants its own, sets one here
                   (docs/INTEGRATIONS.md "GitHub") */}
-              {f.method === 'oauth' && f.kind === 'mcp' && (!conn || 'serverApp' in conn) && !teamApp && !fromTeam && (
+              {f.method === 'oauth' && f.kind === 'mcp' && (!conn || 'serverApp' in conn) && !needsApp && !fromTeam && (
                 <AppSection f={f} stored={template ? template.oauthClient : existing?.oauthClient} storedUrl={template?.url ?? existing?.url} change={change} errorOf={errorOf} blur={blur} template={asTemplate} />
               )}
               {(f.kind === 'http' || asTemplate) && !fromTeam && (
@@ -568,6 +581,9 @@ export function IntegrationDialog({ scope, existing, template, connector, choice
             <p role="alert" className="text-sm text-danger" data-testid="integration-dialog-error">
               {error}
             </p>
+          )}
+          {error && twinId && onOpenExisting && (
+            <Button size="sm" onClick={() => onOpenExisting(twinId)} data-testid="integration-open-existing">{t('integrations.openExisting')}</Button>
           )}
         </div>
         {/* Enter in a text field saves */}

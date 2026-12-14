@@ -8,10 +8,12 @@ import path from 'node:path'
 import { API, CONTENT_SHA_HEADER } from '@mycel/shared/api'
 import { fileError, mapErrors } from '../team-files/errors'
 import { HeicPreviews, isHeic, noPreviewError } from '../files/heic-preview'
-import { FILE_THUMBS, smallWebImage, teamFileThumbId, teamThumbPossible, thumbKey, TeamThumbs } from '../rooms/team-thumbs'
+import { FILE_THUMBS, smallWebImage, teamFileThumbId, teamThumbPossible, thumbKey, ThumbQueue, TeamThumbs } from '../rooms/team-thumbs'
+import { ARTIFACT_THUMBS, artifactAt, artifactThumb } from '../artifacts/thumb'
+import { kindOfPath } from '../artifacts/model'
 import { checkRegular } from '../team-files/place'
 import { componentC } from '../team-files/component'
-import { fileSharesOf, registerFileShareCleanup } from '../files/shares'
+import { artifactAt as artifactFileAt, artifactViewerOnly, fileSharesOf, registerFileShareCleanup } from '../files/shares'
 import { folderSharesOf } from '../files/folder-shares'
 import { undoShares } from '../files/share-undo'
 import { takeBackShares } from '../files/share-take-back'
@@ -48,6 +50,7 @@ import { deleteProjectForGood } from '../chat/project-delete'
 import { HttpError } from '../http/errors'
 import { openableTurnChats } from '../chat/version-chats'
 import { chatFilesOf } from '../chat/chat-files'
+import { chatFileReader, sameSeen, type ChatFileVia } from '../chat/chat-file-grant'
 import type { HistoryResponse } from '@mycel/shared/api'
 import { isManager } from '../policy/access'
 
@@ -119,8 +122,30 @@ export const filesRoutes: RouteModule = {
     // which names an upload would take (QA TC-7241: Replace or keep both is asked first)
     kit.handle(API.namesTaken, ({ c, body, auth }) => mapErrors(c.get('locale'), () => svc.namesTaken(auth.user.id, body.folder, body.names)))
 
+    /** A read of one team file by the caller, or, where their own access refuses it and the request names the chat it
+     * was opened from, by the person whose file that chat lists (chat/chat-file-grant.ts: read only, exactly that
+     * file, checked again at every read). Without a chat, or not such a file: the caller's own refusal, unchanged. */
+    const asReader = async <T>(userId: string, chat: string | undefined, rel: string, run: (readerId: string, rel: string, via: ChatFileVia | null) => T | Promise<T>): Promise<T> => {
+      try { return await run(userId, rel, null) } catch (e) {
+        if (!chat) throw e
+        // the path as the grant checked it (trimmed, NFC), never the raw query (security review of #1451)
+        const via = await chatFileReader(ctx, userId, chat, rel)
+        if (!via) throw e
+        try { return await run(via.reader.id, via.rel, via) } catch { throw e }
+      }
+    }
+    /** What a read through a chat opened must be the file the grant hashed (re-review of #1451): else the caller's own
+     * refusal, as if there were no chat */
+    const stillChecked = (via: ChatFileVia | null, ok: boolean) => { if (via && !ok) throw new ToolError('changed', 'not_found') }
+
     kit.handle(API.content, ({ c, query, auth }) => mapErrors(c.get('locale'), async () => {
-      const r = await svc.content(auth.user.id, query.path, query.maxBytes)
+      // through a chat: read only for the caller, whatever the writer may do
+      const r = await asReader(auth.user.id, query.chat, query.path, async (id, rel, via) => {
+        const got = await svc.content(id, rel, query.maxBytes)
+        // the bytes read are the bytes the grant hashed
+        stillChecked(via, got.sha256 === via?.sha)
+        return via ? { ...got, access: 'read' as const } : got
+      })
       c.header(CONTENT_SHA_HEADER, r.sha256)
       return r
     }))
@@ -129,8 +154,14 @@ export const filesRoutes: RouteModule = {
     // programs and scripts are kept out of the team's files under any name a person gives them (uploads/file-type.ts)
     kit.handle(API.saveContent, ({ c, body, auth }) => mapErrors(c.get('locale'), () => { assertNameAllowed(body.path, c.get('locale'), 'body.path'); assertStorageRoom(Buffer.byteLength(body.content)); return svc.save(auth.user.id, body.path, body.content, body.baseSha256) }), { jsonLimit: 25 * 1024 * 1024 })
 
-    kit.handle(API.download, ({ c, query, auth }) => mapErrors(c.get('locale'), () => {
-      const f = svc.fileForDownload(auth.user.id, query.path, !query.preview && query.disposition === 'attachment')
+    kit.handle(API.download, ({ c, query, auth }) => mapErrors(c.get('locale'), async () => {
+      // an HTML page's embedded file is never read through a chat (its page's readers are the folder rules' own)
+      const f = await asReader(auth.user.id, query.embedIn === undefined ? query.chat : undefined, query.path, (id, rel, via) => {
+        const f = svc.fileForDownload(id, rel, !query.preview && query.disposition === 'attachment')
+        // the file sent is the file the grant hashed (streamFile opens it as `f.st`)
+        stillChecked(via, !!via && sameSeen(via.seen, f.st))
+        return f
+      })
       // a file an HTML file's preview puts into the page (team-files/embed.ts): only one that everyone who can read the
       // page can read too; the person must be able to read the page as well (404 like any other file otherwise)
       if (query.embedIn !== undefined) {
@@ -154,7 +185,11 @@ export const filesRoutes: RouteModule = {
     // attachment thumbnail. A request that the browser cancels leaves the conversion queue.
     const previews = new HeicPreviews(path.join(ctx.config.dataDir, 'previewcache'))
     kit.handle(API.preview, ({ c, query, auth }) => mapErrors(c.get('locale'), async () => {
-      const f = svc.fileForDownload(auth.user.id, query.path, false)
+      const f = await asReader(auth.user.id, query.chat, query.path, (id, rel, via) => {
+        const g = svc.fileForDownload(id, rel, false)
+        stillChecked(via, !!via && sameSeen(via.seen, g.st))
+        return g
+      })
       const noPreview = (reason: 'no_preview' | 'busy' = 'no_preview') => fileError('unavailable', reason === 'busy' ? 'previewBusy' : 'noPreview', undefined, { reason })
       if (!isHeic(f.name)) return noPreview()
       let r: Awaited<ReturnType<typeof previews.jpeg>>
@@ -181,8 +216,16 @@ export const filesRoutes: RouteModule = {
     // version), never to a request another site starts (Fetch Metadata: only this app's own <img> and fetch; a client
     // that sends no such header is not a page). No converter, another kind, a busy queue: 503 no_preview (the card shows
     // its type tile); a small web image is then sent as it is, as a room picture's would be.
-    const fileThumbs = new TeamThumbs(ctx.config.dataDir, ctx.log, FILE_THUMBS)
-    const pruneThumbs = () => { try { fileThumbs.pruneOlderThan(FILE_THUMBS_KEPT_MS) } catch (e) { ctx.log.debug('file thumbnail prune failed', { err: e }) } }
+    // An artifact (.tslides, .tdoc, .tboard with its artifact_docs row: artifacts/thumb.ts) gets the first page of its
+    // newest version instead, after the same checks, from the same queue (one ThumbQueue: 2 converters at once for
+    // both), kept per version under <data dir>/artifact-thumbs and pruned the same way. A request the browser cancels
+    // leaves the queue, or stops the draw.
+    const thumbQueue = new ThumbQueue()
+    const fileThumbs = new TeamThumbs(ctx.config.dataDir, ctx.log, FILE_THUMBS, thumbQueue)
+    const docThumbs = new TeamThumbs(ctx.config.dataDir, ctx.log, ARTIFACT_THUMBS, thumbQueue)
+    const pruneThumbs = () => {
+      for (const t of [fileThumbs, docThumbs]) try { t.pruneOlderThan(FILE_THUMBS_KEPT_MS) } catch (e) { ctx.log.debug('file thumbnail prune failed', { err: e }) }
+    }
     pruneThumbs()
     setInterval(pruneThumbs, 24 * 3600_000).unref?.()
     kit.handle(API.thumb, ({ c, query, auth }) => mapErrors(c.get('locale'), async () => {
@@ -191,13 +234,25 @@ export const filesRoutes: RouteModule = {
       // download=false: the in-app preview rule, so a quarantined file is refused here (503 quarantined)
       const f = svc.fileForDownload(auth.user.id, query.path, false)
       const noPreview = () => fileError('unavailable', 'noPreview', undefined, { reason: 'no_preview' })
+      const via = c.get('info')?.via
+      if (kindOfPath(f.name)) {
+        // an artifact: only its newest version, only while the file is that version (artifacts/thumb.ts)
+        const rel = path.relative(svc.root, f.abs).split(path.sep).join('/')
+        const doc = artifactAt(ctx, rel, f.st)
+        if (!doc) return noPreview()
+        const made = await artifactThumb(ctx, docThumbs, auth.user.id, doc, { lang: c.get('locale'), signal: c.req.raw.signal })
+        // checked again after the wait: still mine to read, not quarantined, the same version of the same artifact
+        const now = svc.fileForDownload(auth.user.id, query.path, false)
+        if (made === 'none' || thumbKey(now.st) !== thumbKey(f.st) || artifactAt(ctx, rel, now.st)?.id !== doc.id) return noPreview()
+        try { checkRegular(made.abs) } catch { return noPreview() }
+        return streamFile({ abs: made.abs, name: `${f.name.replace(/\.[^.]+$/, '')}.${made.ext}`, req: c.req.raw, disposition: 'inline', via })
+      }
       if (!teamThumbPossible(f.name, f.st.size)) return noPreview()
       const id = teamFileThumbId(f.st)
       const made = fileThumbs.cached(id, thumbKey(f.st)) ?? await fileThumbs.make(id, f.abs, f.st)
       // checked again after the wait, whatever came of it: still mine to read, not quarantined, the same version
       const now = svc.fileForDownload(auth.user.id, query.path, false)
       if (thumbKey(now.st) !== thumbKey(f.st)) return noPreview()
-      const via = c.get('info')?.via
       if (made) {
         try { checkRegular(made.abs) } catch { return noPreview() }
         return streamFile({ abs: made.abs, name: `${f.name}.${made.ext}`, req: c.req.raw, disposition: 'inline', via })
@@ -261,7 +316,7 @@ export const filesRoutes: RouteModule = {
     const folders = folderSharesOf(ctx)
     kit.handle(API.fileLink, ({ c, body, auth }) => mapErrors(c.get('locale'), () => shares.linkFor(auth.user.id, body.path)))
     kit.handle(API.fileShares, ({ c, query, auth }) => mapErrors(c.get('locale'), () => shares.view(auth.user.id, query.path, c.get('locale'))))
-    kit.handle(API.putFileShares, ({ c, body, auth }) => mapErrors(c.get('locale'), () => shares.put(auth.user.id, body.path, body.add, body.remove, c.get('locale'), 'dialog', { stop: body.stop, resume: body.resume }).view))
+    kit.handle(API.putFileShares, ({ c, body, auth }) => mapErrors(c.get('locale'), () => shares.put(auth.user.id, body.path, body.add, body.remove, c.get('locale'), 'dialog', { stop: body.stop, resume: body.resume, levels: body.levels }).view))
     kit.handle(API.takeBackFileShares, ({ c, body, auth }) => mapErrors(c.get('locale'), () => takeBackShares(ctx, auth.user.id, body.id, c.get('locale'))))
     kit.handle(API.undoFileShares, ({ c, body, auth }) => mapErrors(c.get('locale'), () => undoShares(ctx, auth.user.id, body.id, c.get('locale'))))
     kit.handle(API.shareCards, ({ c, body, auth }) => mapErrors(c.get('locale'), () => ({ items: shares.cards(auth.user.id, body.ids, c.get('locale')) })))
@@ -280,6 +335,8 @@ export const filesRoutes: RouteModule = {
       }
       const o = shares.open(auth.user.id, params.id)
       if (o.kind !== 'open') throw new HttpError('not_found')
+      // an artifact through a grant: its viewer only (files/shares.ts artifactViewerOnly)
+      if (o.by === 'grant') { const art = artifactFileAt(ctx.db, o.share.path); if (art) throw artifactViewerOnly(art.id) }
       ctx.files.quarantine.assertDownload(o.abs, c.req.raw.headers)
       return streamFile({ abs: o.abs, seen: o.st, name: o.name, req: c.req.raw, disposition: query.disposition, via: c.get('info')?.via })
     }))

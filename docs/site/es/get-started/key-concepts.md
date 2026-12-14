@@ -31,7 +31,7 @@ compartida de Google Drive: un solo lugar para toda la empresa, con carpetas que
 | `skills/` | Todos la leen. Los responsables de habilidades la modifican. |
 | `users/<id>/` | Solo esa persona. Ni siquiera el propietario ni los administradores. |
 
-Una carpeta o un archivo que usted no puede abrir es invisible: en Archivos, en las respuestas de la IA, en la búsqueda, en las vistas previas, en el historial y en la papelera. [Más información sobre archivos y permisos](../use/files-and-permissions.md).
+Una carpeta o un archivo que usted no puede abrir es invisible: en Drive, en las respuestas de la IA, en la búsqueda, en las vistas previas, en el historial y en la papelera. [Más información sobre archivos y permisos](../use/files-and-permissions.md).
 
 ## Chats y proyectos
 

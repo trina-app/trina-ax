@@ -1,7 +1,7 @@
 # Teammates talk under an AI answer in a shared chat; the AI reads it only when someone sends it
 
 - Date: 2026-11-16
-- Status: accepted
+- Status: superseded by [20261210-shared-chat-group-chat](20261210-shared-chat-group-chat.md) (threads read-only since Phase 3a: old ones stay readable, no new replies, 409 `threads_closed`)
 - Supersedes: none
 - Branch: feat/chat-answer-threads (the owner: "go with your recommendations", after a plan and an independent review)
 

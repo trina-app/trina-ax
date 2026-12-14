@@ -21,6 +21,9 @@ export const SRT_PATHS = {
   /** srt's CLI with an ask callback that allows every host: the Full internet switch of one person (srt-full.mjs). The
    * deny lists and the resolved-address check stay in force; it widens only a settings file with strictAllowlist false */
   cliFull: `/opt/trina/srt/${SRT_VERSION}/full.mjs`,
+  /** a team CLI tool's run (devenv/team-cli/run.ts): srt's CLI with the proxy's header injection and the token taken
+   * over a one-shot socket (srt-tool.mjs) */
+  cliTool: `/opt/trina/srt/${SRT_VERSION}/tool.mjs`,
   runWrap: '/opt/trina/devenv/run-wrap',
   /** the mycel-sandbox helper that a run unit runs (a preview's port-forward and port-bridge, a connector's bridge
    * forwarder): install-srt.sh copies root/mycel-sandbox here. Not root/ itself: the run template makes <base>/root
@@ -620,7 +623,7 @@ export interface ScopeLimits { cpus: number; memoryMiB: number; pids: number; ru
 /** The argv of one run on an older install (no run template yet): systemd-run makes the scope with the limits, run-wrap
  * sets rlimits and the OOM score and writes the exit code, srt runs the command. One argv, no shell. Remove with the
  * scope path when every server has the template. */
-export function scopeArgv(o: { runId: string; id: string; limits: ScopeLimits; exitFile: string; settingsFile: string; command: string; full?: boolean; record?: boolean }): string[] {
+export function scopeArgv(o: { runId: string; id: string; limits: ScopeLimits; exitFile: string; settingsFile: string; command: string; full?: boolean; record?: boolean; tool?: boolean }): string[] {
   const m = o.limits.memoryMiB
   return [
     SRT_PATHS.systemdRun, '--scope', '--quiet', '--no-ask-password',
@@ -633,10 +636,10 @@ export function scopeArgv(o: { runId: string; id: string; limits: ScopeLimits; e
   ]
 }
 /** the command line of srt in a run (after run-wrap's `<exit-file> --`) */
-export function srtArgv(o: { settingsFile: string; command: string; full?: boolean; record?: boolean }): string[] {
+export function srtArgv(o: { settingsFile: string; command: string; full?: boolean; record?: boolean; tool?: boolean }): string[] {
   // full.mjs for Full internet, and for a run that asks for srt's deny record (it acts as cli.js with a strict list,
   // keeps the record and takes TRINA_SRT_DENY_RECORD out of the command's environment)
-  return [SRT_PATHS.node, o.full || o.record ? SRT_PATHS.cliFull : SRT_PATHS.cli, '--settings', o.settingsFile, '-c', o.command]
+  return [SRT_PATHS.node, o.tool ? SRT_PATHS.cliTool : o.full || o.record ? SRT_PATHS.cliFull : SRT_PATHS.cli, '--settings', o.settingsFile, '-c', o.command]
 }
 
 /** The run's cgroup values for `systemctl set-property --runtime` before the start of its unit. The template sets
@@ -662,7 +665,7 @@ export function unitArgs(o: { cwd: string; stdoutFile: string; stderrFile: strin
 }
 
 /** run-wrap and srt, also used with no systemd (MYCEL_DEV_ENV_SRT_DIRECT=1: the Docker attack test). */
-export function wrappedArgv(o: { exitFile: string; settingsFile: string; command: string; full?: boolean; record?: boolean }): string[] {
+export function wrappedArgv(o: { exitFile: string; settingsFile: string; command: string; full?: boolean; record?: boolean; tool?: boolean }): string[] {
   return [SRT_PATHS.runWrap, o.exitFile, '--', ...srtArgv(o)]
 }
 

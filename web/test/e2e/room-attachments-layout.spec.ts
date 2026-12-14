@@ -146,7 +146,7 @@ for (const vp of [{ name: '1440', width: 1440, height: 900, phone: false }, { na
         expect(await actions.evaluate((e) => e.contains(document.activeElement))).toBe(true)
         await expect(actions).toHaveCSS('opacity', '1')
       }
-      await expect(mixed.getByTestId('room-file-download').first()).toHaveAccessibleName('first.pdf 내려받기')
+      await expect(mixed.getByTestId('room-file-download').first()).toHaveAccessibleName('first.pdf 다운로드')
 
       const r = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze()
       expect(r.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => v.id)).toEqual([])

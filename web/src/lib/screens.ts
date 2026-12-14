@@ -28,6 +28,8 @@ import { useRooms } from '../store/rooms'
 import { useRoomTitle } from '../components/rooms/RoomIcon'
 import { useFolderName } from './folderLabels'
 import { aiName, TAB_ROOT, type Tab } from './tabs'
+import { roomsHiddenNow } from './teamChat'
+import { projectOfRoomNow } from './projectRoomNow'
 import { prevStep } from './welcome'
 import { adminParent } from '../pages/admin/adminScreens'
 
@@ -95,8 +97,8 @@ export function screenOf(to: string): Screen {
     case 'trash':
       return s('ai', '/')
     case 'sent-files':
-      // "Files you sent" (pages/SentFiles.tsx): a page of the conversations' tab, under its list
-      return s('chats', '/rooms')
+      // "Files you sent" (pages/SentFiles.tsx): the person's own files, under 파일's places
+      return s('files', '/files')
     case 'welcome':
       // Getting started (pages/Welcome.tsx), a flow of its own over the tabs: each step a screen (?step=), under the step
       // a phone shows before it (도구 연결 is a computer's: lib/welcome.ts prevStep), the first one (and the AI step, which
@@ -107,7 +109,16 @@ export function screenOf(to: string): Screen {
       // an old address (App.tsx leads it to Settings › Connectors): the screen it opens there
       return screenOf(`/settings${pathname}${search}`)
     case 'rooms':
-      // a room or a thread with a message picked out (?m=) is the same screen
+      // a room or a thread with a message picked out (?m=) is the same screen. While the team hides its chat rooms
+      // (lib/teamChat.ts) they are no tab's: a room or DM opens from its notice in 알림 (or a push), so it and its list (an
+      // old link) are under 알림, never the full rooms list (docs/decisions/20261210-remove-more-menu.md)
+      if (roomsHiddenNow()) {
+        // a project's own room is never hidden: it is the project's, under its page (or the projects' list)
+        const project = projectOfRoomNow(pathname)
+        if (b && c === 't' && d) return s(project !== null ? 'projects' : null, `/rooms/${b}`, pathname)
+        if (b && project !== null) return s('projects', project ? `/projects/${encodeURIComponent(project)}` : '/projects', pathname)
+        return b ? s(null, '/activity', pathname) : s(null, '/activity', '/rooms')
+      }
       if (b && c === 't' && d) return s('chats', `/rooms/${b}`, pathname)
       return b ? s('chats', '/rooms', pathname) : s('chats', null)
     case 'files': {
@@ -218,7 +229,7 @@ export function useScreenName(): (to: string) => string | null {
     }
     if (seg[0] === 'projects' && seg[1] && seg[2] === 'files') {
       const dir = q(search).get('dir') ?? ''
-      return dir.slice(dir.lastIndexOf('/') + 1) || t('files.title')
+      return dir.slice(dir.lastIndexOf('/') + 1) || t('projects.page.files')
     }
     if (seg[0] === 'projects' && seg[1]) return projects[seg[1]]?.name ?? t('projects.title')
     if (seg[0] === 'rooms' && seg[1]) {

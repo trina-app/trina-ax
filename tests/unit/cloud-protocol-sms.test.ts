@@ -23,7 +23,7 @@ const sha = (s: string) => crypto.createHash('sha256').update(s).digest('hex')
 
 describe('sms contract', () => {
   test('paths and the signing string: the Drive broker\'s, with the path in it', () => {
-    expect(SMS_PATHS).toEqual({ send: '/api/sms/v1/send', available: '/api/sms/v1/available' })
+    expect(SMS_PATHS).toEqual({ send: '/api/sms/v1/send', available: '/api/sms/v1/available', phoneCheckResult: '/api/sms/v1/phone-check-result' })
     for (const v of [S.signedSend, S.signedAvailable]) {
       expect(v.bodySha256).toBe(sha(v.body))
       expect(v.string).toBe(smsSigningString(v.path, v.ts, v.nonce, v.bodySha256))
@@ -56,7 +56,7 @@ describe('sms contract', () => {
     expect(parseSmsAvailableAnswer({ on: 'yes', countries: [] })).toBeNull()
     expect(parseSmsError({ error: { code: 'rate_limited', retryAfterSec: 60 } })).toEqual({ code: 'rate_limited', retryAfterSec: 60 })
     expect(parseSmsError({ error: { code: 'nope' } })).toBeNull()
-    expect(SMS_ERRORS).toEqual({ invalid_request: 400, unauthorized: 401, not_hosted: 403, refused_number: 422, rate_limited: 429, provider_error: 503, sms_off: 503 })
+    expect(SMS_ERRORS).toEqual({ invalid_request: 400, unauthorized: 401, not_hosted: 403, refused_number: 422, rate_limited: 429, provider_error: 503, sms_off: 503, no_result: 409 })
     // no 502 or 504 (Cloudflare replaces those with its own page)
     expect(Object.values(SMS_ERRORS)).not.toContain(502)
   })

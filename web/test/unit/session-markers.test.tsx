@@ -128,22 +128,22 @@ describe('the one count n', () => {
     // 4 chats + the DM's 4 messages + 1 for the everyone room (at 멘션만 a mention counts the room once, not the 2 its
     // row shows: review of #108, finding 1); the team room's 12 plain messages are not in n: they are the other unread
     // rooms (the icon's dot at 0)
-    expect(attentionCount(chats, rooms)).toEqual({ n: 9, ask: true, chats: 4, chatAsk: true, unread: true })
+    expect(attentionCount(chats, rooms)).toEqual({ n: 9, ask: true, chats: 4, chatAsk: true, rooms: 5, unread: true })
     // the chat on screen here is seen
     expect(attentionCount(chats, rooms, { here: shown.id })).toMatchObject({ n: 8, chats: 3 })
-    expect(attentionCount([chat({ unseen: true })], [])).toEqual({ n: 1, ask: false, chats: 1, chatAsk: false, unread: false })
+    expect(attentionCount([chat({ unseen: true })], [])).toEqual({ n: 1, ask: false, chats: 1, chatAsk: false, rooms: 0, unread: false })
     // a room counts its unread messages, as its row's number (docs/decisions/20261120-push-every-message.md); never a
     // "?", not the AI chats' part
-    expect(attentionCount([], [room({ kind: 'dm', unreadCount: 9, mentioned: true })])).toEqual({ n: 9, ask: false, chats: 0, chatAsk: false, unread: false })
-    expect(attentionCount([], [])).toEqual({ n: 0, ask: false, chats: 0, chatAsk: false, unread: false })
+    expect(attentionCount([], [room({ kind: 'dm', unreadCount: 9, mentioned: true })])).toEqual({ n: 9, ask: false, chats: 0, chatAsk: false, rooms: 9, unread: false })
+    expect(attentionCount([], [])).toEqual({ n: 0, ask: false, chats: 0, chatAsk: false, rooms: 0, unread: false })
     // my unread thread mentions add to n (the 프로젝트 list's counts), never to the AI chats' part (트리나's mark)
-    expect(attentionCount([chat({ unseen: true })], [], { mentions: 2 })).toEqual({ n: 3, ask: false, chats: 1, chatAsk: false, unread: false })
+    expect(attentionCount([chat({ unseen: true })], [], { mentions: 2 })).toEqual({ n: 3, ask: false, chats: 1, chatAsk: false, rooms: 0, unread: false })
   })
 
   test('unread rooms n does not count: a plain team-room message is n 0 with the dot; a room turned off or hidden never lights it', () => {
     // a channel message without a mention, the room at its default (mentions only): unread in the 대화 list, not in n
     const plain = room({ kind: 'team', unreadCount: 2 })
-    expect(attentionCount([], [plain])).toEqual({ n: 0, ask: false, chats: 0, chatAsk: false, unread: true })
+    expect(attentionCount([], [plain])).toEqual({ n: 0, ask: false, chats: 0, chatAsk: false, rooms: 0, unread: true })
     expect(iconBadge(attentionCount([], [plain]))).toBe('dot')
     // the everyone room at its default, and a followed thread's reply (no number: QA TC-5363): the dot too
     expect(attentionCount([], [room({ kind: 'all', unreadCount: 1 })])).toMatchObject({ n: 0, unread: true })
@@ -199,12 +199,12 @@ describe('the markers on screen', () => {
   afterAll(() => removeDom())
   const html = async (ui: Parameters<typeof mount>[0]) => { const p = await mount(ui); const h = p.html(); await p.unmount(); return h }
 
-  test('"?" a 16 px amber pill, the running ring standing still with reduced motion, the 8 px accent dot; the reason is the label', async () => {
+  test('waiting on me: the 8 px amber dot (no "?" since QA 12-11), the running ring standing still with reduced motion, the 8 px accent dot; the reason is the label', async () => {
     const q = await html(<SessionMarker marker={{ kind: 'ask', reason: 'card' }} label="답을 기다려요" />)
     expect(q).toContain('role="img"')
     expect(q).toContain('aria-label="답을 기다려요"')
-    expect(q).toMatch(/class="[^"]*\bh-4 min-w-4\b[^"]*\bbg-warn\b[^"]*text-canvas/)
-    expect(q).toContain('>?<')
+    expect(q).toMatch(/class="[^"]*\bsize-2 shrink-0 rounded-full bg-warn\b/)
+    expect(q).not.toContain('>?<')
     const r = await html(<SessionMarker marker={{ kind: 'running', reason: 'running' }} label="답하는 중" />)
     expect(r).toMatch(/class="[^"]*\bsize-3\b[^"]*\banimate-spin\b[^"]*\bborder-faint\b[^"]*motion-reduce:animate-none/)
     const n = await html(<SessionMarker marker={{ kind: 'new', reason: 'new' }} label="새 답" />)
@@ -326,6 +326,46 @@ describe('this window: /seen, notifications and toasts', () => {
     useChats.setState({ chats: [c, plain] })
     await wait(5)
     expect(seenCalls).toEqual([c.id, old])
+  })
+
+  test('an answer that finishes while the chat is on screen is read again, once per answer, through the same guards (QA 12-10)', async () => {
+    const c = chat()
+    useChats.setState({ chats: [c], threads: { [c.id]: { messages: [{ id: 'a1', role: 'assistant', status: 'done' }], nextCursor: null } } as never })
+    useSessionMarkers.getState().setOnScreen(c.id)
+    await wait(5)
+    // what was there on opening: nothing to read again
+    expect(seenCalls).toEqual([])
+    // a new answer runs: not yet; it ends: read once
+    useChats.setState({ threads: { [c.id]: { messages: [{ id: 'a1', role: 'assistant', status: 'done' }, { id: 'a2', role: 'assistant', status: 'streaming' }], nextCursor: null } } as never })
+    await wait(5)
+    expect(seenCalls).toEqual([])
+    useChats.setState({ threads: { [c.id]: { messages: [{ id: 'a1', role: 'assistant', status: 'done' }, { id: 'a2', role: 'assistant', status: 'done' }], nextCursor: null } } as never })
+    await wait(5)
+    expect(seenCalls).toEqual([c.id])
+    // the same answer again (another update of the thread): no second /seen
+    useChats.setState({ threads: { [c.id]: { messages: [{ id: 'a1', role: 'assistant', status: 'done' }, { id: 'a2', role: 'assistant', status: 'done', content: 'x' }], nextCursor: null } } as never })
+    await wait(5)
+    expect(seenCalls).toEqual([c.id])
+  })
+
+  test('one request per answer: the list still saying "unseen" when the answer\'s /seen comes back asks nothing more', async () => {
+    const c = chat()
+    const done = (ids: string[]) => ({ [c.id]: { messages: ids.map((id) => ({ id, role: 'assistant', status: 'done' })), nextCursor: null } })
+    useChats.setState({ chats: [c], threads: done(['a1']) as never })
+    useSessionMarkers.getState().setOnScreen(c.id)
+    await wait(5)
+    // the answer ends and the list says so (unseen) in the same pass, before its /seen is back
+    useChats.setState({ chats: [{ ...c, unseen: true }], threads: done(['a1', 'a2']) as never })
+    await wait(20)
+    expect(seenCalls).toEqual([c.id])
+    // the list still says unseen (its chat.updated not here yet): a pass after the /seen asks nothing more
+    useChats.setState({ chats: [{ ...c, unseen: true }] })
+    await wait(20)
+    expect(seenCalls).toEqual([c.id])
+    // a later state of the chat that is unseen again (news after it): read, as before
+    useChats.setState({ chats: [{ ...c, unseen: true, updatedAt: new Date(Date.now() + 60_000).toISOString() }] })
+    await wait(20)
+    expect(seenCalls).toEqual([c.id, c.id])
   })
 
   test("a room's side chat its panel shows is seen as the full chat is, with nothing told; not once the panel shows it no more", async () => {

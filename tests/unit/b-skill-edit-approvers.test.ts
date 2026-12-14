@@ -77,7 +77,7 @@ describe('a member who may write the group folder proposes', () => {
     expect(proposeFromChat(h.ctx, h.ctx.files.principal('alice'), 'groups/marketing/skills/brand-new/SKILL.md', () => text('x\n'), 'en')).toBeNull()
   })
 
-  test('a plain save on the Files screen by a folder writer stays as it is, and is a version', async () => {
+  test('a plain save in Drive by a folder writer stays as it is, and is a version', async () => {
     const n = (await h.api('carol').call(API.skillVersions, { query: { path: SKILL } })).items[0]!.number
     await h.api('alice').call(API.saveContent, { body: { path: SKILL, content: read() + '- From Files.\n', baseSha256: sha256(fs.readFileSync(path.join(h.team, SKILL))) } })
     const v = (await h.api('carol').call(API.skillVersions, { query: { path: SKILL } })).items[0]!

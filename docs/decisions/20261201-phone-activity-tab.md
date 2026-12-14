@@ -1,7 +1,7 @@
 # Phone tabs: 트리나 · 대화 · 프로젝트 · 파일 · 활동; 나 opens from the photo
 
 - Date: 2026-12-01
-- Status: accepted
+- Status: accepted (the 활동 tab's name and count: superseded by [20261209-simple-member-ui-2.md](20261209-simple-member-ui-2.md), 알림 in the same place, a number only for what calls me; the tabs and the photo stay)
 - Supersedes: the "A sixth phone tab for 활동 … stays in 나" line and the 나 tab's count in
   [Every notice is in one 활동](20261126-one-activity.md), and the 나 tab of
   [Phone tabs: 트리나 · 대화 · 파일 · 나](../DECISIONS.md#phone-tabs-트리나--대화--파일--나-featnav-rail-p5-2026-11-13-navigation-redesign-p5)

@@ -61,3 +61,21 @@ export function usePopoverFit(open: boolean, anchor: RefObject<HTMLElement | nul
     : { top: '100%', bottom: 'auto', marginTop: POPOVER_GAP, maxHeight: fit.maxHeight }
   return { style, side: fit.side }
 }
+
+/**
+ * A popup's box as it will stand once its opening scale (index.css animate-pop-in: 98 % to 100 %, from its centre) is
+ * done: getBoundingClientRect measures the scaled box, which would place a menu a few px off. Without a scale (a test's
+ * DOM, reduced motion, the animation over) it is the measured box.
+ */
+export function unscaledRect(el: Element): { left: number; top: number; right: number; bottom: number; width: number; height: number } {
+  const r = el.getBoundingClientRect()
+  let s = 1
+  try {
+    const v = parseFloat(getComputedStyle(el).scale)
+    if (Number.isFinite(v) && v > 0) s = v
+  } catch { /* no computed style: as measured */ }
+  if (s === 1) return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height }
+  const width = r.width / s, height = r.height / s
+  const left = r.left + r.width / 2 - width / 2, top = r.top + r.height / 2 - height / 2
+  return { left, top, right: left + width, bottom: top + height, width, height }
+}

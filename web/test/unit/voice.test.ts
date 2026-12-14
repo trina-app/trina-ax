@@ -503,7 +503,7 @@ describe('the mic with a finger', () => {
 
 describe('a transcription job\'s own label', () => {
   test('its words and how far it is while it runs; none without words', () => {
-    expect(jobLabel({ message: '음성 인식 모델 내려받는 중 (488 MB, 처음 한 번만)', progress: 0.234 })).toBe('음성 인식 모델 내려받는 중 (488 MB, 처음 한 번만) · 23%')
+    expect(jobLabel({ message: '음성 인식 모델 다운로드 중 (488 MB, 처음 한 번만)', progress: 0.234 })).toBe('음성 인식 모델 다운로드 중 (488 MB, 처음 한 번만) · 23%')
     expect(jobLabel({ message: '받아쓰는 중', progress: null })).toBe('받아쓰는 중')
     expect(jobLabel({ message: null, progress: 0.5 })).toBeNull()
     expect(jobLabel(undefined)).toBeNull()

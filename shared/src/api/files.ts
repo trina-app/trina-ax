@@ -9,6 +9,12 @@ import { RoomFile } from './rooms'
 import { Attachment, AudienceSplit, FileEntry, FileHistoryEvent, FileVersion, SourceLoc, TrashItem, UploadSession, UploadTarget, UserRef } from './entities'
 
 export const PathQuery = z.object({ path: RelPath })
+/** The chat a file was opened from: a file "이 채팅의 파일" lists opens, read only, for everyone the chat is shared with,
+ * also where the folder rules do not let them (server/src/chat/chat-file-grant.ts; docs/decisions/
+ * 20261213-chat-files-follow-membership.md). Anything else answers as without it. */
+export const FromChat = Uuid7.optional()
+/** HEIC preview: the path, and the chat it was opened from (FromChat) */
+export const PreviewQuery = PathQuery.extend({ chat: FromChat })
 
 /** System names (Finder, Windows Explorer): shared/src/file-scan.ts, which the desktop app's main process loads too. */
 export { isSystemName } from '../file-scan'
@@ -26,7 +32,7 @@ export const TreeResponse = z.object({
 export type TreeResponse = z.infer<typeof TreeResponse>
 
 /** Text preview/editing. Office/PDF/images are rendered by the client from /download. */
-export const ContentQuery = z.object({ path: RelPath, maxBytes: z.coerce.number().int().min(1).max(10 * 1024 * 1024).optional() })
+export const ContentQuery = z.object({ path: RelPath, maxBytes: z.coerce.number().int().min(1).max(10 * 1024 * 1024).optional(), chat: FromChat })
 export const FileContent = z.object({
   path: RelPath,
   size: z.number().int().nonnegative(),
@@ -58,6 +64,8 @@ export const DownloadQuery = z.object({
   /** the HTML file whose preview puts this file into its page: refused (403, reason embed_narrower) unless everyone who
    * can read that page can read this file too (server/src/team-files/embed.ts) */
   embedIn: RelPath.optional(),
+  /** the chat the file was opened from (FromChat) */
+  chat: FromChat,
 })
 
 /** The file's size as the sender read it, in decimal digits (a form field): a file part of another size is refused before
@@ -355,8 +363,8 @@ export const FILES = {
   saveContent: endpoint({ method: 'PUT', path: '/api/files/content', auth: 'user', owner: 'C', body: SaveContentBody, response: SaveResult, summary: 'Save a text file from the file screen (hash-based conflict copy, version history).' }),
   download: endpoint({ method: 'GET', path: '/api/files/download', auth: 'user', owner: 'C', query: DownloadQuery, response: stream(true), summary: 'Stream a file (Range supported, never loaded whole into memory).' }),
   hwpPreview: endpoint({ method: 'GET', path: '/api/files/hwp-preview', auth: 'user', owner: 'C', query: HwpPreviewQuery.extend({ path: RelPath }), response: HwpPreviewPage, summary: 'Authorized HWP/HWPX raster page. Pages are 1-based. Original download stays available.' }),
-  preview: endpoint({ method: 'GET', path: '/api/files/preview', auth: 'user', owner: 'C', query: PathQuery, response: stream(false), summary: 'JPEG preview of a HEIC / HEIF photo (converted on the server, cached). No converter or a failed conversion: 503 unavailable with params.reason no_preview.' }),
-  thumb: endpoint({ method: 'GET', path: '/api/files/thumb', auth: 'user', owner: 'C', query: PathQuery, response: stream(false), summary: 'A small JPEG or PNG of a team picture (PNG, JPEG, GIF, WebP, BMP; HEIC where the server converts it) for the Files grid, after the read check of a download, made once per version of the file and kept on the server. A small web image with no converter: the picture itself. Other kinds, a busy or failed converter (a small web image is then sent as it is): 503 unavailable with reason no_preview; a file on the download-only list: reason quarantined. A request another site starts (Fetch Metadata) is refused (403 cross_site).' }),
+  preview: endpoint({ method: 'GET', path: '/api/files/preview', auth: 'user', owner: 'C', query: PreviewQuery, response: stream(false), summary: 'JPEG preview of a HEIC / HEIF photo (converted on the server, cached). No converter or a failed conversion: 503 unavailable with params.reason no_preview.' }),
+  thumb: endpoint({ method: 'GET', path: '/api/files/thumb', auth: 'user', owner: 'C', query: PathQuery, response: stream(false), summary: 'A small JPEG or PNG of a team picture (PNG, JPEG, GIF, WebP, BMP; HEIC where the server converts it) for the Files grid, after the read check of a download, made once per version of the file and kept on the server. An artifact made from a template (.tslides, .tdoc, .tboard with its artifact row) gets a 640 × 360 PNG of the first page of its newest version instead, after the same checks (only while the file is that version; documents and dashboards: no_preview until their renderer). A small web image with no converter: the picture itself. Other kinds, a busy or failed converter (a small web image is then sent as it is): 503 unavailable with reason no_preview; a file on the download-only list: reason quarantined. A request another site starts (Fetch Metadata) is refused (403 cross_site).' }),
   saveHtmlPdf: endpoint({ method: 'POST', path: '/api/files/html-pdf', auth: 'user', owner: 'C', status: 201, body: PathQuery, response: HtmlPdfSaved, summary: 'Print an .html file to PDF on the server (as a browser prints it; no network, no scripts) and save it next to the page, named like the page with .pdf (" (2)" when taken). Read access to the page, write access to its folder (403 read-only otherwise). No browser on the server: 503 unavailable with params.reason unavailable; busy: reason busy.' }),
   downloadHtmlPdf: endpoint({ method: 'GET', path: '/api/files/html-pdf', auth: 'user', owner: 'C', query: PathQuery, response: stream(false), summary: 'The same PDF of an .html file as an attachment; nothing is saved (read access to the page).' }),
   upload: endpoint({ method: 'POST', path: '/api/files/upload', auth: 'user', owner: 'C', status: 201, body: multipart(UploadFields, SMALL_UPLOAD_MAX), response: FileEntry, summary: 'Upload one file up to 50 MB into a folder (write access).' }),

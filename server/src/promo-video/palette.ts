@@ -3,38 +3,14 @@
 //   ink  — near-black ground warmed by the brand, the brand as a fire-bright accent and glow (vivid brands)
 //   deep — a ground made of the brand's own hue at night depth, a soft light tint of it as the accent (any real colour)
 //   mono — graphite and white, silver light (no usable brand colour, or a premium black-and-white look)
-import { contrast, isGrey, mix } from './colors'
+import { fromHsl, hsl, lightTo, rgba, usableBrand } from '@mycel/shared/colour'
+import { contrast, mix } from './colors'
 
 export const FAMILIES = ['ink', 'deep', 'mono'] as const
 export type Family = (typeof FAMILIES)[number]
 
-type Rgb = [number, number, number]
-const rgbOf = (hex: string): Rgb => { const n = Number.parseInt(hex.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255] }
-const hexOf = ([r, g, b]: Rgb) => '#' + [r, g, b].map((v) => Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, '0')).join('')
-export const rgba = (hex: string, a: number) => { const [r, g, b] = rgbOf(hex); return `rgba(${r},${g},${b},${Math.round(a * 1000) / 1000})` }
-
-export function hsl(hex: string): [number, number, number] {
-  const [r, g, b] = rgbOf(hex).map((v) => v / 255) as Rgb
-  const max = Math.max(r, g, b), min = Math.min(r, g, b), l = (max + min) / 2
-  if (max === min) return [0, 0, l]
-  const d = max - min
-  const s = l > 0.5 ? d / (2 - max - min) : d / (max + min)
-  const h = max === r ? (g - b) / d + (g < b ? 6 : 0) : max === g ? (b - r) / d + 2 : (r - g) / d + 4
-  return [h / 6, s, l]
-}
-export function fromHsl(h: number, s: number, l: number): string {
-  if (s === 0) return hexOf([l * 255, l * 255, l * 255])
-  const q = l < 0.5 ? l * (1 + s) : l + s - l * s, p = 2 * l - q
-  const f = (t: number) => { t = ((t % 1) + 1) % 1; return t < 1 / 6 ? p + (q - p) * 6 * t : t < 1 / 2 ? q : t < 2 / 3 ? p + (q - p) * (2 / 3 - t) * 6 : p }
-  return hexOf([f(h + 1 / 3) * 255, f(h) * 255, f(h - 1 / 3) * 255])
-}
-
-/** A brand colour that reads as a colour (not grey, not near-black or near-white). */
-export function usableBrand(brand: string | null | undefined): brand is string {
-  if (!brand || !/^#[0-9a-f]{6}$/i.test(brand) || isGrey(brand)) return false
-  const [, s, l] = hsl(brand)
-  return s >= 0.18 && l >= 0.08 && l <= 0.94
-}
+// hsl, fromHsl, rgba, usableBrand and lightTo live in shared/src/colour.ts (moved unchanged, review of #1307)
+export { fromHsl, hsl, lightTo, rgba, usableBrand } from '@mycel/shared/colour'
 
 /** The families that fit a brand colour, best first (the server's default is the first). */
 export function fittingFamilies(brand: string | null | undefined): Family[] {
@@ -71,17 +47,6 @@ export interface Palette {
 }
 
 const PAPER = '#f4f1ea'
-
-export function lightTo(color: string, bg: string, ratio: number, minL = 0.5): string {
-  const [h, s] = hsl(color)
-  let [, , l] = hsl(color)
-  l = Math.max(l, minL)
-  for (; l <= 0.96; l += 0.01) {
-    const c = fromHsl(h, Math.max(s, 0.5), l)
-    if (contrast(c, bg) >= ratio) return c
-  }
-  return '#ffffff'
-}
 
 export function paletteFor(family: Family, brandIn: string | null | undefined): Palette {
   const has = usableBrand(brandIn)

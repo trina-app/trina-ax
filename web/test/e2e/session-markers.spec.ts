@@ -6,7 +6,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { uuidv7 } from '@mycel/shared/api'
 import { reset, signIn } from './helpers'
-import { chatFilterClear, navChatList, navChatRow, navRoomLinks, openChatFilter, openNewChat, phoneAiMark, showChats, showRooms, tabMark } from './nav'
+import { navChatList, navChatRow, navRoomLinks, openNewChat, phoneAiMark, showChats, showRooms, tabMark } from './nav'
 
 /** the chat's row in the AI's history on screen (the sidebar or the 트리나 panel; on a phone the drawer or the 트리나 tab) */
 const rowOf = (page: Page, id: string) => navChatRow(page, { id })
@@ -88,15 +88,6 @@ test('"?" for a card and for a failed answer; the filter shows them and the runn
   await expect(page).toHaveTitle(/^\(3\) /)
   await hide(page, false)
   await expect(page).toHaveTitle(/^[^(]/)
-  // "답변 중이거나 내 답을 기다림"
-  await openChatFilter(page)
-  await page.getByTestId('recents-view-status').click()
-  await page.getByTestId('recents-status-waiting').click()
-  await page.keyboard.press('Escape')
-  await expect(rowOf(page, asked)).toHaveCount(1)
-  await expect(rowOf(page, failed)).toHaveCount(1)
-  await expect(rowOf(page, done)).toHaveCount(0)
-  await chatFilterClear(page).click()
   // the failed one opened: its "?" goes (a card's would stay)
   await rowOf(page, failed).getByRole('link').click()
   await expect(rowOf(page, failed).getByTestId('chat-marker')).toHaveCount(0)
@@ -205,5 +196,24 @@ test.describe('a phone (390 px)', () => {
     await expect(page).toHaveURL(new RegExp(`/c/${id}$`))
     await page.getByTestId('chat-back').click()
     await expect(phoneAiMark(page)).toHaveCount(0)
+  })
+
+  test('a chat waiting on my answer: the 트리나 tab has the standard dot, amber, no "?" (phone review 12-11)', async ({ page }) => {
+    await reset(page)
+    await signIn(page)
+    await page.getByTestId('composer-input').fill('laterask: which month?')
+    await page.getByTestId('send').click()
+    await expect(page).toHaveURL(/\/c\//)
+    await expect(page.getByTestId('assistant-message').last()).toHaveAttribute('data-status', 'done', { timeout: 20_000 })
+    await page.getByTestId('chat-back').click()
+    await showChats(page)
+    const mark = phoneAiMark(page)
+    await expect(mark).toHaveAttribute('data-ask', '')
+    await expect(mark).not.toContainText('?')
+    const box = (await mark.boundingBox())!
+    expect(Math.round(box.width)).toBe(Math.round(box.height))
+    expect(box.width).toBeLessThanOrEqual(12)
+    await expect(mark).toHaveText('트리나가 답을 기다려요')
+    if (process.env.SHOTS_DIR) await page.screenshot({ path: `${process.env.SHOTS_DIR}/tab-ai-ask-dot-390.png` })
   })
 })

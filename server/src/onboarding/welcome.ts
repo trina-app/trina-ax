@@ -35,6 +35,7 @@ import { componentC } from '../team-files/component'
 import { readCompanyProfile } from './profile'
 import { retireLegacyDefaultSkills } from './retired-skills'
 import { startMySetup } from './my-setup'
+import { NOT_CLI_SQL } from '../integrations/connections/local'
 
 export const WELCOME_SETTING = 'onboarding.welcome'
 
@@ -192,7 +193,7 @@ function settlePutOff(ctx: AppContext, p: WelcomeProgress): WelcomeProgress {
       if (owner && readCompanyProfile(ctx.files, ctx.files.principal(owner.id))) done.push('profile')
     }
     if (p.steps.invite === 'skipped' && ctx.db.query("SELECT 1 FROM users WHERE role IN ('admin', 'member') AND guest = 0 AND deleted_at IS NULL LIMIT 1").get()) done.push('invite')
-    if (p.steps.tools === 'skipped' && ctx.db.query("SELECT 1 FROM integrations WHERE status = 'connected' LIMIT 1").get()) done.push('tools')
+    if (p.steps.tools === 'skipped' && ctx.db.query(`SELECT 1 FROM integrations WHERE status = 'connected' AND ${NOT_CLI_SQL} LIMIT 1`).get()) done.push('tools')
     if (!done.length) return p
     const s = stored(ctx)
     if (!s.raw) return p

@@ -4,7 +4,7 @@
 - Status: accepted
 - Supersedes: "the desktop app when the person chose it (Settings › Browser: this app or my Chrome, default this app)"
   in [20261128-trina-in-chrome](20261128-trina-in-chrome.md)
-- Branch: fix/chrome-profiles-every-turn (the owner, 0.21.0 on potenlab: the extension said "Potenlab에 dion(으)로
+- Branch: fix/chrome-profiles-every-turn (the owner, 0.21.0 on potenlab: the extension said "<팀 이름>에 dion(으)로
   연결됨 · 온라인", yet in the desktop app the AI said no Trina in Chrome was connected and used Gmail and Aside; plan
   [20261128-1854-chrome-profiles-every-turn](../AGENTS/plan/20261128-1854-chrome-profiles-every-turn.md))
 

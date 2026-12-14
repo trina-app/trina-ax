@@ -42,14 +42,16 @@ for (const vp of [{ name: '1440', use: { viewport: { width: 1440, height: 900 },
         // Bob writes in it too
         const b = await bob(browser)
         await b.goto(`/c/${chat.id}`)
-        await b.getByTestId('composer-input').fill('예산도 같이 봐 줘')
+        // "@트리나" asks her in a group chat (docs/decisions/20261210-group-chat-at-only.md)
+        await b.getByTestId('composer-input').fill('@트리나 예산도 같이 봐 줘')
         await b.getByTestId('send').click()
         await expect(b.getByTestId('assistant-message')).toHaveCount(2)
         await expect(b.getByTestId('assistant-message').last()).toHaveAttribute('data-status', 'done')
 
         await page.goto(`/c/${chat.id}`)
         await expect(page.getByTestId('assistant-message')).toHaveCount(2)
-        await page.getByTestId('chat-menu').click()
+        // (a phone's group chat: the header's ⋯, plan *-chat-header-faces.md)
+        await page.getByTestId(vp.name === '390' ? 'chat-more' : 'chat-menu').click()
         await page.getByTestId('chat-continue-privately').click()
         await expect(page).not.toHaveURL(new RegExp(`/c/${chat.id}$`))
         await expect(page).toHaveURL(/\/c\/[0-9a-f-]+$/)
@@ -70,7 +72,8 @@ for (const vp of [{ name: '1440', use: { viewport: { width: 1440, height: 900 },
         await (vp.name === '390' ? page.locator('[data-testid="who-sees-fork-link"]:visible').first() : page.getByTestId('chat-forked-from-link')).click()
         await expect(page).toHaveURL(new RegExp(`/c/${chat.id}$`))
         await expect(page.getByTestId('assistant-message')).toHaveCount(2)
-        await expect(page.getByTestId('chat-shared')).toBeVisible()
+        // (a group chat: the faces of who sees it, no people mark: plan *-chat-header-faces.md)
+        await expect(page.getByTestId('chat-header-people')).toBeVisible()
         // Bob cannot open the copy
         await b.goto(`/c/${fork}`)
         await expect(b.getByTestId('user-message')).toHaveCount(0)

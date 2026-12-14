@@ -88,11 +88,13 @@ export function titleIsMessage(ctx: AppContext, chatId: string, title: string): 
   })
 }
 /** A chat message's files for its push line: pictures, and a name only for a file kept with the chat (never a team
- * folder file's: each person sees those by their own access). */
-export function previewFiles(raw: string): PreviewFile[] {
+ * folder file's: each person sees those by their own access), and never one `unnamed` says is kept from some people
+ * (a file an answer hidden from people who may join carries: chat/chat-files.ts kCarried). */
+export function previewFiles(raw: string, unnamed: (id: string) => boolean = () => false): PreviewFile[] {
   let list: unknown
   try { list = JSON.parse(raw) } catch { return [] }
   if (!Array.isArray(list)) return []
-  return list.filter((a): a is { name?: unknown; kind?: unknown; source?: unknown; unavailable?: unknown } => !!a && typeof a === 'object')
-    .map((a) => ({ name: typeof a.name === 'string' ? a.name : '', image: a.kind === 'image', named: a.source !== 'team' && !a.unavailable && typeof a.name === 'string' }))
+  return list.filter((a): a is { id?: unknown; name?: unknown; kind?: unknown; source?: unknown; unavailable?: unknown } => !!a && typeof a === 'object')
+    .map((a) => ({ name: typeof a.name === 'string' ? a.name : '', image: a.kind === 'image',
+      named: a.source !== 'team' && !a.unavailable && typeof a.name === 'string' && !(typeof a.id === 'string' && unnamed(a.id)) }))
 }

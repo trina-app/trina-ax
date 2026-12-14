@@ -4,7 +4,7 @@
 // frames come over it and go to the same call handler (calls.ts) with this profile's own standalone settings
 // (local-rules.ts), whatever the call carries. A site nobody allowed opens a small window here (ask.html) and the call
 // waits for the person's answer. Nothing of this leaves the computer.
-import { CHROME_LOCAL_HOST, CHROME_LOCAL_MIN_PROTOCOL, CHROME_LOCAL_PROTOCOL, LOCAL_RUN_PREFIX, LocalHostFrame, protocolsMeet, type ConnectRow, type LocalAppResult, type LocalClient, type LocalProfile, type LocalSiteSettings } from '../../shared/src/chrome-local'
+import { CHROME_LOCAL_ASK_MS, CHROME_LOCAL_HOST, CHROME_LOCAL_MIN_PROTOCOL, CHROME_LOCAL_PROTOCOL, LOCAL_RUN_PREFIX, LocalHostFrame, protocolsMeet, type ConnectRow, type LocalAppResult, type LocalClient, type LocalProfile, type LocalSiteSettings } from '../../shared/src/chrome-local'
 import { ChromeServerFrame, type ChromeClientFrame } from '../../shared/src/api/chrome'
 import type { BrowserCall, BrowserResult } from '../../shared/src/api/browser'
 import { cancelCall, handleCall, setRunStoppedHandler } from './calls'
@@ -12,6 +12,7 @@ import { helperCanSetUp } from './setup-guide'
 import { allRuns, endRun, finishRun } from './runs'
 import { forgetRun } from './outline'
 import { searchHistory } from './history'
+import { dropLocalFiles, forgetLocalFiles, putLocalFile } from './local-files'
 import { live } from './state'
 import { chromeProfileLabel } from '../../shared/src/chrome-native'
 import { addOnce, applyDecision, askKind, EMPTY, LOCAL_SETTINGS_KEY, mergeOffer, offerOf, offerSites, offersAll, ONCE_MS, parseSettings, removeSite, rulesFor, type AskDecision, type AskKind, type LocalSettings, type OnceGrants } from './local-rules'
@@ -145,6 +146,7 @@ async function openPort(force: boolean): Promise<void> {
   p.onDisconnect.addListener(() => {
     const why = String(chrome.runtime.lastError?.message ?? '')
     if (port === p) port = null
+    dropLocalFiles()
     st.clients = []
     st.readyAt = 0
     if (/not found/i.test(why)) { st.state = 'missing'; st.tries++; return }
@@ -232,6 +234,14 @@ function onFrame(m: unknown, from: chrome.runtime.Port) {
         return
       case 'local.profile':
         st.profile = f.profile
+        return
+      case 'local.file':
+        // a piece of a file of this computer for the file_upload call that follows (local-files.ts)
+        if (st.state === 'ready') putLocalFile(f)
+        return
+      case 'local.fileDrop':
+        // the session that sent them is gone
+        forgetLocalFiles(f.tickets)
         return
     }
     return
@@ -332,7 +342,7 @@ export async function runLocalCall(call: BrowserCall, on: chrome.runtime.Port | 
 // ------------------------------------------------------------------ asking the person (ask.html)
 
 /** how long a call waits for the person's answer */
-export const ASK_MS = 3 * 60_000
+export const ASK_MS = CHROME_LOCAL_ASK_MS
 type Answer = AskDecision | 'none'
 export interface AskView {
   kind: AskKind | 'offer' | 'history'

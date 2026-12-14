@@ -7,6 +7,13 @@
 // the push's wanted and path, the setting, delete settling notices, read marks, people-shared chats and losing access
 // (no event, no notice, the replay turned into resync), a thread quoted into a question (the turn's gates read it as
 // other people's words) and the AI-isolation marker.
+//
+// 2026-12-10: threads are read-only (docs/decisions/20261210-shared-chat-group-chat.md "Rule, replies", superseding
+// 20261116-chat-answer-threads.md): POST …/thread runs the same gate (the same 404, trash, not_shared, safe_ops) and then
+// answers 409 threads_closed, writing nothing; a clientId of a reply already there still returns it. The replies these
+// tests read, delete, mark read and get notices of are seeded as an older build wrote them (tests/lib/thread-seed.ts).
+// What only a send did (its live event, its notices at creation, the 500-reply cap at send) is now one threads_closed
+// assertion each.
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { API, ApiError, CHAT_THREAD_MAX, type ServerFrame } from '@mycel/shared/api'
 import { startHarness, type Harness, type TestSocket } from '../lib/b-harness'
@@ -22,6 +29,7 @@ import { savePreferences } from '../../server/src/notifications/preferences'
 import { cancelDisabledPushDeliveries } from '../../server/src/notifications/push-events'
 import { hiddenAnswersCutover, setHiddenAnswersCutover } from '../../server/src/chat/shared-answers'
 import { TEXT } from '../../server/src/chat/i18n'
+import { seedThreadReply } from '../lib/thread-seed'
 
 setDefaultTimeout(90_000)
 const fake = (...ds: unknown[]) => ds.map((d) => '@fake ' + JSON.stringify(d)).join('\n')
@@ -60,6 +68,14 @@ const reply = (user: string, text: string, o: { chat?: string; root?: string; cl
 const thread = (user: string, o: { chat?: string; root?: string } = {}) => h.api(user).call(API.listChatThread, { params: { id: o.chat ?? chatId, messageId: o.root ?? answerId }, query: {} })
 const notices = (user: string, root = answerId) => db().query('SELECT id, by_user, reply_id, read_at FROM chat_thread_notices WHERE user_id = ? AND source_id = ? ORDER BY created_at, id').all(user, root) as { id: string; by_user: string; reply_id: string; read_at: string | null }[]
 const threadEvents = (user: string, root = answerId) => ws[user]!.frames.filter((f): f is Extract<ServerFrame, { type: 'chat.thread' }> => f.type === 'chat.thread' && f.data.rootId === root)
+// an old reply as an older build kept it (its follows and notices); alice asks every answer here
+const seed = (user: string, text: string, o: { chat?: string; root?: string; mentions?: string[] } = {}) =>
+  seedThreadReply(h.ctx, { chatId: o.chat ?? chatId, rootId: o.root ?? answerId, authorId: user, content: text, asker: 'alice', ...(o.mentions ? { mentions: o.mentions } : {}) })
+const replyCount = () => (db().query('SELECT COUNT(*) AS n FROM chat_thread_replies').get() as { n: number }).n
+async function closed(p: Promise<unknown>) {
+  const e = await errOf(p)
+  expect([e.status, e.body.code, e.body.params?.reason]).toEqual([409, 'conflict', 'threads_closed'])
+}
 const summaryOf = async (user: string, chat = chatId, root = answerId) => (await h.api(user).call(API.listMessages, { params: { id: chat }, query: {} })).items.find((m) => m.id === root)?.thread
 
 describe('the gate', () => {
@@ -94,28 +110,28 @@ describe('the gate', () => {
 })
 
 describe('replies', () => {
-  test('a reply shows for everyone who sees the chat, live; the asker follows and gets one notice; the same clientId posts once', async () => {
+  test('nobody adds a reply (409 threads_closed, nothing kept, nobody told); an old reply reads for everyone who sees the chat; the same clientId returns it', async () => {
     const before = threadEvents('alice').length
-    const clientId = cm()
-    const r = await reply('bob', 'Corporate seal, or the CEO line?', { clientId })
-    expect(r).toMatchObject({ chatId, rootId: answerId, author: { id: 'bob', name: 'Bob Lee' }, content: 'Corporate seal, or the CEO line?', canDelete: true })
-    expect((await reply('bob', 'Corporate seal, or the CEO line?', { clientId })).id).toBe(r.id)
-    // the same clientId under another answer is not a way to post there
+    for (const u of ['alice', 'bob']) await closed(reply(u, 'Corporate seal, or the CEO line?'))
+    expect(replyCount()).toBe(0)
+    expect(notices('alice').length + notices('bob').length).toBe(0)
+    expect(threadEvents('alice').length).toBe(before)
+    // an old reply of bob's (asked by alice): both follow, alice has its one notice
+    const r = seed('bob', 'Corporate seal, or the CEO line?')
+    // a send again of its clientId still returns it and posts nothing; someone else sending that clientId is refused
+    expect((await reply('bob', 'Corporate seal, or the CEO line?', { clientId: r.client_id! })).id).toBe(r.id)
+    await closed(reply('alice', 'x', { clientId: r.client_id! }))
     expect((db().query('SELECT COUNT(*) AS n FROM chat_thread_replies WHERE root_id = ?').get(answerId) as { n: number }).n).toBe(1)
     const t = await thread('alice')
     expect(t.replies.map((x) => [x.content, x.canDelete])).toEqual([['Corporate seal, or the CEO line?', true]]) // alice made the chat: she moderates
-    expect(t).toMatchObject({ canReply: true, onShownBranch: true, full: false, version: { index: 1, count: 1 } })
+    expect(t).toMatchObject({ canReply: false, onShownBranch: true, full: false, version: { index: 1, count: 1 } })
+    expect('people' in t).toBe(false)
     expect(t.root.content).toContain('corporate seal')
-    expect((await thread('bob')).replies[0]!.canDelete).toBe(true)
-    // the live event, to alice (who sees the chat), with her own summary: the asker follows, so it is new for her
-    const ev = await ws.alice!.next('chat.thread', (f) => f.data.rootId === answerId && f.data.change === 'reply')
-    expect(threadEvents('alice').length).toBe(before + 1)
-    expect(ev.data.thread).toMatchObject({ replyCount: 1, repliers: [{ id: 'bob', name: 'Bob Lee' }], newReplies: true })
-    expect(ev.data.reply).toMatchObject({ id: r.id, canDelete: true })
+    expect((await thread('bob')).replies[0]!).toMatchObject({ id: r.id, author: { id: 'bob', name: 'Bob Lee' }, canDelete: true })
     // nobody outside the chat hears anything
     expect(threadEvents('carol').length + threadEvents('erin').length).toBe(0)
     // the summary rides on the messages: new for alice, not for bob (his own)
-    expect(await summaryOf('alice')).toMatchObject({ replyCount: 1, newReplies: true })
+    expect(await summaryOf('alice')).toMatchObject({ replyCount: 1, repliers: [{ id: 'bob', name: 'Bob Lee' }], newReplies: true })
     expect(await summaryOf('bob')).toMatchObject({ replyCount: 1, newReplies: false })
     expect(followersOf(db(), answerId)).toEqual(['alice', 'bob'])
     expect(notices('alice').length).toBe(1)
@@ -124,7 +140,7 @@ describe('replies', () => {
 
   test('more replies while the notice is unread update it in place (one row, one push); a read marks it, and the next reply makes a new one', async () => {
     const first = notices('alice')[0]!
-    const r2 = await reply('bob', 'Seal. Legal said so last time.')
+    const r2 = seed('bob', 'Seal. Legal said so last time.')
     const now = notices('alice')
     expect(now.length).toBe(1)
     expect([now[0]!.id, now[0]!.reply_id, now[0]!.by_user]).toEqual([first.id, r2.id, 'bob'])
@@ -150,7 +166,7 @@ describe('replies', () => {
     expect(await summaryOf('alice')).toMatchObject({ replyCount: 2, newReplies: false })
     // a read mark never goes back, and a reply of another thread is no mark here
     expect((await errOf(h.api('alice').call(API.markChatThreadRead, { params: { id: chatId, messageId: answerId }, body: { upTo: questionId } }))).status).toBe(404)
-    await reply('bob', 'Also the date line.')
+    seed('bob', 'Also the date line.')
     expect(notices('alice').length).toBe(2)
   })
 
@@ -171,7 +187,7 @@ describe('replies', () => {
   })
 
   test('delete: the author; the creator moderates (audited with ids only); a plain member may not; the only unread reply gone takes its notice', async () => {
-    const mine = await reply('alice', 'I will ask legal.')
+    const mine = seed('alice', 'I will ask legal.')
     // bob is neither its author nor a moderator (not the creator; finance only reads Falcon)
     expect((await errOf(h.api('bob').call(API.deleteChatThreadReply, { params: { id: chatId, replyId: mine.id } }))).status).toBe(403)
     expect((await thread('bob')).replies.find((r) => r.id === mine.id)!.canDelete).toBe(false)
@@ -207,15 +223,14 @@ describe('replies', () => {
     } finally { delete process.env.MYCEL_SAFE_OPS_1A }
   })
 
-  test('the cap: at most 500 replies (409 thread_full); the page says it is full', async () => {
+  test('a thread of 500 old replies: the page says it is full and pages back; a send is threads_closed like any other', async () => {
     const c = await h.api('alice').call(API.createChat, { body: { projectId } })
     const a = await ask('alice', c.id, fake({ say: 'cap' }))
     const root = a.started.assistantMessage.id
     const at = new Date().toISOString()
     const ins = db().query("INSERT INTO chat_thread_replies (id, chat_id, root_id, author_id, content, client_id, created_at) VALUES (?, ?, ?, 'alice', 'x', NULL, ?)")
     db().transaction(() => { for (let i = 0; i < CHAT_THREAD_MAX; i++) ins.run(Bun.randomUUIDv7(), c.id, root, at) })()
-    const e = await errOf(reply('bob', 'one more', { chat: c.id, root }))
-    expect([e.status, e.body.params?.reason]).toEqual([409, 'thread_full'])
+    await closed(reply('bob', 'one more', { chat: c.id, root }))
     const t = await thread('bob', { chat: c.id, root })
     expect([t.full, t.canReply, t.replies.length]).toEqual([true, false, 50])
     // older pages, oldest first within each, until none are left
@@ -228,7 +243,7 @@ describe('replies', () => {
     const c = await h.api('alice').call(API.createChat, { body: { projectId } })
     const a = await ask('alice', c.id, fake({ say: 'v1' }))
     const v1 = a.started.assistantMessage.id
-    await reply('bob', 'on v1', { chat: c.id, root: v1 })
+    seed('bob', 'on v1', { chat: c.id, root: v1 })
     const again = await h.api('alice').call(API.regenerate, { params: { id: c.id, messageId: v1 }, body: {} })
     await ws.alice!.next('message.done', (f) => f.data.messageId === again.assistantMessage.id, 30_000)
     expect(await summaryOf('bob', c.id, again.assistantMessage.id)).toBeUndefined()
@@ -247,30 +262,30 @@ describe('people-shared chats and losing access', () => {
     expect(r.status).toBe('saved')
   }
 
-  test('someone taken out of the chat: the chat\'s reason (no_longer_shared), no event, no notice, a replay turned into resync', async () => {
+  test('someone taken out of the chat: the chat\'s reason (no_longer_shared), his old notices gone, a replay turned into resync', async () => {
     const c = await h.api('alice').call(API.createChat, { body: {} })
     const a = await ask('alice', c.id, fake({ say: 'people chat answer' }))
     const root = a.started.assistantMessage.id
     await share(c.id, [{ subjectType: 'user', subjectId: 'bob' }, { subjectType: 'user', subjectId: 'erin' }])
-    // a guest-free audience: bob and erin reply, both follow
-    await reply('bob', 'bob here', { chat: c.id, root })
-    await reply('erin', 'erin here', { chat: c.id, root })
+    // a guest-free audience: bob and erin replied (old replies), both follow; one of alice's gave each a notice
+    seed('bob', 'bob here', { chat: c.id, root })
+    seed('erin', 'erin here', { chat: c.id, root })
+    seed('alice', 'still bob in it', { chat: c.id, root })
     expect(followersOf(db(), root)).toEqual(['alice', 'bob', 'erin'])
-    // bob's window goes away; a reply is buffered for him; then he is taken out
+    // bob's window goes away with a thread event buffered for him (alice deletes her reply: a change he hears live)
     const hello = ws.bob!.frames.find((f) => f.type === 'hello') as Extract<ServerFrame, { type: 'hello' }>
-    await reply('alice', 'still bob in it', { chat: c.id, root })
-    await ws.bob!.next('chat.thread', (f) => f.data.rootId === root && f.data.reply?.content === 'still bob in it')
-    const seq = ws.bob!.frames.filter((f) => f.type === 'chat.thread' && f.data.rootId === root && f.data.reply?.content === 'still bob in it').map((f) => (f as { seq: number }).seq)[0]!
+    const gone = seed('alice', 'deleted while bob is in', { chat: c.id, root })
+    await h.api('alice').call(API.deleteChatThreadReply, { params: { id: c.id, replyId: gone.id } })
+    const ev = await ws.bob!.next('chat.thread', (f) => f.data.rootId === root && f.data.change === 'deleted' && f.data.replyId === gone.id)
+    const seq = (ev as unknown as { seq: number }).seq
     ws.bob!.close()
     await share(c.id, [{ subjectType: 'user', subjectId: 'erin' }])
     const e = await errOf(thread('bob', { chat: c.id, root }))
     expect([e.status, e.body.params?.reason]).toEqual([404, 'no_longer_shared'])
+    // a send: his the chat's 404, erin's (still in) threads_closed
     expect((await errOf(reply('bob', 'x', { chat: c.id, root }))).status).toBe(404)
+    await closed(reply('erin', 'after bob left', { chat: c.id, root }))
     expect(threadVisibleTo(h.ctx, 'bob', c.id, root)).toBe(false)
-    const bobNotices = notices('bob', root).length
-    await reply('erin', 'after bob left', { chat: c.id, root })
-    // a follower who lost the chat gets no new notice
-    expect(notices('bob', root).length).toBe(bobNotices)
     // his Inbox rows of before say nothing of it any more: a row could only say "You can't see this anymore", so Activity
     // reads and drops them (QA 12-03 #37), and one opened by its id still names nothing
     const ids = new Set(notices('bob', root).map((n) => n.id))
@@ -292,7 +307,7 @@ describe('people-shared chats and losing access', () => {
     const a = await ask('alice', c.id, fake({ say: 'soon private' }))
     const root = a.started.assistantMessage.id
     await share(c.id, [{ subjectType: 'user', subjectId: 'erin' }])
-    await reply('erin', 'a reply', { chat: c.id, root })
+    seed('erin', 'a reply', { chat: c.id, root })
     await share(c.id, [])
     const t = await thread('alice', { chat: c.id, root })
     expect([t.canReply, t.readOnlyReason, t.replies.length]).toEqual([false, 'not_shared', 1])
@@ -307,7 +322,7 @@ describe('the AI never reads a thread', () => {
     const c = await h.api('alice').call(API.createChat, { body: { projectId } })
     const a = await ask('alice', c.id, fake({ say: 'the first answer' }))
     const root = a.started.assistantMessage.id
-    await reply('bob', `We decided: ${MARKER}`, { chat: c.id, root })
+    seed('bob', `We decided: ${MARKER}`, { chat: c.id, root })
     // a next turn by someone who sees the thread: the system prompt, the message and the history it gets
     const sys = await ask('bob', c.id, fake({ echo: 'system' }))
     const hist = await ask('bob', c.id, fake({ echo: 'history' }))
@@ -349,26 +364,32 @@ describe('the AI never reads a thread', () => {
 })
 
 describe('notices reach only who still sees the thread', () => {
-  test('a follower who lost the project gets no notice when the reply comes (checked at creation, not only at push)', async () => {
+  test('a follower who lost the project: his notice of an old reply is not pushed, opens nothing, and comes back with the project', async () => {
     const c = await h.api('alice').call(API.createChat, { body: { projectId } })
     const a = await ask('alice', c.id, fake({ say: 'project answer' }))
     const root = a.started.assistantMessage.id
-    await reply('bob', 'bob follows', { chat: c.id, root })
+    seed('bob', 'bob follows', { chat: c.id, root })
+    seed('alice', 'a notice for bob', { chat: c.id, root })
+    const open = notices('bob', root).find((n) => !n.read_at)!
+    expect(chatThreadWanted(h.ctx, open.id)).toBe(true)
     // bob stops seeing Falcon: the finance group's rule goes
     const rules = db().query("SELECT r.id, r.subject_type, r.subject_id, r.access FROM folder_rules r JOIN folders f ON f.id = r.folder_id WHERE f.path = 'projects/falcon' AND r.subject_type = 'group' AND r.subject_id = 'finance'").all() as { id: string }[]
     const kept = rules.map((r) => db().query('SELECT * FROM folder_rules WHERE id = ?').get(r.id))
     for (const r of rules) db().query('DELETE FROM folder_rules WHERE id = ?').run(r.id)
     try {
       await waitFor(() => !threadVisibleTo(h.ctx, 'bob', c.id, root))
-      const before = notices('bob', root).length
-      await reply('alice', 'bob is gone', { chat: c.id, root })
-      expect(notices('bob', root).length).toBe(before)
+      // checked when the push goes and when the row is opened, not only when the notice was made
+      expect(chatThreadWanted(h.ctx, open.id)).toBe(false)
+      expect(chatThreadPath(h.ctx, open.id)).toBeNull()
+      expect(await h.api('bob').call(API.getNotification, { params: { id: open.id } })).toMatchObject({ chatId: null, link: null, chatThread: { gone: true } })
       expect((await errOf(thread('bob', { chat: c.id, root }))).status).toBe(404)
+      expect((await errOf(reply('bob', 'x', { chat: c.id, root }))).status).toBe(404)
     } finally {
       for (const r of kept as Record<string, unknown>[]) db().query(`INSERT INTO folder_rules (${Object.keys(r).join(',')}) VALUES (${Object.keys(r).map(() => '?').join(',')})`).run(...(Object.values(r) as string[]))
     }
     expect(threadVisibleTo(h.ctx, 'bob', c.id, root)).toBe(true)
-    // the notices service knows the new event
+    expect(chatThreadWanted(h.ctx, open.id)).toBe(true)
+    // the notices service still knows the event (old notices are read and pushed as before)
     expect(typeof notificationsOf(h.ctx).chatThreadReply).toBe('function')
   })
 })
@@ -386,7 +407,7 @@ describe('every route answers the one 404 for a hidden answer and a chat in the 
     const c = await h.api('alice').call(API.createChat, { body: { projectId } })
     const a = await ask('alice', c.id, fake({ say: 'soon in the trash' }))
     const root = a.started.assistantMessage.id
-    const r = await reply('bob', 'bob before the trash', { chat: c.id, root })
+    const r = seed('bob', 'bob before the trash', { chat: c.id, root })
     await h.api('alice').call(API.deleteChat, { params: { id: c.id } })
     for (const [name, run] of routes(c.id, root, r.id)) {
       const e = await errOf(run())
@@ -402,7 +423,7 @@ describe('every route answers the one 404 for a hidden answer and a chat in the 
     const c = await h.api('alice').call(API.createChat, { body: { projectId } })
     const a = await ask('alice', c.id, fake({ say: 'safe' }))
     const root = a.started.assistantMessage.id
-    const r = await reply('alice', 'mine', { chat: c.id, root })
+    const r = seed('alice', 'mine', { chat: c.id, root })
     process.env.MYCEL_SAFE_OPS_1A = '1'
     try {
       const e = await errOf(h.api('alice').call(API.deleteChatThreadReply, { params: { id: c.id, replyId: r.id } }))
@@ -432,7 +453,7 @@ describe('every route answers the one 404 for a hidden answer and a chat in the 
     const c = await h.api('alice').call(API.createChat, { body: { projectId } })
     const a = await ask('alice', c.id, fake({ say: 'to purge' }))
     const root = a.started.assistantMessage.id
-    await reply('bob', 'a notice for alice', { chat: c.id, root })
+    seed('bob', 'a notice for alice', { chat: c.id, root })
     expect(notices('alice', root).length).toBe(1)
     h.rt().purgeChat(c.id)
     await waitFor(() => !db().query('SELECT 1 FROM chats WHERE id = ?').get(c.id))
@@ -444,7 +465,7 @@ describe('every route answers the one 404 for a hidden answer and a chat in the 
     const c = await h.api('alice').call(API.createChat, { body: { projectId } })
     const a = await ask('alice', c.id, fake({ say: 'hidden from bob' }))
     const root = a.started.assistantMessage.id
-    const r = await reply('alice', 'only alice sees this', { chat: c.id, root })
+    const r = seed('alice', 'only alice sees this', { chat: c.id, root })
     // an older answer with nothing recorded of what it read (chat/shared-answers.ts): hidden from all but its asker
     const before = hiddenAnswersCutover(db())
     setHiddenAnswersCutover(db(), '9999-12-31T00:00:00.000Z')

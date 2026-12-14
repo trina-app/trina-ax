@@ -9,6 +9,7 @@ import { API, type Message, type ServerFrame } from '@mycel/shared/api'
 import { startHarness, type Harness, type TestSocket } from '../lib/b-harness'
 import { oldProject } from '../lib/legacy-project'
 import { waitFor } from '../lib/wait'
+import { strictSharedChats } from '../lib/strict-shared'
 
 setDefaultTimeout(90_000)
 const fake = (...ds: unknown[]) => ds.map((d) => '@fake ' + JSON.stringify(d)).join('\n')
@@ -20,6 +21,8 @@ const ws: Record<string, TestSocket> = {}
 let projectId: string
 beforeAll(async () => {
   h = await startHarness({ name: 'b-shared-chat-live', askUserTimeoutMs: 4000, stallTimeoutMs: 60_000 })
+  // the strict shared-chat rules are the subject here (a chat only one person wrote in: tests/unit/g-solo-chat.test.ts)
+  strictSharedChats(h.ctx.db)
   for (const u of ['alice', 'bob', 'erin']) { ws[u] = await h.ws(u); await ws[u]!.next('hello') }
   projectId = (await oldProject(h, 'alice', { name: 'Falcon', folderPath: 'projects/falcon', instructions: '' })).id
   await h.api('alice').call(API.updateProject, { params: { id: projectId }, body: { shareChats: true } })

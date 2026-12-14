@@ -104,7 +104,7 @@ for (const width of [1440, 390]) {
       await expect(olga.getByTestId('toast').filter({ hasText: 'Link copied · 2 people can open it' })).toBeVisible()
 
       // shared now: the dialog again has Copy link and no unsaved line
-      await olga.getByTestId('chat-share').click()
+      await olga.getByTestId(width === 390 ? 'chat-header-open' : 'chat-share').click() // (a phone's group chat: its faces, plan *-chat-header-faces.md)
       await expect(olga.getByRole('dialog').getByTestId('chat-share-copy-link')).toBeVisible()
       await expect(olga.getByRole('dialog').getByTestId('chat-share-copy-link-unsaved')).toHaveCount(0)
       await shots(olga, `chat-share-shared-${width}`)

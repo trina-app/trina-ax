@@ -127,6 +127,13 @@ type updater struct {
 	sleep           func(time.Duration)
 	// maintenance is the server's own operation running now (a backup, a restore), "" for none (status/status.json)
 	maintenance func() string
+	// the engines (engines.go): engStaged were brought in for the coming switch; engFetch runs engines.sh fetch,
+	// engVersion engines.sh version, engOwner names the owner of app/engines (hooks for the tests)
+	engStaged  []engineStage
+	engFailed  map[string]bool // pins (program SHA-256) whose fetch or check failed in this run: not tried twice
+	engFetch   func(script string, l engineLock, out string) error
+	engVersion func(script, path string) string
+	engOwner   func() (account, error)
 }
 
 // errDeferred: a scheduled run left the update for later (answers kept running); nothing is an error.
@@ -143,7 +150,7 @@ func cmdUpdate(e *env, args []string) (int, error) {
 	onlyRoot := fs.Bool("only-if-needs-root", false, "do nothing unless the release changes root files (the update timer)")
 	scheduled := fs.Bool("scheduled", false, "the update timer: only inside the team's update window (team time zone), when it is this server's turn in a release's staged roll-out, and only when no answer runs; waits for a quiet moment instead of interrupting answers")
 	asJSON := fs.Bool("json", false, "JSON output")
-	maxWait := fs.Int("max-wait", -1, "seconds to wait for running turns before replacing root files or restarting the app (answers still running then stop and can be sent again); default 1800, 600 on a hosted server")
+	maxWait := fs.Int("max-wait", -1, "seconds to wait for running turns before replacing root files or restarting the app (answers still running then pause and go on by themselves after the restart); default 1800, 600 on a hosted server")
 	healthWait := fs.Int("health-timeout", 180, "seconds to wait for the new version's /api/health")
 	var extra multiFlag
 	fs.Var(&extra, "pubkey", "extra release public key (base64 Ed25519; key rotation and tests)")
@@ -217,6 +224,7 @@ func cmdUpdate(e *env, args []string) (int, error) {
 	u.prepareLauncher = u.launcherPrepareStop
 	u.sleep = time.Sleep
 	u.maintenance = u.serverMaintenance
+	u.engFetch, u.engVersion, u.engOwner = u.fetchEngineScript, u.versionEngineScript, u.engineOwner
 	if updateTestHook != nil {
 		updateTestHook(u)
 	}
@@ -469,6 +477,8 @@ func (u *updater) run(version, bundleFile string, onlyRoot bool) error {
 	defer u.syncAfter()
 	// before the sync (defers run last first): install-srt.sh may install packages, and the sync's own unit uses apt too
 	defer u.devEnvAfter()
+	// first of the deferred steps: the engines follow the pins of the app that runs (engines.go; a roll-back's too)
+	defer u.enginesAfter()
 	if u.syncOnlyRun {
 		return nil // the gate found no release for root to install now; syncAfter syncs the list in place
 	}
@@ -556,6 +566,10 @@ func (u *updater) run(version, bundleFile string, onlyRoot bool) error {
 		}
 		u.res.Result, u.res.Skipped, u.res.Detail = "ok", true, why
 		return nil
+	}
+	// the engines the new version pins, brought in while the server still runs; flipped with the switch (updateApp)
+	if m.Version != u.res.From {
+		u.stageBundleEngines(dir, m.Version)
 	}
 	if err := u.updateRoot(dir, m.Version); err != nil {
 		return err
@@ -1320,7 +1334,7 @@ func (u *updater) waitQuiet(deadline time.Time) bool {
 			if m != "" {
 				fmt.Fprintf(u.e.stderr, "waiting for %d running answer(s) and the server's %s to end (at most %s more)\n", n, m, left)
 			} else {
-				fmt.Fprintf(u.e.stderr, "waiting for %d running answer(s) to end (at most %s more); answers still running then stop and can be sent again\n", n, left)
+				fmt.Fprintf(u.e.stderr, "waiting for %d running answer(s) to end (at most %s more); answers still running then pause and go on by themselves after the restart\n", n, left)
 			}
 		}
 		u.busy, u.busyWith = n, m
@@ -1386,7 +1400,7 @@ func (u *updater) launcherPrepareStop(reason string) {
 		Ended int    `json:"ended"`
 	}
 	if err == nil && json.Unmarshal(out, &ev) == nil && ev.Ev == "prepared" && ev.Ended > 0 {
-		u.res.Notes = append(u.res.Notes, fmt.Sprintf("%d answer(s) still running were stopped for the update; they can be sent again", ev.Ended))
+		u.res.Notes = append(u.res.Notes, fmt.Sprintf("%d answer(s) still running were paused for the update; they go on by themselves after the restart", ev.Ended))
 	}
 }
 
@@ -1505,7 +1519,10 @@ func (u *updater) updateApp(dir, v string) error {
 	}
 	// the newest history entry before this switch: a roll-back of v recorded by an earlier try is not this try's
 	histBefore := u.lastHistory()
+	// the engines v pins, together with the app (a roll-back of v puts the previous ones back: enginesAfter)
+	flipped := u.flipEngines(u.engStaged, v)
 	if out, err := u.runAsSrv(sw, nil); err != nil {
+		u.unflipEngines(flipped)
 		return fmt.Errorf("switch: %v %s", err, strings.TrimSpace(out))
 	}
 	if systemd {

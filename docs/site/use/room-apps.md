@@ -14,9 +14,9 @@ status line changes as things move on.
 1. Open the conversation and press **⋯** at the top right (next to the bell), then choose **Add an app**. If you don't
    see it, you can't add apps here: in a channel only its owners and admins can (see below). Once the conversation has
    an app, the item reads **Integrations · 1** (the number of apps) and opens the list, with **Add an App**.
-2. Pick a service. They are grouped: **Forms** (Google Forms, Typeform, Tally, Jotform), **Payments & orders**
-   (Stripe, Shopify), **Work** (Notion, Zendesk, Jira, HubSpot) and **For developers** (GitHub, Sentry). **Show more
-   services** opens a few more (Toss Payments, Channel Talk, PortOne). **Other app**, last, takes anything else. A service that needs a plan or a role says so on its row (for example *Needs: a paid Notion plan*).
+2. Pick a service. They are tiles, grouped by the chips on top (with a search field): **Forms** (Google Forms, Typeform, Tally, Jotform), **Payments & orders**
+   (Stripe, Shopify), **Work** (Notion, Zendesk, Jira, HubSpot) and **For developers** (GitHub, Sentry). The last chip,
+   **More services**, shows a few more (Toss Payments, Channel Talk, PortOne). **Other app**, the last tile, takes anything else. A service that needs a plan or a role says so at the top of its guide (for example *Needs: a paid Notion plan*).
    An Other app gets a name first (for example *Backup alerts*): its messages show under that name.
 3. Press **Copy** next to the Webhook URL (Google Forms: **Copy code**) and follow the numbered steps in that service.
    Nothing is added to the conversation until you copy, so you can look first and close the guide.
@@ -25,7 +25,7 @@ status line changes as things move on.
    **Show an example** shows, inside the guide, how its messages will look. Nothing is posted.
 
 You can also start from **Settings › Connectors**. Sentry, Notion, Stripe and Atlassian (for Jira) have
-**Add to a conversation** under their row. It lists only the conversations where you may add apps; pick one and
+**Add to a conversation** on their page (and under their row once connected). It lists only the conversations where you may add apps; pick one and
 it opens with that service's guide. If you have none yet, start one with **New message** first.
 
 ![Add an app: its messages appear in the conversation for everyone in it, then Google Forms, Other app, GitHub and Sentry](../images/room-apps/picker.webp "Add an app")
@@ -96,7 +96,7 @@ can't sign: their Webhook URL is the only key, so keep it private.
 
 ### More services
 
-**Show more services** in the picker opens services used mostly in Korea. The same list shows for everyone.
+The picker's **More services** chip shows services used mostly in Korea. The same list shows for everyone.
 
 - **Toss Payments**: the developer center's **웹훅 › 웹훅 등록하기** (Webhooks › Register webhook), paste the Webhook URL and tick
   **PAYMENT_STATUS_CHANGED** ([Toss Payments webhooks](https://docs.tosspayments.com/guides/v2/webhook)). Cards show

@@ -33,7 +33,7 @@ beforeAll(() => {
     calls.push({ key, body: init?.body ? JSON.parse(String(init.body)) : undefined })
     if (key === 'GET /api/projects') return json(200, { items: [project(TEAM, 'QA-Quotes', 'projects/QA-Quotes', 3), project(MINE, 'My notes', 'users/pras/projects/notes', 1)] })
     if (key === `PATCH /api/chats/${C1}`) return json(200, chat({ projectId: TEAM }))
-    if (key === `POST /api/chats/${C1}/share`) return json(200, { status: 'confirm', confirmKey: 'k1', audience: 3, check: { added: 2, memoryAnswers: 0, fileAnswers: 0, accountAnswers: 0, places: [], otherPlaces: false, roomsUnseen: false, unchecked: 0 } })
+    if (key === `POST /api/chats/${C1}/share`) return json(200, { status: 'confirm', confirmKey: 'k1', audience: 3 })
     return json(500, { error: { code: 'internal', message: `no route ${key}` } })
   }) as unknown as typeof fetch
 })

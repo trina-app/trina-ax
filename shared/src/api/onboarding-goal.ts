@@ -54,6 +54,6 @@ export const TeamGoalResponse = z.object({
 export type TeamGoalResponse = z.infer<typeof TeamGoalResponse>
 
 export const ONBOARDING_GOAL = {
-  getTeamGoal: endpoint({ method: 'GET', path: '/api/onboarding/goal', auth: 'admin', owner: 'B', response: TeamGoalResponse,
+  getTeamGoal: endpoint({ method: 'GET', path: '/api/onboarding/goal', auth: 'admin', owner: 'B', stepUp: 'setup', response: TeamGoalResponse,
     summary: 'The 7-day team goal (3 people ran the same team skill) for owners and admins: progress, days left, the top skill and who ran it; while it is open, how many joined and the first of those who have not run it yet.' }),
 } as const

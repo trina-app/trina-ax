@@ -104,7 +104,8 @@ for (const locale of ['ko', 'en'] as const) {
       // a chat with no folder: the folders linked before are offered
       const loose = uuid7()
       await page.evaluate((id) => history.pushState(null, '', `/c/${id}`), loose)
-      c = await ask('terminal_run', { command: 'ls' }, loose)
+      // (a read would run with no folder: docs/decisions/20261210-free-reads-like-claude-code.md)
+      c = await ask('terminal_run', { command: 'printf hi' }, loose)
       await expect(term.getByTestId('term-folder-choice')).toHaveCount(2)
       await shots(app, page, 'folder-question', locale)
       await deny(c)

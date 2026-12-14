@@ -14,6 +14,7 @@ import fs from 'node:fs'
 import { ATTACH_HOW_LOCAL } from '../../server/src/integrations/connections/team-attach'
 import path from 'node:path'
 import { getChatRuntime } from '../../server/src/chat/runtime'
+import { strictSharedChats } from '../lib/strict-shared'
 
 setDefaultTimeout(90_000)
 const fake = (...ds: unknown[]) => ds.map((d) => '@fake ' + JSON.stringify(d)).join('\n')
@@ -72,6 +73,8 @@ function serveLocal(s: TestSocket, window: string) {
 
 beforeAll(async () => {
   h = await startHarness({ name: 'c-local-apps-shared', askUserTimeoutMs: 5000, stallTimeoutMs: 60_000 })
+  // the strict shared-chat rules are the subject here (a chat only one person wrote in: tests/unit/g-solo-chat.test.ts)
+  strictSharedChats(h.ctx.db)
   sock.desk = await h.ws('alice', { windowId: DESK, client: 'desktop' }); await sock.desk.next('hello')
   sock.web = await h.ws('alice', { windowId: WEB }); await sock.web.next('hello')
   sock.bob = await h.ws('bob', { windowId: BOB_DESK, client: 'desktop' }); await sock.bob.next('hello')

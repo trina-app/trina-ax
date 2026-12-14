@@ -18,7 +18,7 @@
 // - Esc, ✕, a click on the backdrop, a swipe down and Back close it; focus goes back to the picture that opened it.
 // - It is on the team page itself (a portal on <body>, never a frame): the desktop app's 이미지 복사 copies the original,
 //   which is then the only picture under the pointer. A right-click on the picture itself opens the app's own menu
-//   (components/FileMenu.tsx: 이미지 복사, 링크 복사, 내려받기, 트리나에게 묻기; also the menu key and Shift+F10), so
+//   (components/FileMenu.tsx: 이미지 복사, 링크 복사, 다운로드, 트리나에게 묻기; also the menu key and Shift+F10), so
 //   the desktop app's menu answers only around it and with Shift.
 // - Files sent in a room, DM, group chat or thread open here too, from their chip's name (docs/DECISIONS.md "The room
 //   file viewer"): a document on the document stage (components/ViewerDocument.tsx: FileBody, the side panel's body, in
@@ -360,7 +360,7 @@ function Viewer({ open }: { open: ViewerOpen }) {
   }
 
   // a right-click on the picture (the menu key, Shift+F10): the app's menu (components/FileMenu.tsx) with what the bar has
-  // for it: 이미지 복사 (the picture drawn here), 링크 복사 (its message, or the team file), 내려받기, 트리나에게 묻기. A
+  // for it: 이미지 복사 (the picture drawn here), 링크 복사 (its message, or the team file), 다운로드, 트리나에게 묻기. A
   // document keeps the browser's own menu (its text)
   const fileMenu = useFileMenu(docMode ? null : {
     name: item.name,

@@ -17,7 +17,7 @@ export const isDesktop = () => !!desktop()
 export type BrowserSettingsBridge = NonNullable<DesktopBridge['browserSettings']>
 export const browserSettingsBridge = (bridge: DesktopBridge | null = desktop()): BrowserSettingsBridge | null => bridge?.browserSettings ?? null
 
-/** Inside a Mac App Store or Microsoft Store build of the desktop app: the store updates it, so Settings > Get the apps offers
+/** Inside a Mac App Store or Microsoft Store build of the desktop app: the store updates it, so Settings > Apps and about offers
  * no installer, only the store's line (lib/downloads.ts offeredDownloads). A desktop app from before the flag leaves it
  * out: not a store build. */
 export const storeApp = (bridge: DesktopBridge | null = desktop()): boolean => bridge?.store === true

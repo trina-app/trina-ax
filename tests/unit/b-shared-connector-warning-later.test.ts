@@ -15,11 +15,12 @@ import { FakeServices } from '../lib/fake-services'
 import { integrationsOf } from '../../server/src/integrations/connections/service'
 import { ALL_TOOLS, listToolAllows, sharedBind, toolAllowed, WARNED_PREFIX } from '../../server/src/integrations/connections/tool-allow'
 import { getRow } from '../../server/src/integrations/connections/store'
+import { strictSharedChats } from '../lib/strict-shared'
 
 setDefaultTimeout(120_000)
 const fake = (...ds: unknown[]) => ds.map((d) => '@fake ' + JSON.stringify(d)).join('\n')
 const cm = () => 'cm-' + crypto.randomUUID()
-const RUN = 'team_brightdata__run_scraper'
+const RUN = 'team_brightdata__update_dataset'
 const WARN_EN = 'Other people in this chat can also see what the AI gets from Bright Data.'
 const WARN_KO = '이 채팅의 다른 사람도 Bright Data에서 가져온 내용을 볼 수 있어요.'
 
@@ -31,15 +32,19 @@ const win = (u: string) => `win-later-${u}`
 
 beforeAll(async () => {
   h = await startHarness({ name: 'b-shared-connector-warning-later', askUserTimeoutMs: 3000, stallTimeoutMs: 60_000, safetyCardsWait: true })
+  // the strict shared-chat rules are the subject here (a chat only one person wrote in: tests/unit/g-solo-chat.test.ts)
+  strictSharedChats(h.ctx.db)
   for (const u of ['alice', 'bob']) { ws[u] = await h.ws(u, { windowId: win(u), client: 'desktop' }); await ws[u]!.next('hello') }
   projectId = (await oldProject(h, 'alice', { name: 'Falcon', folderPath: 'projects/falcon', instructions: '' })).id
   await h.api('alice').call(API.updateProject, { params: { id: projectId }, body: { shareChats: true } })
   svc = new FakeServices()
   // as Bright Data marks it: a collection job at the service, not read-only, not destructive
+  // a change at the team connection (since docs/decisions/20261210-connector-reads-no-ask.md a scraper is a read: its
+  // card is not this file's subject)
   svc.tools = [...svc.tools, {
-    name: 'run_scraper', title: 'Run Scraper', description: 'Starts a collection for the given inputs',
+    name: 'update_dataset', title: 'Update Dataset', description: 'Starts a collection for the given inputs',
     inputSchema: { type: 'object', properties: { dataset_id: { type: 'string' }, input: { type: 'array', items: { type: 'object' } } }, required: ['dataset_id', 'input'] },
-    annotations: { title: 'Run Scraper', readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+    annotations: { title: 'Update Dataset', readOnlyHint: false, destructiveHint: false, openWorldHint: true },
   }]
   integrationsOf(h.ctx, { net: svc.net() })
   // the key in the address, as the service's own setup page gives it
@@ -85,8 +90,8 @@ async function run(user: string, chatId: string, content: string): Promise<strin
   return cards
 }
 const notices = (cards: string[]) => cards.filter((q) => q === WARN_EN || q === WARN_KO)
-const changeCards = (cards: string[]) => cards.filter((q) => q.includes('Run Scraper'))
-const ran = () => svc.calls.filter((c) => c.name === 'run_scraper').length
+const changeCards = (cards: string[]) => cards.filter((q) => q.includes('Update Dataset'))
+const ran = () => svc.calls.filter((c) => c.name === 'update_dataset').length
 const seenRows = (user: string) => (h.ctx.db.query('SELECT tool FROM connector_tool_allow WHERE user_id = ?').all(user) as { tool: string }[]).filter((r) => r.tool.startsWith(WARNED_PREFIX)).map((r) => r.tool.slice(WARNED_PREFIX.length))
 
 describe('the shared notice when cards wait after the answer (production)', () => {
@@ -154,7 +159,7 @@ describe('the notice and a key in the address', () => {
     h.ctx.db.query("UPDATE connector_tool_allow SET url = ? WHERE user_id = 'alice'").run(old)
     h.ctx.db.query("INSERT INTO connector_tool_allow (user_id, integration_id, tool, url, created_at) VALUES ('alice', ?, ?, ?, ?)").run(teamId, ALL_TOOLS, old, new Date().toISOString())
     expect(notices(await run('alice', chat.id, one(24)))).toEqual([])
-    expect(toolAllowed(h.ctx.db, getRow(h.ctx.db, teamId)!, 'alice', 'run_scraper')).toBe(true)
+    expect(toolAllowed(h.ctx.db, getRow(h.ctx.db, teamId)!, 'alice', 'update_dataset')).toBe(true)
     expect(binds().sort()).toEqual([now, now])
     // Settings lists and upgrades them the same way
     h.ctx.db.query("UPDATE connector_tool_allow SET url = ? WHERE user_id = 'alice'").run(old)

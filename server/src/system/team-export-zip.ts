@@ -57,7 +57,7 @@ interface RoomRow { id: string; kind: 'team' | 'all' | 'dm' | 'group'; name: str
 interface RoomMsg { id: string; seq: number; author_kind: 'user' | 'ai'; author_id: string | null; asked_by: string | null; visibility: 'room' | 'private'; visible_to: string | null; body: string; created_at: string; edited_at: string | null; event: string | null; thread_root_id: string | null }
 interface RoomFile { id: string; message_id: string | null; name: string; size: number; user_id: string | null; created_at: string; /** a project room's file kept in the team folder: its team path and inode as last followed (null: stored with the room) */ team_ref?: string | null; team_ino?: number | null; team_dev?: number | null }
 interface ChatRow { id: string; user_id: string; title: string; project_id: string | null; room_id: string | null; created_at: string; updated_at: string; active_leaf_id: string | null }
-interface ChatMsg { id: string; parent_id: string | null; role: 'user' | 'assistant'; content: string; attachments: string; created_at: string; author_id: string | null; status: string }
+interface ChatMsg { id: string; parent_id: string | null; role: 'user' | 'assistant'; content: string; attachments: string; created_at: string; author_id: string | null; status: string; edited_at?: string | null; people?: boolean }
 
 /**
  * A file of the team folder, read without following a link: the walk skipped symlinks, but a file can be swapped for
@@ -269,10 +269,17 @@ export async function* teamExportEntries(o: TeamExportZipInput): AsyncGenerator<
       const chats = db.query(`SELECT id, user_id, title, project_id, ${has(db, 'chats', 'room_id') ? 'room_id' : 'NULL AS room_id'}, created_at, updated_at, active_leaf_id
         FROM chats WHERE deleted_at IS NULL ORDER BY user_id, created_at, id`).all() as ChatRow[]
       const msgsOf = db.query('SELECT id, parent_id, role, content, attachments, created_at, author_id, status FROM messages WHERE chat_id = ? ORDER BY created_at, rowid')
+      // what people wrote to each other in a shared chat (migration 484, chat/people-messages.ts): the whole team's data,
+      // so every one that is not deleted, merged by time with the conversation
+      const peopleOf = has(db, 'chat_people_messages')
+        // (their photos and files by name, as a message's: migration 486)
+        ? db.query(`SELECT id, NULL AS parent_id, 'user' AS role, content, ${has(db, 'chat_people_messages', 'attachments') ? 'attachments' : "'[]' AS attachments"}, created_at, author_id, 'done' AS status, edited_at FROM chat_people_messages WHERE chat_id = ? AND deleted_at IS NULL ORDER BY created_at, id`)
+        : null
       if (chats.length) yield { name: 'chats/AI chats', dir: true, mtime: now }
       const madePerson = new Set<string>()
       for (const c of chats) {
-        const msgs = activePath(msgsOf.all(c.id) as ChatMsg[], c.active_leaf_id)
+        const people = peopleOf ? (peopleOf.all(c.id) as ChatMsg[]).map((m) => ({ ...m, people: true })) : []
+        const msgs = mergeTime(activePath(msgsOf.all(c.id) as ChatMsg[], c.active_leaf_id), people)
         if (!msgs.length) continue
         const pdir = `chats/AI chats/${folderOf(c.user_id)}`
         if (!madePerson.has(c.user_id)) { yield { name: pdir, dir: true, mtime: now }; madePerson.add(c.user_id) }
@@ -281,7 +288,8 @@ export async function* teamExportEntries(o: TeamExportZipInput): AsyncGenerator<
         yield { name: file, mtime: new Date(c.updated_at), data: textBytes(chatText(c, title, c.project_id ? projectName.get(c.project_id) ?? null : null, msgs, who, t, tz)) }
         const jsonFile = `data/messages/${c.id}.json`
         conversations.push({ id: c.id, kind: 'ai_chat', name: title, person: c.user_id, project: c.project_id ? projectName.get(c.project_id) ?? null : null, createdAt: c.created_at, updatedAt: c.updated_at, text: file, json: jsonFile })
-        messagesOut.push({ file: jsonFile, json: msgs.map((m) => ({ id: m.id, at: m.created_at, from: m.role === 'assistant' ? 'ai' : m.author_id ?? c.user_id, text: m.content, attachments: attachmentNames(m.attachments) })) })
+        messagesOut.push({ file: jsonFile, json: msgs.map((m) => ({ id: m.id, at: m.created_at, from: m.role === 'assistant' ? 'ai' : m.author_id ?? c.user_id, text: m.content, attachments: attachmentNames(m.attachments),
+          ...(m.people ? { toPeople: true, editedAt: m.edited_at ?? null } : {}) })) })
       }
     }
 
@@ -299,6 +307,18 @@ export async function* teamExportEntries(o: TeamExportZipInput): AsyncGenerator<
 }
 
 /** the messages of the chat's current branch (an edited question starts a new one), oldest first */
+/** the conversation and the people messages in one list by time (a people message after a message of the same time) */
+function mergeTime(msgs: ChatMsg[], people: ChatMsg[]): ChatMsg[] {
+  if (!people.length) return msgs
+  const out: ChatMsg[] = []
+  let j = 0
+  for (const m of msgs) {
+    while (j < people.length && people[j]!.created_at < m.created_at) out.push(people[j++]!)
+    out.push(m)
+  }
+  return out.concat(people.slice(j))
+}
+
 function activePath(all: ChatMsg[], leaf: string | null): ChatMsg[] {
   if (!leaf || !all.some((m) => m.parent_id)) return all
   const byId = new Map(all.map((m) => [m.id, m]))
@@ -352,7 +372,7 @@ function chatText(c: ChatRow, title: string, project: string | null, msgs: ChatM
   for (const m of msgs) {
     const d = t.day(m.created_at)
     if (d !== day) { lines.push('', `---- ${d} ----`); day = d }
-    const from = m.role === 'assistant' ? 'AI' : who(m.author_id ?? c.user_id)
+    const from = m.role === 'assistant' ? 'AI' : m.people ? `${who(m.author_id)} (to the people here)` : who(m.author_id ?? c.user_id)
     const att = attachmentNames(m.attachments)
     lines.push(`[${t.time(m.created_at)}] ${from}: ${indent(m.content, '  ')}${att.length ? `\n  [attached: ${att.join(', ')}]` : ''}`, '')
   }

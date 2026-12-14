@@ -7,6 +7,7 @@ import { hardBlock } from './sites'
 import { live, loadLink, rememberedLocale } from './state'
 import { tabState } from './tabs'
 import { notePanelSend } from './panel-targets'
+import { stripMark } from './title-mark'
 
 export interface PanelStatus {
   linked: boolean
@@ -106,7 +107,7 @@ export async function pageContext(windowId: number, withSelection: boolean): Pro
   let u: URL | null = null
   try { u = new URL(raw) } catch { u = null }
   if (!u || (u.protocol !== 'http:' && u.protocol !== 'https:')) return null
-  const out: PageContext & { tabId: number } = { tabId: tab.id, title: (target?.title ?? tab.title ?? '').slice(0, 300), url: plainAddress(raw) }
+  const out: PageContext & { tabId: number } = { tabId: tab.id, title: stripMark(target?.title ?? tab.title ?? '').slice(0, 300), url: plainAddress(raw) }
   if (hardBlock(u, live.link?.teamHosts ?? [])) return { ...out, blocked: true }
   if (withSelection) {
     const sel = await withDebugger(tab.id, async () => {

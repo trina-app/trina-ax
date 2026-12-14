@@ -33,6 +33,7 @@
 //   again). Checked on Bun 1.3.12 and 1.4: the download goes on from Bun's own descriptor after ours is closed.
 import fs from 'node:fs'
 import { HttpError } from '../http/errors'
+import { served } from '../http/served-stream'
 import { openChecked } from './place'
 import { mimeOf } from './service'
 
@@ -79,10 +80,15 @@ const LEND_LATE_MS = 1_000
 let lent = 0
 /** descriptors lent to sendfile bodies and not closed yet (tests) */
 export const lentDescriptors = () => lent
+let lends = 0
+/** descriptors ever lent to sendfile bodies; only goes up (tests: what a piece of code lent, whatever earlier lends
+ * from other tests in the same process are given back meanwhile) */
+export const lendsMade = () => lends
 
 /** A Bun.file of the open file itself (not of its name), for a body Bun must open on its own. Takes the descriptor. */
 function lend(fd: number): Blob {
   lent++
+  lends++
   // Bun opens the body's file some time after the route answers (later under TLS than over plain HTTP). A timer that
   // fires late means the event loop stood still, maybe before Bun got to it: then wait another LEND_MS, never close.
   const arm = () => {
@@ -236,14 +242,14 @@ async function answer(o: Parameters<typeof streamFile>[0], st: fs.Stats, give: (
   }
   if (!range) {
     headers.set('Content-Length', String(size))
-    return new Response(o.req.method === 'HEAD' || size === 0 ? null : await fileBody(give(), 0, size, { relayed: o.via === 'relay', signal: o.req.signal }), { status: 200, headers })
+    return new Response(o.req.method === 'HEAD' || size === 0 ? null : served(o.req, await fileBody(give(), 0, size, { relayed: o.via === 'relay', signal: o.req.signal })), { status: 200, headers })
   }
   // `wholeRange` (a connector download link, remote-mcp/download-link.ts): the whole range asked for, never cut at
   // RANGE_MAX, since `curl -C -` takes a shorter 206 as the end of the file
   const end = o.wholeRange ? range.end : Math.min(range.end, range.start + RANGE_MAX - 1)
   headers.set('Content-Range', `bytes ${range.start}-${end}/${size}`)
   headers.set('Content-Length', String(end - range.start + 1))
-  return new Response(o.req.method === 'HEAD' ? null : rangeStream(give(), range.start, end), { status: 206, headers })
+  return new Response(o.req.method === 'HEAD' ? null : served(o.req, rangeStream(give(), range.start, end)), { status: 206, headers })
 }
 
 // For the descriptor-bound download (stream-checked.ts): the same accounting of bodies read whole, and the same rule

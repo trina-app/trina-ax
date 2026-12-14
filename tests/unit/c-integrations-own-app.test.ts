@@ -243,7 +243,9 @@ test('security review: a stored client secret never goes to another address than
   const typedAgain = await olga.call('PATCH', `/api/integrations/${api2.id}`, { url: `${fake.base}/oauth-api/v1`, oauthClient: { ...ownApi().oauthClient } })
   expect(typedAgain.oauthClient.hasSecret).toBe(true)
   // a team connection: another admin moves its address; the next sign-in (any admin's) would send the tokens there
-  const team = await olga.call('POST', '/api/admin/integrations', { ...ownApi({ name: 'Works team' }), access })
+  // (at an address of its own: the team's "Works" above waits for its sign-in, and a second team connection beside one
+  // that does not work is refused, service.ts noDeadTwin)
+  const team = await olga.call('POST', '/api/admin/integrations', { ...ownApi({ name: 'Works team', url: `${fake.base}/oauth-api/v2` }), access })
   expect((await ann.call('PATCH', `/api/integrations/${team.id}`, { url: `${fake.base}/echo/v1` })).oauthClient).toMatchObject({ clientId: APP, hasSecret: false })
   // an MCP server's app finds its addresses from the server: another server address drops the secret
   const mcp = await olga.call('POST', '/api/integrations', ownMcp({ oauthClient: { clientId: APP, clientSecret: SECRET } }))

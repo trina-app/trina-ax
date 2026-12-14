@@ -3,8 +3,9 @@
 // launcher. alice makes a chat and shares it with bob and carol by name; erin never sees it. Covered: a person's message
 // gives everyone else a notice (not the sender), the chat.updated `notice` and the per-viewer unread number, Trina's answer
 // as an unread number only (never pushed; not for the asker), the push's wanted and path, reading by /seen and by
-// writing, the room default "nothing" and quiet, "Mute this chat" (nothing gets through it: the main box mentions nobody,
-// docs/decisions/20261122-ai-session-no-main-mention.md), and someone taken out losing their notices.
+// writing, the room default "nothing" and quiet, "Mute this chat" (끄기 since docs/decisions/
+// 20261210-shared-chat-group-chat.md: quiet notices, nothing rings, a mention neither), and someone taken out losing
+// their notices.
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { API, type ServerFrame } from '@mycel/shared/api'
 import { startHarness, type Harness, type TestSocket } from '../lib/b-harness'
@@ -103,19 +104,29 @@ describe('settings, mute and mentions', () => {
     savePreferences(h.ctx.db, 'alice', { roomLevel: 'direct' })
   })
 
-  test('a muted chat tells nothing, also a message naming me with "@" (an older page\'s `mentions` are ignored)', async () => {
+  test('a muted chat is 끄기: quiet notices (no number, no push, no ring), a mention too; unmute tells again', async () => {
+    // (docs/decisions/20261210-shared-chat-group-chat.md "Rule, notices": a stored mute is 끄기 and 끄기 is quiet; the
+    // main box mentions people again, docs/decisions/20261210-main-box-mentions.md)
     const muted = await h.api('carol').call(API.muteChat, { params: { id: chatId } })
     expect(muted.muted).toBe(true)
+    expect(muted.notifyLevel).toBe('off')
     expect(unread('carol')).toEqual([])
+    const before = updates('carol').length
     const plain = await say('bob', 'no ping')
-    expect(notices('carol').some((n) => n.source_id === plain.userMessage!.id)).toBe(false)
+    expect(notices('carol').find((n) => n.source_id === plain.userMessage!.id)).toMatchObject({ quiet: 1, mention: 0 })
     const ping = await say('bob', '@Carol Park look', ['carol', 'erin', 'bob'])
-    expect(notices('carol').some((n) => n.source_id === ping.userMessage!.id)).toBe(false)
-    expect(updates('carol').some((f) => f.data.notice?.messageId === ping.userMessage!.id)).toBe(false)
+    const n = notices('carol').find((x) => x.source_id === ping.userMessage!.id)!
+    expect(n).toMatchObject({ quiet: 1, mention: 1 })
+    expect(chatMessageWanted(h.ctx, n.id)).toBe(false)
+    expect(updates('carol').slice(before).some((f) => f.data.notice)).toBe(false)
+    expect((await viewOf('carol')).unreadCount).toBeUndefined()
     // erin does not see the chat, bob sent it: neither gets a notice of it
     expect(h.ctx.db.query('SELECT COUNT(*) n FROM chat_message_notices WHERE user_id IN (?, ?) AND source_id = ?').get('erin', 'bob', ping.userMessage!.id)).toEqual({ n: 0 })
-    // muting again later: the plain ones of a mute never come back; unmute tells again
-    expect((await h.api('carol').call(API.unmuteChat, { params: { id: chatId } })).muted).toBeUndefined()
+    // unmute: back to the default (모든 메시지 for a chat shared with people)
+    const back = await h.api('carol').call(API.unmuteChat, { params: { id: chatId } })
+    expect(back.muted).toBeUndefined()
+    expect(back.notifyLevel).toBe('all')
+    await h.api('carol').call(API.markChatSeen, { params: { id: chatId } })
   })
 
   test('only a chat shared with people can be muted; someone who cannot see it gets the 404', async () => {

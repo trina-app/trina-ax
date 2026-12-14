@@ -100,7 +100,7 @@ export default function TeamSettingsPage() {
     if (r && ('updateWindow' in changed || 'timeZone' in changed)) void office.reload()
     // people who follow the team default (maybe this admin) now see the new language: refresh the own view at once,
     // and the chat retention that the chat delete, chat trash and member delete dialogs name (read from /api/me)
-    if (r && (changed.defaultLocale || changed.speechProvider || changed.chatTrashRetentionDays !== undefined || changed.trashRetentionDays !== undefined || changed.projectCreators !== undefined)) await api.call(API.me).then(signedIn, () => {})
+    if (r && (changed.defaultLocale || changed.speechProvider || changed.chatTrashRetentionDays !== undefined || changed.trashRetentionDays !== undefined || changed.projectCreators !== undefined || changed.teamChat !== undefined)) await api.call(API.me).then(signedIn, () => {})
   }
   // what is not saved yet (text fields and switches alike), and what blocks Save: the save bar says both
   const unsaved = !!f && !!state.data && Object.entries(f).some(([k, v]) => state.data![k as keyof TeamSettings] !== v)
@@ -230,6 +230,11 @@ export default function TeamSettingsPage() {
                               <LanguageSelect id="ts-locale" describedBy="ts-locale-desc" className="md:w-64" value={f.defaultLocale} onChange={(v) => setF({ ...f, defaultLocale: v })} testId="team-default-locale" />
                             } />}
                           <TeamIconRow />
+                          {/* the team's chat (docs/decisions/20261213-team-chat-switch.md): off hides general rooms and DMs in
+                              every app and the server refuses them (`off`; a team the 12-09 default set to `hidden` shows ON, its rooms only
+                              tucked away); a project's own room stays; nothing is deleted. The
+                              setup steps' invite step asks the same (TeamChatQuestion.tsx) */}
+                          <SwitchRow id="ts-team-chat" testId="team-chat" value={f.teamChat !== 'off'} onChange={(v) => setF({ ...f, teamChat: v ? 'shown' : 'off' })} title={t('teamSettings.teamChat')} desc={t('teamSettings.row.teamChatDesc')} />
                         </SettingsSection>
                         <SettingsSection title={t('teamSettings.section.time')} id="ts-time" testId="team-settings-time">
                           {phone ? (

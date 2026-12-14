@@ -64,7 +64,7 @@ import { copyOffLoop } from '../files/copy-off-loop'
 
 export const TEXT = {
   redirectEcho: {
-    ko: "AI가 저장하려는 주소가 다른 주소로 넘어가는데, 넘어가는 주소에 AI가 이 대화에서 앞서 보낸 내용이 들어 있어요. 내 정보가 새어 나가지 않는지 확인해 주세요.\n\n{url}",
+    ko: "AI가 저장하려는 주소가 다른 주소로 넘어가는데, 넘어가는 주소에 AI가 이 채팅에서 앞서 보낸 내용이 들어 있어요. 내 정보가 새어 나가지 않는지 확인해 주세요.\n\n{url}",
     en: "The address the AI is saving from sends it on to another one, and that address contains something the AI sent earlier in this chat. Check that it doesn't leak your information.\n\n{url}",
     id: "Alamat yang ingin disimpan AI meneruskannya ke alamat lain, dan alamat itu memuat sesuatu yang dikirim AI sebelumnya di obrolan ini. Pastikan informasi Anda tidak bocor.\n\n{url}",
     ja: "AIが保存しようとしているアドレスは別のアドレスに転送されます。転送先のアドレスには、この会話でAIが先に送った内容が含まれています。あなたの情報が漏れないか確認してください。\n\n{url}",
@@ -213,7 +213,8 @@ export async function saveUrl(ctx: AppContext, a: Input, t: ToolCtx, o: SaveUrlO
       const blockedIps = () => egressOf(ctx).ips
       precheckTarget(source, { testAllow: o.testAllow, blockedIps })
       await egressSettled(ctx)
-      const how = await gateUrl(ctx.db, chatId, source, t.person ?? null, { egressKnown: egressOf(ctx).known, turnId: t.turnId, userId: t.user.id, connection: true })
+      const egressKnown = egressOf(ctx).known
+      const how = await gateUrl(ctx.db, chatId, source, t.person ?? null, { egressKnown, turnId: t.turnId, userId: t.user.id, connection: true })
       if (how === 'confirmed') confirmed = ' (address confirmed by the user)'
       else if (how === 'site') confirmed = ' (site allowed in this chat)'
       else if (how === 'all') confirmed = ' (all websites allowed)'
@@ -227,7 +228,7 @@ export async function saveUrl(ctx: AppContext, a: Input, t: ToolCtx, o: SaveUrlO
         declined: 'the user did not allow following the redirect, so nothing was saved. Do not try to get it another way; ask the user what they want',
       }, { userId: t.user.id })
       // a connection's own address opened while the exit address is unknown: a hop off its site asks like any address
-      const connHops = connectionHops(ctx.db, chatId, source, how, t.person ?? null, { turnId: t.turnId, userId: t.user.id })
+      const connHops = connectionHops(ctx.db, chatId, source, how, t.person ?? null, { turnId: t.turnId, userId: t.user.id, egressKnown })
       const r = await downloadToFile(source, tmp, {
         lookup: o.lookup, testAllow: o.testAllow, insecureTlsForTests: o.insecureTlsForTests, connectTimeoutMs: o.connectTimeoutMs, idleTimeoutMs: o.idleTimeoutMs, roomStep: o.roomStep, totalTimeoutMs: o.totalTimeoutMs,
         blockedIps, signal: t.signal, acceptLanguage: acceptLanguage(t.person?.locale ?? teamDefaultLocale(ctx.db)),

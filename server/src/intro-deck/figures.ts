@@ -13,7 +13,7 @@ import { alphaHex, BAND_BOTTOM, BAND_TOP, Canvas, CW, commonSize, fit, linesH, M
 import type { PicInfo, TextRun } from './layout'
 import { mix } from '../promo-video/colors'
 import { PIC_RULES, type Focus } from './layout'
-import type { Role } from './text'
+import type { Role } from '../artifacts/engine/text'
 
 export interface FigEnv { cv: Canvas; c: FitCtx; pics: Record<string, PicInfo>; radius: number; lang: Locale }
 export interface Box { x: number; y: number; w: number; h: number }

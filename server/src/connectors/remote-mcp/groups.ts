@@ -31,6 +31,7 @@ import { liveStatuses, statusForAi } from '../../auth/status-messages'
 import { teamTimeZone } from '../../admin/settings'
 import type { RemoteOAuth } from './oauth'
 import { invalidInput } from './input'
+import { NOT_CLI_SQL } from '../../integrations/connections/local'
 
 export const GROUP_TOOLS: ReadonlySet<string> = new Set(['people_list', 'groups_list', 'group_create', 'group_update', 'group_delete'])
 const CHANGES = new Set(['group_create', 'group_update', 'group_delete'])
@@ -153,7 +154,7 @@ function alsoIndex(ctx: AppContext): AlsoIndex {
     return by
   }
   // team connections and templates: integrations/connections (store.ts accessOf, templates.ts templateAccess)
-  const connections = named(db.query("SELECT id, name FROM integrations WHERE scope = 'team' ORDER BY name, id").all() as { id: string; name: string }[], (id) => accessOf(db, id).groups)
+  const connections = named(db.query(`SELECT id, name FROM integrations WHERE scope = 'team' AND ${NOT_CLI_SQL} ORDER BY name, id`).all() as { id: string; name: string }[], (id) => accessOf(db, id).groups)
   const templates = named(db.query('SELECT id, name FROM integration_templates ORDER BY name, id').all() as { id: string; name: string }[], (id) => templateAccess(db, id).groups)
   // Google Drives shared with the team: integrations/google-drive/shares.ts (its rows and their rule)
   const drives = named(shareRows(db).map((r) => ({ id: r.id, name: r.name })), (id) => shareAccess(db, id).groups)

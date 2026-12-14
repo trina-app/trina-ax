@@ -1,17 +1,19 @@
 // Settings › Security › Two-step verification (server/src/auth/mfa.ts, docs/AGENTS/plan/20261205-0035-admin-step-up-mfa.md):
 // for an owner or admin where the admin step-up is on (Me.session.stepUp), the ways they confirm it's them before Admin,
 // listed like Google's 2-Step Verification page:
+// - Passkeys (where this browser can make one, or one is there): each by its name and last use, Remove; Add makes one in
+//   the press (stepup/Passkey.tsx); a blocked one (its counter went back) says so;
 // - Google 2-Step Verification, when a Google login is linked: used by itself when Google asks for its own second step;
 // - Text message (hosted servers where texts are on, or a number already added): "•••• 1234", Change or Remove, "paused"
 //   while the hosting service is off, and one muted line that it is the weaker way (stepup/Sms.tsx);
 // - Authenticator app: Add (QR code, a code from the app, the recovery codes: stepup/AuthenticatorSetup.tsx) or Remove;
 // - Recovery codes: how many are left, "Make new codes" (the old ones stop working, the new ones are shown once);
-// - Trusted devices: the devices that don't ask again while used (30 days after the last use), "Forget all".
+// - Trusted devices: the devices that don't ask again (30 days after the check that trusted them), "Forget all".
 // Adding, removing and new codes need a stepped-up sign-in: without one, the step-up comes first, in a dialog
 // (stepup/StepUp.tsx). There is no default method: the step-up opens on the one used last on the device.
-import { KeyRound, MessageSquare, MonitorSmartphone, ShieldCheck, Smartphone } from 'lucide-react'
+import { Fingerprint, KeyRound, MessageSquare, MonitorSmartphone, ShieldCheck, Smartphone } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
-import type { MfaTrustedDevice } from '@mycel/shared/api'
+import type { MfaTrustedDevice, Passkey } from '@mycel/shared/api'
 import { deviceLabel } from '../../lib/userAgent'
 import { api, API, errorText } from '../../lib/api'
 import type { Locale } from '@mycel/shared/api'
@@ -26,12 +28,13 @@ import { markCodesOnScreen, RecoveryCodes, unmarkCodesOnScreen, useRecoveryKeep,
 import { AuthenticatorSetup } from '../stepup/AuthenticatorSetup'
 import { StepUp } from '../stepup/StepUp'
 import { masked, SmsSetup } from '../stepup/Sms'
+import { usePasskeyAdd, usePasskeySupport } from '../stepup/Passkey'
 import { SettingRow } from './SettingRow'
 
 /** at or below this many codes left the count is a warning */
 export const RECOVERY_LOW = 3
 
-type Action = 'add' | 'remove' | 'renew' | 'add-sms' | 'remove-sms'
+type Action = 'add' | 'remove' | 'renew' | 'add-sms' | 'remove-sms' | 'add-passkey' | `remove-passkey:${string}`
 
 /** A trusted device as a person can tell it: "Chrome on macOS · used 2 hours ago (this device)". */
 export function trustedDeviceName(d: MfaTrustedDevice, t: ReturnType<typeof useT>, locale: Locale, now = Date.now()): string {
@@ -56,13 +59,33 @@ export function TwoStepSignIn({ phone, frame }: { phone: boolean; frame?: (child
   const keep = useRecoveryKeep()
   const [devices, setDevices] = useState<MfaTrustedDevice[] | null>(null)
   const [forgetting, setForgetting] = useState(false)
+  const [passkeys, setPasskeys] = useState<Passkey[] | null>(null)
+  const passkeyHere = usePasskeySupport()
   const on = !!s
+  const hasPasskey = !!s?.methods.passkey
   useEffect(() => {
     if (!on) return
     let live = true
     api.call(API.myTrustedDevices).then((r) => { if (live) setDevices(r.items) }).catch(() => { if (live) setDevices(null) })
     return () => { live = false }
   }, [on])
+  // the passkeys, read again whenever the account says one was added or the last one went
+  const [passkeysRead, setPasskeysRead] = useState(0)
+  useEffect(() => {
+    if (!on || !hasPasskey) { setPasskeys(null); return }
+    let live = true
+    api.call(API.myPasskeys).then((r) => { if (live) setPasskeys(r.items) }).catch(() => { if (live) setPasskeys(null) })
+    return () => { live = false }
+  }, [on, hasPasskey, passkeysRead])
+  const addPasskey = usePasskeyAdd({
+    onStepUpNeeded: () => setStepUpFor('add-passkey'),
+    onCodes: (made) => {
+      if (made.length) { keep.setKept(null); if (userId) markCodesOnScreen(userId); setCodes(made) }
+      toast({ level: 'success', text: t('settings.twoStep.passkeyAdded') })
+      setPasskeysRead((n) => n + 1)
+      void refreshMe()
+    },
+  })
   if (!s) return null
 
   const fail = (e: unknown) => toast({ level: 'error', text: errorText(e, locale, t('error.network')) })
@@ -105,6 +128,22 @@ export function TwoStepSignIn({ phone, frame }: { phone: boolean; frame?: (child
     },
     done: () => ({ text: t('settings.twoStep.smsRemoved'), level: 'success' }),
   })
+  const removePasskey = (p: Passkey) => destructive({
+    confirm: { title: t('settings.twoStep.passkeyRemoveTitle'), body: t('settings.twoStep.passkeyRemoveBody', { name: p.name }), confirm: t('settings.twoStep.remove') },
+    run: async () => {
+      try {
+        await api.call(API.removePasskey, { params: { id: p.id } })
+        return true
+      } catch (e) {
+        fail(e)
+        return false
+      } finally {
+        setPasskeysRead((n) => n + 1)
+        void refreshMe()
+      }
+    },
+    done: () => ({ text: t('settings.twoStep.passkeyRemoved'), level: 'success' }),
+  })
   const act = (a: Action) => {
     // the step-up's own setup may have added the app meanwhile (a person with no method yet)
     const now = useSession.getState().status
@@ -114,6 +153,8 @@ export function TwoStepSignIn({ phone, frame }: { phone: boolean; frame?: (child
     if (a === 'renew') void renew()
     if (a === 'add-sms') setAddingSms(true)
     if (a === 'remove-sms' && st?.sms) void removeSms(st.sms.last4)
+    if (a === 'add-passkey') void addPasskey.run()
+    if (a.startsWith('remove-passkey:')) { const p = passkeys?.find((x) => `remove-passkey:${x.id}` === a); if (p) void removePasskey(p) }
   }
   const run = (a: Action) => {
     if (!s.verified) setStepUpFor(a)
@@ -156,6 +197,7 @@ export function TwoStepSignIn({ phone, frame }: { phone: boolean; frame?: (child
             }} />
         </Modal>
       )}
+      {addPasskey.dialog}
       {codes && (
         <Modal open onClose={closeCodes} title={t('mfa.recoveryTitle')}>
           <p className="mb-3 text-sm text-muted">{t('settings.twoStep.newCodesSub')}</p>
@@ -187,7 +229,15 @@ export function TwoStepSignIn({ phone, frame }: { phone: boolean; frame?: (child
   )
   const left = s.recoveryLeft
   const low = left <= RECOVERY_LOW
-  const anyMethod = s.methods.totp || s.methods.google || !!s.sms
+  const anyMethod = !!s.methods.passkey || s.methods.totp || s.methods.google || !!s.sms
+  // the passkeys' row: where this browser can make one, or one is there
+  const passkeyRow = passkeyHere === true || hasPasskey
+  /** "used 2 hours ago · synced · made at another address", or that it is blocked */
+  const passkeyMeta = (p: Passkey) => p.suspect ? t('settings.twoStep.passkeyBlocked') : [t('settings.twoStep.usedWhen', { when: formatRelative(p.lastUsedAt ?? p.createdAt, locale) }),
+    ...(p.synced ? [t('settings.twoStep.passkeySynced')] : []), ...(!p.here ? [t('settings.twoStep.passkeyElsewhere')] : [])].join(' · ')
+  const passkeyAdd = passkeyHere === true
+    ? <Button size="sm" busy={addPasskey.busy} onClick={() => run('add-passkey')} data-testid="two-step-passkey-add">{t('settings.twoStep.add')}</Button>
+    : undefined
   // the text-message row: where a number may be added now, or one is there (paused or not)
   const smsRow = !!s.sms || !!s.smsAvailable
   const smsDesc = !s.sms ? t('settings.twoStep.smsDesc') : s.sms.broken ? `${masked(s.sms.last4)} · ${t('settings.twoStep.smsBroken')}`
@@ -201,6 +251,17 @@ export function TwoStepSignIn({ phone, frame }: { phone: boolean; frame?: (child
     return (
       <>
         <PhoneListGroup title={t('settings.twoStep.title')} labelId="security-two-step-title" footer={t('settings.twoStep.desc')} testId="security-two-step">
+          {passkeyRow && (
+            <PhoneListRow icon={<Fingerprint size={16} />} wrap
+              title={<span className="block min-w-0"><span className="block">{t('settings.twoStep.passkeys')}</span><span className="block text-xs text-faint">{t('settings.twoStep.passkeysDesc')}</span>{addPasskey.error && <span role="alert" className="block text-xs text-danger" data-testid="two-step-passkey-error">{addPasskey.error}</span>}</span>}
+              value={passkeyHere ? t('settings.twoStep.add') : undefined}
+              onClick={passkeyHere && !addPasskey.busy ? () => run('add-passkey') : undefined} testId="two-step-passkeys" />
+          )}
+          {(passkeys ?? []).map((p) => (
+            <PhoneListRow key={p.id} icon={<Fingerprint size={16} />} wrap
+              title={<span className="block min-w-0"><span className="block [overflow-wrap:anywhere]">{p.name}</span><span className={p.suspect ? 'block text-xs text-warn' : 'block text-xs text-faint'}>{passkeyMeta(p)}</span></span>}
+              value={t('settings.twoStep.remove')} onClick={() => run(`remove-passkey:${p.id}`)} testId="two-step-passkey" />
+          ))}
           {s.googleLinked && (
             <PhoneListRow icon={<ShieldCheck size={16} />} wrap
               title={<span className="block min-w-0"><span className="block">{t('settings.twoStep.google')}</span><span className="block text-xs text-faint">{t('settings.twoStep.googleDesc')}</span></span>}
@@ -244,6 +305,24 @@ export function TwoStepSignIn({ phone, frame }: { phone: boolean; frame?: (child
   const rows = (
     // short controls (a state, one button) on the right, as Notifications' rows; a hairline between them
     <div className="divide-y divide-line" data-testid="security-two-step">
+      {passkeyRow && (
+        <SettingRow inline testId="two-step-passkeys" title={t('settings.twoStep.passkeys')}
+          desc={<>
+            <span className="block">{t('settings.twoStep.passkeysDesc')}</span>
+            {addPasskey.error && <span role="alert" className="block text-danger" data-testid="two-step-passkey-error">{addPasskey.error}</span>}
+            {!!passkeys?.length && (
+              <ul className="mt-1 space-y-1" data-testid="two-step-passkey-list">
+                {passkeys.map((p) => (
+                  <li key={p.id} className="flex items-center gap-2" data-testid="two-step-passkey">
+                    <span className={p.suspect ? 'min-w-0 flex-1 text-warn [overflow-wrap:anywhere]' : 'min-w-0 flex-1 [overflow-wrap:anywhere]'}>{`${p.name} · ${passkeyMeta(p)}`}</span>
+                    <Button size="sm" variant="ghost" onClick={() => run(`remove-passkey:${p.id}`)} data-testid="two-step-passkey-remove">{t('settings.twoStep.remove')}</Button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </>}
+          control={passkeyAdd} />
+      )}
       {s.googleLinked && (
         <SettingRow inline testId="two-step-google" title={t('settings.twoStep.google')} desc={t('settings.twoStep.googleDesc')} control={s.methods.google ? onBadge : undefined} />
       )}

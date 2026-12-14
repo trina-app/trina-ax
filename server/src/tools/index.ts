@@ -33,6 +33,7 @@ import { registerHiggsfield } from './higgsfield'
 import { DEMO_BANNER_TOOL, registerDemoBanner } from './demo-banner'
 import { registerPromoVideo } from '../promo-video/tool'
 import { registerIntroDeck } from '../intro-deck/tool'
+import { ARTIFACT_DOC_TOOL, registerArtifactDoc } from '../artifacts/tool'
 import { registerScheduleTools, SCHEDULE_TOOL_NAMES } from './schedules'
 import { registerDriveTools, DRIVE_TOOL_NAMES } from './drive'
 import { saveConnectorFile, SAVE_CONNECTOR_FILE_DESCRIPTION } from './save-connector-file'
@@ -358,6 +359,7 @@ export function registerCTools(ctx: AppContext, o: { fetch?: FetchOptions; saveU
   reg.register({
     name: 'artifact',
     description: 'Create, change, read or restore an artifact shown next to the chat (html, react, svg, mermaid, markdown, code). ' +
+      'Where the artifact_doc tool is offered, a new page is made there instead (template "page": saved in Drive, shared and versioned); this tool then changes only the pages this chat already has. ' +
       '"create" or "rewrite" with full `content` (and `type`); "update" with `edits` [{ old, new }] (each `old` must appear exactly once in the newest version); ' +
       '"read" gives a page\'s content and its versions (who asked for each; `version` for an earlier one); "restore" with `version` brings that version back as the newest. ' +
       '`key` names the artifact within this chat; every change is a new version, and nothing is deleted. To change a page of this chat, even one someone else asked for, read it and save the change on its key: a new key makes a separate page. ' +
@@ -422,7 +424,7 @@ export function registerCTools(ctx: AppContext, o: { fetch?: FetchOptions; saveU
         // a turn with a narrower scope (a company profile draft) keeps every redirect hop inside it too
         const scope = t.person?.scope
         // a connection's own address opened while the exit address is unknown: a hop off its site asks like any address
-        const connHops = connectionHops(ctx.db, chatId, a.url, how, t.person ?? null, { turnId: t.turnId, userId: t.user.id })
+        const connHops = connectionHops(ctx.db, chatId, a.url, how, t.person ?? null, { turnId: t.turnId, userId: t.user.id, egressKnown })
         const onRedirect = async (next: string) => {
           if (scope) {
             const no = scope(next)
@@ -488,6 +490,10 @@ export function registerCTools(ctx: AppContext, o: { fetch?: FetchOptions; saveU
   // the company's intro deck (intro-deck/tool.ts, docs/DECISIONS.md "D2"): slots in, our layout out
   registerIntroDeck(ctx, reg, { fetch: o.fetch })
   exposeToTurns('intro_deck')
+  // slides, documents and dashboards from templates, saved as Drive files (artifacts/tool.ts, docs/design/artifacts.md):
+  // offered only once a template exists (none in production until artifacts PR 4)
+  registerArtifactDoc(ctx, reg)
+  exposeToTurns(ARTIFACT_DOC_TOOL)
   // Higgsfield video (tools/higgsfield.ts): only when an admin put the team's key in <data>/secrets/higgsfield.key
   if (registerHiggsfield(ctx, reg)) exposeToTurns('generate_video')
   // the free-roam demo's banner words (tools/demo-banner.ts): a local tool, offered only on a demo with a banner kit

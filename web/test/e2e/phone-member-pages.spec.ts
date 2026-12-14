@@ -15,15 +15,15 @@ test.describe('a phone', () => {
 test.describe('a computer (1440) is unchanged', () => {
   test.use({ viewport: { width: 1440, height: 900 }, locale: 'en-US' })
 
-  test('Projects: cards with the instructions line; a project\'s files address opens the Files screen there', async ({ page }) => {
+  test('Projects: one line to pick from the list beside it (no cards since the UX picks of 12-11); a project\'s files address opens the Files screen there', async ({ page }) => {
     await reset(page, { teamLocale: 'en', usersFollowTeam: true })
     await signIn(page)
     const { qa } = await twoProjects(page)
     await page.goto('/projects')
-    await expect(page.getByTestId('project-card')).toHaveCount(2)
-    await expect(page.getByTestId('project-row')).toHaveCount(0)
-    await expect(page.getByTestId('project-card').filter({ hasText: 'QA 프로젝트' })).toContainText(en['projects.noInstructions'])
-    await expect(page.getByTestId('project-new')).toContainText(en['projects.new'])
+    await expect(page.getByTestId('projects-pick')).toHaveText(en['projects.pick'])
+    await expect(page.getByTestId('project-card')).toHaveCount(0)
+    await expect(page.getByTestId('projects-panel-row')).toHaveCount(2)
+    await expect(page.getByTestId('projects-panel-new')).toContainText(en['projects.new'])
     await shot(page, 'desktop-projects')
     await page.goto(`/projects/${qa.id}/files`)
     await expect(page).toHaveURL(new RegExp(`/files\\?path=${encodeURIComponent(qa.folderPath).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`))

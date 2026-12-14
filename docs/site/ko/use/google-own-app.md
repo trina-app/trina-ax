@@ -129,11 +129,11 @@ Trina AX가 다섯 앱에서 요청하는 권한을 모두 모은 목록이에�
 ![창의 Google Cloud에서 단계: 번호 매긴 순서와 Google Cloud 페이지 링크, Acme 팀의 돌아올 주소 두 개와 각각의 복사(Copy) 버튼](../../images/google-own-app/dialog-cloud.webp "창의 2단계: Google Cloud에서")
 
 #### 여기에 추가하기
-Google에서 내려받은 파일을 끌어다 놓거나 골라요. 직접 입력하고 싶으면 **ID와 비밀 값을 대신 입력하기**를 눌러
+Google에서 다운로드한 파일을 끌어다 놓거나 골라요. 직접 입력하고 싶으면 **ID와 비밀 값을 대신 입력하기**를 눌러
 **클라이언트 ID**와 **클라이언트 보안 비밀번호** 칸을 열어요. 돌아올 주소 두 개가 다 들어 있지 않은 파일은 거절되고,
 Google Cloud에 어떤 주소를 더 넣어야 하는지 알려 줘요.
 
-![창의 여기에 추가하기 단계: Google에서 내려받은 파일을 올리는 버튼, 여기에 끌어다 놓아도 된다는 안내, ID와 비밀 값을 대신 입력하기](../../images/google-own-app/dialog-upload.webp "창의 3단계: 여기에 추가하기")
+![창의 여기에 추가하기 단계: Google에서 다운로드한 파일을 올리는 버튼, 여기에 끌어다 놓아도 된다는 안내, ID와 비밀 값을 대신 입력하기](../../images/google-own-app/dialog-upload.webp "창의 3단계: 여기에 추가하기")
 
 #### 확인하고 저장하기
 마지막 단계 **저장하기 전에**는 무엇이 바뀌는지 우리 팀 숫자로 보여 줘요. 몇 명이 Google을 다시 연결해야 하는지, 그리고
@@ -169,7 +169,7 @@ Google Cloud에 어떤 주소를 더 넣어야 하는지 알려 줘요.
 회사가 Google 계정을 쓸 수 있는 앱을 제한하고 있다면, Google Workspace 최고 관리자가 이 앱을 신뢰하는 앱으로 표시해야
 해요. 이걸 하지 않으면 연결할 때 `admin_policy_enforced`가 뜰 수 있어요.
 
-1. 앱의 클라이언트 ID를 찾아요. 내려받은 JSON 파일의 `"client_id":` 뒤에 있고,
+1. 앱의 클라이언트 ID를 찾아요. 다운로드한 JSON 파일의 `"client_id":` 뒤에 있고,
    [Clients](https://console.cloud.google.com/auth/clients)의 클라이언트 페이지에도 있어요. `.apps.googleusercontent.com`으로
    끝나요.
 2. 최고 관리자 계정으로 [Admin console](https://admin.google.com/)에 로그인해요.
@@ -194,7 +194,7 @@ Google Cloud에 어떤 주소를 더 넣어야 하는지 알려 줘요.
 다시 연결하고, 회사 앱 파일은 서버에서 지워져요. 그다음 Google Cloud에서 클라이언트를 지워도 돼요.
 
 팀 주소가 바뀌면 Google 로그인 줄에 그렇게 나와요. Google Cloud의 클라이언트에 새 돌아올 주소 두 개를 넣고, 파일을 다시
-내려받은 뒤, Trina AX에서 ⋯ › **바꾸기**를 열어요. 창이 **Google Cloud에서** 단계로 열리고 복사할 새 주소가 보여요. 그
+다운로드한 뒤, Trina AX에서 ⋯ › **바꾸기**를 열어요. 창이 **Google Cloud에서** 단계로 열리고 복사할 새 주소가 보여요. 그
 전까지는 아무도 Google을 연결할 수 없어요.
 
 ## 문제가 생기면

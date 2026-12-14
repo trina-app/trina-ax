@@ -14,7 +14,6 @@
 import { AppBrowserCall as BrowserCall, AppBrowserResult as BrowserResult } from './api/browser-app'
 import type { LocalCall, LocalResult } from './api/local-apps'
 import type { ClientFrame, ServerFrame } from './api/ws'
-import type { ClaudeSessionInfo, ClaudeSessionSummary, RecentClaudeSession } from './claude-session'
 
 /** window[DESKTOP_BRIDGE_GLOBAL] inside the desktop app. */
 export const DESKTOP_BRIDGE_GLOBAL = 'mycelDesktop'
@@ -250,7 +249,15 @@ export type DesktopAccessOutcome = 'changed' | 'unchanged' | 'cancelled' | 'not-
 
 /** A download of the team page ended in the desktop app: `name` as it was saved ("report (1).pdf"), `ok` false when
  * it failed or was interrupted (nothing is left in the folder). */
-export interface DesktopDownloadDone { id: number; name: string; ok: boolean }
+/** A download ended. `open`: the app may open the file from the notice (열기: a safe type, marked; desktop apps before
+ * download progress never say it). */
+export interface DesktopDownloadDone { id: number; name: string; ok: boolean; open?: boolean }
+/** A download began: `url` is the address the page asked for (the first of its redirect chain), `name` the saved name,
+ * `total` its size (0 = unknown), `direct: false` when it took the save window (nothing more comes for it). */
+export interface DesktopDownloadStart { id: number; url: string; name: string; total: number; direct: boolean }
+/** How far a direct download is; `total` 0 = unknown. At most every 250 ms. `cancelled`: it stopped without a file
+ * (취소, or the app's own cancel); nothing more comes for it. */
+export interface DesktopDownloadProgress { id: number; received: number; total: number; cancelled?: boolean }
 
 /** Voice input on this Mac (docs/decisions/20261119-mac-dictation.md), for one language:
  * - ready: the Mac transcribes it itself; `locale` the one it uses (ko-KR, en-GB …)
@@ -273,13 +280,17 @@ export const TERMINAL_CHAT_BRIDGE_VERSION = 1
 export interface DesktopBox { x: number; y: number; width: number; height: number }
 /** The chat's folder chip (desktop common/terminal.ts FolderChip): the folder's name only, never its path */
 export interface DesktopFolderChip {
-  /** null: nothing linked (the chip says "Choose a folder" when canLink, or shows only running programs) */
+  /** null: nothing linked */
   name: string | null
   /** something needs the person (the folder is gone, sync is off for a reason, a first-link question waits, a run waits
    * for input) */
   dot: boolean
   running: number
+  /** the chat can link a folder (the page no longer shows a chip for it: docs/decisions/20261212-folder-chip-when-needed.md) */
   canLink: boolean
+  /** the chat's folder is a GitHub-mode folder on this computer (the chip then shows even with nothing running).
+   * Absent: an older app, or not GitHub */
+  github?: boolean
   /** this computer's own Auto mode for the person signed in is 자동: the composer's pill shows it, not only the person's
    * saved value (they can differ). Absent: an older app */
   auto?: boolean
@@ -307,6 +318,12 @@ export interface DesktopBridge {
    * none of them came from a store. Only the Mac App Store build answers the page's file inputs itself (platform
    * 'darwin' with store: web/src/lib/desktop.ts answersFileInputs). */
   store?: boolean
+  /** 1: the system's own passkey sheet answers this page's navigator.credentials (Touch ID in the signed Mac app;
+   * Windows' security window; desktop/src/common/passkeys.ts). The page then offers a passkey only when
+   * isUserVerifyingPlatformAuthenticatorAvailable() says so, never for a phone's QR code or a security key's PIN, which
+   * the app has no screen for. Optional: absent on Linux, in the Mac App Store build and in desktop apps before this
+   * addition (no passkey there). */
+  passkeys?: number
   /** The language someone chose for the desktop app (its team list, or a team page it showed), when anyone did: a
    * page with no language picked on it starts in this one before sign-in (the new team's first screen, the sign-in
    * page), so it does not open in English in a Korean app. Read at each page load. Optional: absent when nothing was
@@ -407,6 +424,14 @@ export interface DesktopBridge {
   downloads?: {
     onDone(cb: (d: DesktopDownloadDone) => void): () => void
     show(id: number): void
+    /** Download progress (docs/decisions/20261212-download-progress.md): listening here makes the app tell each start
+     * and how far it is; `cancel(id)` stops a running one; `open(id)` opens a saved one the done message offered (the
+     * app checks the type, the mark, a real press on the page just now, once, the same file; false when it did not).
+     * Optional: desktop apps before download progress do not have them (the page shows only the done notice). */
+    onStart?(cb: (d: DesktopDownloadStart) => void): () => void
+    onProgress?(cb: (d: DesktopDownloadProgress) => void): () => void
+    cancel?(id: number): void
+    open?(id: number): Promise<boolean>
   }
   /** What another Mac app shared to this one through the share menu (Share → <app> in Finder, Photos, Safari;
    * docs/decisions/20261130-mac-share-extension.md), for the same share sheet the phone shows (web/src/store/shareIn.ts).
@@ -600,18 +625,6 @@ export interface DesktopBridge {
      * mode chosen (null: no answer); the page then saves it as the person's own value. `at`: the pill's box in the page's
      * CSS pixels, so the sheet opens beside it (an older app ignores it and places the sheet like a run card). */
     autoMode?(o?: { first?: boolean; team?: 'allowed' | 'default'; off?: 'engine' | 'gateway' | 'office-login' | 'connection'; at?: DesktopBox }): Promise<'ask' | 'auto' | null>
-    /** the local Claude Code sessions of the shown chat's linked folder (docs/decisions/20261207-continue-claude-session.md); folder null = the chat has no linked folder */
-    claudeSessions?(): Promise<{ folder: string | null; sessions: ClaudeSessionInfo[] }>
-    /** a deterministic summary of one of those sessions, or null */
-    claudeSummary?(id: string): Promise<ClaudeSessionSummary | null>
-    /** recent Claude Code sessions from any folder on this computer, for the Home list (docs/decisions/20261208-claude-session-home.md) */
-    recentClaudeSessions?(): Promise<RecentClaudeSession[]>
-    /** a summary of a session found by its id alone (the app finds its folder) */
-    claudeSummaryById?(id: string): Promise<ClaudeSessionSummary | null>
-    /** link this chat to the folder of that session (the app takes the folder from the session itself); true when linked */
-    linkClaudeSessionFolder?(chatId: string, id: string): Promise<boolean>
-    /** the folder panel asks the page to open the review of a session of the shown chat's folder */
-    onClaudeSessionOpen?(cb: (id: string) => void): () => void
   }
   browserSettings?: {
     get(): Promise<DesktopBrowserSettings | null>

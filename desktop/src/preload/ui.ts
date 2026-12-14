@@ -38,7 +38,8 @@ contextBridge.exposeInMainWorld('mycelUi', {
     verifyMfa: (code: string) => ipcRenderer.send('ui:create-verify-mfa', String(code)),
     otherEmail: () => ipcRenderer.send('ui:create-other-email'),
     cancel: () => ipcRenderer.send('ui:create-cancel'),
-    submit: (name: string, slug: string, agreedAt: number) => ipcRenderer.send('ui:create-submit', String(name), String(slug), Number(agreedAt)),
+    submit: (name: string, slug: string, agreedAt: number, heardFrom: { answer: string; other?: string } | null) =>
+      ipcRenderer.send('ui:create-submit', String(name), String(slug), Number(agreedAt), heardFrom ? { answer: String(heardFrom.answer), other: heardFrom.other === undefined ? undefined : String(heardFrom.other).slice(0, 400) } : null),
     act: (kind: string) => ipcRenderer.send('ui:create-act', String(kind)),
   },
   hostbar: {
@@ -103,7 +104,6 @@ contextBridge.exposeInMainWorld('mycelUi', {
     stop: (id: string) => ipcRenderer.send('ui:term-stop', String(id)),
     linkAnswer: (choice: string) => ipcRenderer.send('ui:term-link-answer', String(choice)),
     unlink: () => ipcRenderer.send('ui:term-unlink'),
-    claudeOpen: (id: string) => ipcRenderer.send('ui:term-claude-open', String(id)),
     syncMedia: () => ipcRenderer.send('ui:term-sync-media'),
     /** GitHub mode: the repository picked on the card ("owner/name"), with the line the card showed */
     pickRepo: (id: string, shown: string, full: string) => ipcRenderer.send('ui:term-pick-repo', String(id), String(shown), String(full)),

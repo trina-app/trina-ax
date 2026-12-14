@@ -58,7 +58,7 @@ for (const vp of [
       for (const [name, id] of [['ai-chat-private', await chat(page, {})], ['ai-chat-shared', await chat(page, { projectId: await sharedProject(page) })]] as const) {
         await page.goto(`/c/${id}`)
         await expect(page.getByTestId('chat-title')).toBeVisible()
-        if (name === 'ai-chat-shared') await expect(page.getByTestId('chat-shared')).toBeVisible()
+        if (name === 'ai-chat-shared') await expect(page.getByTestId('chat-header-people')).toBeVisible()
         await shot(page, name, vp.name)
         await expect(header.getByTestId('chat-new')).toHaveCount(0)
         await expect(header.getByRole('button', { name: askAi })).toHaveCount(0)
@@ -74,6 +74,54 @@ for (const vp of [
         await expect(page).toHaveURL(/\/$/)
         await expect(page.getByTestId('composer-input')).toBeVisible()
       }
+    })
+
+    // QA 12-11 (the broad walk): a phone's header showed the project chip "QA Wa…" and cut the title. A phone drops the
+    // chip (its title's menu has "'<project>' 프로젝트 열기"); a computer keeps "Project / Title"
+    test('a project chat: the project in the header on a computer, in the title\'s menu on a phone; the title gets the room', async ({ page }) => {
+      await reset(page)
+      await signIn(page)
+      const project = await sharedProject(page)
+      const id = await chat(page, { projectId: project, title: 'QA1211 우리 팀 회의록 작성 시 꼭 넣을 항목' })
+      await page.goto(`/c/${id}`)
+      const header = page.getByTestId('chat-bar')
+      await expect(page.getByTestId('chat-title')).toBeVisible()
+      if (!vp.phone) {
+        await expect(header.getByTestId('chat-project')).toHaveText('Hacker news launch')
+        return
+      }
+      await expect(header.getByTestId('chat-project')).toHaveCount(0)
+      // the title takes the width the chip had: more than half the bar
+      const bar = (await header.boundingBox())!
+      const title = (await page.getByTestId('chat-title').boundingBox())!
+      expect(title.width).toBeGreaterThan(bar.width * 0.4)
+      await shot(page, 'project-chat-header', vp.name)
+      const menu = header.getByTestId('chat-more').or(header.getByTestId('chat-menu')).first()
+      await menu.click()
+      const item = page.getByTestId('chat-open-project')
+      await expect(item).toHaveText(/Hacker news launch/)
+      await item.click()
+      await expect(page).toHaveURL(new RegExp(`/projects/${project}$`))
+    })
+
+    // QA 12-11: "새 버전이 준비됐어요" sat over the chat's box; it sits above it, as every toast above a bottom bar
+    test('the "new version" notice sits above the chat\'s box, never over it', async ({ page }) => {
+      await reset(page)
+      await signIn(page)
+      const id = await chat(page, {})
+      await page.goto(`/c/${id}`)
+      await expect(page.getByTestId('composer-input')).toBeVisible()
+      await page.request.post('/__test/server-version', { data: { version: '0.2.0' } })
+      await page.request.post('/__test/drop-ws')
+      const toast = page.getByTestId('toast').filter({ hasText: '새 버전이 준비됐어요.' })
+      await expect(toast).toBeVisible({ timeout: 8000 })
+      await expect(toast).toHaveCSS('opacity', '1')
+      const box = page.locator('[data-bottom-bar]').filter({ has: page.getByTestId('composer-input') }).first()
+      await expect.poll(async () => {
+        const t = (await toast.boundingBox())!, b = (await box.boundingBox())!
+        return Math.round(t.y + t.height) <= Math.round(b.y)
+      }).toBe(true)
+      await shot(page, 'update-toast', vp.name)
     })
 
     for (const kind of ['group', 'dm'] as const) {

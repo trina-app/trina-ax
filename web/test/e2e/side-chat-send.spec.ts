@@ -1,12 +1,12 @@
 // One click from the Trina side chat (components/rooms/SendHere.tsx, docs/DECISIONS.md "Trina side chat: send here"):
 // an answer to a question about a room message goes to that message's thread ("스레드에 보내기"; a follow-up keeps it),
 // ▾ sends it to the room; then "✓ … 보냈어요 · 보기", the focus on 보기, and 보기 opens the thread (beside the side
-// chat, which still says it was sent: docs/decisions/20261117-thread-plus-trina.md) or the room at the message. The server's confirm shows only
-// the confirm step with the target; 취소 gives the focus back. An older side chat (a quote without a thread) sends to the
+// chat, which still says it was sent: docs/decisions/20261117-thread-plus-trina.md) or the room at the message. The click
+// is the yes: nothing asks again (docs/decisions/20261210-answer-share-just-sends.md). An older side chat (a quote without a thread) sends to the
 // room only. A phone: the thread takes the whole screen, its back arrow returns to the room, ✦ to the side chat; 보기 of
 // a room send closes the side chat so the room shows. The room through page.route (rooms-mock.ts), the share endpoint
 // here (contract-shaped: it puts the message into the room or the thread), the chats and answers by the mock server.
-// SHOTS_DIR=<folder>: the control, ▾'s menu, the sent line and the confirm step, at 1440 and 390, light and dark.
+// SHOTS_DIR=<folder>: the control, ▾'s menu and the sent line, at 1440 and 390, light and dark.
 import fs from 'node:fs'
 import path from 'node:path'
 import AxeBuilder from '@axe-core/playwright'
@@ -42,11 +42,9 @@ async function audit(page: Page, where: string) {
   expect(serious.map((v) => `${where}: ${v.id} — ${v.nodes.map((n) => n.target.join(' ')).slice(0, 3).join(', ')}`)).toEqual([])
 }
 
-const CONFIRM = { status: 'confirm', people: 2, places: [], otherPlaces: false, files: [{ name: 'logo-v2.png', path: 'users/olga/logo-v2.png', missing: false, attach: 'yes', unable: 2 }], provenance: null, confirmKey: 'k1' }
-
-/** The share endpoint as the server answers it: `plan` says what each request gets ('confirm' first, else sent); a sent
- * message goes into the room or the thread; the same clientMessageId again is the first message. */
-async function routeShare(page: Page, room: MockRoom, plan: ('confirm' | 'sent')[] = []) {
+/** The share endpoint as the server answers it: the message goes into the room or the thread; the same clientMessageId
+ * again is the first message. */
+async function routeShare(page: Page, room: MockRoom) {
   const bodies: Record<string, unknown>[] = []
   const known = new Map<string, unknown>()
   await page.route(/\/api\/chats\/[^/]+\/messages\/[^/]+\/share-to-room$/, async (route) => {
@@ -55,7 +53,6 @@ async function routeShare(page: Page, room: MockRoom, plan: ('confirm' | 'sent')
     const json = (body: unknown) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
     const first = known.get(b.clientMessageId)
     if (first) return json({ status: 'sent', message: first, cut: false })
-    if (plan.shift() === 'confirm') return json(CONFIRM)
     const m = room.add({ author: OLGA, body: ANSWER, ...(b.threadRootId ? { threadRootId: b.threadRootId } : {}), extra: { sharedAnswer: { at: 0, cut: false } } })
     known.set(b.clientMessageId, m)
     return json({ status: 'sent', message: m, cut: false })
@@ -64,11 +61,11 @@ async function routeShare(page: Page, room: MockRoom, plan: ('confirm' | 'sent')
 }
 
 /** The room with ben's message; ✦ by asking about it (or bare), the question typed and answered. */
-async function open(page: Page, o: { plan?: ('confirm' | 'sent')[]; ask?: boolean; question?: string; phone?: boolean } = {}) {
+async function open(page: Page, o: { ask?: boolean; question?: string; phone?: boolean } = {}) {
   await reset(page)
   await signIn(page)
   const room = await routeRoom(page, { members: [BEN, { id: 'cy', name: '씨와이' }], messages: [{ id: MSG, author: BEN, body: ASKED }] })
-  const shares = await routeShare(page, room, o.plan)
+  const shares = await routeShare(page, room)
   await page.goto(`/rooms/${ROOM_ID}`)
   if (o.ask ?? true) {
     const msg = page.getByTestId('room-message').first()
@@ -171,33 +168,6 @@ test('▾ sends to the room instead; 보기 marks the message in the room and th
   await expect(page.getByTestId('room-side-chat')).toBeVisible()
 })
 
-test('the server asks first: only the confirm step, with the thread\'s message; 취소 gives the focus back; yes sends it there', async ({ page }) => {
-  const { shares, side } = await open(page, { plan: ['confirm', 'confirm', 'sent'] })
-  const answer = lastAnswer(side)
-  await answer.getByTestId('send-here-thread').click()
-  const dialog = page.getByRole('dialog', { name: '스레드에 보내기' })
-  await expect(dialog.getByTestId('share-room-confirm')).toBeVisible()
-  await expect(dialog.getByTestId('share-room-search')).toHaveCount(0)
-  await expect(dialog.getByTestId('share-room-note')).toHaveCount(0)
-  await expect(dialog.getByTestId('share-room-to')).toContainText('디자인 리뷰')
-  await expect(dialog.getByTestId('share-room-thread')).toContainText(ASKED)
-  await expect(dialog.getByTestId('share-room-attach')).toBeChecked()
-  await expect(dialog.getByTestId('share-room-confirm-send')).toBeFocused()
-  await shot(page, 'confirm')
-  await audit(page, 'the confirm step')
-  await dialog.getByTestId('share-room-back').click()
-  await expect(page.getByRole('dialog')).toHaveCount(0)
-  await expect(answer.getByTestId('send-here-thread')).toBeFocused()
-  // a new click (a new id); yes: the same id with the key and the file
-  await answer.getByTestId('send-here-thread').click()
-  await page.getByRole('dialog', { name: '스레드에 보내기' }).getByTestId('share-room-confirm-send').click()
-  await expect(answer.getByTestId('send-here-sent')).toHaveText('스레드에 보냈어요·보기')
-  expect(shares).toHaveLength(3)
-  expect(shares[1]!.clientMessageId).not.toBe(shares[0]!.clientMessageId)
-  expect(shares[2]).toEqual({ roomId: ROOM_ID, threadRootId: MSG, confirmKey: 'k1', attach: ['users/olga/logo-v2.png'], clientMessageId: shares[1]!.clientMessageId })
-  await expect(answer.getByTestId('send-here-view')).toBeFocused()
-})
-
 test('an older side chat (a quote without its thread): the room only', async ({ page }) => {
   // what an older app sent: the message quoted, no thread in its header
   const { shares, side } = await open(page, { ask: false, question: `> 벤 · 2026. 11. 5. 오후 6:01\n> ${ASKED}\n\n한 줄로 정리해 줘` })
@@ -211,8 +181,8 @@ test('an older side chat (a quote without its thread): the room only', async ({ 
 })
 
 test.describe('a phone (390 px)', () => {
-  test('the thread takes the whole screen from 보기; back to the room, ✦ to the same side chat; the confirm and ▾ are sheets', async ({ page }) => {
-    const { side } = await open(page, { phone: true, plan: ['confirm', 'sent'] })
+  test('the thread takes the whole screen from 보기; back to the room, ✦ to the same side chat; ▾ is a sheet; one tap sends', async ({ page }) => {
+    const { side } = await open(page, { phone: true })
     const answer = lastAnswer(side)
     await expect(page.getByTestId('room')).toBeHidden()
     await quotedBubble(side)
@@ -223,10 +193,7 @@ test.describe('a phone (390 px)', () => {
     await shot(page, 'menu')
     await page.keyboard.press('Escape')
     await answer.getByTestId('send-here-thread').click()
-    const dialog = page.getByRole('dialog', { name: '스레드에 보내기' })
-    await expect(dialog.getByTestId('share-room-thread')).toContainText(ASKED)
-    await shot(page, 'confirm')
-    await dialog.getByTestId('share-room-confirm-send').click()
+    await expect(page.getByRole('dialog')).toHaveCount(0)
     await expect(answer.getByTestId('send-here-sent')).toHaveText('스레드에 보냈어요·보기')
     await shot(page, 'sent')
     await answer.getByTestId('send-here-view').click()

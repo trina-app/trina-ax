@@ -4,20 +4,22 @@
 export const APP_MAP_KEYS = [
   'settings.title', 'admin.title', 'sidebar.files', 'sidebar.skills', 'rooms.aiName', 'inbox.title', 'projects.title', 'projects.new',
   // chats
-  'chat.rename', 'chat.pin', 'sidebarSections.new', 'sidebarSections.moveTo', 'chat.regenerate', 'chat.edit', 'projects.share',
+  'chat.rename', 'chat.pin', 'chat.regenerate', 'chat.edit', 'projects.share',
   // account: Settings › Profile and Security & devices, the status from the account menu
-  'settings.security', 'auth.changePassword', 'settings.devices', 'status.set', 'presence.setAway',
+  'settings.security', 'auth.changePassword', 'settings.devices', 'status.set',
   // cards and allowances (the card's own "Always allow" is the server's: chat/i18n.ts cardAlways)
-  'settings.allowances', 'settings.allowancesAi',
+  'settings.allowances', 'settings.allowancesAi', 'settings.group.advanced',
   // rooms
   'roomApps.menuAdd', 'roomApps.menuList', 'roomApps.address', 'rooms.menu.notify', 'rooms.notify.mentions', 'rooms.notify.off',
   'rooms.info.addPeople', 'rooms.react',
   // Settings
-  'notifications.title', 'notifications.quiet', 'settings.apps', 'settings.about', 'aiApps.title', 'settings.profile', 'integrations.title',
+  'notifications.title', 'notifications.quiet', 'settings.appsAbout', 'aiApps.title', 'settings.profile', 'integrations.title',
   // skills, files
   'skills.catalog.more', 'skills.catalog.bring', 'files.findWork.entryButton',
   // the 2026-11-17 catalog rerun: Shared with me, folder sharing, threads under an answer, the desktop app hand-off
-  'filesPanel.shared', 'folderAccess.menu', 'fileShare.stop', 'common.undo', 'rooms.replyInThread',
+  'filesPanel.shared', 'folderAccess.menu', 'fileShare.stop', 'common.undo',
+  // a shared chat's comments under answers (2026-12-11, docs/decisions/20261211-comments-under-answers.md)
+  'chat.comments.add', 'chat.comments.all',
   'openApp.lineLink', 'openApp.mac', 'openApp.download',
   // Admin
   'admin.members', 'members.inviteToTeam', 'members.inviteMore', 'teamLink.title', 'members.resetLinkButton', 'members.reset', 'admin.groups',

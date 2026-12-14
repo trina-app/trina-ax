@@ -227,8 +227,8 @@ const NOT_A_ROW: Record<string, string> = {
   'pages/admin/RowMenu.tsx': 'Admin › Members and Groups: a table with its own dropdown (a follow-up)',
 }
 
-/** menus by their test id in a file that also has rows: a page header's "···", not a row's */
-const NOT_A_ROW_MENU = ['testId="project-menu"']
+/** menus by their test id in a file that also has rows: a page header's "···" (a project's, an artifact viewer's on a phone), not a row's */
+const NOT_A_ROW_MENU = ['testId="project-menu"', 'testId="artifact-more"']
 
 describe('every row with a "···" opens it on a right-click', () => {
   test("a row's menu (a MenuButton with a sheet title, a RoomMenu with a row's title) takes useRowMenu's `open`", () => {
@@ -258,13 +258,11 @@ describe('every row with a "···" opens it on a right-click', () => {
     has('components/nav/ChatItem.tsx', /\{\.\.\.menu\.open\}/)
     has('components/nav/RoomsList.tsx', /\{\.\.\.menu\.open\}/)
     has('pages/Rooms.tsx', /\{\.\.\.menu\.open\}/)
-    // a project page's chats (ListRow) and the Projects page's cards
+    // a project page's chats (ListRow); the Projects page has no cards since the UX picks of 12-11 (the panel's rows above)
     has('pages/Projects.tsx', /rowMenu=\{\{[\s\S]*project-chat-menu/)
-    has('pages/Projects.tsx', /function ProjectCard\b[\s\S]*useRowMenu\(\)/)
     // the Files page's file and folder rows
     has('pages/Files.tsx', /useRowMenu\(\{ off: dim/)
-    // the section headers with a "···": my sections (Chats, the Trina history) and 트리나 기록
-    has('components/nav/HistorySections.tsx', /headProps=\{menu\.row\}/)
+    // the section headers with a "···": my sections (Chats; the Trina history has none since Phase 1b) and 트리나 기록
     has('components/panels/RoomsByKind.tsx', /headProps=\{s\.folder \? menu\.row/)
     has('components/panels/TrinaList.tsx', /headProps=\{headMenu\.row\}/)
   })

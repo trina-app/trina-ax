@@ -1,17 +1,18 @@
-// A team project's shared chat tells nobody of someone else's message (owner 2026-11-26, docs/decisions/
-// 20261126-project-chat-mention-only.md, replacing the 11-22 rule; chat/message-notices.ts): a new chat a teammate
-// starts, a message in a chat I wrote in, Trina's answers and a scheduled run's answer give no notice, no unread number,
-// no push and no desktop ring; old unread rows from before are never shown (migration 457 reads them). Only a mention
-// notifies: a thread reply that mentions me rings with "Replies in threads I'm part of" off, a plain reply does not.
+// A team project's shared chat follows its project room's rule, 멘션만 (owner 2026-12-10, docs/decisions/
+// 20261210-shared-chat-group-chat.md "Rule, notices", which replaces the "no mark" line of 20261126-project-chat-
+// mention-only; chat/message-notices.ts): someone else's message there, a new chat or one I wrote in, Trina's answers and
+// a scheduled run's answer give a quiet notice (the bold row), never a number, a push or a ring; a mention of me in the
+// main box rings and is pushed (docs/decisions/20261210-main-box-mentions.md); someone who picked 모든 메시지 hears every
+// message (b-chat-notify-levels.test.ts). Old unread rows from before stay quiet (migration 457 reads them). Threads under
+// answers are read-only now (409 threads_closed).
 // Falcon is on projects/falcon: alice writes it, the finance group (bob, and erin for this file) reads it; carol (admin)
 // and dana (owner) are not members.
 import { afterAll, beforeAll, beforeEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { API, type ServerFrame } from '@mycel/shared/api'
 import { startHarness, type Harness, type TestSocket } from '../lib/b-harness'
 import { oldProject } from '../lib/legacy-project'
-import { chatMessageWanted, noteSharedAnswer, noteSharedMessage, unreadByUser } from '../../server/src/chat/message-notices'
-import { chatThreadWanted } from '../../server/src/chat/threads'
-import { getPreferences, pushEventEnabled, savePreferences } from '../../server/src/notifications/preferences'
+import { chatMessageWanted, noteSharedAnswer, unreadByUser } from '../../server/src/chat/message-notices'
+import { getPreferences, pushEventEnabled } from '../../server/src/notifications/preferences'
 import { pushBadge } from '../../server/src/notifications/push-badge'
 import { roomsOf } from '../../server/src/rooms/service'
 import { CONFIRMED } from '../lib/schedule-card'
@@ -53,48 +54,62 @@ beforeEach(() => (roomsOf(h.ctx) as unknown as { sendBudget: Map<string, unknown
 describe('someone else\'s message in a project chat', () => {
   const noRing = (user: string, from: number, messageId: string) => expect(updates(user).slice(from).some((f) => f.data.notice?.messageId === messageId)).toBe(false)
 
-  test('a message in a chat I wrote in: no notice, number, mark or ring for me or anyone', async () => {
+  test('a message in a chat I wrote in: a quiet notice (the bold row), no number, push or ring; nobody outside gets one', async () => {
     await h.api('alice').call(API.markChatSeen, { params: { id: chatId } })
     const before = { alice: updates('alice').length, erin: updates('erin').length }
     const s = await say('bob', 'Can we ship on Friday?')
     const msg = s.userMessage!.id
-    for (const u of ['alice', 'erin', 'bob', 'carol', 'dana']) expect(notices(u)).toEqual([])
+    for (const u of ['alice', 'erin']) {
+      expect(of(u, msg)).toMatchObject([{ kind: 'message', quiet: 1, mention: 0 }])
+      expect(chatMessageWanted(h.ctx, of(u, msg)[0]!.id)).toBe(false)
+    }
+    for (const u of ['bob', 'carol', 'dana']) expect(of(u, msg)).toEqual([])
     noRing('alice', before.alice, msg)
     noRing('erin', before.erin, msg)
-    // the chat.updated still reaches the members (the new message shows), without an unread number
-    expect(updates('erin').length).toBeGreaterThan(before.erin)
     for (const f of updates('erin').slice(before.erin)) expect(f.data.chat?.unreadCount).toBeUndefined()
     const a = await h.api('alice').call(API.getChat, { params: { id: chatId } })
+    expect(a).toMatchObject({ notifyLevel: 'mentions', unseen: true })
     expect(a.unreadCount).toBeUndefined()
-    expect(a.unseen).toBeFalsy()
-    const e = await h.api('erin').call(API.getChat, { params: { id: chatId } })
-    expect(e.unreadCount).toBeUndefined()
-    expect(e.unseen).toBeFalsy()
   })
 
-  test('a new chat a teammate starts in the project tells nobody', async () => {
+  test('a new chat a teammate starts in the project: quiet notices only, nothing in the unread list or the badge', async () => {
     const theirs = (await h.api('bob').call(API.createChat, { body: { projectId } })).id
     await say('bob', 'a new idea', { chat: theirs })
-    expect(db().query('SELECT COUNT(*) n FROM chat_message_notices WHERE chat_id = ?').get(theirs)).toEqual({ n: 0 })
+    expect((db().query('SELECT COUNT(*) n FROM chat_message_notices WHERE chat_id = ? AND quiet = 0').get(theirs) as { n: number }).n).toBe(0)
     for (const u of ['alice', 'erin']) expect(ws[u]!.frames.some((f) => f.type === 'chat.updated' && f.data.chatId === theirs && !!f.data.notice)).toBe(false)
     for (const u of ['alice', 'erin']) {
+      await h.api(u).call(API.markChatSeen, { params: { id: chatId } })
       expect((await h.api(u).call(API.listChats, { query: { unread: '1' } })).items).toEqual([])
       expect(pushBadge(h.ctx, u)).toBe(0)
     }
   })
 
-  test('Trina\'s answer and an "@" sent by an older page in the main box tell nobody', async () => {
+  test('an "@" in the main box rings at 멘션만 (the mention notice, pushed, the ring); Trina\'s answer never rings', async () => {
+    const before = updates('erin').length
     const ping = await say('bob', '@Erin Yoo look', { mentions: ['erin', 'carol'] })
-    expect(of('erin', ping.userMessage!.id)).toEqual([])
-    expect(of('erin', ping.assistantMessage.id)).toEqual([])
+    expect(ping.userMessage!.mentions).toEqual(['erin'])
+    const n = of('erin', ping.userMessage!.id)
+    expect(n).toMatchObject([{ kind: 'message', quiet: 0, mention: 1 }])
+    expect(chatMessageWanted(h.ctx, n[0]!.id)).toBe(true)
+    expect(updates('erin').slice(before).some((f) => f.data.notice?.messageId === ping.userMessage!.id)).toBe(true)
+    // alice was not mentioned: quiet
+    expect(of('alice', ping.userMessage!.id)).toMatchObject([{ quiet: 1, mention: 0 }])
+    // carol is no member: nothing
+    expect(of('carol', ping.userMessage!.id)).toEqual([])
+    expect(of('erin', ping.assistantMessage.id)).toMatchObject([{ kind: 'answer', quiet: 1 }])
     const chat = h.ctx.db.query('SELECT * FROM chats WHERE id = ?').get(chatId) as Parameters<typeof noteSharedAnswer>[1]
     expect(noteSharedAnswer(h.ctx, chat, ping.assistantMessage.id, 'bob').size).toBe(0)
-    expect(noteSharedMessage(h.ctx, chat, ping.userMessage!.id, 'bob').size).toBe(0)
-    expect(db().query('SELECT COUNT(*) n FROM chat_message_notices WHERE chat_id = ?').get(chatId)).toEqual({ n: 0 })
+    // erin's row: the number (all unread, once one mentions her) and the "@"
+    const e = await h.api('erin').call(API.getChat, { params: { id: chatId } })
+    expect(e.mentioned).toBe(true)
+    expect(e.unreadCount).toBeGreaterThan(0)
+    await h.api('erin').call(API.markChatSeen, { params: { id: chatId } })
   })
 
-  test('an unread row made before the change is never shown or pushed, and migration 457 reads it', async () => {
-    const msg = (db().query("SELECT id FROM messages WHERE chat_id = ? AND role = 'user' ORDER BY rowid DESC LIMIT 1").get(chatId) as { id: string }).id
+  test('an unread row made before 2026-11-26 stays quiet at 멘션만, and migration 457 reads it', async () => {
+    // (a message of its own: every message has its quiet notice now)
+    const msg = crypto.randomUUID()
+    db().query("INSERT INTO messages (id, chat_id, role, author_id, content, status, created_at) VALUES (?, ?, 'user', 'bob', 'old one', 'done', ?)").run(msg, chatId, new Date().toISOString())
     const id = crypto.randomUUID()
     db().query(`INSERT INTO chat_message_notices (id, user_id, event_type, source_id, chat_id, by_user, kind, created_at, suppressed, quiet, mention)
       VALUES (?, 'erin', 'chat.message', ?, ?, 'bob', 'message', ?, 0, 0, 0)`).run(id, msg, chatId, new Date().toISOString())
@@ -107,69 +122,27 @@ describe('someone else\'s message in a project chat', () => {
     expect(unread('erin')).toEqual([])
   })
 
-  test('the audience still lists the chat\'s people but me (who a thread reply may mention)', async () => {
+  test('the audience still lists the chat\'s people but me (who "@" may mention)', async () => {
     const a = await h.api('bob').call(API.getChatAudience, { params: { id: chatId } })
     expect(a.mentionable?.map((p) => p.id).sort()).toEqual(['alice', 'erin'])
   })
 })
 
-describe('threads ring only on a mention', () => {
-  let root: string
-  // these tests read the switch off for alice and bob (on by default since 2026-11-23,
-  // docs/decisions/20261123-thread-replies-default-on.md): with it off, a thread rings only on a mention
-  beforeAll(async () => {
-    root = (await say('alice', 'root answer')).assistantMessage.id
-    for (const u of ['alice', 'bob']) savePreferences(db(), u, { roomThreadReplies: false })
-  })
-  const reply = (user: string, text: string, mentions?: string[]) =>
-    h.api(user).call(API.sendChatThreadReply, { params: { id: chatId, messageId: root }, body: { text, clientId: cm(), ...(mentions ? { mentions } : {}) } })
-  const notice = (user: string) => db().query('SELECT id, mention_id, created_at, read_at FROM chat_thread_notices WHERE user_id = ? AND source_id = ? AND read_at IS NULL').get(user, root) as { id: string; mention_id: string | null; created_at: string } | null
-  const threadEvents = (user: string) => ws[user]!.frames.filter((f): f is Extract<ServerFrame, { type: 'chat.thread' }> => f.type === 'chat.thread' && f.data.rootId === root)
-
-  test('"Replies in threads I\'m part of" is on by default (as in Slack); the push of a chat thread is decided per notice', () => {
+describe('threads under answers', () => {
+  test('"Replies in threads I\'m part of" is still on by default; a new reply is refused (threads are read-only)', async () => {
     expect(getPreferences(db(), 'nobody-saved-settings').roomThreadReplies).toBe(true)
-    expect(getPreferences(db(), 'alice').roomThreadReplies).toBe(false)
     expect(pushEventEnabled(getPreferences(db(), 'alice'), 'chat.thread_reply')).toBe(true)
-  })
-
-  test('a plain reply is a row for the asker, never rung or pushed; a mention on that open notice rings and is pushed anew', async () => {
-    const r1 = await reply('bob', 'Looks fine')
-    await ws.alice!.next('chat.thread', (f) => f.data.reply?.id === r1.id)
-    const n1 = notice('alice')!
-    expect(n1.mention_id).toBeNull()
-    expect(chatThreadWanted(h.ctx, n1.id)).toBe(false)
-    expect(threadEvents('alice').find((f) => f.data.reply?.id === r1.id)!.data.notice).toBeUndefined()
-    // listed in Mentions & threads all the same
-    const inbox = await h.api('alice').call(API.listNotifications, { query: {} })
-    expect(inbox.items.some((i) => i.id === n1.id)).toBe(true)
-    await Bun.sleep(5)
-    const r2 = await reply('erin', '@Alice Kim can you sign?', ['alice'])
-    await ws.alice!.next('chat.thread', (f) => f.data.reply?.id === r2.id)
-    const n2 = notice('alice')!
-    expect(n2.id).toBe(n1.id)
-    expect(n2.mention_id).toBe(r2.id)
-    expect(n2.created_at > n1.created_at).toBe(true)
-    expect(chatThreadWanted(h.ctx, n2.id)).toBe(true)
-    expect(threadEvents('alice').find((f) => f.data.reply?.id === r2.id)!.data.notice).toBe('mention')
-  })
-
-  test('with the switch on, a plain reply rings as before', async () => {
-    savePreferences(db(), 'bob', { roomThreadReplies: true })
-    try {
-      await h.api('bob').call(API.markChatThreadRead, { params: { id: chatId, messageId: root }, body: { upTo: (db().query('SELECT id FROM chat_thread_replies WHERE root_id = ? ORDER BY id DESC LIMIT 1').get(root) as { id: string }).id } })
-      const r = await reply('erin', 'one more')
-      await ws.bob!.next('chat.thread', (f) => f.data.reply?.id === r.id)
-      expect(chatThreadWanted(h.ctx, notice('bob')!.id)).toBe(true)
-      expect(threadEvents('bob').find((f) => f.data.reply?.id === r.id)!.data.notice).toBe('reply')
-    } finally { savePreferences(db(), 'bob', { roomThreadReplies: false }) }
+    const root = (await say('alice', 'root answer')).assistantMessage.id
+    await expect(h.api('bob').call(API.sendChatThreadReply, { params: { id: chatId, messageId: root }, body: { text: 'late', clientId: cm() } })).rejects.toMatchObject({ status: 409 })
+    expect(db().query('SELECT COUNT(*) n FROM chat_thread_replies WHERE root_id = ?').get(root)).toEqual({ n: 0 })
   })
 })
 
-// AB4: a scheduled run's answer in a project chat is Trina's, not the reader's own: it tells nobody either (only its
-// owner's finished notice, notifications/chat-answers.ts)
+// AB4: a scheduled run's answer in a project chat is Trina's, not the reader's own: at 멘션만 it rings nobody (a quiet
+// notice only; its owner has the finished notice, notifications/chat-answers.ts)
 describe("a scheduled run's answer in a project chat", () => {
   const farTime = () => new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(Date.now() + 12 * 3_600_000))
-  test('no member gets a notice or a ring', async () => {
+  test('no member is rung', async () => {
     const before = updates('bob').length
     const s = h.rt().schedules.create('alice', { title: 'Morning ' + crypto.randomUUID().slice(0, 6), prompt: fake({ say: 'the morning summary' }), repeat: 'daily', time: farTime(), projectId }, undefined, CONFIRMED, { chatId })
     db().query('UPDATE schedules SET next_run_at = ? WHERE id = ?').run(new Date(Date.now() - 1000).toISOString(), s.id)
@@ -180,7 +153,28 @@ describe("a scheduled run's answer in a project chat", () => {
     h.rt().schedules.delete('alice', s.id)
     await Bun.sleep(200)
     const a = answer()!.id
-    for (const u of ['alice', 'bob', 'erin']) expect(of(u, a)).toEqual([])
+    for (const u of ['bob', 'erin']) for (const n of of(u, a)) { expect(n.quiet).toBe(1); expect(chatMessageWanted(h.ctx, n.id)).toBe(false) }
     expect(updates('bob').slice(before).some((f) => (f.data as { notice?: { messageId: string } }).notice?.messageId === a)).toBe(false)
+  })
+})
+
+// the history list (chat/history-list.ts): a project chat I only wrote people messages in is "a chat I wrote in", as
+// one I asked Trina in is (the list's SQL and the per-row form a section reads)
+describe('the history list', () => {
+  test('a project chat where I only wrote a people message is in my history; before it, it is not', async () => {
+    const c = (await h.api('alice').call(API.createChat, { body: { projectId } })).id
+    // (a socket of its own: the run above may have closed alice's)
+    const a = await h.ws('alice'); await a.next('hello')
+    const st = await h.api('alice').call(API.sendMessage, { params: { id: c }, body: { content: fake({ say: 'history kickoff' }), clientMessageId: cm(), attachmentIds: [] } })
+    await a.next('message.done', (f) => f.data.messageId === st.assistantMessage.id, 30_000)
+    a.close()
+    const listed = async () => (await h.api('erin').call(API.listChats, { query: {} })).items.some((x) => x.id === c)
+    expect(await listed()).toBe(false)
+    await h.api('erin').call(API.sendPeopleMessage, { params: { id: c }, body: { content: 'I will check the numbers', clientId: cm() } })
+    expect(await listed()).toBe(true)
+    // the per-row form (on: a section's rows, one chat) agrees
+    const { historyWhere } = await import('../../server/src/chat/history-list')
+    const w = historyWhere(db(), 'erin', { on: 'chats' })
+    expect(db().query(`SELECT 1 FROM chats WHERE id = ? AND ${w.sql}`).get(c, ...w.args)).toBeTruthy()
   })
 })

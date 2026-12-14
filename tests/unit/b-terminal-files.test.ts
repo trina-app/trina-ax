@@ -14,10 +14,22 @@ import { TerminalOutTickets } from '../../server/src/realtime/terminal-out'
 const USER = '0193c0de-0000-7000-8000-0000000000a1'
 const CHAT = '0193c0de-0000-7000-8000-0000000000c1'
 
+// openDb(':memory:') runs every migration, so one db per guest flag is built once and reused: terminalOff only reads it
+// (building a db per case made the "still off" test take over 5 s on a loaded CI shard).
+const dbs = new Map<boolean, ReturnType<typeof openDb>>()
+function seededDb(guest: boolean) {
+  let db = dbs.get(guest)
+  if (!db) {
+    db = openDb(':memory:')
+    db.query("INSERT INTO users (id, username, name, role, status) VALUES (?, 'u1', 'U One', ?, 'active')").run(USER, guest ? 'guest' : 'member')
+    db.query('INSERT INTO chats (id, user_id, title, created_at, updated_at, side_room_id) VALUES (?, ?, ?, ?, ?, ?)').run(CHAT, USER, 'c', new Date().toISOString(), new Date().toISOString(), null)
+    dbs.set(guest, db)
+  }
+  return db
+}
+
 function exec(o: { pane?: number; shared?: boolean; clientKind?: string; recovered?: boolean; slack?: boolean; restricted?: boolean; template?: boolean; window?: string | null; side?: boolean; guest?: boolean } = {}) {
-  const db = openDb(':memory:')
-  db.query("INSERT INTO users (id, username, name, role, status) VALUES (?, 'u1', 'U One', ?, 'active')").run(USER, o.guest ? 'guest' : 'member')
-  db.query('INSERT INTO chats (id, user_id, title, created_at, updated_at, side_room_id) VALUES (?, ?, ?, ?, ?, ?)').run(CHAT, USER, 'c', new Date().toISOString(), new Date().toISOString(), null)
+  const db = seededDb(!!o.guest)
   return {
     rt: { db, relay: { paneVersion: () => o.pane ?? TERMINAL_BRIDGE_VERSION_SHARED } },
     spec: { userId: USER, chatId: CHAT, clientKind: o.clientKind ?? 'desktop', ...(o.recovered ? { recovered: true } : {}) },
@@ -37,15 +49,17 @@ describe('where the terminal tools are offered (terminalOff)', () => {
     expect(terminalOff(exec({ pane: TERMINAL_BRIDGE_VERSION }), 'terminal_files')).toBe('no terminal in this app')
     expect(terminalOff(exec(), 'terminal_files')).toBeNull()
   })
-  test('still off: a scheduled run, the web, a turn recovery started, Slack, a template or restricted run, no window', () => {
-    expect(terminalOff(exec({ clientKind: 'schedule' }))).toBe('not from the desktop app')
-    expect(terminalOff(exec({ clientKind: 'web' }))).toBe('not from the desktop app')
-    expect(terminalOff(exec({ recovered: true }))).toBe('resumed after a restart')
-    expect(terminalOff(exec({ recovered: true, shared: true }))).toBe('resumed after a restart')
-    expect(terminalOff(exec({ slack: true }))).toBe('slack')
-    expect(terminalOff(exec({ restricted: true }))).toBe('restricted')
-    expect(terminalOff(exec({ template: true }))).toBe('restricted')
-    expect(terminalOff(exec({ window: null }))).toBe('no terminal in this app')
+  test.each([
+    ['a scheduled run', { clientKind: 'schedule' }, 'not from the desktop app'],
+    ['the web', { clientKind: 'web' }, 'not from the desktop app'],
+    ['a turn recovery started', { recovered: true }, 'resumed after a restart'],
+    ['a turn recovery started in a shared chat', { recovered: true, shared: true }, 'resumed after a restart'],
+    ['Slack', { slack: true }, 'slack'],
+    ['a restricted run', { restricted: true }, 'restricted'],
+    ['a template run', { template: true }, 'restricted'],
+    ['no window', { window: null }, 'no terminal in this app'],
+  ] as const)('still off: %s', (_name, o, why) => {
+    expect(terminalOff(exec(o))).toBe(why)
   })
 })
 

@@ -157,7 +157,7 @@ function Where() { const l = useLocation(); return <p data-testid="where">{l.pat
 const line = () => (
   <MemoryRouter initialEntries={[`/c/${CHAT}`]}>
     <Routes>
-      <Route path="*" element={<><ResultSuggestion chatId={CHAT} messages={thread()} busy={false} onSend={() => {}} /><Where /></>} />
+      <Route path="*" element={<><ResultSuggestion chatId={CHAT} messages={thread()} busy={false} /><Where /></>} />
     </Routes>
   </MemoryRouter>
 )

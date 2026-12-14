@@ -51,7 +51,7 @@ const keyOf = (s: { subjectType: string; subjectId: string }) => `${s.subjectTyp
 export function stopSharingOff(exec: Pick<TurnExec, 'restricted' | 'templateRun' | 'spec' | 'rt'>): { text: string; summary: string } | null {
   const off = actionOff(exec, null)
   if (off === 'schedule') return { text: 'Nothing was changed: a scheduled run cannot stop sharing files. Tell the user to ask in one of their own chats, or to use Share on the file.', summary: 'stop_sharing -> refused: scheduled run' }
-  if (off === 'confidential') return { text: 'Nothing was changed: this is a confidential conversation (safe operations). Tell the user they can use Share on the file in Files.', summary: 'stop_sharing -> refused: confidential chat' }
+  if (off === 'confidential') return { text: 'Nothing was changed: this is a confidential conversation (safe operations). Tell the user they can use Share on the file in Drive.', summary: 'stop_sharing -> refused: confidential chat' }
   if (off === 'slack') return { text: 'Nothing was changed: this question came from Slack. Tell the user to ask in the app, or to use Share on the file.', summary: 'stop_sharing -> refused: Slack' }
   if (off === 'restricted') return { text: 'Nothing was changed: this run is limited to one task. Tell the user to ask in one of their own chats.', summary: 'stop_sharing -> refused: not here' }
   return null
@@ -137,7 +137,7 @@ export function stopSharingTool(exec: TurnExec): Tool {
           if (exec.shared && ok.length !== 1) return no(ok.length ? 'Nothing was changed: several of the user\'s files have that name. Ask the user to say which one by its folder.' : 'Nothing was changed: none of the files of that name has a share the user can remove. Tell the user so in one sentence.', `refused: ${ok.length} of ${c.length} can`)
           if (!ok.length) {
             const lines = c.map((x) => `- ${words(x.path)}: ${whyNotWords(x.why!)}`)
-            return no(`Nothing was changed: none of the ${c.length} files of that name has a share the user can remove:\n${lines.join('\n')}\nTell the user plainly in one or two sentences, by place in words, never a path. Next step: if someone can still open their own copy, it is through its folder or a group on it (Share on the file in Files shows who); another person's copy is changed by its owner, or by an admin for a team file.`, `refused: none of ${c.length} can`)
+            return no(`Nothing was changed: none of the ${c.length} files of that name has a share the user can remove:\n${lines.join('\n')}\nTell the user plainly in one or two sentences, by place in words, never a path. Next step: if someone can still open their own copy, it is through its folder or a group on it (Share on the file in Drive shows who); another person's copy is changed by its owner, or by an admin for a team file.`, `refused: none of ${c.length} can`)
           }
           if (ok.length > 1) {
             const lines = ok.map((x) => `- ${words(x.path)} · path "${neutralizeTags(x.path)}"`)

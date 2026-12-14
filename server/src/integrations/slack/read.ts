@@ -28,8 +28,8 @@
 // (`context` leaves it out). What the tools return is part of the AI engine's working session of that chat (its folder
 // on this server) like any tool result (docs/SLACK.md "What is kept"). It is other people's words: framed as data,
 // recorded in the chat's read scope as a `slack` source (only the reader is known to see it: read-scope.ts), so saving
-// it where more people can see asks first, and "Post to channel" shows its notice for Slack messages from another
-// conversation than the one it posts to (post-check.ts).
+// it where more people can see asks first. "Post to channel" is the asker's own press and asks nothing (docs/decisions/
+// 20261210-answer-share-just-sends.md).
 //
 // Slack's limit for commercially distributed apps outside the Slack Marketplace (docs.slack.dev changelog 2025-05-29:
 // conversations.history and conversations.replies at 1 request a minute and 15 messages a request; internal
@@ -68,7 +68,7 @@ export interface Conversation { id: string; kind: 'channel' | 'private' | 'dm' |
 const schema = (s: z.ZodType) => { const j = z.toJSONSchema(s, { target: 'draft-7' }) as Record<string, unknown>; delete j.$schema; return j }
 const text = (t: string, isError = false, summary?: string): TurnToolResult => ({ content: [{ type: 'text', text: t }], ...(isError ? { isError: true } : {}), ...(summary ? { summary } : {}) })
 const clean = (s: string) => s.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, ' ')
-/** the app's name as people mention it in Slack ("@trina-ax") */
+/** the app's name as people mention it in Slack (e.g. "@Trina") */
 const appName = (s: SlackConnector) => `@${clean(s.config()?.bot_name ?? PRODUCT.displayName).replace(/</g, '‹').slice(0, 80)}`
 const inviteFirst = (s: SlackConnector) => `${appName(s)} must be invited to that channel first: someone in it types /invite ${appName(s)}. Only channels the app was invited to and the user is in can be read. Tell the user exactly that.`
 const notMember = 'The user is not in that conversation: only conversations the user is in themselves (and the app was invited to) can be read. Tell the user that.'

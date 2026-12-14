@@ -10,7 +10,7 @@
     ] },
     { "title": "Memakai Trina AX", "groups": [
       { "title": "Bekerja dengan AI", "pages": ["use/chats-and-projects", "use/team-skills", "use/room-apps", "use/scheduled-tasks"] },
-      { "title": "Menghubungkan aplikasi", "pages": ["use/connect-apps", "use/ai-accounts", "use/google-apps", "use/google-own-app", "use/slack", "use/mcp", "use/api-connections"] },
+      { "title": "Menghubungkan aplikasi", "pages": ["use/connect-apps", "use/ai-accounts", "use/google-apps", "use/google-own-app", "use/slack", "use/mcp", "use/api-connections", "use/cli-tools"] },
       { "title": "File dan orang", "pages": ["use/files-and-permissions", "use/find-work-files", "use/usage-and-limits", "use/admin", "use/guests"] },
       { "title": "Akun Anda", "pages": ["use/settings-and-search", "use/sign-in-with-google"] }
     ] },

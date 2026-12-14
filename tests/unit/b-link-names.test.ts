@@ -150,7 +150,7 @@ describe('file links (/f/<token>)', () => {
   })
 })
 
-describe('folders and files in Files', () => {
+describe('folders and files in Drive', () => {
   beforeAll(async () => {
     fs.mkdirSync(path.join(h.ctx.files.fx.root, 'secret'), { recursive: true })
     await owner.call('POST', '/api/admin/folders', { path: 'secret', limited: true, rules: [{ subjectType: 'group', subjectId: design, access: 'write' }] })

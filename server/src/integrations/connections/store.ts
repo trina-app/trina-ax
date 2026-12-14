@@ -14,7 +14,7 @@ import { audit } from '../../admin/audit'
 import { getTeamSettings } from '../../admin/settings'
 import type { RemoteTool } from './mcp'
 import { reasonText, unclearCode, unconfirmedText } from './text'
-import { kindOf, localOn, localSpecOf, onComputer, onServer } from './local'
+import { isCliTool, kindOf, localOn, localSpecOf, onComputer, onServer } from './local'
 
 export interface Row {
   id: string; scope: 'personal' | 'team'; owner_user_id: string | null; created_by: string | null
@@ -231,9 +231,22 @@ export function mayUse(db: Database, row: Row, userId: string): boolean {
     if (row.template_id || !localOn(db)) return false
     if (row.scope === 'personal') return row.owner_user_id === userId && personalOn(db)
   } else if (row.scope === 'personal') return row.owner_user_id === userId && (row.template_id ? templateCovers(db, row.template_id, userId) : personalOn(db))
+  return accessMatches(db, row.id, userId)
+}
+
+/** Does the connection's access rule name this person (everyone, the person, or a group of theirs)? */
+export function accessMatches(db: Database, id: string, userId: string): boolean {
   return !!db.query(`SELECT 1 FROM integration_access a WHERE a.integration_id = ? AND (a.subject_type = 'everyone'
     OR (a.subject_type = 'user' AND a.subject_id = ?)
-    OR (a.subject_type = 'group' AND a.subject_id IN (SELECT group_id FROM group_members WHERE user_id = ?))) LIMIT 1`).get(row.id, userId, userId)
+    OR (a.subject_type = 'group' AND a.subject_id IN (SELECT group_id FROM group_members WHERE user_id = ?))) LIMIT 1`).get(id, userId, userId)
+}
+
+/** May this person run the team CLI tool whose token row this is (local.ts isCliTool)? An active member who is no
+ * guest, named by its access rule. Never through mayUse: the row is no connection. */
+export function mayUseCliTool(db: Database, row: Pick<Row, 'id' | 'scope' | 'local_app'>, userId: string): boolean {
+  if (!isCliTool(row) || row.scope !== 'team') return false
+  if (!activeUser(db, userId) || isGuestUser(db, userId)) return false
+  return accessMatches(db, row.id, userId)
 }
 
 /** This person signed in an app's account shared with the team that still holds its tokens (but `except`): revoking
@@ -307,7 +320,8 @@ export function usersOf(db: Database, id: string): Set<string> {
   const row = getRow(db, id)
   if (!row) return new Set()
   const people = db.query("SELECT id FROM users WHERE status = 'active' AND deleted_at IS NULL").all() as { id: string }[]
-  return new Set(people.map((p) => p.id).filter((u) => mayUse(db, row, u)))
+  // (a team CLI tool's token row: the people its access rule names, who see what a run of the tool returns)
+  return new Set(people.map((p) => p.id).filter((u) => (isCliTool(row) ? mayUseCliTool(db, row, u) : mayUse(db, row, u))))
 }
 
 /** Connections the person may use in a chat now, personal first. */

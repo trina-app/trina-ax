@@ -120,7 +120,7 @@ export function registerFileMoveTools(ctx: AppContext, reg: ToolRegistry) {
       let live = tc.user
       try { live = ctx.files.principal(tc.user.id) } catch { /* the turn's own */ }
       if (needsStepUp(live)) return STEP_UP_TOOL_TEXT
-      return `${e.message} The user is not an admin; an admin can do it on ${SCREEN.files(L)}.`
+      return `${e.message} The user is not an admin; an admin can do it in ${SCREEN.files(L)}.`
     }
     if (e instanceof Denied) return [e.message, readOnly(e.message, L, tc)].filter(Boolean).join('. ')
     return e instanceof ToolError || e instanceof FileError ? e.message : internalWhy('move_files/copy_files', e, { turnId: tc.turnId, userId: tc.user.id })
@@ -203,7 +203,7 @@ export function registerFileMoveTools(ctx: AppContext, reg: ToolRegistry) {
       if (!tc.person || (tc.person.unattended && !tc.person.alwaysOn?.('move_files'))) {
         throw new ToolError(refusal({
           done: `Nothing was ${verb}.`, why: cardReason('unattended', { run: tc.person ? undefined : 'a call outside a chat' }), also: change,
-          next: `the user can do it in a chat, where they answer the card, or on ${SCREEN.files(L)}; tell them in the summary`, names: [folder || '/'],
+          next: `the user can do it in a chat, where they answer the card, or in ${SCREEN.files(L)}; tell them in the summary`, names: [folder || '/'],
         }))
       }
       const names = ok.slice(0, 10).map(nameOf).join('\n') + (ok.length > 10 ? `\n${fill(TEXT.more[L], { n: ok.length - 10 }, L)}` : '')

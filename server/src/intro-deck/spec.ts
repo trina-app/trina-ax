@@ -25,7 +25,7 @@ import { rawRgba } from '../onboarding/brand-assets'
 import { logoTreatFromPixels } from '../promo-video/logo'
 import { hasNumber, host, LOGO_MIN_PX, numbersIn, readPicture, signVariants, sourceText, spaced, squash } from '../promo-video/spec'
 import { layoutDeck, PIC_RULES, type DeckDoc, type DeckLogo, type DeckOut, type LogoTreat, type PicInfo } from './layout'
-import { decodePng, isCutout, sampleRgba } from './png'
+import { decodePng, isCutout, sampleRgba } from '../artifacts/engine/png'
 import { lookFor, themeFor } from './theme'
 
 /** the smallest picture any slide takes (a card) */

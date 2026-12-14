@@ -25,10 +25,10 @@
 // projects and files"); a question the server asks (who would lose or gain sight of it) is asked with the row already
 // moved, and a no puts it back.
 import clsx from 'clsx'
-import { ArchiveRestore, BookmarkPlus, ImageIcon, Link2, ChevronDown, ChevronRight, Copy, Download, Eye, File as FileIcon, FileImage, FileSpreadsheet, FileText, Folder, FolderInput, FolderKanban, FolderPlus, FolderUp, History, Home, Lock, MessageSquarePlus, Paperclip, Pencil, Plus, Presentation, Search, Signpost, SquareCheck, RefreshCw, Trash2, Upload, UserPlus, Users, X, FileCode, FileArchive, FileAudio, FileVideo } from 'lucide-react'
+import { ArchiveRestore, BookmarkPlus, ImageIcon, Link2, ChevronDown, ChevronRight, Copy, Download, Eye, File as FileIcon, FileImage, FileSpreadsheet, FileText, Folder, FolderInput, FolderKanban, FolderPlus, FolderUp, History, Home, Lock, MessageSquarePlus, Paperclip, Pencil, Plus, Presentation, Send, Signpost, SquareCheck, RefreshCw, Trash2, Upload, UserPlus, Users, X, FileCode, FileArchive, FileAudio, FileVideo } from 'lucide-react'
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { type Access, type FileEntry, type FileHistoryEvent, type FileVersion, type HistoryResponse, type TrashItem, type TreeResponse } from '@mycel/shared/api'
+import { artifactDocUrl, type Access, type FileEntry, type FileHistoryEvent, type FileVersion, type HistoryResponse, type TrashItem, type TreeResponse } from '@mycel/shared/api'
 import { api, API, errorText, fileUrl, isApiError, startDownload, versionDownloadUrl } from '../lib/api'
 import { canChange, canShare, chatDraggable, clickSelect, dragPayload, dragSet, dropRefusal, failureList, FILES_MOVE_DRAG_TYPE, isFixed, moveMany, projectSkillsOn, selectable, sendWidening, widenedBy, selectionState, shareMany, toggleAll, trashMany, type DropRefusal, type Outcome } from '../lib/bulkFiles'
 import { formatDateTime, formatShortDateTime, formatSize, intlTag } from '../lib/format'
@@ -46,12 +46,12 @@ import { iconKind, previewKind, serverPreview, type FileIconKind } from '../lib/
 import { teamFileLink } from '../lib/fileMenu'
 import { canCopyImage } from '../lib/copyImage'
 import { copyImageFrom, useCopyFileLink } from '../components/FileMenu'
-import { CardName, CardPreview, CardText, cardClass, cardFocusClass, DocText, FolderMark, GridSection, GridSections, TypeTile, ViewToggle } from '../components/files/FileGrid'
-import { cardKind, filesPlace, gridSections, useFilesView, type CardKind } from '../lib/filesView'
+import { ARTIFACT_KINDS, ArtifactPreview, CardName, CardPreview, CardText, cardClass, cardFocusClass, DocText, FolderMark, GridSection, GridSections, TypeTile, ViewToggle } from '../components/files/FileGrid'
+import { artifactTitle, cardKind, filesPlace, gridSections, useFilesView, type CardKind } from '../lib/filesView'
 import { folderProjectAction, isProjectsFolder, isProjectsTop, projectFolderOf, projectsByFolder, type FolderProjectAction } from '../lib/projectFolders'
 import { openTeamFile, panelExpandedNow, useSidePanel } from '../lib/sidePanel'
 import { useTeamAttach } from '../lib/useTeamAttach'
-import { cancelUpload, uploadFile } from '../lib/upload'
+import { cancelUpload, uploadErrorText, uploadFile } from '../lib/upload'
 import { addFileUpload, dropFileUpload, dropHandedUploads, patchFileUpload, takeHandedUploads, useFileUploads } from '../lib/fileUploads'
 import { isGuestMe } from '../lib/guests'
 import { SIGNED_OUT } from '../lib/localData'
@@ -66,11 +66,12 @@ import { DECLINED, fileChangeKey, fileChangePending, fileEdits, later, madeEntry
 import { optimistic } from '../lib/optimistic'
 import { toast } from '../store/ui'
 import { destructive } from '../lib/destructive'
-import { contentQueryReady, FileContentResults, FileNameResults } from '../components/FileContentSearch'
+import { contentQueryReady, FileContentResults, FileNameResults, FileSearchField } from '../components/FileContentSearch'
 import FileUploads from '../components/FileUploads'
 import FolderPicker from '../components/FolderPicker'
 import { FolderAccessChip, FolderAccessPanel, offersFolderAccess } from '../components/FolderAccess'
 import { openFileShare, useCopyTeamFileLink } from '../components/FileShareDialog'
+import { openSendToSlack, useSlackLinked } from '../components/SendToSlack'
 import { isOwnPath, offersFolderShare, useOwnFolderShare } from '../lib/folder-share'
 import { uploadPlans, type UploadClash, type UploadPlan } from '../lib/uploadPlans'
 import FolderUploads, { startFolderUpload, useFolderUploadsSettled } from '../components/FolderUploads'
@@ -93,10 +94,11 @@ import { LoadError } from '../components/LoadError'
 import { Tooltip } from '../components/Tooltip'
 import { newChatPath } from '../lib/newChat'
 import { PhoneFilesHome, TEAM_ROOT_ON_PHONE } from '../components/panels/FilesPanel'
-import { stackNow } from '../lib/screenHistory'
+import { openOnAi, stackNow } from '../lib/screenHistory'
 import RecentFiles from './RecentFiles'
 import SharedFiles from './SharedFiles'
 import { storagePlansAction, storagePlansUrl } from '../components/StoragePlansLink'
+import { useKeptScroll } from '../lib/keptScroll'
 
 const ICONS: Record<FileIconKind, typeof FileIcon> = { folder: Folder, image: FileImage, pdf: FileText, doc: FileText, sheet: FileSpreadsheet, slides: Presentation, audio: FileAudio, video: FileVideo, code: FileCode, archive: FileArchive, text: FileText, other: FileIcon }
 
@@ -181,6 +183,9 @@ function Files() {
   const [params, setParams] = useSearchParams()
   const path = params.get('path') ?? ''
   const select = params.get('select')
+  // a phone: each folder comes back where it was (Back from a folder or a page opened from it); not while a file is
+  // picked out in it (its row scrolls itself into view) or the folder is searched (lib/keptScroll.ts)
+  const keep = useKeptScroll<HTMLDivElement>(!select && !params.get('q') && `files:${path}`)
   // Find work files on this computer: its button in the computer toolbar, its dialog below both headers (it stays open
   // when the window is made phone-narrow: QA TC-3504)
   const findWork = useFindWorkFilesEntry(path)
@@ -715,7 +720,7 @@ function Files() {
           patchFileUpload(item.id, { status: 'uploading', error: undefined, plans: undefined, progress: null, abort: again.abort, retry: undefined })
           sendFile(file, folder, again, plan)
         }
-        patchFileUpload(item.id, { status: 'failed', error: errorText(e, locale, t('error.network')), plans: storagePlansUrl(e), retry })
+        patchFileUpload(item.id, { status: 'failed', error: uploadErrorText(e, locale), plans: storagePlansUrl(e), retry })
       },
     )
   }
@@ -924,7 +929,8 @@ function Files() {
 
   // a file goes into a new chat as an attachment (a team-file reference); a folder is named in the prompt
   const chatAttach = useTeamAttach()
-  const chatWith = (e: FileEntry) => (e.type === 'file' ? chatAttach.askAi([e.path]) : navigate(newChatPath({ prompt: t('files.chatPrompt', { path: e.path }) })))
+  // (on 트리나's tab: a phone in 드라이브 switches to it, screenHistory.openOnAi)
+  const chatWith = (e: FileEntry) => (e.type === 'file' ? chatAttach.askAi([e.path]) : openOnAi(navigate, me.user.id, newChatPath({ prompt: t('files.chatPrompt', { path: e.path }) })))
   const addToChat = (e: FileEntry) => chatAttach.addToChat([e.path])
 
   // ---------------- drag and drop ----------------
@@ -1032,33 +1038,8 @@ function Files() {
   /** file content search: in the toolbar on a computer; on a phone the top of the list, so it scrolls away (44 px tall,
    * 16 px text: iOS zooms into a smaller field) */
   const searchField = (
-    <label className={clsx('flex min-w-0 items-center gap-1.5 rounded-lg border border-field-border bg-surface focus-within:border-accent focus-within:ring-1 focus-within:ring-accent', phone ? 'h-11 flex-1 px-3' : 'h-8 @max-2xl:flex-1 px-2')}>
-      <Search size={phone ? 16 : 14} className="shrink-0 text-faint" aria-hidden />
-      <span className="sr-only">{t('files.search.label')}</span>
-      <input
-        type="search"
-        value={q}
-        onChange={(e) => setQuery(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === 'Escape' && q) {
-            e.preventDefault()
-            setQuery('')
-          }
-        }}
-        placeholder={t('files.search.placeholder')}
-        maxLength={200}
-        className={clsx('w-full min-w-0 bg-transparent outline-none placeholder:text-faint', phone ? 'text-base' : 'text-sm @2xl:w-48')}
-        data-testid="content-search-input"
-        data-own-clear
-      />
-      {q && (
-        <Tooltip label={t('files.search.clear')}>
-          <button type="button" className="touch-hit text-faint hover:text-ink max-md:-mr-2 max-md:inline-flex max-md:w-11 max-md:justify-center max-md:self-stretch max-md:items-center" onClick={() => setQuery('')} aria-label={t('files.search.clear')}>
-            <X size={14} aria-hidden />
-          </button>
-        </Tooltip>
-      )}
-    </label>
+    <FileSearchField value={q} onChange={setQuery} phone={phone} label={t('files.search.label')} placeholder={t('files.search.placeholder')}
+      className={phone ? 'flex-1' : '@max-2xl:flex-1'} inputClassName={phone ? undefined : '@2xl:w-48'} testId="content-search-input" />
   )
   /** who else sees this folder and what the person may do in it: after the breadcrumbs on a computer, under the search
    * on a phone */
@@ -1096,7 +1077,8 @@ function Files() {
     dropTarget: e.type === 'folder' ? dropTarget(e, true) : null,
     drop: over?.path === e.path ? over : null,
     // A file without a viewer opens the panel too: it shows the "can't be previewed" notice and a download button.
-    onOpen: () => (e.type === 'folder' ? go(e.path) : openTeamFile(e.path)),
+    // an artifact made from a template opens in its viewer (/a/<id>), not the file panel; a download-only one stays a file
+    onOpen: () => (e.type === 'folder' ? go(e.path) : e.artifact && !e.downloadOnly ? navigate(artifactDocUrl(e.artifact.id)) : openTeamFile(e.path)),
     onChat: () => chatWith(e),
     onAddToChat: chatAttach.target ? () => addToChat(e) : null,
     chatTitle: chatAttach.target?.title ?? null,
@@ -1326,7 +1308,7 @@ function Files() {
               line that the app does that (components/onboarding/OpenAppLine.tsx; never a guest, a phone or inside the apps) */}
           {path === `users/${me.user.id}` && <OpenAppLine dismissible className="mx-4 mb-2 px-1.5 max-md:mt-3 sm:mx-6" />}
           {/* computer files over the list go to this folder; over a folder row, into that folder (the row shows it) */}
-          <div className={clsx('scroll-thin relative min-h-0 flex-1 overflow-y-auto px-2 pb-6 sm:px-4', drag && !over && 'bg-accent-soft/40 ring-2 ring-accent ring-inset')}>
+          <div ref={keep} className={clsx('scroll-thin relative min-h-0 flex-1 overflow-y-auto px-2 pb-6 sm:px-4', drag && !over && 'bg-accent-soft/40 ring-2 ring-accent ring-inset')}>
             {phone && (
               <>
                 <div className="mx-1 mt-2 mb-1 flex items-center gap-2">
@@ -1570,7 +1552,7 @@ function FileRow({ e, selected, open, checked, onCheck, pressSelect, selecting, 
   const menuTrigger = useRef<HTMLButtonElement | null>(null)
   const folder = e.type === 'folder'
   // a folder that is a project the person can see shows the project icon (and says so to screen readers)
-  const Icon = project?.kind === 'open' ? FolderKanban : ICONS[iconKind(e.name, folder)]
+  const Icon = project?.kind === 'open' ? FolderKanban : e.artifact && !e.downloadOnly ? (ARTIFACT_KINDS[e.artifact.kind]?.icon ?? FileIcon) : ICONS[iconKind(e.name, folder)]
   const dim = e.access === 'none'
   // what a dimmed row says: "Members only" on a team project's folder that opens its page, else that it is only passed
   // through
@@ -1614,6 +1596,8 @@ function FileRow({ e, selected, open, checked, onCheck, pressSelect, selecting, 
   // folder (only people who may open it can)
   const copyLink = useCopyFileLink()
   const copyFileLink = useCopyTeamFileLink()
+  // "슬랙에 보내기" (components/SendToSlack.tsx): a file, for someone with a linked Slack account
+  const slackLinked = useSlackLinked()
   const picture = !folder && previewKind(e.name) === 'image' && canCopyImage() ? { src: serverPreview(e.name) ? api.url(API.preview, { query: { path: e.path } }) : fileUrl(e.path, 'inline'), thumb: false } : null
   const items: MenuItem[] = [
     ...(pressSelect && !selecting && !dim ? [{ label: t('files.selectRow'), icon: icon(SquareCheck), onSelect: () => onCheck(false), testId: 'file-select' }] : []),
@@ -1621,7 +1605,7 @@ function FileRow({ e, selected, open, checked, onCheck, pressSelect, selecting, 
     ...(picture ? [{ label: t('fileMenu.copyImage'), icon: icon(ImageIcon), onSelect: run(() => copyImageFrom(picture, t)), testId: 'file-copy-image' }] : []),
     // a file: its /f/<id> link (QA TC-3093); a folder keeps its Files address
     { label: t('rooms.menu.copyLink'), icon: icon(Link2), onSelect: run(() => void (folder ? copyLink(teamFileLink(e.path)) : copyFileLink(e.path))), testId: 'file-copy-link' },
-    ...(!folder ? [{ label: t('common.download'), icon: icon(Download), onSelect: run(() => startDownload(fileUrl(e.path), e.name)), testId: 'file-download' }] : []),
+    ...(!folder ? [{ label: t('common.download'), icon: icon(Download), onSelect: run(() => startDownload(fileUrl(e.path), e.name, { size: e.size ?? undefined })), testId: 'file-download' }] : []),
     { label: t(chatItemKey(folder), { name: aiName(t) }), icon: folder ? icon(MessageSquarePlus) : <AiMark place="menu" />, onSelect: run(onChat), disabled: aiOff, describedBy: aiWhy, testId: 'chat-with-file' },
     ...(!folder && onAddToChat ? [{ label: chatTitle ? t('files.addToChatNamed', { title: chatTitle }) : t('files.addToCurrentChat'), icon: icon(Paperclip), onSelect: run(onAddToChat), disabled: aiOff, describedBy: aiWhy, testId: 'add-to-chat' }] : []),
     ...(project ? [{ label: t('files.openProject'), icon: icon(FolderKanban), onSelect: run(() => onProject(project)), testId: 'open-project' }] : []),
@@ -1633,6 +1617,7 @@ function FileRow({ e, selected, open, checked, onCheck, pressSelect, selecting, 
     ...(folder && onFolderHistory ? [{ label: t('files.history'), icon: icon(History), onSelect: run(onFolderHistory), testId: 'folder-history' }] : []),
     ...(onSuggest ? [{ label: t('suggest.button'), icon: icon(BookmarkPlus), onSelect: run(onSuggest), testId: 'suggest-skill-file' }] : []),
     ...(!folder ? [{ label: t('files.share'), icon: icon(Copy), onSelect: run(onShare), testId: 'share-file' }] : []),
+    ...(!folder && slackLinked ? [{ label: t('slackSend.action'), icon: icon(Send), onSelect: run(() => openSendToSlack({ item: { kind: 'file', path: e.path }, title: e.name })), testId: 'file-send-to-slack' }] : []),
     // rename, move and trash: off on a fixed folder, with the reason under the items (QA TC-224)
     { label: t('chat.rename'), icon: icon(Pencil), onSelect: run(onRename), disabled: !changeable, describedBy: fixedWhy, testId: 'file-rename' },
     { label: t('files.move'), icon: icon(FolderInput), onSelect: run(onMove), disabled: !changeable, describedBy: fixedWhy, testId: 'file-move' },
@@ -1706,12 +1691,14 @@ function FileRow({ e, selected, open, checked, onCheck, pressSelect, selecting, 
       </>
     )
     const flags = (isConflictCopy(e.name) || aiOff) && (
-      <span className={clsx('flex flex-wrap gap-1', card === 'picture' && 'pointer-events-none absolute top-11 left-2')}>
+      <span className={clsx('flex flex-wrap gap-1', (card === 'picture' || card === 'artifact') && 'pointer-events-none absolute top-11 left-2')}>
         {!folder && isConflictCopy(e.name) && <Badge tone="warn">{t('files.conflictCopy')}</Badge>}
         {aiOff && <span data-testid="file-download-only"><Badge>{t('files.downloadOnly')}</Badge></span>}
       </span>
     )
-    const meta = [formatShortDateTime(e.mtime, locale), formatSize(e.size, locale)].join(' · ')
+    // (the list's own date and time, one format for one thing: QA 12-11 the grid said "11월 22일" beside the list's
+    // "2026. 11. 24."; parts kept whole, FileGrid CardMeta)
+    const meta = [formatDateTime(e.mtime, locale), formatSize(e.size, locale)]
     // under the pointer, with the keyboard on it, while open: shown; else only where a pointer can hover
     const onHover = '[@media(hover:hover)]:opacity-0 group-hover:opacity-100 focus-within:opacity-100'
     return (
@@ -1724,7 +1711,7 @@ function FileRow({ e, selected, open, checked, onCheck, pressSelect, selecting, 
         {...dropTarget}
         data-drop={dropOk ? 'ok' : dropNo ? 'no' : undefined}
         {...menu.row}
-        data-testid="file-card"
+        data-row-key={e.path} data-testid="file-card"
       >
         <button
           type="button"
@@ -1748,9 +1735,15 @@ function FileRow({ e, selected, open, checked, onCheck, pressSelect, selecting, 
             <>
               <FolderMark project={project?.kind === 'open'} dim={dim} />
               <span className="flex min-w-0 flex-1 items-center gap-1.5">
-                <CardName name={name} lines={1} />
+                <CardName name={name} />
                 {badges}
               </span>
+            </>
+          ) : card === 'artifact' && e.artifact ? (
+            <>
+              <ArtifactPreview kind={e.artifact.kind} path={e.path} thumb={!aiOff && !dim} dim={dim} />
+              <CardText name={artifactTitle(name)} title={name} meta={[t('files.artifactVersion', { v: e.artifact.version }), formatDateTime(e.mtime, locale)]} badges={badges} />
+              {flags}
             </>
           ) : card === 'picture' ? (
             <>
@@ -1771,12 +1764,12 @@ function FileRow({ e, selected, open, checked, onCheck, pressSelect, selecting, 
         {/* the checkbox, over the folder mark, the picture's corner or the type tile: under the pointer, with the
             keyboard on it, while checked; phones only while something is selected (a long press starts it) */}
         {!dim && (
-          <span className={clsx('absolute rounded-lg bg-surface/90 shadow-sm', pill ? 'top-1/2 left-1.5 -translate-y-1/2' : card === 'picture' ? 'top-1.5 left-1.5' : 'top-3 left-3 flex size-10 items-center justify-center bg-surface! shadow-none', checked || selecting ? '' : onHover, pressSelect && !selecting && 'max-md:sr-only max-md:focus-within:not-sr-only')}>
+          <span className={clsx('absolute rounded-lg bg-surface/90 shadow-sm', pill ? 'top-1/2 left-1.5 -translate-y-1/2' : card === 'picture' || card === 'artifact' ? 'top-1.5 left-1.5' : 'top-3 left-3 flex size-10 items-center justify-center bg-surface! shadow-none', checked || selecting ? '' : onHover, pressSelect && !selecting && 'max-md:sr-only max-md:focus-within:not-sr-only')}>
             <CheckBox checked={checked} label={t('files.select', { name: e.name })} onCheck={onCheck} testId="file-check" />
           </span>
         )}
         {!dim && (
-          <span className={clsx('absolute rounded-lg has-[[aria-expanded=true]]:opacity-100', pill ? 'top-1/2 right-1 -translate-y-1/2' : 'top-1.5 right-1.5', card === 'picture' && 'bg-surface/90 shadow-sm', onHover)}>
+          <span className={clsx('absolute rounded-lg has-[[aria-expanded=true]]:opacity-100', pill ? 'top-1/2 right-1 -translate-y-1/2 bg-inherit' : 'top-1.5 right-1.5', (card === 'picture' || card === 'artifact') && 'bg-surface/90 shadow-sm', onHover)}>
             <MenuButton
               label={t('files.actionsFor', { name: e.name })}
               items={items}
@@ -1784,7 +1777,10 @@ function FileRow({ e, selected, open, checked, onCheck, pressSelect, selecting, 
               muted
               buttonRef={menuTrigger}
               {...menu.open}
-              buttonClassName="max-md:size-11"
+              // a folder pill's ⋯: as small as it looks, its 44 px tap box drawn around it (touch-hit), so the pill's name
+              // keeps more of its line (FileGrid cardFocusClass; "Presentatio|ns" broke with the 44 px button's room kept)
+              compact={pill}
+              buttonClassName={pill ? undefined : 'max-md:size-11'}
               sheetTitle={name}
               testId="file-menu"
             />
@@ -1814,7 +1810,7 @@ function FileRow({ e, selected, open, checked, onCheck, pressSelect, selecting, 
       {...dropTarget}
       data-drop={dropOk ? 'ok' : dropNo ? 'no' : undefined}
       {...menu.row}
-      data-testid="file-row"
+      data-row-key={e.path} data-testid="file-row"
     >
       {/* phones: seen only while something is selected (a long press starts it); until then the box is still there for
           a screen reader, and shows when the keyboard reaches it */}
@@ -1900,7 +1896,7 @@ function FileRow({ e, selected, open, checked, onCheck, pressSelect, selecting, 
           )}
         </button>
       </td>
-      <td className="hidden px-2 py-1.5 text-xs whitespace-nowrap text-muted md:@xl:table-cell">{formatDateTime(e.mtime, locale)}</td>
+      <td className="hidden px-2 py-1.5 text-xs whitespace-nowrap text-muted md:@xl:table-cell" data-testid="file-row-time">{formatDateTime(e.mtime, locale)}</td>
       <td className="hidden px-2 py-1.5 text-right text-xs whitespace-nowrap text-muted md:table-cell">{folder ? '' : formatSize(e.size, locale)}</td>
       <td className="relative px-2 py-1.5 text-right max-md:py-0 max-md:pr-0 max-md:pl-1">
         {/* where a pointer can hover, ⋯ shows on the row's hover or focus; a touch screen (a phone, a tablet) always shows

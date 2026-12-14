@@ -312,7 +312,7 @@ describe('saving', () => {
     expect(line.textContent).toBe("They also lose the project's chat room and its history.")
     expect(line.textContent).toBe(en('projects.loseRoom', { n: 1 }))
     // Korean says 대화방, the same word as the project's Chat room button (projects.room.open)
-    expect(translate('ko', 'projects.loseRoom', { n: 1 })).toContain('대화방')
+    expect(translate('ko', 'projects.loseRoom', { n: 1 })).toContain('프로젝트 대화')
     expect(translate('ko', 'projects.loseRoom', { n: 1 })).toContain(translate('ko', 'projects.room.open'))
     // Spanish reads right for one person or several (no "pierden" after "1 persona pierde")
     expect(translate('es', 'projects.loseRoom', { n: 1 })).toBe(translate('es', 'projects.loseRoom', { n: 2 }))

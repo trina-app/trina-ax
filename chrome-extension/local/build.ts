@@ -55,24 +55,72 @@ export function windowsGuiSubsystem(exe: Buffer): Buffer {
   return out
 }
 
-/** An .ico of the extension's PNG icons (Windows reads PNG entries since Vista): the exe's icon */
-export function icoOf(pngs: { size: number; data: Buffer }[]): Buffer {
-  const head = Buffer.alloc(6 + 16 * pngs.length)
-  head.writeUInt16LE(0, 0)
-  head.writeUInt16LE(1, 2)
-  head.writeUInt16LE(pngs.length, 4)
-  let offset = head.length
-  pngs.forEach((p, i) => {
-    const e = 6 + 16 * i
-    head.writeUInt8(p.size >= 256 ? 0 : p.size, e)
-    head.writeUInt8(p.size >= 256 ? 0 : p.size, e + 1)
-    head.writeUInt16LE(1, e + 4)
-    head.writeUInt16LE(32, e + 6)
-    head.writeUInt32LE(p.data.length, e + 8)
-    head.writeUInt32LE(offset, e + 12)
-    offset += p.data.length
+/** The setup's icon: the desktop app's (editions/trina/branding/logo/make.py writes it: 16…128 px BMP with a mask, 256 px
+ * PNG, the light tile), so the installer looks like the app's at every size File Explorer draws */
+export const SETUP_ICON = join(ROOT, 'desktop', 'build-resources', 'icon.ico')
+
+/** The sizes in an .ico's directory, in order (0 in the byte means 256) */
+export function icoSizes(ico: Buffer): number[] {
+  if (ico.length < 6 || ico.readUInt16LE(0) !== 0 || ico.readUInt16LE(2) !== 1) throw new Error('not an .ico')
+  return Array.from({ length: ico.readUInt16LE(4) }, (_, i) => ico[6 + 16 * i] || 256)
+}
+
+/** The exe's icon groups all pointing at the one made from our .ico. `bun build --compile --windows-icon` writes our
+ * .ico as a new group with icons 1…n, but bun's own program keeps its named group of one 256 px entry pointing at icon 1,
+ * which now holds our 16 px picture. Windows takes the first group, the named one, so File Explorer drew 16 px blown up
+ * to "256" (owner, chrome-v0.16.18). Each other group's data entry (offset and size, in the resource directory) is set
+ * to ours; nothing moves. Fails when no group lists the .ico's sizes or an entry is not the size of its picture. */
+export function windowsIconGroups(exe: Buffer, sizes: number[]): Buffer {
+  const out = Buffer.from(exe)
+  const pe = out.readUInt32LE(0x3c)
+  if (out.toString('latin1', 0, 2) !== 'MZ' || out.toString('latin1', pe, pe + 4) !== 'PE\0\0') throw new Error('not a Windows program')
+  const sections = out.readUInt16LE(pe + 6), optSize = out.readUInt16LE(pe + 20), opt = pe + 24
+  const dataDirs = opt + (out.readUInt16LE(opt) === 0x20b ? 112 : 96)
+  const rsrcRva = out.readUInt32LE(dataDirs + 2 * 8)
+  const secs = Array.from({ length: sections }, (_, i) => {
+    const s = opt + optSize + 40 * i
+    return { va: out.readUInt32LE(s + 12), size: Math.max(out.readUInt32LE(s + 8), out.readUInt32LE(s + 16)), raw: out.readUInt32LE(s + 20) }
   })
-  return Buffer.concat([head, ...pngs.map((p) => p.data)])
+  const file = (rva: number) => {
+    const s = secs.find((x) => rva >= x.va && rva < x.va + x.size)
+    if (!s) throw new Error(`resource address ${rva} is in no section`)
+    return rva - s.va + s.raw
+  }
+  const base = file(rsrcRva)
+  /** a resource directory's entries: [name or id, offset of what it points at (from base), is a directory] */
+  const entries = (at: number) => {
+    const n = out.readUInt16LE(at + 12) + out.readUInt16LE(at + 14)
+    return Array.from({ length: n }, (_, i) => {
+      const id = out.readUInt32LE(at + 16 + 8 * i), to = out.readUInt32LE(at + 20 + 8 * i)
+      return { id, at: base + (to & 0x7fffffff), dir: (to & 0x80000000) !== 0 }
+    })
+  }
+  /** every data entry (IMAGE_RESOURCE_DATA_ENTRY: rva, size) of one resource type, with the name or id above it */
+  const dataOf = (type: number) => {
+    const t = entries(base).find((e) => e.id === type && e.dir)
+    if (!t) return []
+    return entries(t.at).flatMap((name) => (name.dir ? entries(name.at) : [name]).map((lang) => ({ id: name.id, entry: lang.at })))
+  }
+  const read = (entry: number) => out.subarray(file(out.readUInt32LE(entry)), file(out.readUInt32LE(entry)) + out.readUInt32LE(entry + 4))
+  const icons = new Map(dataOf(3).map((d) => [d.id, read(d.entry)]))
+  const groups = dataOf(14).map((g) => {
+    const b = read(g.entry)
+    return { ...g, list: Array.from({ length: b.readUInt16LE(4) }, (_, i) => ({ size: b[6 + 14 * i] || 256, icon: b.readUInt16LE(6 + 14 * i + 12) })) }
+  })
+  const ours = groups.find((g) => g.list.length === sizes.length && g.list.every((e, i) => e.size === sizes[i]))
+  if (!ours) throw new Error(`no icon group of the sizes ${sizes.join(', ')} in the exe (groups: ${groups.map((g) => g.list.map((e) => e.size).join('/')).join('; ')})`)
+  for (const e of ours.list) {
+    const pic = icons.get(e.icon)
+    if (!pic) throw new Error(`icon ${e.icon} is missing`)
+    const px = pic.subarray(0, 4).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47])) ? pic.readUInt32BE(16) : pic.readInt32LE(4)
+    if (px !== e.size) throw new Error(`icon ${e.icon} is ${px} px, its group says ${e.size}`)
+  }
+  for (const g of groups) {
+    if (g === ours) continue
+    out.writeUInt32LE(out.readUInt32LE(ours.entry), g.entry)
+    out.writeUInt32LE(out.readUInt32LE(ours.entry + 4), g.entry + 4)
+  }
+  return out
 }
 
 export function installScript(version: string, sums: ScriptSums): string {
@@ -149,9 +197,6 @@ async function build() {
   rmSync(DIST, { recursive: true, force: true })
   mkdirSync(DIST, { recursive: true })
   const sums = {} as Record<Target, string>
-  const icons = join(ROOT, 'editions', 'trina', 'branding')
-  const ico = join(DIST, '.icon.ico')
-  writeFileSync(ico, icoOf([...[16, 32, 48, 128].map((size) => ({ size, data: readFileSync(join(icons, 'chrome', `icon-${size}.png`)) })), { size: 256, data: readFileSync(join(icons, 'logo', 'app-icon-512.png')) }]))
   for (const [t, target] of Object.entries(TARGETS) as [Target, string][]) {
     if (only && !only.includes(t)) continue
     const out = join(DIST, programFile(t))
@@ -159,15 +204,15 @@ async function build() {
     // Windows: the installer's icon and the words Windows shows in its file properties and in SmartScreen (bun takes
     // these only when it compiles on Windows: the release builds the exe on a Windows runner)
     const win = t.startsWith('windows') && process.platform === 'win32'
-      ? ['--windows-icon', ico, '--windows-title', 'Trina AX for Chrome', '--windows-publisher', 'Trina Inc.', '--windows-version', `${EXTENSION_VERSION}.0`, '--windows-description', 'Trina AX for Claude Code and Codex: setup and connector', '--windows-copyright', 'Trina Inc.']
+      ? ['--windows-icon', SETUP_ICON, '--windows-title', 'Trina AX for Chrome', '--windows-publisher', 'Trina Inc.', '--windows-version', `${EXTENSION_VERSION}.0`, '--windows-description', 'Trina AX for Claude Code and Codex: setup and connector', '--windows-copyright', 'Trina Inc.']
       : []
     await $`bun build --compile --minify --target=${target} ${define} ${win} ${join(HERE, 'src', 'main.ts')} --outfile ${out}`.quiet()
     if (t.startsWith('darwin') && process.platform === 'darwin' && existsSync('/usr/bin/codesign')) await $`/usr/bin/codesign --force --sign - ${out}`.quiet()
     if (t.startsWith('windows')) writeFileSync(out, windowsGuiSubsystem(readFileSync(out)))
+    if (win.length) writeFileSync(out, windowsIconGroups(readFileSync(out), icoSizes(readFileSync(SETUP_ICON))))
     if (!t.startsWith('windows')) chmodSync(out, 0o755)
     sums[t] = sha256(out)
   }
-  rmSync(ico, { force: true })
   writeFileSync(join(DIST, 'install.sh'), installScript(EXTENSION_VERSION, { 'darwin-arm64': sums['darwin-arm64'] ?? '', 'darwin-x64': sums['darwin-x64'] ?? '', 'linux-x64': sums['linux-x64'] ?? '', 'linux-arm64': sums['linux-arm64'] ?? '' }), { mode: 0o755 })
   writeFileSync(join(DIST, 'SHA256SUMS'), Object.entries(sums).map(([t, s]) => `${s}  ${programFile(t as Target)}\n`).join('') + `${sha256(join(DIST, 'install.sh'))}  install.sh\n`)
   console.log(`built ${DIST} (version ${EXTENSION_VERSION})`)

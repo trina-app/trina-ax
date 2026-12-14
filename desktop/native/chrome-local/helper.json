@@ -1,11 +1,11 @@
 {
-  "version": "0.13.4",
-  "release": "https://github.com/trina-app/trina-ax/releases/download/chrome-v0.13.4/",
+  "version": "0.16.0",
+  "release": "https://github.com/trina-app/trina-ax/releases/download/chrome-v0.16.0/",
   "files": {
-    "darwin-arm64": { "asset": "trina-chrome-darwin-arm64", "sha256": "03a62384544c4467ec6bc5390187e8c760bd591b1150551098fee471f88c4906", "size": 89496928 },
-    "darwin-x64": { "asset": "trina-chrome-darwin-x64", "sha256": "ff1783d6f61018a2590e6dc35e8a3f53d63a66c6d25f19f3419fd625dad76c52", "size": 99009248 },
-    "windows-x64": { "asset": "Trina-AX-Chrome-Setup-0.13.4.exe", "sha256": "10f2e33dceb3e622767598b569fb31d7b3f7db210607a97fbae046c67eba05e4", "size": 117301504 },
-    "linux-x64": { "asset": "trina-chrome-linux-x64", "sha256": "a0bcdf3bbdd85473df0f657d2af1014f109bf9a6660e3f00d3c4bdd73ed5e561", "size": 109971632 },
-    "linux-arm64": { "asset": "trina-chrome-linux-arm64", "sha256": "a89afbbd49ca12a605f9195deca1ca3880a28b6d848e5edb9f90b811c4c75458", "size": 110021624 }
+    "darwin-arm64": { "asset": "trina-chrome-darwin-arm64", "sha256": "1f740c076ec104dfffacbffdd62420eb45654d136de6288abe93e2f882ab80f6", "size": 89513344 },
+    "darwin-x64": { "asset": "trina-chrome-darwin-x64", "sha256": "f9136ba30e8dca35efa6d3e5c83dd2ae88f62b091cfe0f2125ce26687d3fa5f4", "size": 99025760 },
+    "windows-x64": { "asset": "Trina-AX-Chrome-Setup-0.16.0.exe", "sha256": "bdfa6804b49a18d84cbe0c342c2259b929abb1d07e5a7b4ccdca3c8984c0ac4b", "size": 117310712 },
+    "linux-x64": { "asset": "trina-chrome-linux-x64", "sha256": "6ada9a8453c9017bdfb33ab328fe630b4f60916bfd272c470a6af744319f9c4f", "size": 109979824 },
+    "linux-arm64": { "asset": "trina-chrome-linux-arm64", "sha256": "dd53b78885cd191664ac5349af3200d74f5cb5d2251fbd929ab7d7bc80c78c7a", "size": 110087160 }
   }
 }

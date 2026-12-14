@@ -22,7 +22,7 @@ import type { Database } from 'bun:sqlite'
 import type { CredentialBroker } from '../credentials/broker'
 import { isCreditLimit } from '../credentials/store'
 import { providerError } from './anthropic-refusal'
-import { aliveSignal, overBudget, retryAfterSeconds, apiError, expectedAnswer, unreachable, toolPolicyOf, teamToolAllowed, type ProxyTurnEvent, type ToolPolicy, type TokenRow } from './model-proxy'
+import { aliveSignal, passAnswer, overBudget, retryAfterSeconds, apiError, expectedAnswer, unreachable, toolPolicyOf, teamToolAllowed, type ProxyTurnEvent, type ToolPolicy, type TokenRow } from './model-proxy'
 
 export interface CodexPathDeps {
   db: Database
@@ -96,8 +96,10 @@ function checkTools(tools: unknown, depth = 0): string | null {
 }
 
 /** Codex 0.163's own functions that stay on in the locked profile (engine/codex.ts): MCP resource reads and a question
- * to the person, none of which reaches outside the turn. The real-Codex check (tests/engine/managed-real.ts) holds a
- * new Codex to this same list before the engine follows it. */
+ * to the person, none of which reaches outside the turn. The locked launch switches the question (`request_user_input`)
+ * off since Codex 0.165 (engine/codex.ts CODEX_LOCK_CONFIG); it stays here for an older Codex, which ignores that key.
+ * Only in the `functions` namespace: Codex 0.177's `message_user` namespace stays outside the lockdown. The real-Codex
+ * check (tests/engine/managed-real.ts) holds a new Codex to this same list before the engine follows it. */
 export const CODEX_BUILTIN_TOOLS: ReadonlySet<string> = new Set(['list_mcp_resources', 'list_mcp_resource_templates', 'read_mcp_resource', 'request_user_input'])
 /** Codex's standalone web search function (namespace `web`, engine/codex.ts supports_standalone_web_search) */
 const CODEX_WEB_TOOLS: ReadonlySet<string> = new Set(['run'])
@@ -491,20 +493,12 @@ export async function handleCodex(req: Request, url: URL, d: CodexPathDeps): Pro
   const sse = ct.includes('text/event-stream') || (!ct && (parsed as { stream?: unknown }).stream === true)
   if (up.status < 300 && up.body && sse) {
     // pass the stream through as it arrives
-    const reader = up.body.getReader()
     const alive = aliveSignal(row.turn_id, d.onTurnEvent)
-    const stream = new ReadableStream<Uint8Array>({
-      async pull(ctl) {
-        try {
-          const { value, done: end } = await reader.read()
-          if (end) { done(); ctl.close(); return }
-          ctl.enqueue(value)
-          alive()
-          scan(value)
-        } catch (e) { done(); ctl.error(e) }
-      },
-      cancel() { done(); abort.abort(); reader.cancel().catch(() => {}); d.onStreamCancel?.() },
-    }, { highWaterMark: 0 })
+    const stream = passAnswer(up.body, req.signal, {
+      chunk: (c) => { alive(); scan(c) },
+      end: done,
+      hungUp: () => d.onStreamCancel?.(),
+    })
     told()
     return new Response(stream, { status: up.status, headers: outHeaders })
   }

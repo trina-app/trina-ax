@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from '
 import { LocalAppSpec, localCommandLines, runsOnOf, secretArgNames, type Integration } from '@mycel/shared/api'
 import { ConnectorServerError } from '../../server/src/devenv/srt/stdio'
 import { CRASH_LIMIT, IDLE_MS, MAX_IN_FLIGHT, MAX_WAITING, ProgramError, Programs, type ProgramStart } from '../../server/src/integrations/connections/stdio-srt'
-import { integrationsOf, type Integrations } from '../../server/src/integrations/connections/service'
+import { integrationsOf, keyProblem, type Integrations } from '../../server/src/integrations/connections/service'
 import { integrationToolProvider } from '../../server/src/integrations/connections/tools'
 import { getRow, mayUse, offByTeam, usable, view } from '../../server/src/integrations/connections/store'
 import { onComputer, onServer } from '../../server/src/integrations/connections/local'
@@ -467,6 +467,109 @@ describe('a member\'s own program on the team server', () => {
       expect(one.status).toBe('connected')
       await small.remove(viewer('alice'), one.id)
     } finally { await small.programs.close() }
+  })
+
+  test('a program that never answers MCP\'s initialize is no connector: removed again, refused in words (not_a_connector)', async () => {
+    // `npx skills add …` pasted as a connector: it runs its setup and exits (owner 2026-12-10). One that answers
+    // initialize stays, even when it fails later (spokeMcp)
+    const quits = integrationsOf(A.ctx, { programs: { start: async (s) => { const r = fakeRun({ hide: s.hide }); queueMicrotask(() => r.crash()); return r }, cap: () => 6, problem: async () => '' } })
+    try {
+      const before = (A.ctx.db.query('SELECT count(*) AS n FROM integrations').get() as { n: number }).n
+      const e = await quits.createProgram(viewer('alice'), { name: 'skills', spec: { ...SPEC, args: ['skills', 'add', 'acme/skills'], env: [] }, scope: 'personal', values: {} }, 'en').catch((x) => x)
+      expect(e?.status).toBe(400)
+      expect(e.extra.params).toEqual({ reason: 'not_a_connector' })
+      expect(String(e.message)).toContain("skills isn't a connector")
+      expect((A.ctx.db.query('SELECT count(*) AS n FROM integrations').get() as { n: number }).n).toBe(before)
+      expect(quits.programs.running()).toEqual([])
+      // the delete is in the activity log with why
+      const last = A.ctx.db.query("SELECT detail FROM audit_log WHERE action = 'integration.delete' ORDER BY rowid DESC LIMIT 1").get() as { detail: string } | null
+      expect(last?.detail ?? '').toContain('not_a_connector')
+    } finally { await quits.programs.close() }
+    svc = integrationsOf(A.ctx, { programs: { start: async (s) => { starts.push(s); return fakeRun({ hide: s.hide }) }, cap: () => 6, problem: async () => '' } })
+    // one that answers: kept
+    const ok = await svc.createProgram(viewer('alice'), { name: 'Answers', spec: { ...SPEC, args: ['-y', 'answers'], env: [] }, scope: 'personal', values: {} }, 'en')
+    expect(ok.status).toBe('connected')
+    await svc.remove(viewer('alice'), ok.id)
+  })
+
+  // review of #1372: only the program's own exit before initialize removes it; a failure that is not the program's keeps
+  // the row with its reason, as before
+  const count = () => (A.ctx.db.query('SELECT count(*) AS n FROM integrations').get() as { n: number }).n
+  test('the server\'s own setup refuses the start (bwrap): the program is kept with program_unavailable, never "not a connector"', async () => {
+    const broken = integrationsOf(A.ctx, { programs: { start: async () => { throw new ConnectorServerError('bwrap: permission denied') }, cap: () => 6, problem: async () => '' } })
+    try {
+      const made = await broken.createProgram(viewer('alice'), { name: 'Real server', spec: { ...SPEC, args: ['-y', 'real-server'], env: [] }, scope: 'personal', values: {} }, 'en')
+      expect(made.status).toBe('error')
+      expect(getRow(A.ctx.db, made.id)?.last_error).toBe('program_unavailable')
+      await broken.remove(viewer('alice'), made.id)
+    } finally { await broken.programs.close() }
+  })
+
+  test('the program cap is full (no_room): the new program is kept, not removed', async () => {
+    const runs: FakeRun[] = []
+    const full = integrationsOf(A.ctx, { programs: { start: async (s) => { const r = fakeRun({ hide: s.hide }); runs.push(r); return r }, cap: () => 0, problem: async () => '' } })
+    try {
+      const holder = await full.createProgram(viewer('alice'), { name: 'Holder', spec: { ...SPEC, args: ['-y', 'holder'], env: [] }, scope: 'personal', values: {} }, 'en')
+      expect(holder.status).toBe('connected')
+      // a call in flight on the only program that fits: the next start is refused for now
+      runs[0]!.stuck = true
+      const long = full.callTool(getRow(A.ctx.db, holder.id)!, 'echo', { text: 'slow' }).catch(() => null)
+      await Bun.sleep(20)
+      const before = count()
+      const second = await full.createProgram(viewer('alice'), { name: 'Second', spec: { ...SPEC, args: ['-y', 'second'], env: [] }, scope: 'personal', values: {} }, 'en')
+      expect(second.status).not.toBe('connected')
+      expect(count()).toBe(before + 1)
+      await full.programs.stop(holder.id, 'test')
+      await long
+      await full.remove(viewer('alice'), second.id)
+      await full.remove(viewer('alice'), holder.id)
+    } finally { await full.programs.close() }
+  })
+
+  test('a program that exits with its stderr naming a key may be a real server on a wrong key: kept with its reason', async () => {
+    const keyed = integrationsOf(A.ctx, { programs: { start: async (s) => { const r = fakeRun({ hide: s.hide, stderr: 'Error: API_KEY is not set (get a token at example.com)' }); queueMicrotask(() => r.crash()); return r }, cap: () => 6, problem: async () => '' } })
+    try {
+      const made = await keyed.createProgram(viewer('alice'), { name: 'Needs key', spec: { ...SPEC, args: ['-y', 'needs-key'], env: [] }, scope: 'personal', values: {} }, 'en')
+      expect(made.status).toBe('error')
+      expect(getRow(A.ctx.db, made.id)).not.toBeNull()
+      await keyed.remove(viewer('alice'), made.id)
+    } finally { await keyed.programs.close() }
+    svc = integrationsOf(A.ctx, { programs: { start: async (s) => { starts.push(s); return fakeRun({ hide: s.hide }) }, cap: () => 6, problem: async () => '' } })
+  })
+
+  test('keyProblem: only the command\'s own setting names or clear words of a key problem, never a bare token or login', () => {
+    for (const t of ['Run x auth login first', 'run `higgsfield auth login` first', 'SyntaxError: Unexpected token \'<\'', 'Please sign in at https://x.example', 'Logging in…', 'auth required', 'skills added: 3', '',
+      'added 401 packages in 3s', 'found foo@1.403.0', 'npm warn deprecated bar@2.401.1', 'HIGGS_MODE must be set', 'MY_TOKEN_FILE was read'])
+      expect(keyProblem(t, [])).toBe(false)
+    for (const t of ['Error: Invalid API key', 'HTTP 401', '403 Forbidden', 'Unauthorized', 'missing token', 'invalid key provided', 'expired credentials',
+      'Error: OPENAI_API_KEY environment variable is required', 'Missing required environment variable GITHUB_PERSONAL_ACCESS_TOKEN',
+      'STRIPE_SECRET is empty', 'token is missing', 'Key is invalid', 'credentials are expired', 'Authentication failed', 'Not authenticated',
+      '{"error":{"code":"invalid_api_key"}}', 'HTTP/1.1 401 Unauthorized', 'status: 403', 'request failed with status code 401', 'got 403 forbidden'])
+      expect(keyProblem(t, [])).toBe(true)
+    // the command's own setting or secret name, as a whole word
+    expect(keyProblem('HIGGS_TOKEN must be set', ['HIGGS_TOKEN'])).toBe(true)
+    expect(keyProblem('MY_HIGGS_TOKEN_OLD is unused', ['HIGGS_TOKEN'])).toBe(false)
+    // a name ending in a key word counts without being one of the command's own names; any other name does not
+    expect(keyProblem('HIGGS_TOKEN must be set', [])).toBe(true)
+    expect(keyProblem('HIGGS_MODE must be set', [])).toBe(false)
+  })
+
+  test('a setup command that says "Run x auth login first" and exits is still removed; one naming its own setting is kept', async () => {
+    let said = ''
+    const quits = integrationsOf(A.ctx, { programs: { start: async (s) => { const r = fakeRun({ hide: s.hide, stderr: said }); queueMicrotask(() => r.crash()); return r }, cap: () => 6, problem: async () => '' } })
+    try {
+      said = 'Run x auth login first'
+      const before = count()
+      const e = await quits.createProgram(viewer('alice'), { name: 'x', spec: { ...SPEC, args: ['x', 'setup'], env: [] }, scope: 'personal', values: {} }, 'en').catch((x) => x)
+      expect(e?.extra?.params).toEqual({ reason: 'not_a_connector' })
+      expect(count()).toBe(before)
+      said = 'Error: HIGGS_TOKEN must be set'
+      const kept = await quits.createProgram(viewer('alice'), { name: 'Own setting', spec: { ...SPEC, args: ['-y', 'own-setting'], env: ['HIGGS_TOKEN'] }, scope: 'personal', values: { HIGGS_TOKEN: 'hg-unit-0123456789' } }, 'en')
+      expect(kept.status).toBe('error')
+      expect(getRow(A.ctx.db, kept.id)).not.toBeNull()
+      await quits.remove(viewer('alice'), kept.id)
+    } finally { await quits.programs.close() }
+    svc = integrationsOf(A.ctx, { programs: { start: async (s) => { starts.push(s); return fakeRun({ hide: s.hide }) }, cap: () => 6, problem: async () => '' } })
   })
 
   test('a server that cannot run programs refuses the program in words, with no row', async () => {

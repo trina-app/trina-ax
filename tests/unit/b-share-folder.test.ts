@@ -385,7 +385,7 @@ describe('where it is off; the lists', () => {
     expect(open.content).not.toContain("I can't share the whole folder")
     // the rule the prompt carries follows the tool; no rule says "yet"
     expect(REFUSAL_NEXT_RULE).not.toContain('yet')
-    expect(REFUSAL_NEXT_RULE).toContain('Share on the folder in Files')
+    expect(REFUSAL_NEXT_RULE).toContain('Share on the folder in Drive')
     expect(REFUSAL_NEXT_RULE_FOLDERS).toContain('share_folder')
     expect(REFUSAL_NEXT_RULE_FOLDERS).not.toContain('yet')
     expect(await (async () => (await turn('bob', fake({ echo: 'system' }))).content)()).toContain(REFUSAL_NEXT_RULE_FOLDERS)

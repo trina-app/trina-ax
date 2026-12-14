@@ -402,9 +402,9 @@ export const DemoBuilderChatTurnsBody = z.object({
 export const DemoBuilderChatTurns = z.object({ turns: z.array(z.object({ askId: Uuid7, answerId: Uuid7 })) })
 export type DemoBuilderChatTurns = z.infer<typeof DemoBuilderChatTurns>
 /** replies in a seeded chat's thread: when each was sent (the notices they made follow the thread's latest one) */
-export const DemoBuilderThreadTimesBody = z.object({
+export const DemoBuilderPeopleMessageTimesBody = z.object({
   chatId: Uuid7,
-  times: z.array(z.object({ replyId: Uuid7, at: BuilderAt }).strict()).min(1).max(50),
+  times: z.array(z.object({ messageId: Uuid7, at: BuilderAt }).strict()).min(1).max(50),
 }).strict()
 /** team files: when each one was last changed (its time on disk, and its place in Files › Recent), and the paths (a
  * file or a folder with all under it) whose seeded changes stay out of Files › Recent */
@@ -432,9 +432,9 @@ const DEMO_BUILDER = {
     method: 'POST', path: '/api/demo/builder/chat-turns', auth: 'owner', owner: 'A', body: DemoBuilderChatTurnsBody, response: DemoBuilderChatTurns,
     summary: 'Demo snapshot builder only: past questions and finished answers of a chat, as plain messages at the times given (no AI runs).',
   }),
-  demoBuilderThreadTimes: endpoint({
-    method: 'POST', path: '/api/demo/builder/thread-times', auth: 'owner', owner: 'A', body: DemoBuilderThreadTimesBody, response: z.object({ updated: z.number().int() }),
-    summary: 'Demo snapshot builder only: when the replies in a seeded chat\'s thread were sent; the thread notices they made carry the latest time.',
+  demoBuilderPeopleMessageTimes: endpoint({
+    method: 'POST', path: '/api/demo/builder/people-message-times', auth: 'owner', owner: 'A', body: DemoBuilderPeopleMessageTimesBody, response: z.object({ updated: z.number().int() }),
+    summary: 'Demo snapshot builder only: when the people messages of a seeded shared chat were sent; the notices they made carry their times.',
   }),
   demoBuilderFileTimes: endpoint({
     method: 'POST', path: '/api/demo/builder/file-times', auth: 'owner', owner: 'A', body: DemoBuilderFileTimesBody, response: z.object({ updated: z.number().int(), hidden: z.number().int() }),

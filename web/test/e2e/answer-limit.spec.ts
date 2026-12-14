@@ -81,3 +81,28 @@ test('time limit: the step it cut off shows as paused, not as a failed step', as
   await page.reload()
   await expect(lastAnswer(page).getByTestId('steps').getByTestId('steps-failed')).toHaveCount(0)
 })
+
+test('an answer an update cut off: a neutral note, never "send it again", and "이어서 하기" continues', async ({ page }) => {
+  await reset(page)
+  const errors = watchConsole(page)
+  await signIn(page)
+  await ask(page, 'cut-update research the market')
+  await expect(lastAnswer(page)).toHaveAttribute('data-status', 'error')
+  const note = lastAnswer(page).getByTestId('answer-cut-off')
+  await expect(note).toHaveAttribute('data-cause', 'update')
+  await expect(note).toHaveAttribute('role', 'status')
+  await expect(note).toContainText('트리나가 업데이트되는 동안 잠깐 멈췄어요.')
+  // the text so far stays; no red error, no "send it again"
+  await expect(lastAnswer(page)).toContainText('the answer')
+  await expect(lastAnswer(page).getByTestId('answer-error')).toHaveCount(0)
+  await expect(lastAnswer(page)).not.toContainText('다시 보내 주세요')
+  await shot(page, '4-cut-off-by-update.png')
+  const sent = page.waitForRequest((r) => r.method() === 'POST' && /\/api\/chats\/[^/]+\/messages$/.test(new URL(r.url()).pathname))
+  await page.getByTestId('continue').click()
+  expect((await sent).postDataJSON()).toMatchObject({ content: '이어서 해 주세요.' })
+  await expect(lastAnswer(page)).toHaveAttribute('data-status', 'done')
+  // the cut answer keeps a quiet line, without the button
+  await expect(page.getByTestId('answer-cut-off')).toHaveCount(1)
+  await expect(page.getByTestId('continue')).toHaveCount(0)
+  expect(realErrors(errors)).toEqual([])
+})

@@ -42,7 +42,8 @@ for (const size of [{ name: '1440', viewport: { width: 1440, height: 900 } }, { 
         await expect.poll(async () => (await (await page.request.get('/api/admin/push-gateway')).json()).choice).toBe('off')
         // Off's "saved" toast is put away, so the refusal below is seen alone (a refusal toasts nothing)
         await expect(page.getByTestId('toast')).toContainText(t['pushGateway.saved'])
-        await page.getByTestId('toast').getByRole('button', { name: t['common.close'] }).click()
+        // (a plain notice has no ✕: a tap on it puts it away; one with an action keeps its ✕)
+        { const toast = page.getByTestId('toast'); const close = toast.getByTestId('toast-close'); await ((await close.count()) ? close.click() : toast.click()) }
         await expect(page.getByTestId('toast')).toHaveCount(0)
         await pick(page, 'custom')
         await expect(page.getByTestId('phone-gateway-custom')).toContainText(t['pushGateway.customNote'])

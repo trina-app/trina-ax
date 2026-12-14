@@ -68,7 +68,8 @@ for (const [label, viewport] of [['1440', { width: 1440, height: 900 }], ['390',
       await expect(page.getByRole('alert').filter({ hasText: /\S/ })).toHaveCount(0)
       await audit(page, `box with a document and a picture (${label})`)
       await shot(page, `${label}-composer.png`)
-      await page.getByTestId('composer-input').fill('이 메모와 영수증 확인해 줘')
+      // to Trina (a group chat: "@트리나" in the words; without it the files go to the people: group-chat.spec.ts)
+      await page.getByTestId('composer-input').fill('@트리나 이 메모와 영수증 확인해 줘')
       await page.getByTestId('send').click()
 
       const q = page.getByTestId('user-message').last()

@@ -56,7 +56,7 @@ async function turn(user: string, content: string, o: { chat?: string; answer?: 
 }
 
 describe('B3: a delete to the trash runs at once, with Undo', () => {
-  test('in the person\'s own chat: no card; the step carries the trash ids, and its Undo (the Files screen\'s restore) brings every item back', async () => {
+  test('in the person\'s own chat: no card; the step carries the trash ids, and its Undo (Drive\'s restore) brings every item back', async () => {
     put('users/alice/undo-a.md', 'a\n')
     put('users/alice/undo-dir/b.md', 'b\n')
     // a held-out phrasing: nothing in the person's words matters, only who wrote in the chat

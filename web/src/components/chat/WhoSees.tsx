@@ -1,8 +1,9 @@
 // The line under a chat's box that says who sees the chat (docs/DECISIONS.md "Who sees it, always"): "나만 봐요", "나와
 // 관리자만 봐요" (only a project made before outside projects/, which the owner and admins see by their role) or "멤버 N명이
 // 이 채팅을 볼 수 있어요" (lib/sharedChat.ts whoSees; a project in projects/ is its members', docs/DECISIONS.md "Project
-// contents only for members"), on every project chat's box and every
-// open chat's (components/chat/Composer.tsx `who`). Quiet text with a small icon: a lock while only I see it, people
+// contents only for members"), on every project chat's box and every open chat's but a group chat's
+// (components/chat/Composer.tsx `who`; a group chat's header faces and 공유 say who sees it:
+// docs/decisions/20261210-group-chat-no-who-sees-line.md). Quiet text with a small icon: a lock while only I see it, people
 // otherwise. For a shared chat (or a box whose new chat will be shared) whose members the person may change
 // (Project.membersEditable) it is a button that opens the members dialog (components/ProjectMembersDialog.tsx); anything
 // else has nothing to open; its tooltip says what it opens. On a phone the button takes taps from a 44 px box without

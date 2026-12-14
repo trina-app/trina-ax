@@ -81,7 +81,7 @@ const ko: Record<LocalMessageKey, string> = {
   localAppGone: '데스크톱 앱과의 연결이 끊겼어요. 앱을 열고 다시 보내 주세요.',
   localApprove: '{app}에서 허용',
   localNoScreenshot: '$1은(는) 아직 이 패널에서 사진을 받을 수 없어요. 글로 보내 주세요.',
-  localNewChat: '새 대화',
+  localNewChat: '새 채팅',
   localDescClaude: '이 컴퓨터의 내 Claude 로그인',
   localDescCodex: '이 컴퓨터의 내 Codex 로그인',
   localNeedsApp: '{app} 데스크톱 앱이 필요해요',

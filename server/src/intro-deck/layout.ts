@@ -1,16 +1,16 @@
 // The intro deck's layout (docs/DECISIONS.md "D2"): the checked slots and the theme become a display list, one per
 // slide, and every decision is made here once: the variant of each slide, line breaks and sizes (text.ts), crops,
 // grounds. The preview (html.ts), the PowerPoint file (pptx.ts) and the PDF (typst.ts) only place what this says, so
-// the three look the same.
+// the three look the same. The display list, the fitter and the three renderers are the artifacts engine's
+// (server/src/artifacts/engine/); this file and layout2.ts are the deck's template on it (template.ts).
 //
 // The grid: 1920 × 1080, margins 120 left and right, 104 top, 96 bottom, 12 columns with 40 px gutters; the eyebrow
 // and the title stand in the same place on every content slide; content sits between y 360 and 984.
 import type { Deck2Kind, DeckSlide, DeckTheme, Locale } from '@mycel/shared/api'
-import { fitText, labelCase, perLine, ROLES, SLACK, width, type Fitted, type Role, type Weight } from './text'
+import { cropFor, SLIDE_H, SLIDE_W, type Crop, type Fill, type Focus, type Item, type PicInfo, type Page, type Rendered, type TextRun } from '../artifacts/engine/display'
+import { fitText, labelCase, perLine, ROLES, SLACK, width, type Fitted, type Role, type Weight } from '../artifacts/engine/text'
 import { lookFor, type DeckLook, type Ground } from './theme'
 
-export const SLIDE_W = 1920
-export const SLIDE_H = 1080
 const ML = 120
 const CW = 1680
 const TOP = 104
@@ -29,9 +29,7 @@ function settle(above: number, h: number, min = 88): number {
   return Math.round(Math.min(hi, Math.max(lo, above + (BOTTOM - above - h) * 0.56)))
 }
 
-export type Focus = 'center' | 'top' | 'bottom' | 'left' | 'right'
 export type LogoTreat = 'direct' | 'mono' | 'chip' | 'tile'
-export interface PicInfo { width: number; height: number; /** a PNG with a transparent surround (a product cut out, a screen mock-up): shown whole, never cropped */ cutout?: boolean }
 export interface DeckLogo { src: string; width: number; height: number; /** on dark grounds */ dark: LogoTreat; /** on light grounds */ light: LogoTreat }
 
 /** The checked deck: the slots as the AI wrote them (trimmed), the pictures that can be read (by team path), the
@@ -49,100 +47,13 @@ export interface DeckDoc {
   notes: string[][]
 }
 
-// ── the display list ───────────────────────────────────────────────────────────────────────────────────────────
-export interface TextRun { text: string; color: string; size?: number; weight?: Weight }
-export interface TextItem {
-  t: 'text'
-  /** the box: left, top of the first line box, width */
-  x: number; y: number; w: number
-  size: number; weight: Weight; tracking: number
-  /** line pitch in px */
-  lh: number
-  align: 'l' | 'r' | 'c'
-  lines: TextRun[][]
-  /** tabular figures (numbers) */
-  tabular?: boolean
-  role: string
-}
-export interface Crop { x: number; y: number; w: number; h: number }
-export interface ImageItem {
-  t: 'image'
-  x: number; y: number; w: number; h: number
-  /** team path */
-  src: string
-  natural: PicInfo
-  crop: Crop
-  radius: number
-  /** draw it in one colour (a logo on a ground it does not read on as it is) */
-  recolor?: string
-  logo?: boolean
-}
-export interface Stop { at: number; color: string }
-/** linear: `angle` as in CSS (0 runs from the bottom up, 90 from left to right); radial: from the centre to the edge of
- * an ellipse that fills the box */
-export type Fill = { solid: string } | { linear: { angle: number; stops: Stop[] } } | { radial: { stops: Stop[] } }
-/** A stroke (round 2): colour "#rrggbb" or "#rrggbbaa", width in px; `dash` [on, off] in px (a dotted axis: [2, 12]
- * with round caps). */
-export interface Stroke { color: string; width: number; dash?: [number, number]; cap?: 'round' | 'butt'; join?: 'round' | 'miter' }
-export interface RectItem { t: 'rect'; x: number; y: number; w: number; h: number; fill: Fill; radius: number; ellipse?: boolean; /** round 2: a ring or an outline */ stroke?: Stroke }
-export interface LineItem { t: 'line'; x1: number; y1: number; x2: number; y2: number; color: string; width: number; dash?: [number, number]; cap?: 'round' | 'butt' }
-/** Round 2: a vector shape in slide px. `d` uses absolute M, L, C and Z only (figures, chevrons, slabs, curves, icons),
- * so every output can draw it natively (an SVG path, a typst curve or SVG, a DrawingML custGeom). `fill` "#rrggbb" or
- * "#rrggbbaa" (absent: none). Consecutive items with the same `group` are one editable group in the PowerPoint file
- * (an icon, a slab). */
-export interface PathItem { t: 'path'; d: string; fill?: string; stroke?: Stroke; group?: string; role?: string }
-/** Where a drawn pattern fades: its opacity multiplied by a value running linearly from `from` at (x1, y1) to `to` at
- * (x2, y2) (clamped beyond), or radially from `inner` at the centre to `outer` at radius r and beyond. */
-export type Fade =
-  | { linear: { x1: number; y1: number; x2: number; y2: number; from: number; to: number } }
-  | { radial: { cx: number; cy: number; r: number; inner: number; outer: number } }
-/** Round 2: a drawn ground pattern over the box (grounds.ts makes its geometry from the seed, the same in every output):
- * dots (`step` apart, radius `size`), lines (`step` apart, `size` wide, at `angle`°) or contours (`levels` isolines of a
- * seeded noise field at `scale`, `size` wide). `opacity` at full strength, faded by `fade`. */
-export interface PatternItem {
-  t: 'pattern'
-  kind: 'dots' | 'lines' | 'contours'
-  x: number; y: number; w: number; h: number
-  color: string
-  opacity: number
-  step: number
-  size: number
-  angle?: number
-  seed?: number
-  levels?: number
-  scale?: number
-  fade?: Fade
-}
-/** Round 2: the AI's accent, already sanitized (accent.ts) with the theme's colours put in, drawn into the box (its
- * viewBox 0 0 800 800 kept square, centred). Never inline in a page: an <img> in the preview, an image in the PDF, a
- * picture in the PowerPoint file. */
-export interface SvgItem { t: 'svg'; x: number; y: number; w: number; h: number; svg: string; role: string }
-export type Item = TextItem | ImageItem | RectItem | LineItem | PathItem | PatternItem | SvgItem
-export interface SlideOut {
-  kind: DeckSlide['kind'] | Deck2Kind
-  variant: string
-  ground: string
-  dark: boolean
-  /** what a screen reader calls the slide */
-  label: string
-  items: Item[]
-  notes: string[]
-}
-export interface DeckOut { look: DeckLook; slides: SlideOut[]; problems: string[]; typeOnly: number[] }
+// ── the display list (the engine's: server/src/artifacts/engine/display.ts) ─────────────────────────────────────
+export { cropFor, SLIDE_H, SLIDE_W } from '../artifacts/engine/display'
+export type { Crop, Fade, Fill, Focus, ImageItem, Item, LineItem, PathItem, PatternItem, PicInfo, RectItem, Stop, Stroke, SvgItem, TextItem, TextRun } from '../artifacts/engine/display'
+/** A slide of the deck: an engine page whose kind is one of the deck's slide kinds. */
+export interface SlideOut extends Page { kind: DeckSlide['kind'] | Deck2Kind }
+export interface DeckOut extends Rendered { look: DeckLook; slides: SlideOut[]; problems: string[]; typeOnly: number[] }
 
-// ── pictures ───────────────────────────────────────────────────────────────────────────────────────────────────
-const FOCUS: Record<Focus, [number, number]> = { center: [0.5, 0.5], top: [0.5, 0.2], bottom: [0.5, 0.8], left: [0.2, 0.5], right: [0.8, 0.5] }
-/** The part of a picture that fills a frame (cover), kept around the focus. */
-export function cropFor(pic: PicInfo, fw: number, fh: number, focus: Focus = 'center'): Crop {
-  const fr = fw / fh, ir = pic.width / pic.height
-  const [fx, fy] = FOCUS[focus] ?? FOCUS.center
-  if (ir > fr) {
-    const w = Math.round(pic.height * fr)
-    return { x: Math.round((pic.width - w) * fx), y: 0, w, h: pic.height }
-  }
-  const h = Math.round(pic.width / fr)
-  return { x: 0, y: Math.round((pic.height - h) * fy), w: pic.width, h }
-}
 /** Pictures by frame: full bleed (landscape 1.3–2.4:1, ≥ 1,600 px wide), half a slide (≥ 800 px short side), card (≥ 400). */
 export const PIC_RULES = {
   bleed: (p: PicInfo) => p.width >= 1600 && p.width / p.height >= 1.3 && p.width / p.height <= 2.4,

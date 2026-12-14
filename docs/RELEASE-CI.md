@@ -123,7 +123,7 @@ Worker(`scripts/release/worker.js`)는 이 경로만 읽기 전용으로 내준�
 - 리눅스 서버: `<feed>/server/<channel>.json`과 `.sig`를 본다.
   - 앱만 바뀐 릴리스는 서버가 업데이트 창(기본 03:00–05:00) 안에서 스스로 적용한다. stable은 그 서버의 차례가 온 뒤다(아래 "단계적 배포"; root 타이머·사무실 맥도 같다).
   - root 부분(실행기·샌드박스·유닛, root가 따로 두는 1A 프로그램 `mycel-safeops`·`pandoc`)이 바뀐 릴리스는 `mycel-update.timer`(15분마다 확인, 팀의 업데이트 시간 안에서)가 적용한다.
-  - 시스템 패키지와 프로그램의 한 목록(`scripts/system/packages.json`과 `packages.sh`)도 묶음의 `root/`에 들어간다. 그래서 목록이 바뀐 릴리스(새 패키지, 고정한 브라우저의 새 버전)는 따로 손대지 않아도 root 릴리스가 되고(`rootSince`), `mycel-ctl update`가 root 파일과 앱을 넣은 뒤 `root/packages.sh sync`를 따로 된 유닛(`<id>-packages-sync.service`)으로 시작하고 바로 끝난다. 맞춤은 빠진 패키지를 설치하고 브라우저를 고정 버전으로 바꾼다(받기, SHA-256 확인, 실행 확인 뒤 `current` 전환, 바로 앞 버전은 다음 전환까지 둠). 고정한 브라우저는 CI가 Chrome for Testing Stable과 비교한다(같은 주 버전 안에서 뒤처지거나 한 주 버전 뒤처지면 경고, 두 주 버전 이상이면 실패). 올리는 사람은 trina-ax 유지보수자다. 잘못 고정한 버전은 `"revoked"`로 되돌린다(docs/DECISIONS.md "Browser pin"). 결과는 `root/packages.synced`이고, 그 기록이 `root/`의 목록과 다르면(옛 `mycel-ctl`이 root 파일을 바꾼 서버) 새 `mycel-ctl`의 다음 실행(업데이트 타이머, `sudo mycel-ctl update`)이 맞춘다. 내려받는 릴리스는 없다.
+  - 시스템 패키지와 프로그램의 한 목록(`scripts/system/packages.json`과 `packages.sh`)도 묶음의 `root/`에 들어간다. 그래서 목록이 바뀐 릴리스(새 패키지, 고정한 브라우저의 새 버전)는 따로 손대지 않아도 root 릴리스가 되고(`rootSince`), `mycel-ctl update`가 root 파일과 앱을 넣은 뒤 `root/packages.sh sync`를 따로 된 유닛(`<id>-packages-sync.service`)으로 시작하고 바로 끝난다. 맞춤은 빠진 패키지를 설치하고 브라우저를 고정 버전으로 바꾼다(받기, SHA-256 확인, 실행 확인 뒤 `current` 전환, 바로 앞 버전은 다음 전환까지 둠). 고정한 브라우저는 CI가 Chrome for Testing Stable과 비교한다(같은 주 버전 안에서 뒤처지거나 한 주 버전 뒤처지면 경고, 두 주 버전 이상이면 실패). 올리는 사람은 trina-ax 유지보수자다. 잘못 고정한 버전은 `"revoked"`로 되돌린다(docs/DECISIONS.md "Browser pin"). 결과는 `root/packages.synced`이고, 그 기록이 `root/`의 목록과 다르면(옛 `mycel-ctl`이 root 파일을 바꾼 서버) 새 `mycel-ctl`의 다음 실행(업데이트 타이머, `sudo mycel-ctl update`)이 맞춘다. 다운로드하는 릴리스는 없다.
   - `publish-server.ts`가 새 묶음의 `root/` 파일과 `native/mycel-safeops`·`bin/pandoc`(`build-bundle.ts` `LINUX_ROOT_COPIES`)을 두 채널 머리 버전의 `manifest-linux-<arch>.json`과 비교하고(비교할 수 없으면 "바뀜"), 그 결과로 `rootSince`(같은 root 부분을 가진 가장 오래된 릴리스)를 정한다. 0.2.19 이상 서버는 `root/VERSION`과 `rootSince`만 비교한다.
   - **`needsRoot`는 0.2.18 이하 서버용이다.** 0.2.14–0.2.18 서버는 `rootSince`를 모르고 `needsRoot`만 본다. 그래서 `--needs-root auto`는 `rootSince`가 0.2.18보다 새로우면 root 부분이 안 바뀌어도 `needsRoot`를 켠다(`NEEDS_ROOT_ONLY_UNTIL`, 0.2.19 리뷰 S3). 꺼 두면 0.2.18 서버의 앱이 0.2.20 같은 앱만 바뀐 릴리스를 스스로 받아 0.2.18 root 부분 위에서 돌고, 그 뒤 모든 릴리스를 거절한다(옛 타이머는 `needsRoot`만 보므로 root 부분도 설치하지 않는다). 0.2.19부터 root 부분이 바뀌었으니 앞으로의 릴리스는 사실상 모두 `needsRoot: true`다. 0.2.18 이하 서버의 앱은 그런 릴리스를 받지 않고, root 타이머가 root 부분과 앱을 같이 설치한다. 0.2.19 이상 서버는 `rootSince`로 판단하므로 앱만 바뀐 릴리스를 그대로 스스로 받는다(앱이 0.2.18 이하로 되돌려진 서버는 root 타이머가 받는다).
   - 배포 전 확인: `publish-server.ts --dry-run`(또는 로그)의 `needsRoot true for servers on 0.2.18 or older` 줄과 `rootSince`. `--needs-root no`는 이 규칙도 끈다(경고를 남긴다). 0.2.18 이하 서버가 하나도 남지 않았을 때만 쓴다.
@@ -183,7 +183,7 @@ Worker(`scripts/release/worker.js`)는 이 경로만 읽기 전용으로 내준�
   - 빌드를 다시 하면 `createdAt`부터 달라지므로 다른 파일이고, 위 규칙대로 거부된다.
   - 보장은 같은 OS, 같은 Bun에서다. kit의 gzip 헤더에는 OS 바이트가 있어 맥에서 다시 서명한 kit은 리눅스 것과 다르고, 위 규칙대로 거부된다.
 - **머리는 마지막**: 버전 파일 → 파일 목록 → `release.json` → 채널 머리 순서로 올린다. 중간에 끊겨도 설치는 옛 머리를 계속 본다. 머리와 `.sig` 사이에서 끊긴 상태는 다음 실행이 알아보고 다시 올린다.
-- **다시 읽어 검증**: 올린 뒤 업데이트 주소로 머리를 읽는다. 설치된 서버의 `UpdateManager.checkFeed`와 같은 코드로 확인하고, 묶음과 kit도 내려받아 sha256을 비교한다. 사무실 피드(`publish.ts`)는 더 가볍다. 올린 파일마다 HEAD로 길이만 보고, 머리는 다시 읽어 서명과 버전을 확인한다. 파일을 내려받아 sha256을 비교하지는 않는다.
+- **다시 읽어 검증**: 올린 뒤 업데이트 주소로 머리를 읽는다. 설치된 서버의 `UpdateManager.checkFeed`와 같은 코드로 확인하고, 묶음과 kit도 다운로드해 sha256을 비교한다. 사무실 피드(`publish.ts`)는 더 가볍다. 올린 파일마다 HEAD로 길이만 보고, 머리는 다시 읽어 서명과 버전을 확인한다. 파일을 다운로드해 sha256을 비교하지는 않는다.
 - **리눅스 묶음은 서명 전에 검증**: 모든 파일이 manifest와 맞고, `mycel-ctl`이 그 아키텍처 것이고, kit 안의 manifest가 업데이트 묶음과 같은 서명본이고, kit의 `product.env`가 이 제품의 업데이트 주소를 가리켜야 한다.
 - **stable은 beta도 올린다**: stable 배포는 beta 채널이 더 새 버전이 아니면 beta 머리도 이 버전으로 옮긴다(beta를 받는 설치도 정식판을 받는다).
 - **비밀값**
@@ -248,6 +248,7 @@ Apple 실리콘(M1 이상) 사무실 맥은 키 없이 음성 입력과 녹음·
 1. 이 job만의 키체인에 인증서를 넣는다(electron-builder의 `CSC_LINK` 임시 키체인은 지금 macOS에서 `set-key-partition-list`가 실패한다).
 2. `bun run --cwd desktop dist:mac:release`: `desktop/electron-builder.devid.config.ts`. hardened runtime, `build-resources/entitlements.mac*.plist`(JIT, 마이크), 샌드박스 없음. electron-builder가 앱을 공증하고 staple한 뒤 dmg(서명)와 업데이트 zip, `latest-mac.yml`을 만든다. appId는 기본 `com.treesoop.mycel`(Mac App Store판 `app.trina.ax`와 다르다).
    그 전에 `native/share-extension/build.sh`가 공유 메뉴 확장(Finder·사진·Safari의 공유 → Trina AX)을 만들고, 앱에 넣은 뒤 `afterPack`(universal 합치기 뒤, fuses와 서명 전)이 `native/share-extension/sign.sh`로 같은 Developer ID로 서명한다(샌드박스, hardened runtime, timestamp, App Group `YWW96288YY.com.treesoop.mycel`). electron-builder는 `Contents/PlugIns`를 서명하지 않고, @electron/universal은 모든 Info.plist를 고쳐 쓰며, fuses의 ad-hoc 재서명(`--deep`)은 확장의 서명을 지운다: 그래서 이 빌드는 `resetAdHocDarwinSignature: false`이고, 그 재서명이 해 주던 첫 서명은 `afterPack`이 `Contents/MacOS`의 도우미(dictation, chrome-host)에 ad hoc으로 준다(바로 뒤에 진짜로 다시 서명된다). 앱의 서명이 확장을 봉인하고 공증도 함께 받으며, `scripts/release/mac-app.ts`가 확인한다. App Group은 팀 id로 시작하므로 프로비저닝 프로파일도 developer.apple.com 등록도 필요 없다(docs/decisions/20261130-mac-share-extension.md). 서명 없는 dmg(`dist:mac`, 오피스 키트, PR의 dmg 검사)에는 확장이 없다.
+   Touch ID 패스키(관리자 확인, `desktop/src/common/passkeys.ts`): 비밀값 `MAC_DEVELOPER_ID_PROFILE_BASE64`(앱 id `com.treesoop.mycel`의 Developer ID 프로비저닝 프로파일)가 있으면 워크플로가 파일로 풀어 `MAC_DEVID_PROVISIONING_PROFILE`로 넘기고, 빌드는 그 프로파일을 `Contents/embedded.provisionprofile`로 넣고 `build-resources/entitlements.mac.passkeys.plist`(위 내용 + `keychain-access-groups` `YWW96288YY.com.treesoop.mycel.webauthn`, 앱 id)로 서명한다. `keychain-access-groups`는 제한된 권한이라 프로파일 없이 넣으면 macOS가 앱을 열지 않는다: 그래서 비밀값이 없으면 예전 그대로 만들고(경고 한 줄) 맥 앱은 패스키 대신 다음 방법(문자 등)을 연다. `scripts/release/mac-app.ts`는 둘 중 하나만 있는 앱(그룹만, 프로파일만)을 실패로 본다.
 3. `bun scripts/release/mac-app.ts desktop/release`: 앱과 zip 안의 앱을 검사(codesign --strict, 팀, hardened runtime, 샌드박스 아님, `spctl -a -vv`, `stapler validate`, 같은 cdhash), dmg를 `notarytool submit --wait`로 공증하고 staple, `spctl -a -vvv -t install`, `stapler validate`, 그리고 staple로 바뀐 dmg의 sha512·크기를 `latest-mac.yml`에 다시 쓴다.
 
 비밀값(레포 비밀값, build-mac-app과 build-mac-whisper만 본다). 값은 화면에 내지 않고 파일에서 바로 넣는다:
@@ -259,6 +260,7 @@ Apple 실리콘(M1 이상) 사무실 맥은 키 없이 음성 입력과 녹음·
 | `APPLE_API_KEY_ID` | App Store Connect API 키 id(notarytool) |
 | `APPLE_API_ISSUER_ID` | 그 키의 issuer id |
 | `APPLE_API_KEY_P8` | 그 키의 `.p8` 내용 |
+| `MAC_DEVELOPER_ID_PROFILE_BASE64` | (선택) `com.treesoop.mycel`의 Developer ID 프로비저닝 프로파일(.provisionprofile)의 base64. 없으면 맥 앱에 Touch ID 패스키가 없다 |
 
 ```sh
 base64 -i ~/.config/trina/devid/devid.p12 | gh secret set MAC_DEVELOPER_ID_P12_BASE64 --repo trina-app/trina-ax
@@ -610,7 +612,7 @@ Desktop checks on pull requests: `.github/workflows/desktop.yml`. ci.yml은 리�
   맡는다(살아 있는 업데이트 시험에는 서명된 가짜 피드가 필요하다). 결정: `docs/decisions/20261119-linux-desktop-app.md`.
 - **Electron이 안 끝나도 job은 멈추지 않는다.** 단독 fixture는 `desktop/e2e/fixture-run.ts`로 돌린다: 결과 줄이 나오면 SIGKILL로 끝낸다
   (#1015). 로그는 `desktop/e2e/.work/logs/`.
-- **비용**: 공개 레포라 hosted runner는 무료. 경로 필터, PR마다 `cancel-in-progress`, bun 저장소와 Electron·electron-builder 내려받기 캐시.
+- **비용**: 공개 레포라 hosted runner는 무료. 경로 필터, PR마다 `cancel-in-progress`, bun 저장소와 Electron·electron-builder 다운로드 캐시.
   dev push에는 e2e job만 경로 필터 없이 돈다(PR 필터에서 빠진 `web/src` 변경이 offline·HWP 데스크톱 시험을 깨면 병합 직후에 보인다). 뒤의 병합이 앞의 run을 멈춘다.
 - **실패했을 때**: e2e는 artifact의 html 리포트와 fixture 로그를 본다. dmg는 step summary의 `FAIL` 줄이 설정의 어느 값과 다른지 말한다
   (artifact의 dmg를 열어 본다; 서명이 없으니 우클릭 › 열기). 윈도우는 step summary와 `install-check.log`. 설치 파일이 0이 아닌 코드로 끝나면 만든 electron-builder 버전, sha256, Application 이벤트 로그(`installer-crash-events.txt`)를 남긴다(QA TC-3590). 재시도는 없다: 설치 파일이 죽으면 사람에게도 죽을 수 있다.
@@ -703,7 +705,7 @@ job을 계속 기다린다(1이 막는다). 완전히 치우려면 "지우기".
    supervisor가 그 등록을 지운다(job을 받지 않고 끝난 것도). job이 러너 자격 증명을 읽어도 그 job이 끝나면 쓸모가 없다. 1분 안에
    끝나면(업데이트 실패, GitHub 오류) 5분 쉰다. job이 붙인 디스크 이미지도 떼고, 계정의 `/var/folders` 폴더 전체를 지운다.
 
-job 사이에 남는 도구 캐시(setup-bun, setup-go, bun 캐시, 내려받은 actions)는 없다. job-completed hook도 같은 것을 지운다(보조).
+job 사이에 남는 도구 캐시(setup-bun, setup-go, bun 캐시, 다운로드한 actions)는 없다. job-completed hook도 같은 것을 지운다(보조).
 
 **디스크 (disk)**
 
@@ -740,7 +742,7 @@ setup.sh는 두 번 검사한다: 관리자의 sudo로 한 번, 그리고 job과
 `trina-mac-…`가 Idle인지 보고 레포 변수 `RELEASE_MAC_RUNNER`를 `trina-mac-release`로 바꾼다. hosted로 돌아가려면 변수를
 `macos-15`(또는 `macos-15-intel`)로 되돌린다. 커밋은 필요 없다.
 
-러너 업데이트: 새 actions/runner가 나오면 일회용 러너가 job마다 스스로 내려받아 업데이트한다(느려질 뿐). setup.sh의
+러너 업데이트: 새 actions/runner가 나오면 일회용 러너가 job마다 스스로 다운로드해 업데이트한다(느려질 뿐). setup.sh의
 `RUNNER_VERSION`·`RUNNER_SHA256`을 새 릴리스로 바꾸고 새 tarball을 받아 setup.sh를 다시 돌리면 그 시간이 없어진다.
 
 로그: `/private/var/log/trina-ci/runner.log`(supervisor와 러너), `/private/var/log/trina-ci/pf.log`.
@@ -1068,7 +1070,7 @@ Desktop checks on pull requests: `.github/workflows/desktop.yml`. ci.yml은 리�
   맡는다(살아 있는 업데이트 시험에는 서명된 가짜 피드가 필요하다). 결정: `docs/decisions/20261119-linux-desktop-app.md`.
 - **Electron이 안 끝나도 job은 멈추지 않는다.** 단독 fixture는 `desktop/e2e/fixture-run.ts`로 돌린다: 결과 줄이 나오면 SIGKILL로 끝낸다
   (#1015). 로그는 `desktop/e2e/.work/logs/`.
-- **비용**: 공개 레포라 hosted runner는 무료. 경로 필터, PR마다 `cancel-in-progress`, bun 저장소와 Electron·electron-builder 내려받기 캐시.
+- **비용**: 공개 레포라 hosted runner는 무료. 경로 필터, PR마다 `cancel-in-progress`, bun 저장소와 Electron·electron-builder 다운로드 캐시.
   dev push에는 e2e job만 경로 필터 없이 돈다(PR 필터에서 빠진 `web/src` 변경이 offline·HWP 데스크톱 시험을 깨면 병합 직후에 보인다). 뒤의 병합이 앞의 run을 멈춘다.
 - **실패했을 때**: e2e는 artifact의 html 리포트와 fixture 로그를 본다. dmg는 step summary의 `FAIL` 줄이 설정의 어느 값과 다른지 말한다
   (artifact의 dmg를 열어 본다; 서명이 없으니 우클릭 › 열기). 윈도우는 step summary와 `install-check.log`. 설치 파일이 0이 아닌 코드로 끝나면 만든 electron-builder 버전, sha256, Application 이벤트 로그(`installer-crash-events.txt`)를 남긴다(QA TC-3590). 재시도는 없다: 설치 파일이 죽으면 사람에게도 죽을 수 있다.
@@ -1161,7 +1163,7 @@ job을 계속 기다린다(1이 막는다). 완전히 치우려면 "지우기".
    supervisor가 그 등록을 지운다(job을 받지 않고 끝난 것도). job이 러너 자격 증명을 읽어도 그 job이 끝나면 쓸모가 없다. 1분 안에
    끝나면(업데이트 실패, GitHub 오류) 5분 쉰다. job이 붙인 디스크 이미지도 떼고, 계정의 `/var/folders` 폴더 전체를 지운다.
 
-job 사이에 남는 도구 캐시(setup-bun, setup-go, bun 캐시, 내려받은 actions)는 없다. job-completed hook도 같은 것을 지운다(보조).
+job 사이에 남는 도구 캐시(setup-bun, setup-go, bun 캐시, 다운로드한 actions)는 없다. job-completed hook도 같은 것을 지운다(보조).
 
 **디스크 (disk)**
 
@@ -1198,7 +1200,7 @@ setup.sh는 두 번 검사한다: 관리자의 sudo로 한 번, 그리고 job과
 `trina-mac-…`가 Idle인지 보고 레포 변수 `RELEASE_MAC_RUNNER`를 `trina-mac-release`로 바꾼다. hosted로 돌아가려면 변수를
 `macos-15`(또는 `macos-15-intel`)로 되돌린다. 커밋은 필요 없다.
 
-러너 업데이트: 새 actions/runner가 나오면 일회용 러너가 job마다 스스로 내려받아 업데이트한다(느려질 뿐). setup.sh의
+러너 업데이트: 새 actions/runner가 나오면 일회용 러너가 job마다 스스로 다운로드해 업데이트한다(느려질 뿐). setup.sh의
 `RUNNER_VERSION`·`RUNNER_SHA256`을 새 릴리스로 바꾸고 새 tarball을 받아 setup.sh를 다시 돌리면 그 시간이 없어진다.
 
 로그: `/private/var/log/trina-ci/runner.log`(supervisor와 러너), `/private/var/log/trina-ci/pf.log`.

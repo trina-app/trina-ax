@@ -13,7 +13,12 @@
 # MODE "preview" runs tests/linux/srt-vm-preview.ts: the preview of a dev server through the real gateway and the real
 # mycel-sandbox port-forward (spike S2, attack A26; results in <base>/data/preview-results.json). It needs the static
 # helper at REPO/native/bin/linux-<arch>/mycel-sandbox (native/build.sh, or spike-vm.sh builds it).
-# Usage (repo at REPO with bun install done, bun in /usr/local/bin): scripts/dev-env/srt/vm-check.sh REPO [checks|bench|preview]
+# MODE "teamcli" runs tests/linux/team-cli-vm.ts: team CLI tools' runTool through the run template as the run account
+# (results in <base>/data/tcli-results.json). With TCLI_GH_TOKEN_FILE (a root-only file holding a read-only GitHub
+# token) it also installs and runs the real gh with it, and afterwards looks for the token in every file under <base>,
+# /tmp, /var/tmp, /etc, /run and /var/log, in the journal, and (every 0.2 s while it ran) in every process's environment
+# and command line. The token is never printed; the file is removed at the end.
+# Usage (repo at REPO with bun install done, bun in /usr/local/bin): scripts/dev-env/srt/vm-check.sh REPO [checks|bench|preview|teamcli]
 set -euo pipefail
 REPO=${1:?repo folder}
 MODE=${2:-checks}
@@ -60,6 +65,7 @@ DRIVER=srt-vm.ts; RESULTS=$BASE/data/vm-results.json; WAIT=240
 # the bench: its test server keeps its files in <base>/data (the unit can write there); about 40 min on a t3a.medium
 if [ "$MODE" = bench ]; then DRIVER=srt-vm-bench.ts; RESULTS=$BASE/data/bench-results.json; WAIT=900; fi
 if [ "$MODE" = preview ]; then DRIVER=srt-vm-preview.ts; RESULTS=$BASE/data/preview-results.json; WAIT=120; fi
+if [ "$MODE" = teamcli ]; then DRIVER=team-cli-vm.ts; RESULTS=$BASE/data/tcli-results.json; WAIT=180; fi
 sed -e "s#@ID@#$ID#g" -e "s#@SRV@#$ID#g" -e "s#@BASE@#$BASE#g" -e "s#@PUBKEYS@##; s#@ALLOW_UNSIGNED_ENV@##" \
     -e "s#^ExecStart=.*#ExecStart=$BUN $REPO/tests/linux/$DRIVER#" \
     -e "/^After=/s/ $ID-launcher.service//" -e "/^Wants=/s/ $ID-launcher.service//" \
@@ -72,6 +78,15 @@ systemctl daemon-reload
 
 # ---- 3. the install (it restarts the unit, which runs the checks) ----
 rm -f "$RESULTS"
+TOKFILE=${TCLI_GH_TOKEN_FILE:-}
+PROC_HITS=/root/tcli-proc-hits SCAN_PID=
+if [ "$MODE" = teamcli ] && [ -n "$TOKFILE" ] && [ -s "$TOKFILE" ]; then
+  install -o "$ID" -g "$ID" -m 600 "$TOKFILE" "$BASE/data/tcli-gh-token"
+  : > "$PROC_HITS"
+  # every process's environment and command line, while the runs run: only the names of the files that hold it
+  ( while :; do grep -lsF -f "$TOKFILE" /proc/[0-9]*/environ /proc/[0-9]*/cmdline 2>/dev/null | grep -v "^/proc/$BASHPID/" >> "$PROC_HITS"; sleep 0.2; done ) &
+  SCAN_PID=$!
+fi
 "$REPO/scripts/dev-env/srt/install-srt.sh" --id "$ID"
 if [ "$MODE" = bench ]; then
   echo "vm-check: bench running (up to $((WAIT * 5 / 60)) min); one line per check"
@@ -92,6 +107,28 @@ if [ "$MODE" = bench ]; then
   FAILS=$(jq '[.results[] | select(.pass == false)] | length' "$RESULTS" 2>/dev/null || echo 99)
   grep -qs '"id": "END"' "$RESULTS" || FAILS=$((FAILS + 1))
   echo "vm-check: bench $FAILS failed"
+  [ "$FAILS" = 0 ]; exit
+fi
+if [ "$MODE" = teamcli ]; then
+  echo "vm-check: team CLI checks running (up to $((WAIT * 5 / 60)) min)"
+  for _ in $(seq 1 "$WAIT"); do grep -qs '"id": "\(END\|CRASH\)"' "$RESULTS" && break; systemctl is-active -q "$UNIT" || break; sleep 5; done
+  journalctl -u "$UNIT" --no-pager -o cat | grep -E '^(pass|FAIL|info) ' || true
+  grep -qs '"id": "END"' "$RESULTS" || { journalctl -u "$UNIT" --no-pager | tail -60; echo "vm-check: the team CLI checks did not finish" >&2; }
+  FAILS=$(jq '[.results[] | select(.pass == false)] | length' "$RESULTS" 2>/dev/null || echo 99)
+  grep -qs '"id": "END"' "$RESULTS" || FAILS=$((FAILS + 1))
+  if [ -n "$SCAN_PID" ]; then
+    kill "$SCAN_PID" 2>/dev/null || true
+    # the grep of the scan itself reads the token file by name, never through its environment or argv
+    PROCS=$(sort -u "$PROC_HITS" | tr '\n' ' ')
+    FILES=$(grep -rlsF -f "$TOKFILE" "$BASE" /tmp /var/tmp /etc /run /var/log 2>/dev/null | tr '\n' ' ' || true)
+    JOURNAL=$(journalctl --no-pager -o cat 2>/dev/null | grep -cF -f "$TOKFILE" || true)
+    echo "vm-check: the real token in a process's environment or command line: [${PROCS}]"
+    echo "vm-check: the real token in a file under $BASE, /tmp, /var/tmp, /etc, /run, /var/log: [${FILES}]"
+    echo "vm-check: journal lines with the real token: ${JOURNAL}"
+    [ -z "$PROCS" ] || FAILS=$((FAILS + 1)); [ -z "$FILES" ] || FAILS=$((FAILS + 1)); [ "${JOURNAL:-0}" = 0 ] || FAILS=$((FAILS + 1))
+    rm -f "$TOKFILE" "$PROC_HITS" "$BASE/data/tcli-gh-token"
+  fi
+  echo "vm-check: team CLI $FAILS failed"
   [ "$FAILS" = 0 ]; exit
 fi
 if [ "$MODE" = preview ]; then

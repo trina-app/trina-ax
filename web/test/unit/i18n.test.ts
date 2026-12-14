@@ -189,8 +189,8 @@ describe('translations', () => {
     expect(format('{x}(으)로', {}, 'ko')).toBe('{x}(으)로')
   })
   test('Korean particles after a service name read as it is said: Canva를, Notion을, Gmail이; unknown names by their last letters', () => {
-    expect(translate('ko', 'connectors.mcp.about', { name: 'Canva' })).toBe('Canva를 연결하면 AI가 내 계정으로 대화에서 사용해요.')
-    expect(translate('ko', 'connectors.mcp.about', { name: 'Notion' })).toBe('Notion을 연결하면 AI가 내 계정으로 대화에서 사용해요.')
+    expect(translate('ko', 'connectors.mcp.about', { name: 'Canva' })).toBe('Canva를 연결하면 AI가 내 계정으로 채팅에서 사용해요.')
+    expect(translate('ko', 'connectors.mcp.about', { name: 'Notion' })).toBe('Notion을 연결하면 AI가 내 계정으로 채팅에서 사용해요.')
     expect(translate('ko', 'connectors.mcp.aboutTeam', { name: 'Figma' })).toMatch(/^Figma는 팀이/)
     expect(translate('ko', 'connectors.mcp.aboutTeam', { name: 'Slack' })).toMatch(/^Slack은 팀이/)
     expect(translate('ko', 'notifications.event.integration.templateNamed', { name: 'Gmail' })).toMatch(/^Gmail이 준비됐어요/)
@@ -257,6 +257,8 @@ describe('translations', () => {
       // and the parts of the world that lead a zone's label in Korean when Intl names it in Latin letters (zoneLead AREA)
       'lib/time-zones.ts': /^  ko: \{ (?:'Asia\/Seoul': '서울'|America: '아메리카'),/,
       'lib/teamFiles.ts': /^const (brandFolder|PERSONAL_KO|PERSONAL_WHOLE|KEEP_WORDS) = /,
+      // the chatter hint's word list, matched in what the person types (not screen text; docs/decisions/20261211-comments-under-answers.md)
+      [path.join('components', 'chat', 'Comments.tsx')]: /^const CHATTER = /,
     }
     const files = fs.readdirSync(src, { recursive: true }).map(String).filter((f) => /\.tsx?$/.test(f) && f !== path.join('i18n', 'ko.ts'))
     for (const f of files) {

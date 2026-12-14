@@ -88,12 +88,12 @@ for (const vp of VIEWPORTS) {
       if (!vp.phone) {
         await page.getByTestId('rail-chats').click()
         const panel = page.getByTestId('chats-panel')
-        await expect.poll(() => panel.locator('[data-testid="chats-panel-section"]').evaluateAll((els) => els.map((e) => e.getAttribute('data-section')))).toEqual(['team', 'project', 'dm'])
+        await expect.poll(() => panel.locator('[data-testid="chats-panel-section"]').evaluateAll((els) => els.map((e) => e.getAttribute('data-section')))).toEqual(['project', 'team', 'dm'])
         await expect(panel.locator('[data-testid="chats-panel-section"][data-section="project"]').getByTestId('sidebar-room-row')).toHaveText(['Launch crew'])
         await shot(page, 'projects-group')
       } else {
         await page.goto('/rooms')
-        await expect.poll(() => page.getByTestId('rooms-page').locator('[data-testid="rooms-section"]').evaluateAll((els) => els.map((e) => e.getAttribute('data-section')))).toEqual(['team', 'project', 'dm'])
+        await expect.poll(() => page.getByTestId('rooms-page').locator('[data-testid="rooms-section"]').evaluateAll((els) => els.map((e) => e.getAttribute('data-section')))).toEqual(['project', 'team', 'dm'])
         await shot(page, 'projects-group')
       }
     })

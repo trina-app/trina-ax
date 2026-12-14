@@ -13,7 +13,7 @@ import { reactionWho } from '../lib/rooms'
 import { useMe } from '../store/session'
 import { usePeople } from '../store/people'
 import { useProjectPage } from '../store/projectPage'
-import { Avatar } from './Avatar'
+import { Avatar, type AvatarUser } from './Avatar'
 import { FaceStack, FACES_MAX } from './FaceStack'
 import { GuestTagFor } from './GuestTag'
 
@@ -56,27 +56,32 @@ export function useProjectPeople(p: Pick<Project, 'id' | 'folderPath' | 'inTrash
 }
 
 /** "Mina, Sam, Jo 외 2명": the names a stack's faces stand for, in words */
-export function peopleNames(t: ReturnType<typeof useT>, people: readonly ProjectPerson[]): string {
+export function peopleNames(t: ReturnType<typeof useT>, people: readonly AvatarUser[]): string {
   return reactionWho({ count: people.length, users: people.slice(0, FACES_MAX) }, { sep: t('rooms.nameSep'), more: (list, n) => t('rooms.groupNamesMore', { names: list, n }) })
 }
 
 /**
- * Their faces on one line, 24 px with a ring of the page's colour: 4 and "+N" (on a phone too), each with its name on hover. `onOpen`: the faces are
+ * Their faces on one line, 24 px with a ring of the page's colour: 4 and "+N" (on a phone too), each with its name on hover.
+ * `here` (a chat's header): who has the chat open now, first and ringed in green (FaceStack `here`). `onOpen`: the faces are
  * one button that opens the members dialog, read out as "멤버: Mina, Sam 외 3명"; without it they are only a picture
  * beside words that say how many (the 멤버 line). Nothing for nobody.
  */
-export function PeopleStack({ people, onOpen, testId }: { people: readonly ProjectPerson[]; onOpen?: () => void; testId: string }) {
+export function PeopleStack({ people: all, onOpen, testId, here }: { people: readonly AvatarUser[]; onOpen?: () => void; testId: string; here?: readonly { id: string }[] | null }) {
   const t = useT()
-  if (!people.length) return null
+  if (!all.length) return null
+  const ids = new Set((here ?? []).map((p) => p.id))
+  // who is here first, so their rings show among the first four
+  const people = ids.size ? [...all.filter((p) => ids.has(p.id)), ...all.filter((p) => !ids.has(p.id))] : all
   const names = peopleNames(t, people)
-  const faces = <FaceStack people={people} count={people.length} shown={FACES_MAX} phoneShown={FACES_MAX} size={24} tips testId={testId} />
+  const watching = people.filter((p) => ids.has(p.id))
+  const faces = <FaceStack people={people} count={people.length} shown={FACES_MAX} phoneShown={FACES_MAX} size={24} tips testId={testId} {...(ids.size ? { here: { ids, word: t('chat.here') } } : {})} />
   if (!onOpen) return faces
   return (
     // no-tooltip: each face says its name on hover; the button's words (for screen readers) name all of them. Its name
     // is those words, not an aria-label: the letters on the faces would then not match it
     <button type="button" onClick={onOpen} className="-m-1 flex items-center rounded-full p-1 hover:bg-hover pointer-coarse:min-h-11" data-testid={`${testId}-open`}>
       {faces}
-      <span className="sr-only">{t('projects.peopleLabel', { names })}</span>
+      <span className="sr-only">{t('projects.peopleLabel', { names })}{watching.length ? ` · ${t('chat.hereNames', { names: watching.map((p) => p.name).join(', ') })}` : ''}</span>
     </button>
   )
 }

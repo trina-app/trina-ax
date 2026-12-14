@@ -72,6 +72,9 @@ export const DEFAULT_SETTINGS: TeamSettingsT = {
   googleSignIn: true,
   /** every Google account (auth/google-login-admin.ts googleDomainAllowed) until an admin lists Workspace domains */
   googleSignInDomains: [],
+  /** the team's chat rooms on screen: what a server shows before admin/team-chat.ts wrote the team's own value at its
+   * first start with this build (a new team: hidden) */
+  teamChat: 'shown',
 }
 
 const FIELDS = Object.keys(TeamSettings.shape) as (keyof TeamSettingsT)[]
@@ -184,6 +187,9 @@ export const WEB_ACCESS_CHANGED = { type: 'notice', data: { level: 'info', code:
 /** to guests when an admin changed the largest file a guest may upload: their boxes read the limit again
  * (Me.team.uploadMaxBytes), so a raised limit works without a reload */
 export const GUEST_FILE_LIMIT_CHANGED = { type: 'notice', data: { level: 'info', code: 'guest_file_limit_changed', message: '' } } as const
+/** Realtime notice: the team showed or hid its chat rooms (teamChat). Open windows ask GET /api/me again (Me.team.teamChat)
+ * and the rail, the tabs and every room entry point follow. The message carries nothing. */
+export const TEAM_CHAT_CHANGED = { type: 'notice', data: { level: 'info', code: 'team_chat_changed', message: '' } } as const
 export const SPEECH_CHANGED = { type: 'notice', data: { level: 'info', code: 'speech_changed', message: '' } } as const
 
 /** The team default language alone (cheap: read for every request without a session). */

@@ -6,7 +6,7 @@ import { Plan, setPlanForTests } from '../../server/src/system/limits'
 import { openGuestLinks } from '../../server/src/auth/guest-invites'
 import { authOf } from '../../server/src/auth/service'
 import { ApiFail, addMember, harness, withOwner, type Client, type Harness } from './a-lib'
-import { addGuest, groupChat } from './guest-lib'
+import { addGuest, groupChat, guestInviteCall } from './guest-lib'
 
 setDefaultTimeout(60_000)
 let h: Harness
@@ -14,7 +14,7 @@ afterEach(async () => { setPlanForTests(undefined); await h?.close() })
 
 const plan = (maxGuests: number) =>
   Plan.parse({ format: 1, plan: 'team', maxConcurrency: 3, memoryMiB: 4096, cpuCores: 2, diskGiB: 50, maxActiveMembers: 100, maxGuests })
-const invite = (c: Client, place: { kind: 'room' | 'project'; id: string }) => c.call('POST', '/api/guest-invites', { place })
+const invite = (c: Client, place: { kind: 'room' | 'project'; id: string }) => guestInviteCall(h, c, { place })
 const tokenOf = (inv: { url: string }) => String(inv.url).split('/invite/')[1]!
 const refusal = async (p: Promise<unknown>): Promise<ApiFail | null> => { try { await p; return null } catch (e) { return e as ApiFail } }
 

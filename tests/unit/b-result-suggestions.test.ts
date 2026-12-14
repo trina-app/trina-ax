@@ -1,6 +1,6 @@
 // The one suggestion under a result (docs/DECISIONS.md "X — Lean onboarding"; server/src/onboarding/suggestions.ts):
-// the same person running the same team skill for the 2nd time gets "매주 이 시간에 자동으로 받을까요?" when its work
-// comes back every week (metadata `recurring: weekly`, "S"); a long report-like answer gets nothing (it offered slides
+// the weekly "매주 이 시간에 자동으로 받을까요?" is never picked since docs/decisions/20261209-simple-member-ui.md (Phase 1b),
+// whatever skill ran and however often; a long report-like answer gets nothing (it offered slides
 // until docs/decisions/20261121-remove-slides-offer.md); a suggestion the person closed never comes back for them. The promo video from the intro deck (`deck-video`,
 // docs/DECISIONS.md "D2") is in the contract but never offered while DECK_VIDEO_SUGGESTION is off.
 import { afterEach, expect, test } from 'bun:test'
@@ -12,10 +12,7 @@ import { DECK_ARTIFACT_KEY, DECK_VIDEO_SUGGESTION, ResultSuggestion } from '@myc
 let h: Harness
 afterEach(async () => { await h?.close() })
 
-const AD = 'skills/marketing/ad-copy/SKILL.md'
 const REPORT = 'skills/marketing/weekly-report/SKILL.md'
-/** an old copy of a pack skill that no longer ships (docs/DECISIONS.md "DS3") */
-const TASKS = 'skills/general/meeting-tasks/SKILL.md'
 /** a team skill whose work comes back every week (its metadata says so) */
 const WEEKLY = 'skills/team/weekly-notes/SKILL.md'
 const skillFile = (rel: string, meta: string) => {
@@ -48,44 +45,21 @@ function answer(userId: string, o: { skill?: { path: string; name: string; sourc
 const ask = async (c: { call: (m: string, p: string, b?: unknown) => Promise<any> }, a: { chatId: string; messageId: string }) =>
   (await c.call('GET', `/api/onboarding/suggestion?chatId=${a.chatId}&messageId=${a.messageId}`)).suggestion
 
-test('the same skill a 2nd time: schedule it; not after a failed or a scheduled run, not once a task runs it, never again once closed', async () => {
+test('the same weekly skill a 2nd time, by command or by the tool: no "every week?" line any more (Phase 1b)', async () => {
   const { owner, ownerId, mia } = await setup()
-  // weekly notes: weekly work (its metadata says so)
+  // weekly notes: weekly work (its metadata says so), which got the line before
   skillFile(WEEKLY, '  recurring: weekly\n')
-  const AD = WEEKLY
   const ad = { path: WEEKLY, name: 'weekly-notes' }
-  // the first run: nothing
   expect(await ask(owner, answer(ownerId, { skill: ad }))).toBeNull()
-  // a failed run and a scheduled run do not count as the 2nd
-  expect(await ask(owner, answer(ownerId, { skill: ad, status: 'error' }))).toBeNull()
-  answer(ownerId, { skill: ad, scheduleId: 'sched-1' })
-  // ...but a scheduled run means a task runs it already: take that row out to see the count alone
-  h.ctx.db.query('DELETE FROM turns WHERE schedule_id = ?').run('sched-1')
-  const second = answer(ownerId, { skill: ad })
-  expect(await ask(owner, second)).toEqual({ kind: 'schedule', key: `schedule:${AD}`, skill: { path: AD, name: 'weekly-notes' } })
-  // the skill tool counts as a run too
-  expect((await ask(owner, answer(ownerId, { skill: { ...ad, source: 'tool' } })))?.kind).toBe('schedule')
-  // someone else's 1st run is theirs alone
-  expect(await ask(mia.client, answer(mia.id, { skill: ad }))).toBeNull()
-
-  // a task of theirs that runs "/weekly-notes" already: nothing to suggest
-  const sid = crypto.randomUUID()
-  h.ctx.db.query("INSERT INTO schedules (id, user_id, title, prompt, repeat, time, weekday) VALUES (?, ?, '주간 메모', ?, 'weekly', '09:00', 1)").run(sid, ownerId, '/weekly-notes\n누구: 사람별로')
-  expect(await ask(owner, second)).toBeNull()
-  // "/weekly-notes-old" is another skill's command
-  h.ctx.db.query('UPDATE schedules SET prompt = ? WHERE id = ?').run('/weekly-notes-old', sid)
-  expect((await ask(owner, second))?.kind).toBe('schedule')
-
-  // closed: never again for this person, on any chat; another person still gets it
-  expect((await owner.try('POST', '/api/onboarding/suggestion/dismiss', { key: `schedule:${AD}` })).status).toBe(204)
-  expect((await owner.try('POST', '/api/onboarding/suggestion/dismiss', { key: `schedule:${AD}` })).status).toBe(204)
-  expect(await ask(owner, second)).toBeNull()
   expect(await ask(owner, answer(ownerId, { skill: ad }))).toBeNull()
+  expect(await ask(owner, answer(ownerId, { skill: { ...ad, source: 'tool' } }))).toBeNull()
   answer(mia.id, { skill: ad })
-  expect((await ask(mia.client, answer(mia.id, { skill: ad })))?.kind).toBe('schedule')
+  expect(await ask(mia.client, answer(mia.id, { skill: ad }))).toBeNull()
+  // an older app may still close a schedule key: that still works
+  expect((await owner.try('POST', '/api/onboarding/suggestion/dismiss', { key: `schedule:${WEEKLY}` })).status).toBe(204)
 })
 
-test('a long report-like answer: no slides offer any more, whatever skill ran; the 2nd run of weekly work still gets the schedule', async () => {
+test('a long report-like answer: no slides offer any more, whatever skill ran; the 2nd run of weekly work gets nothing either', async () => {
   const { owner, ownerId } = await setup()
   const long = '## 이번 주\n' + '가'.repeat(4000)
   expect(await ask(owner, answer(ownerId, { content: long }))).toBeNull()
@@ -93,7 +67,7 @@ test('a long report-like answer: no slides offer any more, whatever skill ran; t
   skillFile(WEEKLY, '  recurring: weekly\n')
   const weekly = { path: WEEKLY, name: 'weekly-notes' }
   answer(ownerId, { skill: weekly })
-  expect((await ask(owner, answer(ownerId, { skill: weekly, content: long })))?.kind).toBe('schedule')
+  expect(await ask(owner, answer(ownerId, { skill: weekly, content: long }))).toBeNull()
   // the contract has no such kind, and its key is not one to close
   expect(ResultSuggestion.safeParse({ kind: 'ppt', key: 'ppt' }).success).toBe(false)
   expect((await owner.try('POST', '/api/onboarding/suggestion/dismiss', { key: 'ppt' })).status).toBe(400)
@@ -107,29 +81,6 @@ test('own chats only; keys are checked', async () => {
   expect((await owner.try('GET', '/api/onboarding/suggestion?chatId=nope&messageId=nope')).status).toBe(404)
   for (const key of ['', 'schedule:', 'schedule:shared/x.md', 'other', 'ppt', 'team-skill\nmore']) expect((await owner.try('POST', '/api/onboarding/suggestion/dismiss', { key })).status, key).toBe(400)
   expect((await owner.try('POST', '/api/onboarding/suggestion/dismiss', { key: 'team-skill', extra: 1 })).status).toBe(400)
-})
-
-test('only weekly work: never one-off work such as ad copy; the metadata decides, a file without the line is not weekly (an old pack copy included)', async () => {
-  const { owner, ownerId } = await setup()
-  const twice = (skill: { path: string; name: string }) => { answer(ownerId, { skill }); return answer(ownerId, { skill }) }
-  // ad copy is one-off work: run twice, nothing (its file is not even there)
-  expect(await ask(owner, twice({ path: AD, name: 'ad-copy' }))).toBeNull()
-  // a team skill marked weekly (a meeting-notes skill drafted from the lead's work)
-  const weekly = 'skills/general/juganhoeui-hal-il/SKILL.md'
-  skillFile(weekly, '  recurring: weekly\n')
-  expect((await ask(owner, twice({ path: weekly, name: 'juganhoeui-hal-il' })))?.kind).toBe('schedule')
-  // a quote skill: no line, not a pack skill: nothing
-  const quote = 'skills/general/gyeonjeokseo-sseugi/SKILL.md'
-  skillFile(quote, '')
-  expect(await ask(owner, twice({ path: quote, name: 'gyeonjeokseo-sseugi' }))).toBeNull()
-  // an old copy of the pack's meeting tasks: without the line (an install from before it) nothing, as for any skill
-  // (no pack skill that ships is weekly: docs/DECISIONS.md "DS3"); "no": nothing; with the line: yes
-  skillFile(TASKS, '')
-  expect(await ask(owner, twice({ path: TASKS, name: 'meeting-tasks' }))).toBeNull()
-  skillFile(TASKS, '  recurring: "no"\n')
-  expect(await ask(owner, twice({ path: TASKS, name: 'meeting-tasks' }))).toBeNull()
-  skillFile(TASKS, '  recurring: weekly\n')
-  expect((await ask(owner, twice({ path: TASKS, name: 'meeting-tasks' })))?.kind).toBe('schedule')
 })
 
 test('the promo video from the intro deck: off, so never offered (not under a deck, not under a long one); its key is valid', async () => {

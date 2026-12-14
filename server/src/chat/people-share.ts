@@ -61,6 +61,7 @@ import { PAGE_EVENT_PREFIX } from '../tools/artifact'
 import { pollSrt } from '../devenv/jobs'
 import { devEnvFlag } from '../devenv/setting'
 import { personLocale } from '../files/media-text'
+import { chatTeamFileCount } from './chat-file-grant'
 import { closeFileAsks, copyMade, discardVerified, madeFilesOf, madeState, readVerified, type MadeFile, type VerifiedFile } from './chat-files-share'
 import { chatRootOf, writeChatFolderRules } from '../sync/chat-folder'
 
@@ -96,6 +97,13 @@ function fileNamesOf(ctx: AppContext, f: AudienceFindings, me: string, L: Locale
   return out
 }
 /** The key of a save with `withFiles` that brings nobody new in (a chat already shared): over the files and their bytes. */
+/** The Share dialog's one line, for the chat's creator outside projects: how many files "이 채팅의 파일" lists (everyone
+ * the chat is shared with opens them through it: chat/chat-file-grant.ts). None when there are none, or not asked. */
+const chatFilesLine = (ctx: AppContext, r: { id: string; user_id: string; project_id: string | null }, creator: boolean, asked: boolean | undefined): { chatFiles?: number } => {
+  if (asked === false || !creator || r.project_id) return {}
+  const n = chatTeamFileCount(ctx, r.id, r.user_id)
+  return n > 0 ? { chatFiles: n } : {}
+}
 const filesKeyOf = (ctx: AppContext, userId: string, chatId: string, files: readonly MadeFile[]) =>
   confirmMac(ctx, { kind: 'chat.files', v: 1, userId, chatId, made: madeState(files) })
 
@@ -131,8 +139,10 @@ const groupsOfIn = (db: AppContext['db'], userId: string, groups: readonly strin
 const scheduledRun = (ctx: AppContext, r: Pick<ChatRow, 'id' | 'title_source'>): boolean =>
   r.title_source === 'schedule' || !!ctx.db.query('SELECT 1 FROM turns WHERE chat_id = ? AND schedule_id IS NOT NULL LIMIT 1').get(r.id)
 
-/** GET /api/chats/:id/audience. `a`: the chat as chatFor found it for the caller ('view'). */
-export function chatAudienceView(ctx: AppContext, rt: ChatRuntime, userId: string, a: ChatAccess): ChatAudience {
+/** GET /api/chats/:id/audience. `a`: the chat as chatFor found it for the caller ('view'). `files: false`: a private
+ * chat's files list and its key are not built (the chat's lines and names ask with files=0; reading and hashing every
+ * file the chat made is for the Share dialog only) */
+export function chatAudienceView(ctx: AppContext, rt: ChatRuntime, userId: string, a: ChatAccess, o: { files?: boolean } = {}): ChatAudience {
   const db = ctx.db
   const r = a.row
   const by = rt.store.userRef(r.user_id) ?? { id: r.user_id, name: r.user_id }
@@ -150,7 +160,12 @@ export function chatAudienceView(ctx: AppContext, rt: ChatRuntime, userId: strin
   const roomOut = room ? { room: { ...room, shared: !!sharedRoomOf(r) } } : {}
   if (!isPeopleRow(r)) {
     const events = a.creator && !r.project_id && !r.side_room_id ? chatEventsOf(ctx, r.id, userId, true) : []
-    return { kind: 'private', canEdit: a.creator && !r.project_id && (!r.side_room_id || !!room), by, subjects: [], ...roomOut, ...(events.length ? { events } : {}) }
+    // how many files "이 채팅의 파일" lists, for the dialog's one line: everyone it is shared with opens them through the
+    // chat (chat/chat-file-grant.ts; docs/decisions/20261213-chat-files-follow-membership.md). The made-here list and its
+    // key stay for an older app's copy step (this app no longer offers it)
+    const made = o.files !== false && a.creator && !r.project_id && !r.side_room_id ? madeFilesOf(ctx, r) : []
+    const files = { ...(made.length ? { madeFiles: madeOut(ctx, made, personLocale(db, userId), userId), madeFilesKey: filesKeyOf(ctx, userId, r.id, made) } : {}), ...chatFilesLine(ctx, r, a.creator, o.files) }
+    return { kind: 'private', canEdit: a.creator && !r.project_id && (!r.side_room_id || !!room), by, subjects: [], ...roomOut, ...files, ...(events.length ? { events } : {}) }
   }
   const me = loadPrincipal(db, userId)
   // a group's size, and with a group in it the count, only for the creator and admins (S8)
@@ -181,9 +196,10 @@ export function chatAudienceView(ctx: AppContext, rt: ChatRuntime, userId: strin
     }
   }
   const groups = subjects.some((s) => s.type === 'group')
-  // the creator: the files this chat made in my own folder that are not in the chat yet (the already-shared step)
-  const made = a.creator ? madeFilesOf(ctx, r) : []
-  const files = made.length ? { madeFiles: madeOut(ctx, made, personLocale(db, userId), userId), madeFilesKey: filesKeyOf(ctx, userId, r.id, made) } : {}
+  // the creator: how many files the people here open through the chat (the dialog's one line); the made-here list and
+  // its key for an older app's copy step
+  const made = o.files !== false && a.creator ? madeFilesOf(ctx, r) : []
+  const files = { ...(made.length ? { madeFiles: madeOut(ctx, made, personLocale(db, userId), userId), madeFilesKey: filesKeyOf(ctx, userId, r.id, made) } : {}), ...chatFilesLine(ctx, r, a.creator, o.files) }
   // the people who see it now but me (`mentionable`; the Files screen's restore confirm names them). A group's people only
   // for the creator and admins (S8, as above) and in the groups I am in myself: anyone else sees the creator, the people
   // named and their own groups' people, so the list never says who or how many are in someone else's group
@@ -567,8 +583,9 @@ function planOf(ctx: AppContext, rt: ChatRuntime, userId: string, me: Principal,
   if (added.length || roomAdded) {
     // while 1A is on every conversation is confidential, and a shared chat never is: no new people (removals go on)
     if (safeOpsEnabled() || confidentialChat(db, r.id)) fail('conflict', tr('chatShareSafeOps', locale), { params: { reason: 'safe_ops' } })
-    // nothing may start or run while new people come in (a turn of the private chat would run without the read card)
-    if (rt.activeTurn(r.id) || db.query("SELECT 1 FROM turns WHERE chat_id = ? AND status IN ('queued','running')").get(r.id)) fail('conflict', tr('chatShareBusy', locale), { params: { reason: 'chat_busy' } })
+    // (an answer running or waiting there goes on: the people added get the rest of it live and the whole chat when they
+    // open it; the press is the approval, docs/decisions/20261210-answer-share-just-sends.md. Its turn keeps no private
+    // session once the chat is shared: chat/turn.ts stashSession)
     // only the newly added entries are checked: an existing row of a group the creator left since stays valid
     checkNewSubjects(ctx, me, added, locale)
   }
@@ -592,8 +609,6 @@ export async function previewChatAudience(ctx: AppContext, rt: ChatRuntime, user
   const empty: ShareCheck = { added: 0, memoryAnswers: 0, fileAnswers: 0, accountAnswers: 0, places: [], otherPlaces: false, roomsUnseen: false, unchecked: 0 }
   if (!plan.newPeople.length) return { check: empty, previewKey: '' }
   const x = await findingsFor(ctx, me, plan.r, plan.newPeople, { cache: checkCacheKey(ctx, userId, plan.r.id, plan.before, wanted, plan.newPeople, room) })
-  // someone new would see a room it read but for old answers hidden from them: never shown, as a save says
-  if (x.f.hidden) fail('conflict', tr('chatShareHidden', locale), { params: { reason: 'share_hidden' } })
   return { check: checkOf(ctx, plan.r.id, plan.newPeople.length, x, locale, userId, room ? undefined : { list: body.subjects, added: plan.added, people: plan.newPeople }), previewKey: keyOf(ctx, userId, plan.r.id, wanted, x, plan.before.messages, room ? plan.newPeople : null) }
 }
 
@@ -645,9 +660,10 @@ export async function putChatAudience(ctx: AppContext, rt: ChatRuntime, userId: 
       return { status: 'saved', chat: chatView(rt, userId, r), audience: chatAudienceView(ctx, rt, userId, { ...a, row: r }) }
     }
 
-    // the check, for the people who would start to see it (nothing to check for removals or a group nobody new is in).
-    // A save that brings anyone in carries the key of what they would see now (the preview's, or a confirm's): without
-    // it, or with another state's, nothing is saved and the answer is the check (docs/DECISIONS.md "Share in one press")
+    // what the people who start to see it could not see before, for the record below only: nothing of it asks or
+    // refuses (the press is the approval, docs/decisions/20261210-answer-share-just-sends.md; an older app's key is
+    // ignored). "Share the files too" still carries the key of the files list it showed: a different list is shown
+    // again, never files nobody saw
     let confirm: PutChatAudienceResult | null = null
     let checked: AudienceFindings | null = null
     // the files a "Share with files" copies: the ones the key was made over (checked again at the press, below)
@@ -657,12 +673,14 @@ export async function putChatAudience(ctx: AppContext, rt: ChatRuntime, userId: 
       // (from here on nothing waits: the state read now is the one saved)
       const now = stateOf(ctx, rt.store.chatRow(r.id) ?? fail('not_found'))
       if (!same(now, before)) continue
-      // someone new would see a room it read but for old answers hidden from them: never shown, confirmed or not
-      if (x.f.hidden) fail('conflict', tr('chatShareHidden', locale), { params: { reason: 'share_hidden' } })
-      const key = keyOf(ctx, userId, r.id, wanted, x, before.messages, room ? newPeople : null)
-      if (body.confirmKey !== key) confirm = { status: 'confirm', check: checkOf(ctx, r.id, newPeople.length, x, locale, userId, room ? undefined : { list: body.subjects, added, people: newPeople }), confirmKey: key, reason: body.confirmKey === undefined ? 'unchecked' : 'changed' }
       checked = x.f
-      madeSeen = x.made
+      if (body.withFiles) {
+        // the files list's own key (the dialog's box, from GET …/audience), or a preview's key, which binds the same
+        // files (the room share of a side chat, SideChatShareDialog)
+        const key = filesKeyOf(ctx, userId, r.id, x.made)
+        if (body.confirmKey !== key && body.confirmKey !== keyOf(ctx, userId, r.id, wanted, x, before.messages, room ? newPeople : null)) confirm = { status: 'confirm', check: filesCheck(ctx, x.made, locale, userId), confirmKey: key, reason: body.confirmKey === undefined ? 'unchecked' : 'changed' }
+        madeSeen = x.made
+      }
     } else if (body.withFiles && before.shared) {
       // only removals, and the files: the files' own key
       const made = madeFilesOf(ctx, r)
@@ -709,12 +727,14 @@ export async function putChatAudience(ctx: AppContext, rt: ChatRuntime, userId: 
         // answer is x too: the sharer was told (devAnswers) and pressed Share for the people in this share (in c, so they
         // see it), but what its commands read is not known, so someone who joins later (a new member of a group shared
         // with) misses that answer alone, as with project sharing (share-chat.ts)
-        const notAllIds = checked ? new Set([...checked.unchecked, ...checked.accountAnswers, ...checked.memoryAnswers, ...checked.devAnswers]) : null
-        const allNotAll = checked ? checked.roomsUnseen : !use.known || use.roomsUnseen
+        // an answer still running or waiting when it was shared: what it reads from here on is not in this record
+        const unended = (db.query("SELECT message_id AS m FROM turns WHERE chat_id = ? AND status IN ('queued','running') AND message_id IS NOT NULL").all(r.id) as { m: string }[]).map((x) => x.m)
+        const notAllIds = checked ? new Set([...checked.unchecked, ...checked.accountAnswers, ...checked.memoryAnswers, ...checked.devAnswers, ...unended]) : new Set(unended)
+        const allNotAll = checked ? checked.roomsUnseen || checked.hidden : !use.known || use.roomsUnseen
         const c = [...afterPeople].sort(), sources = [...places.values()]
         const add = db.query('INSERT OR IGNORE INTO shared_answer_reads (message_id, chat_id, reads) VALUES (?, ?, ?)')
         for (const id of use.answers) {
-          const group: ReadGroup = { c, s: sources, ...(allNotAll || notAllIds?.has(id) ? { x: 1 as const } : {}) }
+          const group: ReadGroup = { c, s: sources, ...(allNotAll || notAllIds.has(id) ? { x: 1 as const } : {}) }
           add.run(id, r.id, JSON.stringify([group]))
         }
         audit(db, { actor: userId, action: 'chat.share', target: r.id, detail: { kind: room ? 'room' : 'people', audience: newPeople.length, answers: checked ? new Set([...checked.fileAnswers, ...checked.memoryAnswers, ...checked.accountAnswers]).size : 0, unchecked: checked?.unchecked.length ?? 0, memories: (checked?.memoryAnswers.length ?? 0) > 0, confirmed: body.confirmKey !== undefined } })

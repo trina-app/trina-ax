@@ -67,3 +67,27 @@ test('member (390): the 나 tab has Switch team in the team group, no 팀원 초
   await dialog.getByTestId('dialog-cancel').click()
   await expect(dialog).toHaveCount(0)
 })
+
+// QA 12-11 (the broad walk): the rail cut the team's name to "QA-A…". It takes two lines as the rail's own names do,
+// and the whole name is the logo's tooltip (the owner's menu button and a member's header alike).
+for (const who of [undefined, MEMBER] as const) {
+  test(`${who ? 'member' : 'owner'} (1440): the team's name on the rail is not cut to "QA-A…"; the whole name on hover`, async ({ page }) => {
+    const NAME = 'QA-Acme Korea'
+    // the owner names the team (owner only), then who is looking signs in
+    await start(page, 1440)
+    expect((await page.request.patch('/api/admin/settings', { headers: { 'x-mycel-csrf': '1' }, data: { teamName: NAME } })).ok()).toBeTruthy()
+    if (who) {
+      await page.context().clearCookies()
+      await signIn(page, who)
+    } else await page.reload()
+    const name = page.getByTestId('sidebar-team')
+    await expect(name).toHaveText(NAME)
+    expect(await name.evaluate((el) => el.scrollHeight <= el.clientHeight + 1)).toBe(true)
+    // more than the old one line, at most two
+    const lines = await name.evaluate((el) => Math.round(el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight)))
+    expect(lines).toBeLessThanOrEqual(2)
+    // the whole name on hover (the button's or the header's title)
+    await expect(page.getByTestId('team-menu').or(page.getByTestId('team-header').locator('..')).first()).toHaveAttribute('title', NAME)
+    await page.screenshot({ path: `${process.env.SHOTS_DIR ?? 'test-results'}/rail-team-name-${who ? 'member' : 'owner'}.png`, clip: { x: 0, y: 0, width: 360, height: 200 } })
+  })
+}

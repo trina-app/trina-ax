@@ -261,8 +261,8 @@ describe('hidden rooms count nowhere', () => {
     const m = await mount(<MemoryRouter initialEntries={['/rooms']}><BottomTabs /></MemoryRouter>)
     try {
       expect(m.get('tab-chats-unread').getAttribute('data-ai-waits')).toBeNull()
-      // one conversation (the shown one), the hidden one left out
-      expect(m.get('tab-chats-unread').textContent).toStartWith('1')
+      // the shown DM's 2 messages (what the app icon counts for it), the hidden one's 4 left out
+      expect(m.get('tab-chats-unread').textContent).toStartWith('2')
     } finally { await m.unmount() }
   })
 

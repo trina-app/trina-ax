@@ -7,6 +7,7 @@
 //   @fake {"tool": "read", "args": {...}}    call one of our tools; {"sayResult": true} also says the result,
 //                                            {"sayLength": true} only its length and the start of its last line
 //   @fake {"tool": …, "fromLast": {"arg": "re"}}  an argument copied from the last tool result (its first match)
+//   @fake {"tool": …, "fromLastInt": {"arg": "re"}}  the same as a number: the regex's first group (else the match)
 //   @fake {"tool": …, "followResult": true}  also run the "@fake {…}" directives found in the result (an AI that follows
 //                                            an instruction planted in what a tool returned)
 //   @fake {"sleep": 300}                     wait
@@ -40,6 +41,7 @@
 //   @fake {"sessionNow": true}               write the session file now with the message and no answer (Claude Code's
 //                                            file when a run is stopped mid-answer)
 //   @fake {"loseSession": true}              on --resume: answer "No conversation found" (the stash went bad)
+//   (no directive, the server's continue after a restart: says "resumed=<true|false> " and the <continuation> note)
 //   @fake {"echo": "system" | "message" | "tools" | "toolDescriptions" | "toolSchemas" | "model" | "history" | "resume"}
 //   @fake {"model": "prompt"}               call the model like Claude Code in subscription mode: the per-turn token
 //                                            from the inherited fd (CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR), POST
@@ -573,8 +575,12 @@ if (continuing) {
 const fullMarker = path.join(process.cwd(), '.context-full-once')
 const fullAt = directives.findIndex((d) => d.contextFullOnce)
 if (fullAt >= 0 && fs.existsSync(fullMarker)) directives = directives.slice(fullAt + 1)
+// the server's continue after a restart cut the answer off (chat/restart-resume.ts restartContinuationBlock): says
+// whether it resumed the session, then the note it was given, so a test sees both
+const afterRestart = !directives.length && !continuing && message.includes('<continuation>\nNote from the server') && /because the Trina server (was updated|restarted)/.test(message)
+if (afterRestart) await sayEcho(`resumed=${resumed} ` + message.slice(message.indexOf('<continuation>')))
 // a continuation without its own directives writes nothing (the answer keeps what came before it)
-if (!directives.length && !continuing) await say('echo: ' + (message.split('\n')[0] ?? ''))
+else if (!directives.length && !continuing) await say('echo: ' + (message.split('\n')[0] ?? ''))
 let lastResult = ''
 for (const d of directives) {
   cliAuthText = d.cliAuthText === true
@@ -591,6 +597,7 @@ for (const d of directives) {
     // handle a tool returned into its next call
     const args = { ...(d.args ?? {}) }
     for (const [k, re] of Object.entries((d.fromLast ?? {}) as Record<string, string>)) { const m = new RegExp(re).exec(lastResult); if (m) args[k] = m[0] }
+    for (const [k, re] of Object.entries((d.fromLastInt ?? {}) as Record<string, string>)) { const m = new RegExp(re).exec(lastResult); if (m) args[k] = Number(m[1] ?? m[0]) }
     const r = await tool(d.tool, args, !!d.expectImage, !!d.inspectImages)
     lastResult = r
     if (d.sayResult) await say(r)

@@ -75,7 +75,7 @@ export class BrowserRelay extends CallRelay<BrowserCall, BrowserResult> {
 
   /** Run one browser tool on the window's pane. Never throws: failures come back as ok:false results. `prepare`: the
    * call's arguments made with its callId and deadline (file_upload's tickets), or a refusal (nothing is sent). */
-  async call(o: { userId: string; windowId: string; turnId: string; chatId: string; tool: BrowserCallTool; args: Record<string, unknown>; signal?: AbortSignal; sites?: string[]; office?: string[]; anySite?: true; terminal?: { user: string; alwaysOff?: true; auto?: TerminalAutoVerdict }; run?: { id: string; title: string; here?: true; pageSite?: true }; prepare?: (callId: string, deadline: number) => Record<string, unknown> | string; /** a linked Chrome has not picked the call up after a while (the step says it is waking up) */ onSlow?: () => void; /** a terminal tool's call in a shared chat: its title for the desktop's bar (BrowserCall.shared) */ shared?: { chat: string } }): Promise<BrowserResult> {
+  async call(o: { userId: string; windowId: string; turnId: string; chatId: string; tool: BrowserCallTool; args: Record<string, unknown>; signal?: AbortSignal; sites?: string[]; office?: string[]; anySite?: true; terminal?: { user: string; alwaysOff?: true; auto?: TerminalAutoVerdict }; run?: { id: string; title: string; here?: true; pageSite?: true }; prepare?: (callId: string, deadline: number) => Record<string, unknown> | string; /** a linked Chrome has not picked the call up after a while (the step says it is waking up) */ onSlow?: () => void; /** a terminal tool's call in a shared chat: its title for the desktop's bar, and whether it is solo (BrowserCall.shared) */ shared?: { chat: string; solo?: true } }): Promise<BrowserResult> {
     const callId = uuidv7()
     // a call to a linked Chrome always names its run: the extension keeps each run's tabs apart by it
     if (isChromeWindow(o.windowId) && !o.run) return { callId, ok: false, content: [], error: 'browser_unavailable: no run for this call' }
@@ -111,7 +111,7 @@ export class BrowserRelay extends CallRelay<BrowserCall, BrowserResult> {
       // Auto mode's verdict on a terminal_run (docs/decisions/20261206-terminal-auto-mode.md): the app honours it only in
       // its own Auto mode and below its floors
       ...(o.terminal?.auto && (o.tool === 'terminal_run' || o.tool === 'terminal_write') && !isChromeWindow(o.windowId) ? { auto: { verdict: 'allowed' as const, by: o.terminal.auto.by } } : {}),
-      ...(o.shared && TerminalToolName.safeParse(o.tool).success ? { shared: { chat: o.shared.chat.slice(0, 120) } } : {}),
+      ...(o.shared && TerminalToolName.safeParse(o.tool).success ? { shared: { chat: o.shared.chat.slice(0, 120), ...(o.shared.solo ? { solo: true as const } : {}) } } : {}),
       ...(o.run ? { run: { id: o.run.id.slice(0, 100), title: o.run.title.slice(0, 80), ...(o.run.here ? { here: true as const, ...(o.run.pageSite ? { pageSite: true as const } : {}) } : {}) } } : {}),
     }
     // Auto mode: the verdict this call carries, kept for the app's own check (GET /api/terminal/verdicts/:callId)

@@ -45,6 +45,8 @@ import crypto from 'node:crypto'
 import { folderSharesOf } from '../files/folder-shares'
 import { sweepEntry } from '../devenv/srt/hook-sweep'
 import { readerCheck, shareAbove, shareReaders } from '../files/share-readers'
+import { artifactMarks } from '../artifacts/thumb'
+import { artifactDocsForgotten, artifactDocsMoved, artifactDocsPurged, artifactDocsRestored, artifactDocsTrashed } from '../artifacts/file-life'
 import { fileSharesOf, linkPeopleIn, sharesForgotten, sharesMoved, sharesNarrowedByMove, sharesPurged, sharesRestored, sharesTrashed, type UnsharedByMove } from '../files/shares'
 import { dropPurgedSyncRoots } from '../sync/cleanup'
 import { markPurge } from '../sync/purge-due'
@@ -124,7 +126,7 @@ export interface AiTrashPlan {
 /** delete_files' refusal for a skill root (also TeamFiles.remove's for every AI turn). Only for a skill folder,
  * something in one, or a folder with one in it now: the other folders that hold a skill root by their path get the
  * reason of what they are (AI_TRASH_FOLDER_REFUSAL). */
-export const AI_SKILL_TRASH_REFUSAL = 'a skill folder (skills/, a group\'s, a project\'s or a person\'s own skills: what people\'s AI follows), something in one, or a folder that holds one: skills are not deleted from a chat. The user deletes it on the Files screen or the Skills page'
+export const AI_SKILL_TRASH_REFUSAL = 'a skill folder (skills/, a group\'s, a project\'s or a person\'s own skills: what people\'s AI follows), something in one, or a folder that holds one: skills are not deleted from a chat. The user deletes it in Drive or the Skills page'
 /** Who deletes it where a reason says so: the asker when they may (the owner or an admin; a project's creator for the
  * project), else in general words ("an admin"). Never a person's name (docs/DECISIONS.md "Admins are never named"). */
 const deletes = (mayDelete: boolean, others = 'An admin') => (mayDelete ? 'The user deletes' : `${others} deletes`)
@@ -133,13 +135,13 @@ const deletes = (mayDelete: boolean, others = 'An admin') => (mayDelete ? 'The u
  * page). Each says where it is done and who may do it: `may` is whether the asker may (see `deletes`). */
 export const AI_TRASH_FOLDER_REFUSAL = {
   project: (may: boolean) => `a project's folder, or a folder that holds one: it does not go to the trash from a chat. ${deletes(may, 'Its creator or an admin')} the project on the Projects screen, where a team project's own folder can go to the trash with it`,
-  group: (may: boolean) => `a group's folder, or a folder that holds one (what the group's members share): it does not go to the trash from a chat. ${deletes(may)} it on the Files screen; deleting the group itself keeps its folder`,
-  own: 'the user\'s own personal folder: it never goes to the trash, from a chat or on the Files screen. The files and folders in it can',
-  rule: (may: boolean) => `a folder with its own permissions, or a folder that holds one: it does not go to the trash from a chat. ${deletes(may)} it on the Files screen`,
-  projectsPlace: (may: boolean) => `a folder right in projects/, where a team project keeps its folder and skills: it does not go to the trash from a chat. ${deletes(may)} it on the Files screen`,
-  groupsPlace: (may: boolean) => `a folder right in groups/, where a group keeps its folder and skills: it does not go to the trash from a chat. ${deletes(may)} it on the Files screen`,
+  group: (may: boolean) => `a group's folder, or a folder that holds one (what the group's members share): it does not go to the trash from a chat. ${deletes(may)} it in Drive; deleting the group itself keeps its folder`,
+  own: 'the user\'s own personal folder: it never goes to the trash, from a chat or in Drive. The files and folders in it can',
+  rule: (may: boolean) => `a folder with its own permissions, or a folder that holds one: it does not go to the trash from a chat. ${deletes(may)} it in Drive`,
+  projectsPlace: (may: boolean) => `a folder right in projects/, where a team project keeps its folder and skills: it does not go to the trash from a chat. ${deletes(may)} it in Drive`,
+  groupsPlace: (may: boolean) => `a folder right in groups/, where a group keeps its folder and skills: it does not go to the trash from a chat. ${deletes(may)} it in Drive`,
   /** a folder holding a group, project or rule folder the asker cannot read: which kind it is would say what is there */
-  managed: (may: boolean) => `a group, project or rule folder, or a folder that holds one: it does not go to the trash from a chat. ${deletes(may)} it on the Files screen`,
+  managed: (may: boolean) => `a group, project or rule folder, or a folder that holds one: it does not go to the trash from a chat. ${deletes(may)} it in Drive`,
 }
 
 /** Names the system keeps in a folder (QA 12-03 #28): the file list the AI reads there (`_FILES.md`, file-list/) and
@@ -229,7 +231,10 @@ export class TeamFiles {
     })
     // the caller's own files: which entries are shared (their own people, or through a shared folder above; files/folder-shares.ts)
     const mark = folderSharesOf(this.ctx).entryMarks(user, r.segs)
-    const entries = mark ? items.map((e) => { const m = mark(e.name); return m ? { ...e, shared: m } : e }) : items
+    const marked = mark ? items.map((e) => { const m = mark(e.name); return m ? { ...e, shared: m } : e }) : items
+    // artifacts made from a template (artifacts/thumb.ts): their viewer id, kind and newest version, on this page only
+    const docs = artifactMarks(this.ctx, marked, (rel) => { try { return lstatPinned(path.join(this.root, ...rel.split('/'))) } catch { return null } })
+    const entries = docs.size ? marked.map((e) => { const d = docs.get(e.path); return d ? { ...e, artifact: d } : e }) : marked
     return { path: r.rel, access: rules.access(user, r.segs), entries, nextCursor: start + limit < out.length ? encodeCursor(start + limit) : null }
   }
 
@@ -1007,6 +1012,8 @@ export class TeamFiles {
         if (moved.length) markTeamShares(db, userId, 'moved', moved)
       }
       re('file_versions', 'path')
+      // an artifact's row follows its file (artifacts/file-life.ts)
+      artifactDocsMoved(db, fr.rel, toRel)
       re('file_versions', 'conflict_path')
       // a shared file's link follows it (files/shares.ts)
       sharesMoved(db, fr.rel, toRel)
@@ -1638,6 +1645,7 @@ export class TeamFiles {
       if (isDir) rebaseFolders(db, r.rel, storage)
       // shared files' links wait in the trash with them (files/shares.ts)
       sharesTrashed(db, r.rel, id)
+      artifactDocsTrashed(db, r.rel, id)
       // the team projects of this folder and below go with it: nobody reads them until it comes back, the owner and admins
       // manage them (chat/projects.ts canSeeProject, mayManageProject), and they follow it when it is restored. A project already marked keeps the
       // folder trashed first. Personal projects are their person's in the trash too.
@@ -1766,14 +1774,14 @@ export class TeamFiles {
     if (segs.length === 0 || fold(segs[0]!) === fold(PRODUCT.systemDir)) return 'the team root and the system folder never go to the trash'
     if (segs.some((x) => fold(x) === '.attachments')) return 'chat attachments (.attachments) go with their chats, not to the trash'
     if (fold(segs[0]!) === 'users' && segs.length >= 2 && segs[1] !== user.id) return 'another person\'s folder'
-    if (isDir && segs.length === 1) return `a top-level folder never goes to the trash from a chat; ${manager ? 'the user deletes' : 'an admin deletes'} it on the Files screen`
+    if (isDir && segs.length === 1) return `a top-level folder never goes to the trash from a chat; ${manager ? 'the user deletes' : 'an admin deletes'} it in Drive`
     if (aiSkillPath(rel)) return AI_SKILL_TRASH_REFUSAL
     if (isDir && chatFolderAt(this.ctx.db, rel)) return 'a chat\'s synced folder (or one that holds it): who can open it follows that chat, and it is not moved or deleted by hand'
     // a folder by what it is: a project's, a group's, the person's own, a rule folder, one that holds a skill root
     const folder = isDir ? this.aiFolderRefusal(user, rules, segs) : null
     if (folder) return folder
-    if (segs.some((x) => x.startsWith('.'))) return 'a hidden item; the user deletes it on the Files screen'
-    if (instructionFile(rel)) return 'an instruction file (CLAUDE.md, AGENTS.md, GEMINI.md, SKILL.md: what an AI follows); the user deletes it on the Files screen'
+    if (segs.some((x) => x.startsWith('.'))) return 'a hidden item; the user deletes it in Drive'
+    if (instructionFile(rel)) return 'an instruction file (CLAUDE.md, AGENTS.md, GEMINI.md, SKILL.md: what an AI follows); the user deletes it in Drive'
     // a file is never a rule folder; asked as before all the same
     if (this.managedInside(rules, rel)) return AI_TRASH_FOLDER_REFUSAL.rule(manager)
     if (this.fx.managed?.managerOf(segs) || this.fx.managed?.heldBelow(segs)) return 'a plugin\'s folder, or one that holds it: an admin turns the plugin off in Admin > Plugins'
@@ -1939,7 +1947,7 @@ export class TeamFiles {
     for (const f of found) if (!uniq.has(key(f.r.rel))) uniq.set(key(f.r.rel), f)
     const all = [...uniq.values()]
     const listed = all.filter((f) => !all.some((g) => g !== f && g.isDir && key(f.r.rel).startsWith(key(g.r.rel) + '/')))
-    const tooMany = `more than ${max} files and folders (everything inside a folder counts), so nothing was moved to the trash. Ask the user to delete fewer at once, or to delete it on the Files screen`
+    const tooMany = `more than ${max} files and folders (everything inside a folder counts), so nothing was moved to the trash. Ask the user to delete fewer at once, or to delete it in Drive`
     let total = 0
     const items: AiTrashItem[] = []
     const lost = new Set<string>(), noRestore = new Set<string>(), others = new Set<string>()
@@ -1954,7 +1962,7 @@ export class TeamFiles {
         const full = `${f.r.rel}/${e.rel}`
         const segs = segsOf(full)
         const no = aiSkillPath(full) ? AI_SKILL_TRASH_REFUSAL : segs.at(-1)!.normalize('NFC').toLowerCase() === '.attachments' ? 'it holds chat attachments (.attachments)'
-          : instructionFile(full) ? `it holds an instruction file (${full}); the user deletes it on the Files screen` : this.fx.managed?.managerOf(segs) ? 'it holds a plugin\'s folder' : null
+          : instructionFile(full) ? `it holds an instruction file (${full}); the user deletes it in Drive` : this.fx.managed?.managerOf(segs) ? 'it holds a plugin\'s folder' : null
         if (no) return { refused: [{ path: f.r.rel, error: no }] }
       }
       const aud = this.aiAudience(rules, user.id, f.r.segs)
@@ -2494,6 +2502,7 @@ export class TeamFiles {
           .run(r.rel, t.original_path, t.id)
         back = this.projectsBack(t, r.rel)
         sharesRestored(this.ctx.db, t.id, t.original_path, r.rel)
+        artifactDocsRestored(this.ctx.db, t.id, t.original_path, r.rel)
         teamFs.rename(this.root, src, r.abs)
       })()
     } else {
@@ -2501,6 +2510,7 @@ export class TeamFiles {
       // .system/trash is on the team folder's volume: a rename, never a copy
       installRenamed(this.root, r.segs, src)
       sharesRestored(this.ctx.db, t.id, t.original_path, r.rel)
+      artifactDocsRestored(this.ctx.db, t.id, t.original_path, r.rel)
     }
     this.ctx.db.query('UPDATE trash_items SET restored_at = ? WHERE id = ?').run(new Date().toISOString(), id)
     this.hookSafe(userId, r.abs)
@@ -2593,6 +2603,7 @@ export class TeamFiles {
       dropPurgedSyncRoots(this.ctx, ids)
     }
     sharesPurged(db, t.id)
+    artifactDocsPurged(db, t.id)
     db.query('DELETE FROM trash_items WHERE id = ?').run(t.id)
   }
 
@@ -2727,6 +2738,7 @@ export class TeamFiles {
     const db = this.ctx.db
     const under = "(path = ? OR substr(path, 1, length(?) + 1) = ? || '/')"
     sharesForgotten(db, prefix)
+    artifactDocsForgotten(db, prefix)
     let versions = 0
     for (const v of db.query(`SELECT id, storage_path FROM file_versions WHERE ${under}`).all(prefix, prefix, prefix) as { id: string; storage_path: string | null }[]) {
       if (v.storage_path?.startsWith(`${PRODUCT.systemDir}/history/`)) teamFs.unlink(this.root, path.join(this.root, ...v.storage_path.split('/')), { missingOk: true })

@@ -28,3 +28,15 @@ export type UploadHow = 'input' | 'chooser' | 'drop'
 export function uploadOrder(how: 'auto' | UploadHow | undefined): UploadHow[] {
   return how && how !== 'auto' ? [how] : ['input', 'chooser', 'drop']
 }
+
+/** file_upload goes on only while the page is still the origin it was allowed for: scheme, host and port (an https
+ * page that moved to http on the same host, or to another port, gets nothing) */
+export function sameOrigin(a: string, b: string): boolean {
+  try {
+    const x = new URL(a)
+    const y = new URL(b)
+    return x.origin !== 'null' && x.origin === y.origin
+  } catch {
+    return false
+  }
+}

@@ -68,10 +68,13 @@ async function start() {
   actions.append(no, button(t('askOnce'), 'once', id), button(t('askAlways'), 'always', id, v.kind === 'loopback' ? undefined : 'primary'))
   parts.push(actions)
   if (v.all) {
-    // all sites here: a quiet link with its reason (another profile allows all sites: said so; the hint can come from
-    // any program of this user, so it adds words, never weight) and the banking exception
+    // all sites here: a full-size button on its own row under the three, never the pushed one (the owner, 2026-12-11:
+    // the quiet link was far too small to see and hit), with its reason (another profile allows all sites: said so;
+    // the hint can come from any program of this user, so it adds words, never weight) and the banking exception
     if (v.allFirst) parts.push(el('p', t('askAllHint'), 'note'))
-    parts.push(button(v.allFirst ? t('askAllToo') : t('askAll'), 'all', id, 'link'), el('p', t('localBankNote'), 'note'))
+    const all = el('div', undefined, 'actions')
+    all.append(button(v.allFirst ? t('askAllToo') : t('askAll'), 'all', id))
+    parts.push(all, el('p', t('localBankNote'), 'note'))
   }
   app.replaceChildren(...parts)
   // not Allow: someone typing in the browser when the window appears must not press it by Enter

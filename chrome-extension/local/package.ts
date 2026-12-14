@@ -101,15 +101,9 @@ export async function macApp(identity: string): Promise<string> {
   writeFileSync(join(app, 'Contents', 'Info.plist'), infoPlist(EXTENSION_VERSION))
   const tmp = mkdtempSync(join(os.tmpdir(), 'trina-app-'))
   try {
-    // the icon: the app icon in the sizes macOS wants
-    const set = join(tmp, 'icon.iconset')
-    mkdirSync(set)
-    const src = join(ROOT, 'editions', 'trina', 'branding', 'logo', 'app-icon-1024.png')
-    for (const s of [16, 32, 128, 256, 512]) {
-      await $`/usr/bin/sips -z ${s} ${s} ${src} --out ${join(set, `icon_${s}x${s}.png`)}`.quiet()
-      await $`/usr/bin/sips -z ${s * 2} ${s * 2} ${src} --out ${join(set, `icon_${s}x${s}@2x.png`)}`.quiet()
-    }
-    await $`/usr/bin/iconutil -c icns ${set} -o ${join(app, 'Contents', 'Resources', 'icon.icns')}`.quiet()
+    // the icon: the desktop app's (desktop/build-resources/icon.icns, Apple's iconutil from the macOS grid tile;
+    // editions/trina/branding/logo/make.py), not the full-bleed store square resized here
+    cpSync(join(ROOT, 'desktop', 'build-resources', 'icon.icns'), join(app, 'Contents', 'Resources', 'icon.icns'))
     const c = join(tmp, 'launcher.c')
     writeFileSync(c, LAUNCHER_C)
     await $`/usr/bin/clang -arch arm64 -arch x86_64 -mmacosx-version-min=11.0 -O2 -Wall -o ${join(app, 'Contents', 'MacOS', APP_NAME)} ${c}`.quiet()

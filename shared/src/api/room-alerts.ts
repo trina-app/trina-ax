@@ -38,6 +38,9 @@ export const RoomAlertSettings = z.object({
   /** a notification on the computer shows the message's first line (NotificationPreferences.messagePreview); older
    * servers omit it (the generic line) */
   messagePreview: z.boolean().optional(),
+  /** my notices go to my Slack DM (NotificationPreferences.delivery 'slack' with a linked account): the app rings and
+   * shows no notification for them (one place only). Older servers omit it. */
+  slackDelivery: z.boolean().optional(),
 })
 export type RoomAlertSettings = z.infer<typeof RoomAlertSettings>
 

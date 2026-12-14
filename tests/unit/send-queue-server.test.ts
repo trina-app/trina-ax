@@ -8,9 +8,12 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { QUEUE_ITEMS_MAX, type Attachment, type ChatQueue, type MessageStatus } from '@mycel/shared/api'
 import { HttpError } from '../../server/src/http/errors'
-import { combine, combinedClientId, combinedTyped, SendQueue, type QueueSend } from '../../server/src/chat/send-queue'
+import { combine, combinedClientId, combinedReply, combinedTyped, SendQueue, type QueueSend } from '../../server/src/chat/send-queue'
 
 const MIGRATION = fs.readFileSync(path.join(import.meta.dir, '../../server/migrations/482_b_chat_send_queue.sql'), 'utf8')
+// a waiting message's quote and mentions (migration 484): its lines for this table
+const QUEUE_484 = fs.readFileSync(path.join(import.meta.dir, '../../server/migrations/484_b_chat_people_messages.sql'), 'utf8')
+  .split('\n').filter((l) => l.startsWith('ALTER TABLE chat_queued_messages')).join('\n')
 const CHAT = '0190a000-0000-7000-8000-000000000001'
 const OTHER = '0190a000-0000-7000-8000-000000000002'
 const from = { sessionId: 's1', clientKind: 'web', windowId: null }
@@ -23,6 +26,7 @@ function setup(o: { busy?: boolean; legacyAhead?: (chatId: string, userId: strin
   db.exec('CREATE TABLE chats (id TEXT PRIMARY KEY)')
   db.query('INSERT INTO chats (id) VALUES (?), (?)').run(CHAT, OTHER)
   db.exec(MIGRATION)
+  db.exec(QUEUE_484)
   const events: { to: string; chatId: string; queue: ChatQueue }[] = []
   const changed: string[] = []
   const sent: QueueSend[] = []
@@ -350,4 +354,33 @@ describe('server send queue', () => {
     // uploads stop at 50 in all
     expect(() => fresh.q.add(CHAT, 'alice', { id: id(), content: 'u-more', upload: true }, from)).toThrow(HttpError)
   })
+})
+
+test('combine: a message that quotes another goes in a send of its own; the send carries its quote and everyone mentioned', () => {
+  const at = '2026-12-10T00:00:00.000Z'
+  const A = { kind: 'message' as const, id: '0190d000-0000-7000-8000-000000000001' }
+  const B = { kind: 'people' as const, id: '0190d000-0000-7000-8000-000000000002' }
+  const m = (content: string, o: { replyTo?: typeof A | typeof B; mentions?: string[] } = {}) => ({ id: id(), content, attachments: [], createdAt: at, ...o })
+  const items = [m('one', { replyTo: A, mentions: ['bob'] }), m('two', { replyTo: A, mentions: ['carol', 'bob'] }), m('three', { replyTo: B }), m('four')]
+  const first = combine(items)
+  expect(first.take.map((i) => i.content)).toEqual(['one', 'two'])
+  expect(combinedReply(first.take)).toEqual({ replyTo: A, mentions: ['bob', 'carol'] })
+  expect(combine(items.slice(2)).take.map((i) => i.content)).toEqual(['three'])
+  expect(combine(items.slice(3)).take.map((i) => i.content)).toEqual(['four'])
+  expect(combinedReply(items.slice(3))).toEqual({})
+})
+
+test('combinedReply: mentions of several messages together stay within a send\'s limit, and that send goes', async () => {
+  const { SendMessageBody, ROOM_MENTIONS_MAX } = await import('@mycel/shared/api')
+  const at = '2026-12-10T00:00:00.000Z'
+  const people = (from: number) => Array.from({ length: 30 }, (_, i) => `user-${from + i}`)
+  // three messages of 30 mentions each, 90 different people: more than one send may carry
+  const take = [0, 30, 60].map((n) => ({ id: id(), content: `m${n}`, attachments: [], createdAt: at, mentions: people(n) }))
+  const r = combinedReply(take)
+  expect(r.mentions).toHaveLength(ROOM_MENTIONS_MAX)
+  expect(r.mentions!.slice(0, 3)).toEqual(['user-0', 'user-1', 'user-2'])
+  // the send body the queue makes from them passes the send route's check
+  const body = { content: 'all of them', attachmentIds: [], clientMessageId: combinedClientId(take), ...r }
+  expect(SendMessageBody.safeParse(body).success).toBe(true)
+  expect(SendMessageBody.safeParse({ ...body, mentions: [...people(0), ...people(30)] }).success).toBe(false)
 })

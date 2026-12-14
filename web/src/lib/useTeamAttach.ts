@@ -5,15 +5,25 @@ import { useT } from '../i18n'
 import { useChats } from '../store/chats'
 import { useMe } from '../store/session'
 import { toast } from '../store/ui'
+import { isPhone, openOnAi, stackNow } from './screenHistory'
 import { setPanelExpanded } from './sidePanel'
 import { addToCurrentChat, askAiAbout, currentChatTarget, type AttachResult } from './teamAttach'
+
+/** On a phone, the chat the screen on show was opened from: the entry right under it in the tab's stack when that is a
+ * chat (a file opened from a message), else null; undefined on a computer (teamAttach.currentChatTarget). */
+export function phoneCameFrom(): string | null | undefined {
+  if (!isPhone()) return undefined
+  const m = /^\/c\/([^/?#]+)/.exec(stackNow()?.below?.p ?? '')
+  return m ? decodeURIComponent(m[1]!) : null
+}
 
 export function useTeamAttach() {
   const t = useT()
   const navigate = useNavigate()
   const userId = useMe()?.user.id ?? '-'
   const chats = useChats((s) => s.chats)
-  const target = currentChatTarget(userId)
+  const cameFrom = phoneCameFrom()
+  const target = currentChatTarget(userId, cameFrom)
   // its name when the list knows it; a draft ("new", "project:<id>") or a chat the list has not loaded (a project's)
   // has none, and the menu says "Add to current chat" instead of a made-up "Untitled" (QA TC-5744)
   const title = !target || target === 'new' || target.startsWith('project:') ? null : chats.find((c) => c.id === target)?.title?.trim() || null
@@ -28,11 +38,11 @@ export function useTeamAttach() {
     // the chat the files go to must show: a big side panel (lib/sidePanel.ts) goes back side by side first
     addToChat: (paths: string[]) => {
       setPanelExpanded(false)
-      void addToCurrentChat(userId, paths, navigate)?.then(report)
+      void addToCurrentChat(userId, paths, navigate, cameFrom)?.then(report)
     },
     askAi: (paths: string[]) => {
       setPanelExpanded(false)
-      void askAiAbout(paths, navigate).then((r) => !r.added && report(r))
+      void askAiAbout(paths, (to) => openOnAi(navigate, userId, to)).then((r) => !r.added && report(r))
     },
   }
 }

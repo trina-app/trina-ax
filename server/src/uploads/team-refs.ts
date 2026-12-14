@@ -265,6 +265,8 @@ export class TeamFileRefs {
     const row = this.row(id)
     if (!row || row.user_id !== userId) throw new HttpError('not_found')
     if (this.ctx.db.query('SELECT 1 FROM messages WHERE chat_id = ? AND instr(attachments, ?) > 0 LIMIT 1').get(row.chat_id, id)) return { trashed: false }
+    // (a people message of the chat carries it: chat/people-messages.ts)
+    if (this.ctx.db.query('SELECT 1 FROM chat_people_messages WHERE chat_id = ? AND instr(attachments, ?) > 0 LIMIT 1').get(row.chat_id, id)) return { trashed: false }
     const uploaded = this.ctx.db.query("SELECT 1 FROM file_events WHERE path = ? AND user_id = ? AND action = 'upload' AND json_extract(detail, '$.attachment') = ? AND json_extract(detail, '$.chatId') = ? LIMIT 1")
       .get(row.path_at_attach, userId, id, row.chat_id)
     // another reference to the very file (someone attached it from the folder meanwhile, this person in another chat,
@@ -282,11 +284,13 @@ export class TeamFileRefs {
     return { trashed }
   }
 
-  /** References never sent in a message, older than a week (the composer was closed without sending). */
+  /** References never sent in a message (to Trina, or to the people of a shared chat), older than a week (the composer
+   * was closed without sending). */
   sweep(now = Date.now()): number {
     const before = new Date(now - UNSENT_TTL_MS).toISOString()
     const gone = this.ctx.db.query(`SELECT r.id FROM team_file_refs r WHERE r.created_at < ?
-      AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.chat_id = r.chat_id AND instr(m.attachments, r.id) > 0)`).all(before) as { id: string }[]
+      AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.chat_id = r.chat_id AND instr(m.attachments, r.id) > 0)
+      AND NOT EXISTS (SELECT 1 FROM chat_people_messages p WHERE p.chat_id = r.chat_id AND instr(p.attachments, r.id) > 0)`).all(before) as { id: string }[]
     const del = this.ctx.db.query('DELETE FROM team_file_refs WHERE id = ?')
     for (const g of gone) { del.run(g.id); this.follower.forget(g.id) }
     return gone.length

@@ -141,6 +141,16 @@ jobs:
           umask 077
           printf '%s\n' "$P8" > "$RUNNER_TEMP/AuthKey.p8"
           echo "APPLE_API_KEY=$RUNNER_TEMP/AuthKey.p8" >> "$GITHUB_ENV"
+      # Touch ID passkeys (desktop/src/common/passkeys.ts): the Developer ID provisioning profile that allows the keychain
+      # group. Optional: without it the app is built as before and offers no passkey (docs/RELEASE-CI.md "Mac app")
+      - name: Provisioning profile for Touch ID passkeys (optional)
+        env:
+          PROFILE: ${{ secrets.MAC_DEVELOPER_ID_PROFILE_BASE64 }}
+        run: |
+          if [ -z "$PROFILE" ]; then echo "::warning::secret MAC_DEVELOPER_ID_PROFILE_BASE64 is not set: this Mac app offers no Touch ID passkey"; exit 0; fi
+          umask 077
+          printf '%s' "$PROFILE" | base64 --decode > "$RUNNER_TEMP/devid.provisionprofile"
+          echo "MAC_DEVID_PROVISIONING_PROFILE=$RUNNER_TEMP/devid.provisionprofile" >> "$GITHUB_ENV"
       - name: Build, sign and notarize the app (dmg + update zip + latest-mac.yml)
         env:
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
@@ -160,7 +170,7 @@ jobs:
         if: always()
         run: |
           if [ -n "$CSC_KEYCHAIN" ]; then security delete-keychain "$CSC_KEYCHAIN" || true; fi
-          rm -f "$RUNNER_TEMP/AuthKey.p8" "$RUNNER_TEMP/devid.p12"
+          rm -f "$RUNNER_TEMP/AuthKey.p8" "$RUNNER_TEMP/devid.p12" "$RUNNER_TEMP/devid.provisionprofile"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release-mac

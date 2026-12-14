@@ -9,11 +9,10 @@ Todo lo relacionado con su propia cuenta está a un clic: su foto abajo de la ba
 
 Haga clic en su foto abajo de la barra de la izquierda. En un teléfono, abra la pestaña **Yo**.
 
-![El menú de la cuenta: su nombre, nombre de usuario y rol, luego Mostrarme como ausente, Establecer su estado, Configuración y Cerrar sesión](../../images/settings/account-menu.webp "El menú de la cuenta")
+![El menú de la cuenta: su nombre, nombre de usuario y rol, luego Establecer su estado, Configuración y Cerrar sesión](../../images/settings/account-menu.webp "El menú de la cuenta")
 
 | Elemento | Qué hace |
 |---|---|
-| **Mostrarme como ausente** | Los demás le ven como ausente hasta que lo vuelva a cambiar |
 | **Establecer su estado** | Un estado corto con un emoji, que aparece junto a su nombre |
 | **Configuración** | Abre la ventana Configuración, en su perfil |
 | **Cerrar sesión** | Termina esta sesión |
@@ -101,6 +100,69 @@ Los canales están en **Solo menciones** salvo que lo cambie; las conversaciones
 mensajes**. Con **Solo menciones**, un mensaje nuevo pone el nombre de la conversación en negrita pero no suma ningún
 número, ni en la lista, ni en **Chats**, ni en el icono de la app; un mensaje que le menciona muestra **@** y cuenta. Con
 **Desactivadas**, el número es gris y no cuenta en ningún sitio.
+
+## Verificación en dos pasos
+
+El propietario y los administradores confirman que son ellos antes de cambiar la configuración del equipo, para que una
+contraseña robada no baste para cambiar quién tiene acceso a qué. A los miembros nunca se les pide, y al iniciar sesión
+tampoco: ni al registrarse, ni durante la primera configuración, ni al conectar la primera IA del equipo. En los equipos
+alojados por Trina está siempre activada. En un servidor que su empresa gestiona por su cuenta, lo decide quien lo
+gestiona ([`MYCEL_ADMIN_STEP_UP`](../../reference/environment.md)).
+
+### Cuándo se le pide
+
+- **Al abrir Administración.** La primera vez en un dispositivo, en lugar de la página aparece una tarjeta: **Confirme
+  que es usted antes de cambiar la configuración del equipo**. Al confirmar, se abre la página.
+- **Al cambiar una configuración del equipo desde otro lugar**, por ejemplo al añadir un programa para todos o al cambiar
+  su propia contraseña (solo propietario y administradores). Primero aparece la misma tarjeta y después lo intenta de
+  nuevo.
+- **Una vez por dispositivo cada 30 días.** Tras una comprobación, ese navegador o esa app no vuelve a preguntar durante
+  30 días. En un ordenador que usan otras personas, marque **Es un ordenador compartido (preguntar de nuevo la próxima
+  vez)**.
+
+### Formas de confirmar
+
+| Forma | Qué hace |
+|---|---|
+| **Usar una llave de acceso** | Toque el sensor de huellas, mire a la cámara o introduzca el bloqueo de pantalla (Touch ID, Face ID, Windows Hello), o use un teléfono cercano o una llave de seguridad. La primera vez, la llave de acceso se crea en ese mismo toque (con su contraseña una vez si es su primera forma). |
+| **Enviarme un código por mensaje de texto** | En los equipos alojados por Trina, cuando la tarjeta lo ofrece. Elija su país, escriba su número como lo marcaría en su país e introduzca el código de 6 dígitos que Google le envía. |
+| **Usar una app de autenticación** | En **Otras formas**. Escanee el código QR con Google Authenticator o Microsoft Authenticator y escriba el código de 6 dígitos que muestra. |
+| **Confirmar con Google** | En **Otras formas**, en un navegador web. Cuenta cuando su cuenta de Google usa su propia verificación en dos pasos. |
+| **Usar un código de recuperación** | Justo después de su primera forma se muestran diez códigos, una sola vez: cópielos, descárguelos o imprímalos. Cada uno sirve una vez. |
+
+Una llave de acceso pertenece al dispositivo o al gestor de contraseñas que la creó y a la dirección de este equipo. Si el
+dispositivo o la app que usa no puede crear una, la tarjeta empieza por la siguiente forma. Tras varios códigos
+erróneos, los códigos esperan unos minutos; los códigos de recuperación y las demás formas siguen funcionando, igual que
+el resto de la app.
+
+### Gestionar sus formas
+
+**Configuración › Seguridad y dispositivos › Verificación en dos pasos** (propietario y administradores) muestra lo que
+tiene:
+
+- **Llaves de acceso**: cada una con su nombre y cuándo se usó por última vez, con **Quitar**. **Añadir** crea otra.
+- **Mensaje de texto**: su número como "•••• 1234", con **Cambiar número** y **Quitar**.
+- **App de autenticación**: **Añadir** o **Quitar**.
+- **Verificación en dos pasos de Google**: cuenta por sí sola cuando inicia sesión con Google y Google pide su propio
+  segundo paso.
+- **Códigos de recuperación**: cuántos quedan, y **Crear códigos nuevos** (los anteriores dejan de funcionar).
+- **Dispositivos de confianza**: los dispositivos que ahora no preguntan, y **Olvidar todos**.
+
+Tenga más de una forma, para que perder el teléfono nunca le deje fuera de Administración. Añadir una forma le pide
+confirmar de nuevo si su última comprobación fue hace más de 10 minutos. Quitar una forma termina los dispositivos de
+confianza que esa forma aprobó: la próxima vez vuelven a preguntar. Si una llave de acceso o su número es la única forma
+que tiene, añada otra antes de quitarla.
+
+### Si ha perdido todas sus formas
+
+Puede seguir iniciando sesión y usar todo excepto Administración.
+
+- **Un administrador:** pídaselo al propietario del equipo. En **Administración › Miembros e invitaciones**, el
+  propietario abre el menú de su fila, elige **Restablecer la verificación en dos pasos** e introduce su contraseña. Sus
+  formas, códigos de recuperación y dispositivos de confianza se eliminan y se cierra su sesión en todas partes; la
+  próxima vez que abra Administración, configurará una forma nueva.
+- **El propietario:** en un equipo alojado por Trina, contacte con el soporte del alojamiento; comprueban que es usted
+  antes de restablecer nada. En un servidor que gestiona su empresa, pídaselo a quien lo gestiona.
 
 ## Eliminar su cuenta
 

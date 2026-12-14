@@ -4,6 +4,7 @@
 import { MoreHorizontal } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { MENU_EDGE } from '../rooms/MenuButton'
+import { unscaledRect } from '../../lib/popoverFit'
 import { IconButton } from '../ui'
 import { ConnectionRow } from './ConnectionRow'
 
@@ -43,7 +44,7 @@ export function CardMenu({ label, items, testId }: { label: string; items: CardM
   // measured before it paints: where it would be with no shift, moved in when that is off a side of the window
   useLayoutEffect(() => {
     if (!open || !menu.current) { setShift(0); return }
-    const r = menu.current.getBoundingClientRect()
+    const r = unscaledRect(menu.current)
     setShift(cardMenuShift(r.left, r.width, document.documentElement.clientWidth))
   }, [open])
   const menuItems = () => [...(box.current?.querySelectorAll<HTMLElement>('[role="menuitem"]:not([disabled])') ?? [])]
@@ -71,7 +72,7 @@ export function CardMenu({ label, items, testId }: { label: string; items: CardM
         <MoreHorizontal size={16} aria-hidden />
       </IconButton>
       {open && (
-        <div ref={menu} role="menu" aria-label={label} style={shift ? { transform: `translateX(${shift}px)` } : undefined} className="absolute right-0 z-30 mt-1 w-max max-w-[min(20rem,calc(100vw-2rem))] min-w-40 rounded-xl border border-line bg-surface p-1 shadow-lg" data-testid={`${testId}-items`}>
+        <div ref={menu} role="menu" aria-label={label} style={shift ? { transform: `translateX(${shift}px)` } : undefined} className="absolute right-0 z-30 mt-1 w-max max-w-[min(20rem,calc(100vw-2rem))] min-w-40 rounded-xl border border-line-soft bg-surface p-1 shadow-pop animate-pop-in" data-testid={`${testId}-items`}>
           {items.map((it) => (
             <button key={it.testId} type="button" role="menuitem" disabled={it.disabled}
               className={`block w-full rounded-lg px-3 py-1.5 text-left text-sm hover:bg-hover focus:bg-hover focus:outline-none disabled:opacity-50 ${it.danger ? 'text-danger' : ''}`}

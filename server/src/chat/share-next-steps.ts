@@ -3,11 +3,10 @@
 // call and never build an offer themselves:
 //
 //   fixesAfterPost      after a post went to a room: the people there who cannot open a linked file that did not go as
-//                       a copy, or a file the text came from (the "N people can't see some of the sources" line, when
-//                       the source is a file). "Let them view" when the sender may share it, else "Ask <owner>".
-//                       Sources that are not files (a room, a connected service, an earlier conversation) get nothing:
-//                       their warning stays as it was, and content that used answers hidden from a member is still
-//                       never sent (chat/answer-share.ts, answer_share_hidden). When post_to_room's card was shown,
+//                       a copy, or a file the text came from. "Let them view" when the sender may share it, else
+//                       "Ask <owner>". Sources that are not files (a room, a connected service, an earlier
+//                       conversation) get nothing (docs/decisions/20261210-answer-share-just-sends.md: the send is the
+//                       person's own). When post_to_room's card was shown,
 //                       its yes already gave "Let them view" (fileGapsOf + ShareFixes.viewPlan before the card,
 //                       docs/decisions/20261117-post-to-room-one-card.md): what is left here is "Ask <owner>" and
 //                       people that grant could not reach.
@@ -22,7 +21,6 @@ import type { StepFix } from '@mycel/shared/api'
 import { accessRouteFor, folderAccess, nameOf, routeWords } from '../files/access-routes'
 import { shareFixesOf } from '../files/share-fixes'
 import { fileSharesOf } from '../files/shares'
-import { readSharedFolder } from './grant-reads'
 import { tr } from './i18n'
 import { findPeople } from '../rooms/reader'
 import type { PreparedShare } from './answer-share'
@@ -102,26 +100,6 @@ function fileLinksCant(exec: Exec, body: string, roomId: string): { id: string; 
  * the room cannot open each (a file the sender may share is the room check's own line). */
 export function grantedLinksCant(exec: Exec, body: string, roomId: string): { name: string; missing: string[] }[] {
   try { return fileLinksCant(exec, body, roomId).filter((g) => g.byGrant).map((g) => ({ name: g.name, missing: g.missing })) } catch { return [] }
-}
-
-/** When the post's "sources" are files shared with the sender (a grant read: chat/grant-reads.ts grantOnly): how many
- * of the room's members (not the sender) cannot open one of them: the files read through a share in this answer and
- * the shared files the text links. The file's owner and anyone who can open it are not counted, so the sources line
- * and the file line say the same number. Null when no such file is known, or the chat read inside a folder shared with
- * the sender (the room check's own count stands). */
-export function grantSourceCant(exec: Exec & { files?: { grantReadPaths?: ReadonlySet<string> } }, body: string, roomId: string): number | null {
-  try {
-    // a shared folder was read too: its people are not counted here, so the room check's count stands (QA TC-4482)
-    if (readSharedFolder(exec)) return null
-    const ctx = exec.rt.ctx
-    const shares = fileSharesOf(ctx)
-    const ids = new Set<string>()
-    for (const p of exec.files?.grantReadPaths ?? []) { const s = shares.liveRow(p); if (s) ids.add(s.id) }
-    for (const g of fileLinksCant(exec, body, roomId)) if (g.byGrant) ids.add(g.id)
-    if (!ids.size) return null
-    const members = (ctx.db.query('SELECT user_id FROM room_members WHERE room_id = ? AND user_id <> ?').all(roomId, exec.spec.userId) as { user_id: string }[]).map((r) => r.user_id)
-    return members.filter((u) => [...ids].some((id) => shares.open(u, id).kind !== 'open')).length
-  } catch { return null }
 }
 
 /** The teammates `refs` name, when each names exactly one (a name that matches several, a group, or nobody is left

@@ -99,23 +99,27 @@ function lastOpenChat(userId: string): string | null {
   return lastChat && lastChat.userId === userId ? lastChat.chatId : null
 }
 
-/** "Ask AI about this": a new chat with the files attached. */
+/** "Ask AI about this": a new chat with the files attached. `navigate` takes it to 트리나's tab (a phone in 드라이브
+ * switches to it: useTeamAttach, screenHistory.openOnAi). */
 export function askAiAbout(paths: string[], navigate: (to: string) => void): Promise<AttachResult> {
   const r = sendToComposer('new', paths)
   navigate(newChatPath())
   return r
 }
 
-/** Where "Add to current chat" goes: the composer on screen, else the last chat opened (null: nowhere). A draft id
- * ("new", "project:<id>") means a chat that is not created yet. */
-export const currentChatTarget = (userId: string): string | null => composerOnScreen() ?? lastOpenChat(userId)
+/** Where "Add to current chat" goes: the composer on screen, else the chat the person came from (null: nowhere). A
+ * draft id ("new", "project:<id>") means a chat that is not created yet. `cameFrom`, on a phone (useTeamAttach): the
+ * chat right under the screen in its stack, or null, never one left earlier on another screen (phone review 12-11: a
+ * file opened from 드라이브 offered a chat made hours before). Without it (a computer, whose file screen sits beside
+ * the chats): the last chat opened in this tab. */
+export const currentChatTarget = (userId: string, cameFrom?: string | null): string | null => composerOnScreen() ?? (cameFrom !== undefined ? cameFrom : lastOpenChat(userId))
 
 /** "Add to current chat": into the composer on screen, or into the last chat opened (which is then shown). Resolves
  * once the server has taken (or refused) the files; null when there is no chat to add to. */
-export function addToCurrentChat(userId: string, paths: string[], navigate: (to: string) => void): Promise<AttachResult> | null {
+export function addToCurrentChat(userId: string, paths: string[], navigate: (to: string) => void, cameFrom?: string | null): Promise<AttachResult> | null {
   const here = composerOnScreen()
   if (here) return sendToComposer(here, paths)
-  const chat = lastOpenChat(userId)
+  const chat = currentChatTarget(userId, cameFrom)
   if (!chat) return null
   const r = sendToComposer(chat, paths)
   navigate(`/c/${chat}`)

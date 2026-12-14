@@ -81,16 +81,29 @@ async function asks(t: TerminalHost, call: ReturnType<typeof run>) {
 }
 
 describe('the turn-start report', () => {
-  test("this computer's own mode; in 자동 the folder's name and its remotes, credentials out", () => {
+  test("this computer's own mode and, in every mode, the chat folder's name (never its path) and that one is linked", () => {
     const { t } = setup()
-    expect(t.autoTurn('team', 'A', { callId: 'x', chatId: 'chat1', user: 'A' }).turn).toEqual({ mode: 'ask' })
+    const shop = { name: 'shop', remotes: [] as string[], visibility: 'unknown' as const }
+    // 매번 묻기 too: the AI is told the chat's folder on this computer (the folder chip; chat/prompt.ts chatFolderLine)
+    expect(t.autoTurn('team', 'A', { callId: 'x', chatId: 'chat1', user: 'A' }).turn).toEqual({ mode: 'ask', folder: shop, chatFolder: 'linked' })
     t.setAutoMode('team', 'A', 'auto')
-    expect(t.autoTurn('team', 'A', { callId: 'x', chatId: 'chat1', user: 'A' }).turn).toEqual({ mode: 'auto', folder: { name: 'shop', remotes: [], visibility: 'unknown' } })
+    expect(t.autoTurn('team', 'A', { callId: 'x', chatId: 'chat1', user: 'A' }).turn).toEqual({ mode: 'auto', folder: shop, chatFolder: 'linked' })
+    // a chat not on screen: its folder is not known here
+    expect(t.autoTurn('team', 'A', { callId: 'x', chatId: 'chat2', user: 'A' }).turn).toEqual({ mode: 'auto' })
     // another person, or a call that names nobody: 매번 묻기
     expect(t.autoTurn('team', 'A', { callId: 'x', chatId: 'chat1', user: 'B' }).turn).toEqual({ mode: 'ask' })
     expect(t.autoTurn('team', 'A', { callId: 'x', chatId: 'chat1' }).turn).toEqual({ mode: 'ask' })
     t.setAutoMode('team', 'A', 'ask')
     expect(t.autoMode('team', 'A')).toBe('ask')
+  })
+
+  test('no folder linked, or the linked one gone: said, with no name', () => {
+    const { t, folder } = setup()
+    const s = (t as unknown as { saved: { projects: Record<string, string> } }).saved
+    rmSync(folder, { recursive: true, force: true })
+    expect(t.autoTurn('team', 'A', { callId: 'x', chatId: 'chat1', user: 'A' }).turn).toEqual({ mode: 'ask', chatFolder: 'missing' })
+    delete s.projects['team/p1']
+    expect(t.autoTurn('team', 'A', { callId: 'x', chatId: 'chat1', user: 'A' }).turn).toEqual({ mode: 'ask', chatFolder: 'none' })
   })
 })
 
@@ -163,7 +176,7 @@ describe('the order of a run', () => {
     t.setAutoMode('team', 'A', 'auto')
     flags.set(folder, ['src/app.ts'])
     const ask = await asks(t, run('npm run build', VERDICT))
-    expect(ask?.why).toBe('pulled')
+    expect(ask?.pulled).toEqual(['src/app.ts'])
   })
   test('no verdict in 자동 (an older or self-hosted server): the card', async () => {
     const { t } = setup()
@@ -400,7 +413,7 @@ describe('the security review of #1179', () => {
     expect((await p).prompt).toEqual({ allow: true })
     // the run that follows still asks the received-code question
     const ask = await asks(t, run('npm run build'))
-    expect(ask?.why).toBe('pulled')
+    expect(ask?.pulled).toEqual(['src/app.ts'])
     const outside = t.aiPrompt('team', 'A', { callId: 'pr-c', chatId: 'chat1', turnId: TURN, tool: 'terminal_prompt', args: { command: 'cat ../../x' }, user: 'A' })
     const o = await press(t, false)
     expect(o.risk).not.toBeNull()

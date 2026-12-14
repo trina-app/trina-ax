@@ -6,9 +6,11 @@
 // from every subframe before its scripts run (an artifact must not leak data over WebRTC, which CSP doesn't cover).
 import { app, shell, type Session, type WebContents } from 'electron'
 import { opendir, realpath, stat } from 'node:fs/promises'
+import { phoneCheckSubframe } from '@mycel/shared/phone-check-frames'
 import { originOf } from '../common/address'
 import { FolderGrants, PICKABLE_BLOCKED_ROOTS, refusedFolderReason, restrictedFolderAction, type FolderCheck, type FolderRequest, type FolderSystem } from '../common/folder-access'
 import { isOwnUiUrl } from '../common/trust'
+import { webAuthnAccount } from '../common/passkeys'
 
 /** Permissions the team page may ask for (voice input, notifications, copy button, fullscreen video). The folder
  * window ('fileSystem') has rules of its own: common/folder-access.ts. */
@@ -105,6 +107,18 @@ export function hardenAppSession(ses: Session, allowedOrigins: () => readonly st
     return allowedOrigins().includes(requestingOrigin) && PAGE_PERMISSIONS.has(permission)
   })
   ses.setDevicePermissionHandler(() => false)
+  // Touch ID found more than one passkey for the page (common/passkeys.ts): the team page's own step-up gets one of the
+  // person's, anything else is cancelled. Electron cancels the request when nobody answers, so this always calls back.
+  ses.on('select-webauthn-account', (_e, d, callback) => {
+    let id: string | undefined
+    try {
+      const frame = d.frame
+      id = webAuthnAccount({ relyingPartyId: d.relyingPartyId, accounts: d.accounts, frameUrl: frame?.url ?? null, topFrame: !!frame && frame.parent === null }, allowedOrigins())
+    } catch {
+      id = undefined // the frame went away meanwhile
+    }
+    callback(id)
+  })
   // a folder Chromium's blocklist refuses: the page's pick settles only when the callback is called, so it always is
   ses.on('file-system-access-restricted', (_e, d, callback) => {
     let decided: Promise<'allow' | 'deny' | 'tryAgain'>
@@ -144,6 +158,11 @@ export async function guardAppView(wc: WebContents, allowedOrigins: () => readon
     const url = e.url
     if (url === 'about:srcdoc' || url === 'about:blank' || /^(blob|data):/i.test(url)) return
     if (allowedOrigins().includes(originOf(url))) return
+    // the admin step-up's text message: the hosting service's phone-check page framed by the team page, and Google's
+    // reCAPTCHA frames inside it (shared/src/phone-check-frames.ts); told by the frame's parent
+    let parentUrl: string | null = null
+    try { parentUrl = e.frame?.parent?.url ?? null } catch { /* the frame went away meanwhile */ }
+    if (phoneCheckSubframe(url, parentUrl, allowedOrigins())) return
     // an artifact / preview frame trying to leave: stop it (the page shows its own notice)
     e.preventDefault()
   })

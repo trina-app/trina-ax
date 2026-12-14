@@ -14,6 +14,7 @@ import { API, CSRF_HEADER, uuidv7 } from '@mycel/shared/api'
 import { startHarness, type Harness, type TestSocket } from '../lib/b-harness'
 import { oldProject } from '../lib/legacy-project'
 import { waitFor } from '../lib/wait'
+import { seedReply } from '../lib/thread-seed'
 import { setHiddenAnswersCutover } from '../../server/src/chat/shared-answers'
 
 setDefaultTimeout(120_000)
@@ -60,6 +61,10 @@ async function hit(who: Who, p: string, init?: RequestInit): Promise<{ status: n
 /** wait until the chat has no turn, so the next send is not refused as busy */
 const idle = () => waitFor(() => !h.rt().activeTurn(chatId), { timeoutMs: 30_000 })
 
+/** an old reply of alice's under the answer (a send is threads_closed now; tests/lib/thread-seed.ts) */
+const oldReply = (text: string) => seedReply(h.ctx.db, { chatId, rootId: answerId, authorId: 'alice', content: text })
+/** a 409 other than threads_closed is no answer this table expects */
+const closedOr = async (p: Promise<{ status: number; text: string }>) => { const r = await p; return r.status === 409 && !r.text.includes('"threads_closed"') ? { status: -409, text: r.text } : r }
 type Row = { route: string; run: (who: Who) => Promise<{ status: number; text: string }>; allow: Who[]; deny: Partial<Record<Who, number>> }
 /** the reading routes: everyone in the audience, nobody else */
 const reads = (): Row[] => [
@@ -72,7 +77,9 @@ const reads = (): Row[] => [
   { route: 'POST /api/chats/:id/seen', run: (w) => hit(w, `/api/chats/${chatId}/seen`, J({})), allow: ['alice', 'bob', 'carol'], deny: { dana: 404, erin: 404 } },
   // threads on AI answers (chat/threads.ts threadAccess): the chat's audience, the one 404 for everyone else
   { route: 'GET /api/chats/:id/messages/:messageId/thread', run: (w) => hit(w, `/api/chats/${chatId}/messages/${answerId}/thread`), allow: ['alice', 'bob', 'carol'], deny: { dana: 404, erin: 404 } },
-  { route: 'POST /api/chats/:id/messages/:messageId/thread', run: (w) => hit(w, `/api/chats/${chatId}/messages/${answerId}/thread`, J({ text: `reply by ${w}`, clientId: cm() })), allow: ['alice', 'bob', 'carol'], deny: { dana: 404, erin: 404 } },
+  // threads are read-only (docs/decisions/20261210-shared-chat-group-chat.md "Rule, replies"): everyone in it passes the
+  // gate and gets 409 threads_closed (another 409 reason counts as a failure here), everyone else the one 404
+  { route: 'POST /api/chats/:id/messages/:messageId/thread', run: (w) => closedOr(hit(w, `/api/chats/${chatId}/messages/${answerId}/thread`, J({ text: `reply by ${w}`, clientId: cm() }))), allow: [], deny: { alice: 409, bob: 409, carol: 409, dana: 404, erin: 404 } },
   { route: 'GET /api/chats (list)', run: async (w) => { const r = await hit(w, `/api/chats?projectId=${projectId}`); return r.text.includes(chatId) ? r : { status: 404, text: r.text } }, allow: ['alice', 'bob', 'carol'], deny: { dana: 404, erin: 404 } },
 ]
 /** the writing routes, one person at a time */
@@ -86,8 +93,8 @@ const writes = (): Row[] => [
   { route: 'POST /api/attachments/team-file', run: (w) => hit(w, '/api/attachments/team-file', J({ chatId, path: 'projects/falcon/plan.md' })), allow: ['alice', 'bob', 'carol'], deny: { dana: 404, erin: 404 } },
   // a read mark on a reply alice just wrote: the audience; a reply's delete: its author or a moderator (alice made the
   // chat; carol may edit the project as an admin member), bob 403, the rest the one 404
-  { route: 'POST /api/chats/:id/messages/:messageId/thread/read', run: async (w) => { const r = JSON.parse((await hit('alice', `/api/chats/${chatId}/messages/${answerId}/thread`, J({ text: 'to read', clientId: cm() }))).text); return hit(w, `/api/chats/${chatId}/messages/${answerId}/thread/read`, J({ upTo: r.id })) }, allow: ['alice', 'bob', 'carol'], deny: { dana: 404, erin: 404 } },
-  { route: 'DELETE /api/chats/:id/thread-replies/:replyId', run: async (w) => { const r = JSON.parse((await hit('alice', `/api/chats/${chatId}/messages/${answerId}/thread`, J({ text: 'to delete', clientId: cm() }))).text); return hit(w, `/api/chats/${chatId}/thread-replies/${r.id}`, { method: 'DELETE', headers: { [CSRF_HEADER]: '1' } }) }, allow: ['alice', 'carol'], deny: { bob: 403, dana: 404, erin: 404 } },
+  { route: 'POST /api/chats/:id/messages/:messageId/thread/read', run: async (w) => { const r = oldReply('to read'); return hit(w, `/api/chats/${chatId}/messages/${answerId}/thread/read`, J({ upTo: r.id })) }, allow: ['alice', 'bob', 'carol'], deny: { dana: 404, erin: 404 } },
+  { route: 'DELETE /api/chats/:id/thread-replies/:replyId', run: async (w) => { const r = oldReply('to delete'); return hit(w, `/api/chats/${chatId}/thread-replies/${r.id}`, { method: 'DELETE', headers: { [CSRF_HEADER]: '1' } }) }, allow: ['alice', 'carol'], deny: { bob: 403, dana: 404, erin: 404 } },
   // into the project folder (uploads/shared-chat.ts): who may write it; bob only reads it (403 shared_upload_read_only)
   { route: 'POST /api/uploads (computer file)', run: (w) => { const f = new FormData(); f.set('chatId', chatId); f.set('file', new File(['x'], 'x.txt', { type: 'text/plain' })); return hit(w, '/api/uploads', { method: 'POST', headers: { [CSRF_HEADER]: '1' }, body: f }) }, allow: ['alice', 'carol'], deny: { bob: 403, dana: 404, erin: 404 } },
   { route: 'POST /api/chats/:id/branch', run: (w) => hit(w, `/api/chats/${chatId}/branch`, J({ messageId: answerId })), allow: ['alice', 'bob', 'carol'], deny: { dana: 404, erin: 404 } },
@@ -263,7 +270,7 @@ describe('an existing private chat shared later', () => {
     }
   })
 
-  test('only its creator may ask; the check names nobody; nothing is shared without the key; then the audience sees it, erin and dana never', async () => {
+  test('only its creator may share; the question (ask) names nobody and nothing it used; nothing is shared without its key; then the audience sees it, erin and dana never', async () => {
     // alice's private chat, moved into the project, that read her own folder
     const own = (await h.api('alice').call(API.createChat, { body: {} })).id
     await h.api('alice').call(API.updateChat, { params: { id: own }, body: { projectId } })
@@ -278,10 +285,11 @@ describe('an existing private chat shared later', () => {
       expect(x.text.includes(PRIVATE)).toBe(false)
       expect((await hit(w, `/api/chats/${own}/messages`)).status).toBe(404)
     }
-    // alice: a confirm that names her own folder and nobody (its audience: bob and carol, not the owner who is no member)
-    const ask = await hit('alice', `/api/chats/${own}/share`, J({}))
+    // alice, from the title menu (ask): the one question, how many and nothing else (its audience: bob and carol, not
+    // the owner who is no member); what the chat used never asks (docs/decisions/20261210-answer-share-just-sends.md)
+    const ask = await hit('alice', `/api/chats/${own}/share`, J({ ask: true }))
     const c = JSON.parse(ask.text)
-    expect(c).toMatchObject({ status: 'confirm', audience: 2, check: { added: 2, fileAnswers: 1 } })
+    expect(c).toEqual({ status: 'confirm', audience: 2, confirmKey: c.confirmKey })
     expect(NAMES.filter((n) => ask.text.includes(n))).toEqual([])
     expect(ask.text.includes(PRIVATE)).toBe(false)
     expect(ask.text.includes('todo.md')).toBe(false)

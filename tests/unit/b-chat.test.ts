@@ -433,7 +433,7 @@ describe('tools', () => {
       const chat = await newChat()
       const r = await ask(h, alice, 'alice', chat.id, fake({ echo: 'tools' }, { say: ' | ' }, { tool: 'web_fetch', args: { url: 'https://example.com' }, sayResult: true }))
       // set_title: the first message of a new chat (chat/title.ts)
-      expect(r.done.content.split(' | ')[0]).toBe('ask_user,change_folder_access,change_project_members,connect_service,delete_files,edit,edit_files,find_skills,forget,glob,grep,list,looking_at,move_skill,my_folders,post_to_room,read,remember,room_file,room_read,rooms,save_room_file,search_chats,set_title,share_folder,share_with_person,shared_with_me,skill,skill_files,stop_sharing,todo_write,trina_docs,web_fetch,who_can_open,write')
+      expect(r.done.content.split(' | ')[0]).toBe('ask_user,change_folder_access,change_project_members,connect_service,create_project,delete_files,edit,edit_files,find_skills,forget,glob,grep,list,looking_at,move_skill,my_folders,post_to_room,read,remember,room_file,room_read,rooms,save_room_file,search_chats,set_title,share_folder,share_with_person,shared_with_me,skill,skill_files,stop_sharing,todo_write,trina_docs,web_fetch,who_can_open,write')
       expect(r.done.content).toContain(`fetched https://example.com for alice in ${chat.id}`)
       const audit = h.ctx.db.query("SELECT tool, ok FROM tool_events WHERE turn_id = ? AND tool = 'web_fetch'").all(r.started.turnId)
       expect(audit).toEqual([{ tool: 'web_fetch', ok: 1 }])
@@ -885,8 +885,9 @@ describe('restart recovery', () => {
     const was = mk(chat.id, 'running', 'old')
     const q = mk(chat2.id, 'queued', fake({ say: 'requeued ok' }))
     h.rt().recover()
-    const m = (await h.api('alice').call(API.listMessages, { params: { id: chat.id } })).items.at(-1) as Message
-    expect(m).toMatchObject({ id: was.a, status: 'error', content: 'half' })
+    // (its answer goes on under it as a new turn: chat/restart-resume.ts, answers-survive-updates.test.ts)
+    const m = (await h.api('alice').call(API.listMessages, { params: { id: chat.id } })).items.find((x) => x.id === was.a) as Message
+    expect(m).toMatchObject({ id: was.a, status: 'error', content: 'half', cutOff: 'restart' })
     expect(m.error?.code).toBe('unavailable')
     expect((db.query('SELECT status FROM turns WHERE id = ?').get(was.t) as { status: string }).status).toBe('interrupted')
     const d = await alice.next('message.done', (f) => f.data.messageId === q.a, 20_000)

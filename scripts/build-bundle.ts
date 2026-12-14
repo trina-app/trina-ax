@@ -212,12 +212,14 @@ export const LINUX_ROOT_COPIES = ['native/mycel-safeops', 'bin/pandoc'] as const
 /** native/bin/linux-<arch>/ programs that go to app/<v>/root/ (installed root-owned into <base>/root/) */
 export const LINUX_ROOT_NATIVE = ['mycel-bootstrap', 'mycel-launcher', 'mycel-sandbox', 'mycel-ctl'] as const
 /** scripts/dev-env/srt files the server kit carries (root/dev-env-srt/): the install files of the image's stage */
-export const LINUX_DEV_ENV_SRT_FILES = ['install-srt.sh', 'uninstall-srt.sh', 'package.json', 'package-lock.json', 'run-wrap', 'stdio-bridge.mjs', 'put-unit-helper.sh', 'srt-full.mjs', 'devenv.rules.in', 'devenv.slice.in', 'devenv-run.service.in', 'README.md', 'node-libs.package.json', 'node-libs.package-lock.json'] as const
+export const LINUX_DEV_ENV_SRT_FILES = ['install-srt.sh', 'uninstall-srt.sh', 'package.json', 'package-lock.json', 'run-wrap', 'stdio-bridge.mjs', 'put-unit-helper.sh', 'srt-full.mjs', 'srt-tool.mjs', 'devenv.rules.in', 'devenv.slice.in', 'devenv-run.service.in', 'README.md', 'node-libs.package.json', 'node-libs.package-lock.json'] as const
 /** repository scripts -> app/<v>/root/<name> (scripts/linux/* are scripts/install-linux.sh's helpers) */
 export const LINUX_ROOT_SCRIPTS: readonly (readonly [string, string])[] = [
   ['scripts/linux/account.sh', 'mycel-account'],
   ['scripts/linux/set-claude-token.sh', 'set-claude-token'],
   ['scripts/linux/safe-fs.sh', 'safe-fs.sh'],
+  // the engines' download and checks: install-linux.sh sources it, `mycel-ctl update` runs it to stage a new pin
+  ['scripts/linux/engines.sh', 'engines.sh'],
   ['scripts/linux/apparmor-bwrap.in', 'apparmor-bwrap.in'],
   ['scripts/macos/codex-catalog.mjs', 'codex-catalog.mjs'],
   // the one list of system packages and programs and its reader (scripts/system/; install-linux.sh sources it, and

@@ -122,8 +122,9 @@ export function AiAllowances({ folded = false, bridge = browserSettingsBridge() 
       {/* a phone's page with the other parts: this list's own heading, like theirs */}
       {folded && <h3 className="mb-1 text-title-sm font-semibold" data-testid="allowances-part">{t('allowances.part')}</h3>}
       <p className="mb-3 text-sm text-muted">{t('allowances.desc')}</p>
-      {/* auto mode (docs/decisions/20261125-auto-mode.md): the switch and the cards it approved; hidden where it is off */}
-      {!folded && <AutoModeSettings />}
+      {/* auto mode (docs/decisions/20261125-auto-mode.md): the switch and the cards it approved; hidden where it is off.
+          On a phone too: without the AI picker this is where Auto is turned on (docs/decisions/20261209-simple-member-ui.md) */}
+      <AutoModeSettings />
       {error && <ErrorNote onRetry={() => void load()}>{error}</ErrorNote>}
       {!items && !error && <Skeleton lines={2} />}
       {items && !items.length && !deviceRows.length && !rules.length && (

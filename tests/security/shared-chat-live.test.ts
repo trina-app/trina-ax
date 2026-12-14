@@ -14,6 +14,7 @@ import { FakeServices, MCP_KEY } from '../lib/fake-services'
 import { integrationsOf } from '../../server/src/integrations/connections/service'
 import { stopTurnsIn } from '../../server/src/chat/runtime'
 import { LIVE_VIEWERS_MS } from '../../server/src/chat/live-answer'
+import { strictSharedChats } from '../lib/strict-shared'
 
 setDefaultTimeout(90_000)
 const fake = (...ds: unknown[]) => ds.map((d) => '@fake ' + JSON.stringify(d)).join('\n')
@@ -26,6 +27,8 @@ const ws: Record<string, TestSocket> = {}
 let projectId: string
 beforeAll(async () => {
   h = await startHarness({ name: 'sec-shared-chat-live', askUserTimeoutMs: 4000, stallTimeoutMs: 60_000 })
+  // the strict shared-chat rules are the subject here (a chat only one person wrote in: tests/unit/g-solo-chat.test.ts)
+  strictSharedChats(h.ctx.db)
   h.ctx.db.query("INSERT INTO users (id, username, name, role) VALUES ('gina', 'gina', 'Gina Han', 'member')").run()
   addTestPerson('gina', { id: 'gina', name: 'Gina Han', role: 'member', locale: 'en' })
   for (const u of ['alice', 'bob', 'gina', 'erin', 'carol']) { ws[u] = await h.ws(u); await ws[u]!.next('hello') }

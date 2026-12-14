@@ -77,7 +77,9 @@ test('drafts of a chat box are written only where their base goes with them', ()
   walk(src)
   // the box itself, the reload guard, the unsent sends, the app-draft helper; rooms, room threads and the side chat keep
   // their own drafts (JSON under their own keys, the person's text only)
-  const allowed = ['components/chat/Composer.tsx', 'lib/reload-guard.ts', 'lib/unsentChats.ts', 'lib/provenance.ts', 'lib/localData.ts', 'store/rooms.ts', 'components/chat/ChatThreadPanel.tsx', 'components/rooms/SideChatPanel.tsx']
+  const allowed = ['components/chat/Composer.tsx', 'lib/reload-guard.ts', 'lib/unsentChats.ts', 'lib/provenance.ts', 'lib/localData.ts', 'store/rooms.ts', 'components/chat/ChatThreadPanel.tsx', 'components/rooms/SideChatPanel.tsx',
+    // a group chat's "to Trina / to people" switch, kept per chat with the drafts (no text)
+    'lib/groupChat.ts']
   const writers = files.filter((f) => /\bwriteDraft\(/.test(fs.readFileSync(f, 'utf8'))).map((f) => path.relative(src, f)).filter((f) => !allowed.includes(f))
   expect(writers).toEqual([])
   // the side chat's send and the box's answer name where their text came from by type: no bare string

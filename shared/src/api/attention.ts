@@ -104,6 +104,20 @@ export function roomLightsDot(r: CountedRoomFields & Partial<Pick<Room, 'hidden'
 
 type CountedChat = MarkedChat & Pick<Chat, 'id'>
 type CountedRoom = Parameters<typeof roomWantsMe>[0]
+
+/** The rooms' part of the one count n (attentionCount): a room that wants me (roomWantsMe) adds its row's number at 모든
+ * 메시지 (a DM or group chat by default: each unread message, at least 1 for a mention in a thread only), and 1 at
+ * 멘션만. The 대화방 mark on the rail and the phone tab shows this number, so it is the icon's number for the rooms
+ * (docs/decisions/20261211-rooms-mark-counts-like-icon.md: it counted conversations while the icon counted messages). */
+export function roomsCount(rooms: readonly (CountedRoomFields & Partial<Pick<Room, 'hidden'>>)[]): number {
+  let n = 0
+  for (const r of rooms) {
+    // roomWantsMe's rule (not hidden, roomCounts `counts`), for callers whose rooms may leave `mentioned` out
+    const c = roomCounts(r)
+    if (!r.hidden && c.counts) n += levelOf(r) === 'all' ? Math.max(1, c.number) : 1
+  }
+  return n
+}
 /** The one count n: the AI chats showing "?" or a dot (each once: a chat that ended twice counts once), and the unread
  * messages of the rooms that want me (roomWantsMe: by my level for the room, by default a DM or group chat message, an
  * @mention, in a thread too): a room at 모든 메시지 (a DM or group chat by default) by its row's number (roomCounts
@@ -113,13 +127,13 @@ type CountedRoom = Parameters<typeof roomWantsMe>[0]
  * shows every unread message once one mentions me, so one "@전체" in a busy everyone room would put hundreds on every
  * member's icon after one push (review of #108, finding 1). `ask`: any of the chats is a "?" (a card's "?" already
  * seen, seenAsk, counts nowhere); `chats` and `chatAsk`: the AI chats' part of it (the mark on 트리나 in the rail and the
- * phone tabs).
+ * phone tabs); `rooms`: the rooms' part of it (roomsCount: the 대화방 mark).
  * `unread`: some other room has unread messages n does not count, in a room I did not turn off or hide (roomLightsDot:
  * a plain message in a team room at its default), the app icon's dot while n is 0 (iconBadge). `here`: the chat on
  * screen in a visible window; `cards`: the chats with a card open in this window. `mentions`: my unread thread mentions
  * under the AI chats' answers (each mentioned thread once, the 프로젝트 list's counts), added to n as a room's mention is
  * (never to `chats`: 트리나's mark is the AI's). */
-export function attentionCount(chats: readonly CountedChat[], rooms: readonly CountedRoom[], o: { here?: string | null; cards?: ReadonlySet<string>; mentions?: number } = {}): { n: number; ask: boolean; chats: number; chatAsk: boolean; unread: boolean } {
+export function attentionCount(chats: readonly CountedChat[], rooms: readonly CountedRoom[], o: { here?: string | null; cards?: ReadonlySet<string>; mentions?: number } = {}): { n: number; ask: boolean; chats: number; chatAsk: boolean; rooms: number; unread: boolean } {
   let chatsN = 0, chatAsk = false
   for (const c of chats) {
     const m = markerOf(c, { here: c.id === o.here, card: o.cards?.has(c.id) })
@@ -128,12 +142,10 @@ export function attentionCount(chats: readonly CountedChat[], rooms: readonly Co
     chatsN += m!.count ?? 1
     if (m!.kind === 'ask') chatAsk = true
   }
-  let n = chatsN + Math.max(0, Math.floor(o.mentions ?? 0)), unread = false
-  for (const r of rooms) {
-    if (roomWantsMe(r)) n += levelOf(r) === 'all' ? Math.max(1, roomCounts(r).number) : 1
-    else if (roomLightsDot(r)) unread = true
-  }
-  return { n, ask: chatAsk, chats: chatsN, chatAsk, unread }
+  const roomsN = roomsCount(rooms)
+  const n = chatsN + Math.max(0, Math.floor(o.mentions ?? 0)) + roomsN
+  const unread = rooms.some((r) => !roomWantsMe(r) && roomLightsDot(r))
+  return { n, ask: chatAsk, chats: chatsN, chatAsk, rooms: roomsN, unread }
 }
 
 /** The most an app icon's number shows (iOS and Android launchers cut longer numbers anyway). */

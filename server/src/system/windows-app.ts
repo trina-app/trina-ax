@@ -69,7 +69,7 @@ export function feedRootOf(feedUrl: string | null | undefined): string | null {
 
 type WindowsCfg = Pick<AppConfig, 'mode' | 'office' | 'update'> & { deployment?: AppConfig['deployment'] }
 
-/** Where a Linux server's Windows app comes from (GET /api/me server.windowsApp, the owner's hint in Settings > Get the apps):
+/** Where a Linux server's Windows app comes from (GET /api/me server.windowsApp, the owner's hint in Settings > Apps and about):
  * 'feed' = by itself from the release feed (a self-installed server, or a hosted tenant), 'folder' = a self-installed
  * server whose server.json names no feed (the owner copies the release's files in: desktop-refresh --from), null = none
  * (office Mac, dev, a Mac role-account install, a hosted tenant without a feed: its owner has no shell). */
@@ -301,7 +301,7 @@ type T = Record<Locale, string>
 const cmd = '`trina_admin desktop-refresh`'
 const cmdForce = '`trina_admin desktop-refresh --force`'
 /** Admin › System › Diagnostics, "Windows app" (ops.ts): what the last run did, so the owner sees why no installer is
- * offered (Settings › Get the apps points here). */
+ * offered (Settings › Apps and about points here). */
 export const WINDOWS_TEXT = {
   label: { ko: 'Windows 앱', en: 'Windows app', id: 'Aplikasi Windows', ja: 'Windowsアプリ', es: 'Aplicación de Windows', zh: "Windows 应用" } as T,
   offered: (v: string): T => koText({

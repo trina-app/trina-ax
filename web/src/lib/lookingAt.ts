@@ -60,7 +60,7 @@ export function lookingOf(pathname: string, search: string, panel: SidePanel | n
   return { screen, ...ids }
 }
 
-const keyOf = (l: Looking) => JSON.stringify([l.screen, l.chatId ?? null, l.projectId ?? null, l.roomId ?? null, l.threadRootId ?? null, l.filePath ?? null, l.linkId ?? null])
+const keyOf = (l: Looking) => JSON.stringify([l.screen, l.chatId ?? null, l.projectId ?? null, l.roomId ?? null, l.threadRootId ?? null, l.filePath ?? null, l.linkId ?? null, l.hidden ?? false])
 
 export interface LookingTimers { setTimeout(fn: () => void, ms: number): unknown; clearTimeout(id: unknown): void; now(): number }
 const realTimers: LookingTimers = { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (id) => clearTimeout(id as ReturnType<typeof setTimeout>), now: () => Date.now() }

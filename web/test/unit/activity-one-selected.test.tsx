@@ -78,7 +78,7 @@ afterAll(() => {
 })
 
 const rowsOf = (m: Mounted) => [...m.container.ownerDocument!.body.querySelectorAll('[data-testid="activity-panel-row"]')]
-const boldOf = (m: Mounted) => rowsOf(m).map((r) => r.querySelector('[data-testid="activity-panel-text"]')!.getAttribute('class')!.includes('font-semibold'))
+const boldOf = (m: Mounted) => rowsOf(m).map((r) => r.querySelector('[data-testid="activity-panel-text"]')!.getAttribute('class')!.match(/\bfont-(semibold|medium)\b/) !== null)
 const selectedOf = (m: Mounted) => rowsOf(m).map((r) => r.getAttribute('aria-current') === 'page')
 /** the panel with the entry `at` on screen (the fake DOM's clicks do not follow a router link, so the entry a row's link
  * opens, noticeTarget, is given as the router's entry) */
@@ -101,7 +101,7 @@ test('the project opened with 활동 lit but no notice named: neither row select
   }
 })
 
-test('two notices to one project, open one: only that row is selected, and only it is semibold', async () => {
+test('two notices to one project, open one: only that row is selected, and only it is in a heavier weight', async () => {
   const target = noticeTarget(joined(B, '지아', 9))
   expect(target).toEqual({ to: page, state: { [RAIL_STATE_KEY]: 'activity', [NOTICE_STATE_KEY]: B } })
   const m = await panelAt({ pathname: target.to, state: target.state })

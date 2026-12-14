@@ -35,9 +35,14 @@ import { reachedAt } from '../system/connection'
 import { canChooseEngine, filterEnginePrefs } from '../admin/engine-choice'
 import { myUsage } from '../admin/my-usage'
 import { registerAccountDeletionRoutes } from './account-deletion'
-import { checkCode, ensureRecoveryCodes, hasStepUpMethod, isRecoveryShaped, methodsOf, recoveryWouldWaitFull, confirmEnrolment, forgetTrustedDevices, listTrustedDevices, markSessionVerified, mfaBroken, mfaDeviceCookie, mfaDeviceTokenOf, mfaEligible, mfaEnrolled, renewRecoveryCodes, revokeStepUp, startEnrolment, STEP_UP_LOCK_MS, STEP_UP_PERSON_TRIES, stepUpLockedUntil, TRUSTED_DEVICE_MS, trustDevice, trustedDeviceLive } from '../auth/mfa'
+import { checkCode, recentStepUpOrEnd, ensureRecoveryCodes, forgetDevicesOf, hasStepUpMethod, isRecoveryShaped, methodIdOf, methodsOf, recoveryWouldWaitFull, confirmEnrolment, forgetTrustedDevices, listTrustedDevices, markSessionVerified, mfaBroken, mfaDeviceCookie, mfaDeviceTokenOf, mfaEligible, mfaEnrolled, renewRecoveryCodes, revokeStepUp, startEnrolment, STEP_UP_LOCK_MS, STEP_UP_PERSON_TRIES, stepUpLockedUntil, TRUSTED_DEVICE_MS, trustDevice, trustedDeviceLive, type TrustMethod } from '../auth/mfa'
 import { isFreeRoam } from '../app-config'
-import { checkSmsCode, confirmSmsNumber, refreshSmsAvailability, deleteSms, normalPhone, pendingSms, sendSmsCode, smsAvailabilityNow, smsOffered, spendSmsCode, startSmsEnrolment, verifiedSms, type SmsRow } from '../auth/sms'
+import { finishPasskeyCheck, finishPasskeyRegistration, PasskeyLibraryError, passkeyInfo, passkeyPage, passkeysOf, removePasskey, startPasskeyCheck, startPasskeyRegistration, type PasskeyPage, type PasskeyRow } from '../auth/passkeys'
+import type { AuthenticationResponseJSON, RegistrationResponseJSON } from '@simplewebauthn/server'
+import { originAllowed, originsFor } from '../http/middleware'
+import { getTeamSettings } from '../admin/settings'
+import { publicHostOf } from '../system/deployment'
+import { confirmSmsNumber, deleteSms, finishSmsCheck, normalPhone, pendingSms, refreshSmsAvailability, smsAvailabilityNow, smsOffered, smsWaitSec, startSmsCheck, startSmsEnrolment, verifiedSms, type SmsAvailability, type SmsCheckDone, type SmsRow } from '../auth/sms'
 import { codeNet, limitIp, mfaDayKey, mfaIpKey, mfaKey, mfaRecoveryKey, mfaNetKey, mfaRecoveryIpKey, mfaRecoveryNetKey, mfaRecoveryUnknownDayKey, mfaUnknownDayKey, reauthKey } from '../auth/rate-limit'
 import { notifySignInChange } from '../notifications/service'
 import type { AuthInfo } from '../services'
@@ -116,13 +121,12 @@ export const authRoutes: RouteModule = {
     // request with the check's id; and a first password for an account made with Google, after such a check
     kit.handle(API.startGoogleReauth, ({ c }) => startGoogleReauth(c, ctx))
     kit.handle(API.googleReauthState, ({ c, params }) => googleReauthStatus(c, ctx, params.id))
-    /** An owner's or admin's password change (or first password) ends their other sign-ins: once they have a step-up
-     * method, from a stepped-up sign-in only (a code, a trusted device, or Confirm with Google with its 2-Step
-     * Verification), so a leaked password alone cannot sign the real owner out and get round the factor that guards the
-     * team's Google data. With no method yet nothing asks (docs/decisions/20261207-step-up-google-data-only.md). The forced
-     * change of a temporary password is the way in after an admin's reset and stays as it was. Members are unchanged. */
+    /** An owner's or admin's password change (or first password) ends their other sign-ins: from a stepped-up sign-in
+     * only (a code, a trusted device, or Confirm with Google with its 2-Step Verification), so a leaked password alone
+     * cannot sign the real owner out. The forced change of a temporary password is the way in after an admin's reset
+     * and stays as it was. Members are unchanged. */
     const passwordStepUp = (auth: AuthInfo) => {
-      if (auth.session.stepUpNeeded && !auth.session.tempLogin && !auth.user.mustChangePassword && hasStepUpMethod(ctx.db, auth.user.id)) fail('forbidden', undefined, { params: { reason: 'step_up_required' } })
+      if (auth.session.stepUpNeeded && !auth.session.tempLogin && !auth.user.mustChangePassword) fail('forbidden', undefined, { params: { reason: 'step_up_required' } })
     }
     kit.handle(API.setPassword, async ({ c, auth, body }) => {
       passwordStepUp(auth)
@@ -262,8 +266,8 @@ export const authRoutes: RouteModule = {
     /** Trust this device for the step-up (auth/mfa.ts): after an authenticator code or Google's 2-Step Verification,
      * never a recovery code. The token goes only into this device's HttpOnly cookie; the audit row names the device
      * row, never the token. */
-    const trustThisDevice = (c: Context<AppEnv>, auth: { user: { id: string }; session: { client: 'web' | 'desktop' | 'mobile' } }) => {
-      const d = trustDevice(ctx.db, auth.user.id, { client: auth.session.client, userAgent: c.req.header('user-agent') ?? null }, a().now())
+    const trustThisDevice = (c: Context<AppEnv>, auth: { user: { id: string }; session: { client: 'web' | 'desktop' | 'mobile' } }, method: TrustMethod) => {
+      const d = trustDevice(ctx.db, auth.user.id, { client: auth.session.client, userAgent: c.req.header('user-agent') ?? null }, a().now(), methodIdOf(method))
       c.header('Set-Cookie', mfaDeviceCookie(c.req.url, d.token, Math.floor(TRUSTED_DEVICE_MS / 1000), isFreeRoam(ctx.config)), { append: true })
       audit(ctx.db, { actor: auth.user.id, action: 'auth.mfa_trusted_device_added', target: auth.user.id, detail: { device: d.id, client: auth.session.client } })
     }
@@ -289,7 +293,8 @@ export const authRoutes: RouteModule = {
       const has = hasStepUpMethod(ctx.db, auth.user.id)
       let firstBy: 'step-up' | 'password' = 'step-up'
       if (has) {
-        if (auth.session.stepUpNeeded) fail('forbidden', undefined, { params: { reason: 'step_up_required' } })
+        // a second factor next to another: a recent step-up, as for a passkey (recentStepUpOrEnd)
+        if (auth.session.stepUpNeeded || !recentStepUpOrEnd(ctx.db, auth.session.id, a().now())) fail('forbidden', undefined, { params: { reason: 'step_up_required' } })
       } else {
         // no working method at all (also a Google-linked person whose Google never vouched for its 2-Step Verification):
         // the password again, or a fresh Google check for an account without one (auth/reauth.ts); trust on first use
@@ -315,7 +320,7 @@ export const authRoutes: RouteModule = {
       markSessionVerified(ctx.db, auth.session.id, a().now())
       audit(ctx.db, { actor: auth.user.id, action: 'auth.mfa_enrolled', target: auth.user.id })
       // the confirming code is the authenticator's own: it trusts this device (unless "This is a shared computer")
-      if (body.trustDevice !== false) trustThisDevice(c, auth)
+      if (body.trustDevice !== false) trustThisDevice(c, auth, { kind: 'totp' })
       // the person and the owners see it in Activity: an authenticator someone else added is noticed
       notifySignInChange(ctx, auth.user.id, auth.user.id, 'signin_mfa_enrolled', { alsoTarget: true, owners: true })
       return { recoveryCodes: codes! }
@@ -331,13 +336,14 @@ export const authRoutes: RouteModule = {
       notifySignInChange(ctx, auth.user.id, auth.user.id, 'signin_mfa_codes_renewed', { alsoTarget: true, owners: true })
       return { recoveryCodes: codes! }
     })
-    // removing my authenticator (Settings › Two-step verification): a stepped-up sign-in (an admin endpoint); its
-    // trusted devices end (they were bound to it) and so does the step-up of my other sign-ins
+    // removing my authenticator (Settings › Two-step verification): a stepped-up sign-in (an admin endpoint); the devices
+    // it trusted end and so does the step-up of my other sign-ins
     kit.handle(API.removeMfaAuthenticator, ({ c, auth }) => {
       const locale = c.get('locale')
       mfaFor(auth, locale)
       if (!ctx.db.query('DELETE FROM user_mfa WHERE user_id = ?').run(auth.user.id).changes) fail('conflict', msg('mfaNotStarted', locale))
-      forgetTrustedDevices(ctx.db, auth.user.id)
+      // the devices it trusted end (plan section 7; older rows were bound to it and end by their binding)
+      forgetDevicesOf(ctx.db, auth.user.id, methodIdOf({ kind: 'totp' }))
       revokeStepUp(ctx.db, [auth.user.id], auth.session.id)
       // no method left: the recovery codes go too (they were a way back to a method that is gone)
       if (!hasStepUpMethod(ctx.db, auth.user.id)) ctx.db.query('DELETE FROM user_mfa_recovery WHERE user_id = ?').run(auth.user.id)
@@ -353,7 +359,6 @@ export const authRoutes: RouteModule = {
     kit.handle(API.verifyMfa, async ({ c, auth, body }) => {
       const locale = c.get('locale')
       mfaFor(auth, locale)
-      if (body.method === 'sms') return verifySms(c, auth, body)
       const methods = methodsOf(ctx.db, auth.user.id)
       const recovery = !/^\d{6}$/.test(body.code.trim())
       if (!methods.totp && !recovery) fail('conflict', msg('mfaNotStarted', locale))
@@ -372,82 +377,88 @@ export const authRoutes: RouteModule = {
       ctx.db.query('UPDATE sessions SET step_up_locked_until = NULL WHERE id = ?').run(auth.session.id)
       audit(ctx.db, { actor: auth.user.id, action: 'auth.mfa_verified', target: auth.user.id, detail: { method: how! } })
       // a recovery code never makes a trusted device: it is the way in after a lost phone, not a device to keep
-      if (body.trustDevice !== false && how === 'totp') trustThisDevice(c, auth)
+      if (body.trustDevice !== false && how === 'totp') trustThisDevice(c, auth, { kind: 'totp' })
       return { ok: true as const }
     })
-    // ---------------- text-message codes (auth/sms.ts): hosted servers only ----------------
-    /** a step-up with the newest text-message code sent for this sign-in: the authenticator's counters and locks */
-    const verifySms = async (c: Context<AppEnv>, auth: AuthInfo, body: { code: string; trustDevice?: boolean }) => {
-      const locale = c.get('locale')
-      if (!verifiedSms(ctx.db, auth.user.id)) fail('conflict', msg('smsNotStarted', locale))
-      const how = await withCodeLimit(c, auth, body.code, () => {
-        const r = checkSmsCode(ctx.db, auth.user.id, body.code, a().now(), auth.session.id)
-        if (r === 'gone') return fail('unauthorized')
-        return r
-      })
-      if (!how) {
-        audit(ctx.db, { actor: auth.user.id, action: 'auth.mfa_failed', target: auth.user.id, detail: { at: 'step-up', method: 'sms' } })
-        fail('validation', msg('smsWrongCode', locale), { fields: { 'body.code': 'wrong code' } })
-      }
-      ctx.db.query('UPDATE sessions SET step_up_locked_until = NULL WHERE id = ?').run(auth.session.id)
-      audit(ctx.db, { actor: auth.user.id, action: 'auth.mfa_verified', target: auth.user.id, detail: { method: 'sms' } })
-      if (body.trustDevice !== false) trustThisDevice(c, auth)
-      return { ok: true as const }
-    }
-    /** the hosting service sends texts here now; else 404 sms_unavailable (a self-installed server asks nobody) */
+    // ---------------- text-message checks (auth/sms.ts): hosted servers only; Google sends and checks the code ----------------
+    /** the hosting service checks numbers here now; else 404 sms_unavailable (a self-installed server asks nobody) */
     const smsOn = async (locale: Locale) => {
-      if (!smsOffered(await smsAvailabilityNow(ctx, a().now()))) fail('not_found', msg('smsUnavailable', locale), { params: { reason: 'sms_unavailable' } })
+      const avail = await smsAvailabilityNow(ctx, a().now())
+      if (!smsOffered(avail)) fail('not_found', msg('smsUnavailable', locale), { params: { reason: 'sms_unavailable' } })
+      return avail
     }
-    /** one send, its refusals in plain words; the answer for the screen */
-    const textCode = async (c: Context<AppEnv>, auth: AuthInfo, row: SmsRow, purpose: 'enrol' | 'step_up') => {
+    /** The host of the team page that asked, for the ticket's origin and the frame's `for`: the request's host when it
+     * is one of this server's public https hosts (a team on its own domain keeps its own), else the hosted address. */
+    const pageHost = (c: Context<AppEnv>): string | null => {
+      const pub = publicHostOf(ctx.config)
+      const ours = new Set<string>(pub ? [pub.toLowerCase()] : [])
+      for (const o of ctx.config.publicOrigins ?? []) {
+        try { const u = new URL(o); if (u.protocol === 'https:') ours.add(u.host.toLowerCase()) } catch { /* not an address */ }
+      }
+      const asked = (c.req.header('host') ?? '').toLowerCase()
+      return ours.has(asked) ? asked : pub?.toLowerCase() ?? null
+    }
+    /** one check started, its refusals in plain words; the answer for the screen */
+    const startCheck = (c: Context<AppEnv>, auth: AuthInfo, row: SmsRow, purpose: 'enrol' | 'step_up', avail: SmsAvailability) => {
       const locale = c.get('locale')
-      const r = await sendSmsCode(ctx, { userId: auth.user.id, row, sessionId: auth.session.id, purpose, locale, now: a().now() })
-      if (r.result === 'accepted') return { last4: row.last4, resendAfterSec: r.resendAfterSec }
-      if (r.result === 'limited' || r.result === 'rate_limited') {
+      const host = pageHost(c)
+      const r = host
+        ? startSmsCheck(ctx, { userId: auth.user.id, row, sessionId: auth.session.id, purpose, locale, host, avail, now: a().now() })
+        : { result: 'no_host' as const }
+      if (r.result === 'started') return r.check
+      if (r.result === 'limited') {
         const until = new Date(a().now() + r.retryAfterSec * 1000).toISOString()
         return fail('rate_limited', msg('smsTooMany', locale), { retryAfter: r.retryAfterSec, params: { reason: 'sms_limit', until } })
       }
-      if (r.result === 'refused') return fail('validation', msg('smsRefusedNumber', locale), { params: { reason: 'refused_number' }, fields: { 'body.phone': 'refused_number' } })
-      if (r.result === 'off') return fail('unavailable', msg('smsPaused', locale), { params: { reason: 'sms_paused' } })
       if (r.result === 'broken') return fail('conflict', msg('smsBroken', locale), { params: { reason: 'sms_broken' } })
-      return fail('unavailable', msg('smsFailed', locale), { params: { reason: 'sms_failed' } })
+      // off, or a page this server cannot name as a host (no public address): paused, nobody locked out
+      return fail('unavailable', msg('smsPaused', locale), { params: { reason: 'sms_paused' } })
+    }
+    /** the refusal of a check that did not end well: 'failed' (not this sign-in's, not finished, another number) is
+     * 422 sms_check_failed; no hosting service is paused; no answer is 503 sms_failed */
+    const checkRefused = (r: Exclude<SmsCheckDone, { result: 'ok' }>, locale: Locale): never => {
+      if (r.result === 'gone') return fail('unauthorized')
+      if (r.result === 'off') return fail('unavailable', msg('smsPaused', locale), { params: { reason: 'sms_paused' } })
+      if (r.result === 'error') return fail('unavailable', msg('smsCheckFailed', locale), { params: { reason: 'sms_failed' } })
+      return fail('validation', msg('smsCheckFailed', locale), { params: { reason: 'sms_check_failed' }, fields: { 'body.nonce': 'check failed' } })
     }
     /** Adding or changing my number: the step-up rules of the authenticator (a person with a method uses it; with none,
      * the password again: trust on first use, the owners and the person told when it is confirmed). */
     kit.handle(API.startSmsEnrolment, async ({ c, auth, body }) => {
       const locale = c.get('locale')
       mfaFor(auth, locale)
-      await smsOn(locale)
-      const phone = normalPhone(body.phone)
-      if (!phone) fail('validation', msg('smsRefusedNumber', locale), { params: { reason: 'refused_number' }, fields: { 'body.phone': 'refused_number' } })
+      const avail = await smsOn(locale)
+      const phone = normalPhone(body.phone, body.country)
+      if (!phone) fail('validation', msg('smsNumberProblem', locale), { params: { reason: 'bad_number' }, fields: { 'body.phone': 'bad_number' } })
+      // a country texts do not go to yet: refused before anything is kept (the screen offers the other ways)
+      if (!avail.countries.includes(phone!.country)) fail('validation', msg('smsRefusedNumber', locale), { params: { reason: 'refused_number' }, fields: { 'body.phone': 'refused_number' } })
       let firstBy: 'step-up' | 'password' = 'step-up'
       if (hasStepUpMethod(ctx.db, auth.user.id)) {
-        if (auth.session.stepUpNeeded) fail('forbidden', undefined, { params: { reason: 'step_up_required' } })
+        // a number next to another way: a check of the last STEP_UP_RECENT_MS, as for a passkey (recentStepUpOrEnd)
+        if (auth.session.stepUpNeeded || !recentStepUpOrEnd(ctx.db, auth.session.id, a().now())) fail('forbidden', undefined, { params: { reason: 'step_up_required' } })
       } else {
         if (proofOf(body) === 'none') fail('forbidden', msg('smsEnrolReauth', locale), { params: { reason: 'reauth_required' }, fields: { 'body.password': 'required' } })
         await requireReauth(c, ctx, body)
         firstBy = 'password'
       }
+      // limited before a number is kept (a refused start keeps nothing)
+      const wait = smsWaitSec(ctx.db, auth.user.id, a().now())
+      if (wait > 0) fail('rate_limited', msg('smsTooMany', locale), { retryAfter: wait, params: { reason: 'sms_limit', until: new Date(a().now() + wait * 1000).toISOString() } })
       const row = startSmsEnrolment(ctx, auth.user.id, phone!, a().now())
       audit(ctx.db, { actor: auth.user.id, action: 'auth.mfa_sms_enrol_started', target: auth.user.id, detail: { by: firstBy, country: row.country } })
-      try { return await textCode(c, auth, row, 'enrol') } catch (e) {
-        // a number nobody can text is not kept
-        if ((e as { extra?: { params?: { reason?: string } } }).extra?.params?.reason === 'refused_number') ctx.db.query('DELETE FROM mfa_sms WHERE id = ?').run(row.id)
-        throw e
-      }
+      return startCheck(c, auth, row, 'enrol', avail)
     })
     kit.handle(API.confirmSmsEnrolment, async ({ c, auth, body }) => {
       const locale = c.get('locale')
       mfaFor(auth, locale)
       const p = pendingSms(ctx.db, auth.user.id, a().now())
       if (!p) fail('conflict', msg('smsNotStarted', locale))
-      // a person with a method confirms a change only from a stepped-up sign-in (the enrolment asked for it)
-      if (hasStepUpMethod(ctx.db, auth.user.id) && auth.session.stepUpNeeded) fail('forbidden', undefined, { params: { reason: 'step_up_required' } })
-      const spent = await withCodeLimit(c, auth, body.code, () =>
-        spendSmsCode(ctx.db, { userId: auth.user.id, sessionId: auth.session.id, purpose: 'enrol', code: body.code, now: a().now(), smsId: p!.id }), { daily: false })
-      if (!spent) {
+      // a person with a method confirms a change only from a recently checked sign-in (the enrolment asked for it)
+      if (hasStepUpMethod(ctx.db, auth.user.id) && (auth.session.stepUpNeeded || !recentStepUpOrEnd(ctx.db, auth.session.id, a().now()))) fail('forbidden', undefined, { params: { reason: 'step_up_required' } })
+      const r = await finishSmsCheck(ctx, { userId: auth.user.id, sessionId: auth.session.id, purpose: 'enrol', nonce: body.nonce, now: a().now(), smsId: p!.id })
+      if (r.result !== 'ok') {
         audit(ctx.db, { actor: auth.user.id, action: 'auth.mfa_failed', target: auth.user.id, detail: { at: 'enrol', method: 'sms' } })
-        fail('validation', msg('smsWrongCode', locale), { fields: { 'body.code': 'wrong code' } })
+        checkRefused(r, locale)
       }
       const done = confirmSmsNumber(ctx.db, auth.user.id, p!.id, a().now())
       if (!done) fail('conflict', msg('smsNotStarted', locale))
@@ -456,7 +467,7 @@ export const authRoutes: RouteModule = {
       markSessionVerified(ctx.db, auth.session.id, a().now())
       const codes = ensureRecoveryCodes(ctx, auth.user.id) ?? []
       audit(ctx.db, { actor: auth.user.id, action: done!.result === 'changed' ? 'auth.mfa_sms_changed' : 'auth.mfa_sms_added', target: auth.user.id, detail: { country: done!.row.country } })
-      if (body.trustDevice !== false) trustThisDevice(c, auth)
+      if (body.trustDevice !== false) trustThisDevice(c, auth, { kind: 'sms', id: done!.row.id })
       // the person and the owners are told (Activity): a number someone else put there is seen
       notifySignInChange(ctx, auth.user.id, auth.user.id, done!.result === 'changed' ? 'signin_sms_changed' : 'signin_sms_added', { alsoTarget: true, owners: true })
       return { recoveryCodes: codes }
@@ -465,22 +476,41 @@ export const authRoutes: RouteModule = {
       const locale = c.get('locale')
       mfaFor(auth, locale)
       if (body.purpose === 'enrol') {
-        await smsOn(locale)
+        const avail = await smsOn(locale)
         const p = pendingSms(ctx.db, auth.user.id, a().now())
-        // again only for the number this sign-in started adding (its first code went to this sign-in)
+        // again only for the number this sign-in started adding (its first check was this sign-in's)
         const mine = p && ctx.db.query("SELECT 1 FROM mfa_sms_codes WHERE sms_id = ? AND session_id = ? AND purpose = 'enrol' LIMIT 1").get(p.id, auth.session.id)
         if (!p || !mine) fail('conflict', msg('smsNotStarted', locale))
-        return textCode(c, auth, p!, 'enrol')
+        return startCheck(c, auth, p!, 'enrol', avail)
       }
       const v = verifiedSms(ctx.db, auth.user.id)
       if (!v) fail('conflict', msg('smsNotStarted', locale))
-      // locked after wrong codes: no text is sent (it could not be used)
+      // locked after wrong codes: no check is started (it could not be used)
       const locked = stepUpLockedUntil(ctx.db, auth.user.id, auth.session.id, a().now())
       if (locked) lockedFail(locked, locale)
       // paused: the hosting service is off, older, or this server is not hosted any more; the number stays the person's
       const avail = await smsAvailabilityNow(ctx, a().now())
       if (!avail.on || !avail.countries.includes(v!.country)) fail('unavailable', msg('smsPaused', locale), { params: { reason: 'sms_paused' } })
-      return textCode(c, auth, v!, 'step_up')
+      return startCheck(c, auth, v!, 'step_up', avail)
+    })
+    /** a step-up with a finished phone check of my confirmed number: this sign-in is stepped up and the device trusted */
+    kit.handle(API.verifySms, async ({ c, auth, body }) => {
+      const locale = c.get('locale')
+      mfaFor(auth, locale)
+      const number = verifiedSms(ctx.db, auth.user.id)
+      if (!number) fail('conflict', msg('smsNotStarted', locale))
+      // locked after wrong codes: a check finished meanwhile does not step this sign-in up either (and stays unspent)
+      const locked = stepUpLockedUntil(ctx.db, auth.user.id, auth.session.id, a().now())
+      if (locked) lockedFail(locked, locale)
+      const r = await finishSmsCheck(ctx, { userId: auth.user.id, sessionId: auth.session.id, purpose: 'step_up', nonce: body.nonce, now: a().now() })
+      if (r.result !== 'ok') {
+        audit(ctx.db, { actor: auth.user.id, action: 'auth.mfa_failed', target: auth.user.id, detail: { at: 'step-up', method: 'sms' } })
+        checkRefused(r, locale)
+      }
+      ctx.db.query('UPDATE sessions SET step_up_locked_until = NULL WHERE id = ?').run(auth.session.id)
+      audit(ctx.db, { actor: auth.user.id, action: 'auth.mfa_verified', target: auth.user.id, detail: { method: 'sms' } })
+      if (body.trustDevice !== false) trustThisDevice(c, auth, { kind: 'sms', id: number!.id })
+      return { ok: true as const }
     })
     // removing my number: a stepped-up sign-in (an admin endpoint), and only while another method remains
     kit.handle(API.removeSms, ({ c, auth }) => {
@@ -488,12 +518,130 @@ export const authRoutes: RouteModule = {
       mfaFor(auth, locale)
       if (!verifiedSms(ctx.db, auth.user.id)) fail('conflict', msg('smsNotStarted', locale))
       const m = methodsOf(ctx.db, auth.user.id)
-      if (!m.totp && !m.google) fail('conflict', msg('smsLastMethod', locale), { params: { reason: 'last_method' } })
+      if (!m.totp && !m.google && !m.passkey) fail('conflict', msg('smsLastMethod', locale), { params: { reason: 'last_method' } })
+      const smsId = verifiedSms(ctx.db, auth.user.id)!.id
       const country = deleteSms(ctx.db, auth.user.id)
-      forgetTrustedDevices(ctx.db, auth.user.id)
+      // the devices it trusted end (plan section 7); a device another method trusted stays
+      forgetDevicesOf(ctx.db, auth.user.id, methodIdOf({ kind: 'sms', id: smsId }))
       revokeStepUp(ctx.db, [auth.user.id], auth.session.id)
       audit(ctx.db, { actor: auth.user.id, action: 'auth.mfa_sms_removed', target: auth.user.id, detail: { country } })
       notifySignInChange(ctx, auth.user.id, auth.user.id, 'signin_sms_removed', { alsoTarget: true, owners: true })
+      return { ok: true as const }
+    })
+
+    // ---------------- passkeys (auth/passkeys.ts): the team's own host is the relying party ----------------
+    /** The page this request came from, when it can have passkeys: its Origin (this server's own or a public origin, as
+     * the CSRF check holds it) on a host that can be a relying party; else 404 passkey_unavailable. */
+    /** the library failed to load: the same answer as a page without passkeys (404 passkey_unavailable), never a 500 */
+    const libraryOr = async <T>(locale: Locale, run: () => Promise<T>): Promise<T> => {
+      try { return await run() } catch (e) {
+        if (e instanceof PasskeyLibraryError) fail('not_found', msg('passkeyUnavailable', locale), { params: { reason: 'passkey_unavailable' } })
+        throw e
+      }
+    }
+    const pageOf = (c: Context<AppEnv>, locale: Locale): PasskeyPage => {
+      const origin = c.req.header('origin') ?? null
+      const page = origin && originAllowed(origin, c.req.url, originsFor(ctx.config, c.get('info'))) ? passkeyPage(origin) : null
+      if (!page) fail('not_found', msg('passkeyUnavailable', locale), { params: { reason: 'passkey_unavailable' } })
+      return page!
+    }
+    /** a passkey answer that did not verify: 400 passkey_failed (the screen says "This device didn't confirm") */
+    const passkeyFailed = (locale: Locale): never => fail('validation', msg('passkeyFailed', locale), { params: { reason: 'passkey_failed' }, fields: { 'body.credential': 'failed' } })
+    /** Adding a passkey: the step-up rules of the authenticator (a person with a method uses it; with none, the password
+     * again: trust on first use, the owners and the person told when it is kept). */
+    kit.handle(API.startPasskeyRegistration, async ({ c, auth, body }) => {
+      const locale = c.get('locale')
+      mfaFor(auth, locale)
+      const page = pageOf(c, locale)
+      let firstBy: 'step-up' | 'password' = 'step-up'
+      if (hasStepUpMethod(ctx.db, auth.user.id)) {
+        // another way to confirm: a step-up of the last STEP_UP_RECENT_MS (an older one ends here, so the app asks)
+        if (auth.session.stepUpNeeded || !recentStepUpOrEnd(ctx.db, auth.session.id, a().now())) fail('forbidden', undefined, { params: { reason: 'step_up_required' } })
+      } else {
+        if (proofOf(body) === 'none') fail('forbidden', msg('passkeyEnrolReauth', locale), { params: { reason: 'reauth_required' }, fields: { 'body.password': 'required' } })
+        await requireReauth(c, ctx, body)
+        firstBy = 'password'
+      }
+      const u = getUser(ctx.db, auth.user.id)
+      const options = await libraryOr(locale, () => startPasskeyRegistration(ctx.db, {
+        userId: auth.user.id, sessionId: auth.session.id, page, now: a().now(),
+        rpName: getTeamSettings(ctx.db).teamName, userName: u?.email || auth.user.username, displayName: u?.name || auth.user.username,
+      }))
+      if (!options) fail('conflict', msg('passkeyTooMany', locale), { params: { reason: 'passkey_limit' } })
+      audit(ctx.db, { actor: auth.user.id, action: 'auth.mfa_passkey_started', target: auth.user.id, detail: { by: firstBy } })
+      return { options: options as unknown as Record<string, unknown> }
+    })
+    kit.handle(API.finishPasskeyRegistration, async ({ c, auth, body }) => {
+      const locale = c.get('locale')
+      mfaFor(auth, locale)
+      // a person with a method adds another only from a stepped-up sign-in (the start asked for it)
+      if (hasStepUpMethod(ctx.db, auth.user.id) && auth.session.stepUpNeeded) fail('forbidden', undefined, { params: { reason: 'step_up_required' } })
+      const r = await finishPasskeyRegistration(ctx.db, { userId: auth.user.id, sessionId: auth.session.id, origin: c.req.header('origin') ?? null, response: body.credential as unknown as RegistrationResponseJSON, device: body.device, now: a().now() })
+      if (r.result === 'gone') fail('unauthorized')
+      if (r.result !== 'ok') {
+        audit(ctx.db, { actor: auth.user.id, action: 'auth.mfa_failed', target: auth.user.id, detail: { at: 'enrol', method: 'passkey' } })
+        passkeyFailed(locale)
+      }
+      const row = (r as { row: PasskeyRow }).row
+      // making it needed the person's own verification (Touch ID, a PIN): this sign-in is stepped up
+      markSessionVerified(ctx.db, auth.session.id, a().now())
+      const codes = ensureRecoveryCodes(ctx, auth.user.id) ?? []
+      audit(ctx.db, { actor: auth.user.id, action: 'auth.mfa_passkey_added', target: auth.user.id, detail: { name: row.name, passkey: row.id } })
+      if (body.trustDevice !== false) trustThisDevice(c, auth, { kind: 'passkey', id: row.id })
+      // the person and the owners are told (Activity): a passkey someone else added is seen
+      notifySignInChange(ctx, auth.user.id, auth.user.id, 'signin_passkey_added', { alsoTarget: true, owners: true })
+      return { recoveryCodes: codes }
+    })
+    kit.handle(API.startPasskeyCheck, async ({ c, auth }) => {
+      const locale = c.get('locale')
+      mfaFor(auth, locale)
+      const page = pageOf(c, locale)
+      const options = await libraryOr(locale, () => startPasskeyCheck(ctx.db, { userId: auth.user.id, sessionId: auth.session.id, page, now: a().now() }))
+      if (!options) fail('not_found', msg('passkeyNoneHere', locale), { params: { reason: 'no_passkey_here' } })
+      return { options: options as unknown as Record<string, unknown> }
+    })
+    /** A step-up with a passkey: works while wrong codes lock the authenticator (another factor, as a recovery code). */
+    kit.handle(API.verifyPasskey, async ({ c, auth, body }) => {
+      const locale = c.get('locale')
+      mfaFor(auth, locale)
+      const r = await finishPasskeyCheck(ctx.db, { userId: auth.user.id, sessionId: auth.session.id, origin: c.req.header('origin') ?? null, response: body.credential as unknown as AuthenticationResponseJSON, now: a().now() })
+      if (r.result === 'gone') fail('unauthorized')
+      if (r.result === 'suspect') {
+        // a counter that went back: a copied key? Refused from now on, the devices it trusted end, everyone told
+        forgetDevicesOf(ctx.db, auth.user.id, methodIdOf({ kind: 'passkey', id: r.row.id }))
+        // and every sign-in of the person loses its step-up: one may have been confirmed with the copy
+        revokeStepUp(ctx.db, [auth.user.id])
+        audit(ctx.db, { actor: auth.user.id, action: 'auth.mfa_passkey_suspect', target: auth.user.id, detail: { name: r.row.name, passkey: r.row.id } })
+        notifySignInChange(ctx, auth.user.id, null, 'signin_passkey_suspect', { alsoTarget: true, owners: true })
+        fail('conflict', msg('passkeySuspect', locale), { params: { reason: 'passkey_suspect' } })
+      }
+      if (r.result !== 'ok') {
+        audit(ctx.db, { actor: auth.user.id, action: 'auth.mfa_failed', target: auth.user.id, detail: { at: 'step-up', method: 'passkey' } })
+        passkeyFailed(locale)
+      }
+      const row = (r as { row: PasskeyRow }).row
+      audit(ctx.db, { actor: auth.user.id, action: 'auth.mfa_verified', target: auth.user.id, detail: { method: 'passkey', passkey: row.id } })
+      if (body.trustDevice !== false) trustThisDevice(c, auth, { kind: 'passkey', id: row.id })
+      return { ok: true as const }
+    })
+    kit.handle(API.myPasskeys, ({ c, auth }) => {
+      const page = passkeyPage(c.req.header('origin') ?? new URL(c.req.url).origin)
+      return { items: passkeysOf(ctx.db, auth.user.id).map((r) => passkeyInfo(r, page?.rpId ?? new URL(c.req.url).hostname)) }
+    })
+    // removing one of my passkeys: a stepped-up sign-in (an admin endpoint), and only while another method remains
+    kit.handle(API.removePasskey, ({ c, auth, params }) => {
+      const locale = c.get('locale')
+      mfaFor(auth, locale)
+      const mine = passkeysOf(ctx.db, auth.user.id)
+      if (!mine.some((r) => r.id === params.id)) fail('not_found')
+      const m = methodsOf(ctx.db, auth.user.id)
+      if (mine.length === 1 && !m.totp && !m.google && !m.sms) fail('conflict', msg('passkeyLastMethod', locale), { params: { reason: 'last_method' } })
+      const row = removePasskey(ctx.db, auth.user.id, params.id)
+      if (!row) fail('not_found')
+      forgetDevicesOf(ctx.db, auth.user.id, methodIdOf({ kind: 'passkey', id: row!.id }))
+      revokeStepUp(ctx.db, [auth.user.id], auth.session.id)
+      audit(ctx.db, { actor: auth.user.id, action: 'auth.mfa_passkey_removed', target: auth.user.id, detail: { name: row!.name, passkey: row!.id } })
+      notifySignInChange(ctx, auth.user.id, auth.user.id, 'signin_passkey_removed', { alsoTarget: true, owners: true })
       return { ok: true as const }
     })
 

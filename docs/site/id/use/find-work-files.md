@@ -31,7 +31,7 @@ Yang tetap ada di komputer Anda:
 
 ## Memulai
 
-1. Buka **File › File saya** di aplikasi desktop, di jendela yang cukup lebar untuk tampilan komputer.
+1. Buka **Drive › File saya** di aplikasi desktop, di jendela yang cukup lebar untuk tampilan komputer.
 2. Klik **Cari file kerja** di toolbar, di samping Unggah folder dan Unggah.
 
 ![File saya dengan tombol Find work files di toolbar](../../images/find-work-files/my-files-line.webp "Baris di File saya")
@@ -97,7 +97,7 @@ sebuah aplikasi boleh melihat foto Anda.
   tempat hanya Anda yang melihatnya.
 - **Tidak ada yang tercentang.** Centang file yang Anda inginkan, atau gunakan **Pilih semua**. Anda bisa menambahkan sampai 100 file dan 1 GB sekaligus.
 - **Cari berdasarkan nama file** mencari di semua yang ditemukan aplikasi, termasuk file yang tidak masuk kedua kelompok itu.
-- File di atas 50 MB tidak ditampilkan; tambahkan file seperti itu di halaman File. Folder yang sangat besar hanya diperiksa sebagian, dan
+- File di atas 50 MB tidak ditampilkan; tambahkan file seperti itu di Drive. Folder yang sangat besar hanya diperiksa sebagian, dan
   daftar menyebutkannya.
 
 Klik **Tambahkan n file**. File masuk ke **File saya › Dari komputer ini**, di dalam folder yang diberi nama sesuai tempat asalnya
@@ -117,11 +117,11 @@ tambahkan. **Tidak ada yang dicentang**, dan tidak ada yang dibagikan sampai And
   orang di tim, termasuk yang bergabung nanti, tidak termasuk tamu; satu baris menyebutkannya sebelum Anda menekan
   **Bagikan**), rekan tim dengan nama, atau grup tempat Anda
   bergabung (pemilik tim dan admin bisa menambahkan grup mana pun). Tamu tidak bisa ditambahkan.
-- Klik **Bagikan n file**. Setiap file yang dicentang dibagikan persis seperti dengan **Bagikan** di halaman File: orang
+- Klik **Bagikan n file**. Setiap file yang dicentang dibagikan persis seperti dengan **Bagikan** di Drive: orang
   yang Anda tambahkan bisa membuka dan mengunduhnya (hanya lihat), dan melihatnya di **Aktivitas**. File yang tidak
   dicentang tetap pribadi.
 - **Nanti saja** tidak membagikan apa pun. Setelahnya, **Bagikan ke tim** di jendela yang sama membawa Anda kembali ke
-  langkah ini, dan Anda selalu bisa membagikan file nanti lewat **⋯ › Bagikan** di halaman File, atau mencabut akses di
+  langkah ini, dan Anda selalu bisa membagikan file nanti lewat **⋯ › Bagikan** di Drive, atau mencabut akses di
   sana.
 
 Langkah ini tidak muncul jika tim Anda mematikan **Anggota bisa membagikan file dan folder milik mereka** (Admin › Pengaturan tim).
@@ -131,7 +131,7 @@ Langkah ini tidak muncul jika tim Anda mematikan **Anggota bisa membagikan file 
 Tepat setelah menambahkan, di jendela yang sama, **Urungkan** memindahkan file yang ditambahkan pada kali ini ke sampah, beserta folder yang dibuatnya jika
 folder itu kosong. Tidak ada hal lain yang disentuh: file yang sudah ada di File saya tetap ada, meskipun namanya sama. Setelah
 Anda menekan Urungkan, aplikasi menyebutkan sampai kapan Anda bisa mengembalikannya dari **Tempat sampah**. Setelah jendela itu ditutup, hapus file
-dengan cara biasa di halaman File. File di komputer Anda tidak pernah diubah.
+dengan cara biasa di Drive. File di komputer Anda tidak pernah diubah.
 
 ## Jika ada folder yang dilewati (Mac, tanpa Akses Disk Penuh)
 
@@ -142,7 +142,7 @@ tidak bisa melihat satu pun dari ketiga folder itu, aplikasi menyebutkannya seba
 
 - **Pilih sendiri** membuka jendela folder Mac di folder itu. Memilihnya di sana membuat aplikasi bisa memeriksanya.
 - Atau berikan Akses Disk Penuh (lihat di atas) lalu cari lagi.
-- Atau tambahkan file sendiri: **File › Unggah folder**, lalu pilih foldernya.
+- Atau tambahkan file sendiri: **Drive › Unggah folder**, lalu pilih foldernya.
 
 macOS tidak bertanya lagi setelah **Jangan Izinkan**, dan aplikasi yang dijawab dengan cara itu mungkin tidak tercantum di **Privasi &
 Keamanan › File & Folder**, jadi menyalakannya di sana tidak selalu bisa dilakukan.
@@ -150,7 +150,7 @@ Keamanan › File & Folder**, jadi menyalakannya di sana tidak selalu bisa dilak
 ## Di mana fitur ini tidak tersedia
 
 - **Di browser atau di ponsel.** Halaman web tidak punya cara untuk memeriksa folder Anda. Gunakan **Unggah folder**
-  di halaman File.
+  di Drive.
 - **Versi Mac App Store.** macOS hanya mengizinkan aplikasi dari App Store membaca folder yang Anda pilih, jadi versi itu
-  tetap memakai **Unggah folder** di halaman File.
+  tetap memakai **Unggah folder** di Drive.
 - **Tamu** tidak memilikinya, begitu juga aplikasi Linux.

@@ -45,7 +45,7 @@ import { freshDraft, useWideningDraft, type WideningDraft } from '../store/widen
 import { hasPeopleList, PeopleList, useProjectPeople } from './ProjectPeople'
 import { GuestInviteDialog, InviteGuestRow, OnePlaceNote, onePlaceOf, useGuestsElsewhere } from './GuestInvite'
 import { GuestLinks } from './GuestLinks'
-import { isGuestMe } from '../lib/guests'
+import { isGuestMe, mayInviteGuests } from '../lib/guests'
 import { isGuestNow } from './GuestTag'
 import { hasProjectRoom } from './rooms/ProjectRoomButton'
 import { AccessSummary, ParticipantPicker, participantKey, ruleKey, sameParticipants, useAccessCount, useParticipantOptions, widenLines, type ParticipantOption, type RuleRef } from './ProjectParticipants'
@@ -158,8 +158,9 @@ export function ProjectMembersDialog({ project, onClose, onSaved, initial }: { p
   const [removing, setRemoving] = useState<RuleRef[]>([])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  // "Invite a guest" (components/GuestInvite.tsx): for whoever changes the members (its creator, the owner, an admin);
-  // the dialog takes this one's place
+  // "Invite a guest" (components/GuestInvite.tsx): for the owner and admins among those who change the members
+  // (lib/guests.ts mayInviteGuests; a member creator invites guests through Admin since Phase 1b); the dialog takes this
+  // one's place
   const [guestInvite, setGuestInvite] = useState(false)
   const freeRoam = useFreeRoam()
   // a guest added here is in another place already (409 guest_one_place): said in the dialog, with Make team member
@@ -308,7 +309,7 @@ export function ProjectMembersDialog({ project, onClose, onSaved, initial }: { p
           <span className="min-w-0 break-keep" data-testid="widening-list-title">{t('share.widenList.title', { names: addedNames })}</span>
         </span>
       ) : t('projects.membersTitle', { name: project.name })}
-      width={560}
+      size="list"
       footer={listing ? undefined :
         <>
           <ShareCopyLink onCopy={() => void copyLink(project)} unsaved={editable && adding.length ? t('common.save') : null} testId="project-members-copy-link" />
@@ -329,15 +330,14 @@ export function ProjectMembersDialog({ project, onClose, onSaved, initial }: { p
         {manages && !access && !loadError && <Skeleton lines={4} />}
         {access && editable && (
           <div className="space-y-2">
-            {/* a free-roam demo: no guest invites (server/src/demo/guard.ts refuses them) */}
-            {!isGuestMe(me) && !freeRoam && (
+            {mayInviteGuests(me, freeRoam) && (
               <ul className="-mx-2 max-sm:-mx-1" data-testid="project-guest">
                 <InviteGuestRow place="project" onOpen={() => setGuestInvite(true)} />
               </ul>
             )}
             {/* the guest links into it nobody has used yet: copy a new one, cancel (QA audit 12-02 B3) */}
             {!isGuestMe(me) && !freeRoam && <GuestLinks place={{ kind: 'project', id: project.id }} />}
-            <ParticipantPicker options={options} value={participants} onChange={setParticipants} fixed={fixed} current={current} groupPeople={groupPeople} notes={notes} unavailable={elsewhere} />
+            <ParticipantPicker columns options={options} value={participants} onChange={setParticipants} fixed={fixed} current={current} groupPeople={groupPeople} notes={notes} unavailable={elsewhere} />
             {/* the one count of this dialog: everyone who sees it, me included (after the change while one is pending) */}
             <AccessSummary count={count} />
             {/* what the people added would see, in place (one press: docs/DECISIONS.md "Share in one press") */}

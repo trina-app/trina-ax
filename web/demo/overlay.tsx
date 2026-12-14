@@ -249,11 +249,8 @@ function wayTo(server: DemoServer, go: DemoGo, path: string): Element | null {
   return first(`a[href^="/rooms/${room}"]`) ?? tab('^="/rooms"') ?? back()
 }
 
-/** The share dialog (the app's own "Send to room"): the story's room row until it is picked, then Send, then the
- * confirm's Send */
+/** The share dialog (the app's own "Send to room"): the story's room row until it is picked, then Send */
 function shareTarget(server: DemoServer): Element | null {
-  const confirm = [...document.querySelectorAll('[data-testid="share-room-confirm-send"]')].find(visible)
-  if (confirm) return confirm
   const options = [...document.querySelectorAll<HTMLElement>('[data-testid="share-room-option"]')].filter(visible)
   if (!options.length) return null
   const step = server.engine.guide()

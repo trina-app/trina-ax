@@ -62,7 +62,7 @@ describe('the rule in the instructions', () => {
     // finished work goes to 보관 in its own area when the person asks to tidy up (docs/DECISIONS.md "Team folder basics")
     expect(RULE).toContain('When the user asks to tidy up, finished work (a closed project\'s files, past events, old versions) moves into a "보관" subfolder of its own area (shared/보관/, groups/<name>/보관/, projects/<name>/보관/)')
     // without delete_files: no promise of a delete, and where the person deletes (bug 4); with it, only through it
-    expect(RULE).toContain('you cannot delete files here: the user deletes them on the Files screen')
+    expect(RULE).toContain('you cannot delete files here: the user deletes them in Drive')
     expect(filePlacementRule(true, ARCHIVE_FOLDER.ko, true)).toContain('only with delete_files (to the team trash, with Undo under your answer)')
     // no duplicate; the server's note is the server's; one line on where it went, and the wider audience said
     expect(RULE).toContain('Move rather than copy')

@@ -176,9 +176,13 @@ test('restart preserves rotated tickets/FIFO; a committed running claim is inter
   await h.close(); pause.mockRestore()
   h = await harness('fair-restart', {}, { reuse: true }); rt = getChatRuntime(h.ctx)
   expect(rt.queueEpoch).not.toBe(epoch)
-  expect(starts.map(e => e.id)).toEqual([b1.turnId, a2.turnId])
+  expect(starts.map(e => e.id).slice(0, 2)).toEqual([b1.turnId, a2.turnId])
   expect(before.get('u1')!).toBeLessThan(before.get('olga')!)
   expect(h.ctx.db.query('SELECT status FROM turns WHERE id=?').get(a1.turnId)).toEqual({ status: 'interrupted' })
+  // never replayed: its answer goes on as a new turn under it, after the queue (chat/restart-resume.ts)
+  const cont = h.ctx.db.query('SELECT t.id FROM turns t JOIN messages m ON m.id = t.user_message_id WHERE m.parent_id = ? AND m.auto_sent = 1').get(a1.assistantMessage.id) as { id: string } | null
+  expect(cont).toBeTruthy()
+  expect(starts.map(e => e.id).filter((id) => id !== cont!.id)).toEqual([b1.turnId, a2.turnId])
 })
 
 test('unconfirmed shutdown keeps a quarantined slot, inactive user cancels queued work and pending schedules', async () => {

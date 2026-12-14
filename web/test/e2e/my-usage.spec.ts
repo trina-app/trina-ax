@@ -122,3 +122,18 @@ for (const scheme of ['light', 'dark'] as const) {
     await audit(page, `admin usage, ${scheme}`)
   })
 }
+
+test('Usage › Storage: one row opens Files you sent (the page left the nav and menus in Phase 1b), at 1440 and 390', async ({ page }) => {
+  await reset(page, { teamLocale: 'en', usersFollowTeam: true })
+  await signIn(page)
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    await openFromMenu(page)
+    const row = page.getByTestId('my-usage-sent-files')
+    await expect(row).toContainText(t['myUsage.sentFiles'])
+    await row.click()
+    await expect(page).toHaveURL(/\/sent-files$/)
+    await expect(page.getByTestId('sent-files')).toBeVisible()
+  }
+  await audit(page, 'sent files')
+})

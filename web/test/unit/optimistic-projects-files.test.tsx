@@ -9,7 +9,8 @@ import type { Chat, FileEntry, Me, Project, TrashItem, TreeResponse } from '@myc
 import { useLocaleStore } from '../../src/i18n'
 import { resetOptimistic } from '../../src/lib/optimistic'
 import Files from '../../src/pages/Files'
-import { ProjectHome, ProjectList } from '../../src/pages/Projects'
+import { ProjectHome } from '../../src/pages/Projects'
+import { ProjectsList } from '../../src/components/panels/ProjectsPanel'
 import { DialogHost } from '../../src/components/ui'
 import { useChats } from '../../src/store/chats'
 import { filesChanged } from '../../src/store/live'
@@ -421,8 +422,9 @@ describe('the Files page', () => {
 })
 
 // ---------------- Projects ----------------
-const listPage = () => mount(<MemoryRouter initialEntries={['/projects']}><ProjectList /><DialogHost /></MemoryRouter>)
-const cards = (m: Mounted) => m.container.querySelectorAll('[data-testid="project-card"]').map((c) => c.textContent ?? '')
+// the 프로젝트 list beside the page (a computer's Projects page has no cards since the UX picks of 12-11)
+const listPage = () => mount(<MemoryRouter initialEntries={['/projects']}><ProjectsList /><DialogHost /></MemoryRouter>)
+const cards = (m: Mounted) => m.container.querySelectorAll('[data-testid="projects-panel-row"]').map((c) => c.textContent ?? '')
 const projectPage = () => mount(
   <MemoryRouter initialEntries={[`/projects/${P1}`]}>
     <Routes>
@@ -434,7 +436,7 @@ const projectPage = () => mount(
 )
 const chatTitles = (m: Mounted) => m.container.querySelectorAll('[data-testid="project-chat"]').map((e) => e.textContent ?? '')
 async function cardAction(m: Mounted, action: string) {
-  await m.click(m.get('project-card-menu').querySelector('button') ?? m.get('project-card-menu'))
+  await m.click(m.get('projects-panel-menu').querySelector('button') ?? m.get('projects-panel-menu'))
   await m.click(await m.until(() => inBody(m, action), action))
 }
 
@@ -444,7 +446,7 @@ describe('projects', () => {
     try {
       await m.until(() => cards(m).length === 1, 'the card')
       holdRe = /^PATCH \/api\/projects\//
-      await cardAction(m, 'project-card-rename')
+      await cardAction(m, 'projects-panel-rename')
       await prompt(m, 'Acme go-live')
       expect(cards(m)[0]).toContain('Acme go-live')
       expect(useProjects.getState().byId[P1]?.name).toBe('Acme go-live')
@@ -468,7 +470,7 @@ describe('projects', () => {
     try {
       await m.until(() => cards(m).length === 1, 'the card')
       holdRe = /^DELETE \/api\/projects\//
-      await cardAction(m, 'project-card-delete')
+      await cardAction(m, 'projects-panel-delete')
       await confirm(m)
       await m.until(() => cards(m).length === 0, 'out of the list at once')
       ;(await take(/^DELETE \/api\/projects\//)).answer(json(403, { error: { code: 'forbidden', message: 'Only an admin can delete it.' } }))
@@ -485,7 +487,7 @@ describe('projects', () => {
     try {
       await m.until(() => cards(m).length === 1, 'the card')
       holdRe = /^DELETE \/api\/projects\//
-      await cardAction(m, 'project-card-delete')
+      await cardAction(m, 'projects-panel-delete')
       await confirm(m)
       await m.until(() => cards(m).length === 0, 'out of the list at once')
       ;(await take(/^DELETE \/api\/projects\//)).answer(json(404, { error: { code: 'not_found', message: 'not found' } }))
@@ -504,7 +506,7 @@ describe('projects', () => {
     try {
       await m.until(() => cards(m).length === 1, 'the card')
       holdRe = /^DELETE \/api\/projects\//
-      await cardAction(m, 'project-card-delete')
+      await cardAction(m, 'projects-panel-delete')
       await confirm(m)
       await m.until(() => cards(m).length === 0, 'out of the list at once')
       projects = [project({ inTrash: true, member: false, wasMember: true })]

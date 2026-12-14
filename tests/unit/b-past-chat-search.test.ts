@@ -18,6 +18,7 @@ import { loadPrincipal, type Principal } from '../../server/src/policy/access'
 import { LinkGuard } from '../../server/src/engine/api-links'
 import { ROOMS_SEEN_READ_ONLY_TOOLS } from '../../server/src/rooms/ai-tools'
 import { THROUGH_PAGE_MAX } from '../../server/src/routes/chats'
+import { strictSharedChats } from '../lib/strict-shared'
 
 setDefaultTimeout(180_000)
 const fake = (...ds: unknown[]) => ds.map((d) => '@fake ' + JSON.stringify(d)).join('\n')
@@ -28,6 +29,8 @@ const ws: Record<string, TestSocket> = {}
 let falcon: string
 beforeAll(async () => {
   h = await startHarness({ name: 'b-past-chat-search', askUserTimeoutMs: 20_000, stallTimeoutMs: 60_000 })
+  // the strict shared-chat rules are the subject here (a chat only one person wrote in: tests/unit/g-solo-chat.test.ts)
+  strictSharedChats(h.ctx.db)
   for (const u of ['alice', 'bob', 'carol', 'dana', 'erin']) { ws[u] = await h.ws(u); await ws[u]!.next('hello') }
   falcon = (await oldProject(h, 'alice', { name: 'Falcon', folderPath: 'projects/falcon', instructions: '' })).id
   await h.api('alice').call(API.updateProject, { params: { id: falcon }, body: { shareChats: true } })

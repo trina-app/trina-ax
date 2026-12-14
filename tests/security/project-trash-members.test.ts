@@ -91,7 +91,7 @@ describe('a team project in the trash, as its members and others try to read it'
     }
   })
 
-  test('restore: its creator yes, its other member and bob no; Files › Trash lists it for its creator only among them', async () => {
+  test('restore: its creator yes, its other member and bob no; Drive › Trash lists it for its creator only among them', async () => {
     const listed = async (who: string) => ((await raw(who, 'GET', '/api/files/trash')).json?.items ?? []).some((x: { id: string }) => x.id === trashId)
     expect([await listed('alice'), await listed('erin'), await listed('bob')]).toEqual([true, false, false])
     for (const who of ['erin', 'bob']) {

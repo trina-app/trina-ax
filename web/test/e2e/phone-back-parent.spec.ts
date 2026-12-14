@@ -142,12 +142,13 @@ test('tabs: a tap adds no entry, Back never walks into another tab, each tab kee
   await expect(page).toHaveURL(/\/files$/)
   expect(await idx(page)).toBe(0)
 
-  // 나 from the photo goes on 파일's stack (파일 stays marked); 메모리 under it; 파일's tab: back to its root
+  // 나 from the photo goes on 파일's stack (파일 stays marked; no 더보기 between: docs/decisions/
+  // 20261210-remove-more-menu.md); 메모리 under it; 파일's tab: back to its root
   await openTab(page, 'me')
   await expect(page).toHaveURL(/\/settings$/)
   expect(await idx(page)).toBe(1)
   await expect(tab(page, 'files')).toHaveAttribute('aria-current', 'page')
-  await expect(page.getByTestId('settings-leave')).toContainText(t['sidebar.files'])
+  await expect.soft(page.getByTestId('settings-leave')).toContainText(t['sidebar.files'])
   const dialog = settingsDialog(page)
   await dialog.getByTestId('settings-row-memory').click()
   await expect(page).toHaveURL(/\/settings\/memory$/)
@@ -179,10 +180,11 @@ test('나 › 커넥터 stays on the tab 나 was opened from, ‹ says so and Ba
   await expect(page).toHaveURL(/\/settings$/)
 
   // 나's list: "‹ 트리나", where it was opened from; ‹ goes back there
-  await expect(page.getByTestId('settings-leave')).toContainText(ai)
+  await expect.soft(page.getByTestId('settings-leave')).toContainText(ai)
   await page.getByTestId('settings-leave').click()
   await expect(page).toHaveURL(/\/$/)
-  // 활동: its own tab's root (no ‹); its gear's 알림: "‹ 활동"; 팀 스킬 from the 트리나 list: "‹ 트리나"
+  // 활동: its own tab's root (no ‹); its gear's 알림: "‹ 활동"; 팀 스킬 from the 트리나 drawer (docs/decisions/
+  // 20261210-remove-more-menu.md): "‹ 트리나"
   await tab(page, 'activity').click()
   await expect(page).toHaveURL(/\/activity$/)
   await expect(page.getByTestId('topbar-back')).toHaveCount(0)
@@ -193,9 +195,15 @@ test('나 › 커넥터 stays on the tab 나 was opened from, ‹ says so and Ba
   await expect(page).toHaveURL(/\/$/)
   await openTrinaRow(page, 'skills')
   await expect(page).toHaveURL(/\/skills$/)
-  await expect(page.getByTestId('topbar-back-label')).toHaveText(ai)
+  await expect.soft(page.getByTestId('topbar-back-label')).toHaveText(ai)
   await expect(tab(page, 'ai')).toHaveAttribute('aria-current', 'page')
 })
+
+/** a phone's chat header has no project chip (QA 12-11): its title's menu has "'<project>' 프로젝트 열기" */
+async function openChatProject(page: Page) {
+  await page.getByTestId('chat-bar').getByTestId('chat-more').or(page.getByTestId('chat-bar').getByTestId('chat-menu')).first().click()
+  await page.getByTestId('chat-open-project').click()
+}
 
 test('a chat\'s project link and the chat again: back, never a ping-pong', async ({ page }) => {
   await reset(page)
@@ -211,14 +219,14 @@ test('a chat\'s project link and the chat again: back, never a ping-pong', async
   await page.getByTestId('project-chat').first().click()
   await expect(page).toHaveURL(new RegExp(`/c/${chat}$`))
   // the header's project link: back to the project it was opened from
-  await page.getByTestId('chat-project').click()
+  await openChatProject(page)
   await expect(page).toHaveURL(new RegExp(`/projects/${project}$`))
   expect(await idx(page)).toBe(atProject)
   // the chat again from the project, then the project link again: still one step apart
   await page.getByTestId('project-chat').first().click()
   await expect(page).toHaveURL(new RegExp(`/c/${chat}$`))
   expect(await idx(page)).toBe(atProject! + 1)
-  await page.getByTestId('chat-project').click()
+  await openChatProject(page)
   await expect(page).toHaveURL(new RegExp(`/projects/${project}$`))
   // ‹ on the project: the 프로젝트 list, the tab's root
   await expect(page.getByTestId('topbar-back-label')).toHaveText(t['projects.title'])
@@ -290,6 +298,7 @@ test('a stack deeper than an entry keeps: a tab tap still goes back to its first
 test('a sheet\'s item that opens a new screen (예약 작업 ＋ › 채팅으로 설명하기): one entry for it, Back to 예약 작업, still in the app', async ({ page }) => {
   await reset(page)
   await signIn(page)
+  // 예약 작업 from the 트리나 drawer (docs/decisions/20261210-remove-more-menu.md): 트리나 › 예약 작업
   await openTrinaRow(page, 'scheduled')
   await expect(page).toHaveURL(/\/scheduled$/)
   expect(await idx(page)).toBe(1)

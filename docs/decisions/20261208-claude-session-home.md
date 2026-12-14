@@ -1,7 +1,7 @@
 # A Claude Code session can be continued from Home and from the folder panel, its folder taken from the session itself
 
 - Date: 2026-12-08
-- Status: accepted
+- Status: superseded by [20261209-remove-claude-code-sessions](20261209-remove-claude-code-sessions.md)
 - Supersedes: none
 - Extends: [20261207-continue-claude-session](20261207-continue-claude-session.md)
 - Branch: feat/claude-session-home (plan: [docs/AGENTS/plan/20261208-0220-claude-session-home.md](../AGENTS/plan/20261208-0220-claude-session-home.md))

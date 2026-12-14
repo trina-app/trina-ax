@@ -253,6 +253,8 @@ describe('route registry', () => {
       'GET /team-file-links/:token',
       // the platforms' own formats for the phone app's links (tests/unit/app-links.test.ts)
       'GET /.well-known/apple-app-site-association', 'GET /.well-known/assetlinks.json',
+      // a fixed 404: no WebAuthn related origins, so no other origin may use this host as its passkey relying party (tests/unit/app-links.test.ts; matrix: APP_LINKS_RAW_COVERED)
+      'GET /.well-known/webauthn',
       // an app's room address, its token the auth, and anything else under /in/ (tests/unit/b-room-apps-*.test.ts; matrix: ROOM_APPS_RAW_COVERED)
       'POST /in/:token', 'ALL /in/*', 'ALL /in',
       // the linked browser profiles' own socket (tests/unit/chrome-link.test.ts; matrix: CHROME_RAW_COVERED)

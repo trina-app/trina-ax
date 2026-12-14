@@ -307,7 +307,7 @@ function localBlock(s: PopupStatus): Node[] {
   for (const [m, key] of [['ask', 'localModeAsk'], ['all', 'localAllSites'], ['every', 'localAllProfiles']] as const) {
     const r = el('input', { type: 'radio', name: 'site-mode', checked: mode === m, onchange: () => void pick(m) })
     r.id = `site-mode-${m}`
-    out.push(el('label', { cls: 'check', htmlFor: r.id }, r, el('span', { textContent: t(key) })))
+    out.push(el('label', { cls: 'check mode', htmlFor: r.id }, r, el('span', { textContent: t(key) })))
   }
   out.push(el('p', { cls: 'note', textContent: t('localBankNote') }))
   // another profile chose "all my profiles": said here, so this profile's "ask" is not a surprise

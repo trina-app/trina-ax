@@ -42,6 +42,9 @@ beforeAll(async () => {
   db.query('UPDATE users SET guest = 1 WHERE id = ?').run('erin')
   const team = db.query("SELECT id FROM engine_credentials WHERE owner_user_id IS NULL LIMIT 1").get() as { id: string } | null
   db.query("INSERT INTO guests (user_id, place_kind, place_id, ai, team_credential_id, created_at) VALUES ('erin', 'room', 'r-1', 'team', ?, ?)").run(team?.id ?? null, new Date().toISOString())
+  // her monthly limit: with it her AI is on (guestAiChoice), so the send is taken and the turn is what refuses the API
+  // engine (with her AI off the send itself is refused first: guest_ai_off, b-chat-people-messages)
+  db.query("INSERT INTO budgets (id, subject_type, subject_id, period, limit_usd, action) VALUES ('b-erin', 'user', 'erin', 'month', 5, 'block')").run()
   erin = await h.ws('erin', { windowId: 'win-erin-api' }); await erin.next('hello')
 })
 afterAll(async () => { clear(); await h.close(); mock.stop(true) })

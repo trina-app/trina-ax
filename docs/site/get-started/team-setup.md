@@ -79,7 +79,7 @@ At the end, **You're all set** sums up the setup: each step with what it did, or
 
 ## Coming back
 
-- **Continue setup · 2/5** shows near the top of the Trina, Chats, Files and Activity lists beside the bar on the left until the steps are finished. It opens the steps where you stopped. On a phone it is at the top of the **☰** list on the **Trina** tab and of the **Files** tab, and Home shows it as a quiet row under the message box.
+- **Continue setup · 2/5** shows near the top of the Trina, Chats, Drive and Activity lists beside the bar on the left until the steps are finished. It opens the steps where you stopped. On a phone it is at the top of the **☰** list on the **Trina** tab and of the **Drive** tab, and Home shows it as a quiet row under the message box.
 - Opening the app on Home also brings you back to the steps, once per browser session.
 - ✕ hides the row. **Show setup again** in Admin › Home brings it back.
 - Home's team goal card and **Ready in your team** have **Hide**. **Settings › Profile** shows them again (the team goal also from Admin › Home).

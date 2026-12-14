@@ -48,8 +48,9 @@ import { DOCK_DOT, dockBadgeOf } from '../common/notify'
 import { overlayPng } from '../common/taskbar-badge'
 import { clipboardPng } from '../common/context-menu'
 import { storeBuild } from '../common/update'
-import { INSTALLED_TOAST_ACTIVATOR_CLSID, windowsIdentity } from '../common/app-id'
-import { macShareExtensionPath, macShareGroupDir, SEND_TO_MARKER, sendToPaths, ShareInbox, shareLinkId } from '../common/share-in'
+import { DESKTOP_APP_ID, INSTALLED_TOAST_ACTIVATOR_CLSID, windowsIdentity } from '../common/app-id'
+import { macWebAuthnGroup, passkeysVersion } from '../common/passkeys'
+import { MAC_TEAM_ID, macShareExtensionPath, macShareGroupDir, SEND_TO_MARKER, sendToPaths, ShareInbox, shareLinkId } from '../common/share-in'
 import { refusesUnsandboxed, registersLinkHandler } from '../common/linux'
 import { macRegistersBundle } from '../common/link-handler'
 import { AppWindow, type AllowAllOutcome } from './app-window'
@@ -85,7 +86,6 @@ import { ChromeProfilesHost } from './chrome-profiles'
 import { ChromeLocalSetup } from './chrome-local'
 import { LocalEngines } from './local-engines'
 import { findTermHelper, pickedFolder, TerminalHost, type AutoFacts } from './terminal'
-import { claudeDataDir, findClaudeSession, listClaudeSessions, listRecentClaudeSessions, summarizeClaudeSession } from '../common/claude-sessions'
 
 // the folder of the bundled main.cjs (Bun inlines __dirname at build time, so look for it at run time):
 // packaged = <app.asar>/dist, `electron .` = desktop/dist, `electron dist/main.cjs` = that file's folder
@@ -503,7 +503,7 @@ const updater = new DesktopUpdater({
   locale: () => locale(),
   openApps: () => {
     const origin = win?.team?.origin
-    if (origin && win?.app) void win.app.webContents.loadURL(`${origin}/settings/apps`)
+    if (origin && win?.app) void win.app.webContents.loadURL(`${origin}/settings/about`)
   },
   changed: () => buildMenu(),
   // no window (closed on a Mac, the app still running): nothing on screen to lose, and it comes back without one shown
@@ -620,30 +620,6 @@ const fromApp = (e: IpcMainEvent | IpcMainInvokeEvent) =>
       ),
   )
 
-/** The shown chat's linked folder for a Claude Code session call from the team page (claudeSessions, claudeSummary):
- * undefined when the call does not count (not the app's page, no terminal, nobody signed in, the team or page changed
- * meanwhile); null when the chat has no linked folder that is there. */
-async function claudeFolderFor(e: IpcMainInvokeEvent): Promise<string | null | undefined> {
-  if (!fromApp(e) || !terminal.available || !win) return undefined
-  const w = win
-  const team = w.team?.id
-  const me = await w.terminalPerson()
-  if (!team || !me || win !== w || w.team?.id !== team || e.sender !== w.app?.webContents) return undefined
-  return terminal.linkedFolder()
-}
-
-/** A Claude Code call from the team page that needs no shown chat (the Home list, a summary by id, linking a chat to a
- * session's folder): the team it counts for, or undefined when it does not count (the same checks as claudeFolderFor). */
-async function claudeTeamFor(e: IpcMainInvokeEvent): Promise<string | undefined> {
-  if (!fromApp(e) || !terminal.available || !win) return undefined
-  const w = win
-  const team = w.team?.id
-  const me = await w.terminalPerson()
-  if (!team || !me || win !== w || w.team?.id !== team || e.sender !== w.app?.webContents) return undefined
-  return team
-}
-const claudeData = () => claudeDataDir({ env: process.env, home: homedir() })
-
 function registerIpc() {
   ipcMain.on('ui:strings', (e) => {
     const L = locale()
@@ -673,8 +649,9 @@ function registerIpc() {
   ipcMain.on('ui:create-verify-mfa', (e, code: unknown) => fromShell(e) && typeof code === 'string' && void createTeam?.verifyMfa(code.slice(0, 20)))
   ipcMain.on('ui:create-other-email', (e) => fromShell(e) && createTeam?.otherEmail())
   ipcMain.on('ui:create-cancel', (e) => fromShell(e) && createTeam?.cancel())
-  ipcMain.on('ui:create-submit', (e, name: unknown, slug: unknown, agreedAt: unknown) => {
-    if (fromShell(e) && typeof name === 'string' && typeof slug === 'string' && typeof agreedAt === 'number') void createTeam?.submit(name.slice(0, 200), slug.slice(0, 60), agreedAt)
+  ipcMain.on('ui:create-submit', (e, name: unknown, slug: unknown, agreedAt: unknown, heardFrom: unknown) => {
+    // heardFrom: checked and cut in submit (cleanHeardFrom); anything else is dropped there
+    if (fromShell(e) && typeof name === 'string' && typeof slug === 'string' && typeof agreedAt === 'number') void createTeam?.submit(name.slice(0, 200), slug.slice(0, 60), agreedAt, heardFrom)
   })
   ipcMain.on('ui:create-act', (e, kind: unknown) => fromShell(e) && typeof kind === 'string' && void createTeam?.act(kind))
   // the host strip above the team's sign-in pages
@@ -722,12 +699,6 @@ function registerIpc() {
   })
   // the folder panel: unlink the chat's folder (the next run asks for one again; nothing on the computer changes)
   ipcMain.on('ui:term-unlink', (e) => fromTerm(e) && terminal.unlinkFromPanel())
-  // the folder panel's Claude Code session (one it shows): the team page opens its review; the panel closes
-  ipcMain.on('ui:term-claude-open', (e, id: unknown) => {
-    if (!fromTerm(e) || typeof id !== 'string' || id.length > 100 || !terminal.claudeShown(id) || !win?.app) return
-    if (!win.app.webContents.isDestroyed()) win.app.webContents.send('bridge:terminal-claude-open', id)
-    terminal.openPanel(false)
-  })
   // GitHub mode: the repository the person picked on the pane's own bar (one of the list it showed)
   ipcMain.on('ui:term-pick-repo', (e, id: unknown, shown: unknown, full: unknown) => fromTerm(e) && typeof id === 'string' && terminal.pickRepo(id, shown, full))
   // GitHub mode: the synced line's quiet "use a GitHub repository instead" opens the repository step on the bar
@@ -816,9 +787,9 @@ function registerIpc() {
   ipcMain.on('ui:pane-sites-clear', (e) => fromChrome(e) && win!.pane?.revokeAllSites())
 
   // team page bridge (shared/src/desktop-bridge.ts); store: a Mac App Store or Microsoft Store build, where Settings >
-  // Apps offers no installer
+  // Apps offers no installer; passkeys: the system's own passkey sheet answers the page (common/passkeys.ts)
   ipcMain.on('bridge:info', (e) => {
-    e.returnValue = fromApp(e) ? { global: DESKTOP_BRIDGE_GLOBAL, bridgeVersion: DESKTOP_BRIDGE_VERSION, appVersion: app.getVersion(), platform: process.platform, store: storeBuild(process), workFiles: workFilesVersion({ platform: process.platform, mas: process.mas }), workFilesWide: workFilesVersion({ platform: process.platform, mas: process.mas }) ? WORK_FILES_WIDE_VERSION : 0, downloads: !process.mas, localApps: process.mas ? 0 : LOCAL_APPS_BRIDGE_VERSION, dictation: process.mas ? 0 : dictation.version(), dictationScope: whisperWorker ? 'blocked' : 'all', googleSignIn: GOOGLE_SIGNIN_BRIDGE_VERSION, paneVersion: terminal.available ? TERMINAL_BRIDGE_VERSION_AUTO : BROWSER_BRIDGE_VERSION, chromeProfiles: chromeProfiles ? 1 : 0, chromeLocal: chromeLocal?.available() ? 1 : 0, locale: chosenLocale(), shareIn: shareInbox ? 1 : 0, terminalRules: terminal.available ? 1 : 0, terminalChat: terminal.available ? TERMINAL_CHAT_BRIDGE_VERSION : 0, device: deviceInfo({ userData: app.getPath('userData'), dataDirName: PRODUCT.desktopDataDir, systemVersion: process.getSystemVersion() }) } : null
+    e.returnValue = fromApp(e) ? { global: DESKTOP_BRIDGE_GLOBAL, bridgeVersion: DESKTOP_BRIDGE_VERSION, appVersion: app.getVersion(), platform: process.platform, store: storeBuild(process), workFiles: workFilesVersion({ platform: process.platform, mas: process.mas }), workFilesWide: workFilesVersion({ platform: process.platform, mas: process.mas }) ? WORK_FILES_WIDE_VERSION : 0, downloads: !process.mas, localApps: process.mas ? 0 : LOCAL_APPS_BRIDGE_VERSION, dictation: process.mas ? 0 : dictation.version(), dictationScope: whisperWorker ? 'blocked' : 'all', googleSignIn: GOOGLE_SIGNIN_BRIDGE_VERSION, paneVersion: terminal.available ? TERMINAL_BRIDGE_VERSION_AUTO : BROWSER_BRIDGE_VERSION, chromeProfiles: chromeProfiles ? 1 : 0, chromeLocal: chromeLocal?.available() ? 1 : 0, locale: chosenLocale(), passkeys: passkeysVersion({ platform: process.platform, mas: process.mas }), shareIn: shareInbox ? 1 : 0, terminalRules: terminal.available ? 1 : 0, terminalChat: terminal.available ? TERMINAL_CHAT_BRIDGE_VERSION : 0, device: deviceInfo({ userData: app.getPath('userData'), dataDirName: PRODUCT.desktopDataDir, systemVersion: process.getSystemVersion() }) } : null
   })
   // voice input on this Mac (main/dictation.ts): the team page's top frame only; the sound comes in as samples, the
   // words go back to that page alone, and a reload or another page ends its recording
@@ -903,65 +874,6 @@ function registerIpc() {
     const me = await win?.terminalPerson()
     const team = win?.team?.id
     return me && team ? terminal.runOutput(team, me, callId) : null
-  })
-  // the chat's linked folder's Claude Code sessions, read-only (docs/decisions/20261207-continue-claude-session.md): only
-  // for the window that asked, the person signed in to the team shown, and the folder the chip shows; nothing is sent
-  ipcMain.handle('bridge:terminal-claude-sessions', async (e) => {
-    const folder = await claudeFolderFor(e)
-    if (!folder) return { folder: null, sessions: [] }
-    try {
-      return { folder, sessions: await listClaudeSessions(folder, { dataDir: claudeDataDir({ env: process.env, home: homedir() }) }) }
-    } catch (err) {
-      debug('claude sessions not listed', String(err))
-      return { folder, sessions: [] }
-    }
-  })
-  ipcMain.handle('bridge:terminal-claude-summary', async (e, id: unknown) => {
-    if (typeof id !== 'string' || id.length === 0 || id.length > 100) return null
-    const folder = await claudeFolderFor(e)
-    if (!folder) return null
-    try {
-      return await summarizeClaudeSession(folder, id, { dataDir: claudeDataDir({ env: process.env, home: homedir() }) })
-    } catch (err) {
-      debug('claude session not summarized', String(err))
-      return null
-    }
-  })
-  // the Home list (docs/decisions/20261208-claude-session-home.md): recent sessions of any folder, metadata only
-  ipcMain.handle('bridge:terminal-claude-recent', async (e) => {
-    if (!(await claudeTeamFor(e))) return []
-    try {
-      return await listRecentClaudeSessions({ dataDir: claudeData(), home: homedir() })
-    } catch (err) {
-      debug('recent claude sessions not listed', String(err))
-      return []
-    }
-  })
-  ipcMain.handle('bridge:terminal-claude-summary-by-id', async (e, id: unknown) => {
-    if (typeof id !== 'string' || id.length === 0 || id.length > 100) return null
-    if (!(await claudeTeamFor(e))) return null
-    try {
-      const found = await findClaudeSession(id, { dataDir: claudeData() })
-      return found ? await summarizeClaudeSession(found.folder, id, { dataDir: claudeData() }) : null
-    } catch (err) {
-      debug('claude session not summarized', String(err))
-      return null
-    }
-  })
-  // link a chat to the folder of a session: the folder comes from the session's own cwd, never from the page; the folder
-  // question's rules decide (terminal.linkChatFolder)
-  ipcMain.handle('bridge:terminal-claude-link', async (e, chatId: unknown, id: unknown) => {
-    if (typeof chatId !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/.test(chatId) || typeof id !== 'string' || id.length === 0 || id.length > 100) return false
-    try {
-      const team = await claudeTeamFor(e)
-      if (!team) return false
-      const found = await findClaudeSession(id, { dataDir: claudeData() })
-      if (!found || !win || win.team?.id !== team || e.sender !== win.app?.webContents) return false
-      return await terminal.linkChatFolder(team, chatId, found.folder)
-    } catch (err) {
-      debug('claude session folder not linked', String(err))
-      return false
-    }
   })
   ipcMain.handle('bridge:chrome-profiles-list', (e) => (fromApp(e) && chromeProfiles ? chromeProfiles.list() : []))
   ipcMain.handle('bridge:chrome-profiles-find', (e, mark: unknown) => (fromApp(e) && chromeProfiles ? chromeProfiles.find(mark) : null))
@@ -1110,7 +1022,12 @@ function registerIpc() {
   // app out of it (a word, never the error's text)
   // downloads with no save window: the page says it shows the notice, and asks for a saved file by its number only
   ipcMain.on('bridge:downloads-ready', (e) => fromApp(e) && win!.downloads.pageReady(e.sender))
-  ipcMain.on('bridge:download-show', (e, id: unknown) => fromApp(e) && typeof id === 'number' && Number.isSafeInteger(id) && win!.downloads.show(id))
+  ipcMain.on('bridge:download-show', (e, id: unknown) => fromApp(e) && typeof id === 'number' && Number.isSafeInteger(id) && win!.downloads.show(id, e.sender.id))
+  // progress (docs/decisions/20261212-download-progress.md): the page listens; 취소 and 열기 by the number only (열기:
+  // main/downloads.ts checks the type, the mark, a real press on the page just now, once, the same file)
+  ipcMain.on('bridge:downloads-progress-ready', (e) => fromApp(e) && win!.downloads.pageProgressReady(e.sender))
+  ipcMain.on('bridge:download-cancel', (e, id: unknown) => fromApp(e) && typeof id === 'number' && Number.isSafeInteger(id) && win!.downloads.cancel(id, e.sender.id))
+  ipcMain.handle('bridge:download-open', (e, id: unknown) => (fromApp(e) && typeof id === 'number' && Number.isSafeInteger(id) ? win!.downloads.open(id, e.sender.id) : false))
   ipcMain.handle('bridge:folder-problem', (e, name: unknown) => (fromApp(e) && e.senderFrame ? win!.folderProblem(e.senderFrame.origin, String(name ?? '').slice(0, 1024)) : null))
 
   // "Find work files on this computer" (main/work-files.ts): the page only asks; the app shows its own dialog, looks in
@@ -1389,6 +1306,16 @@ let lastTeam: string | undefined
 // only the app that holds the lock
 if (primary) {
   app.whenReady().then(async () => {
+    // Touch ID for the team page's passkeys (the admin step-up; common/passkeys.ts), before any session makes a request.
+    // Answers only in the Developer ID build that carries the keychain group; anywhere else Chromium still says no
+    // platform authenticator and the page offers the next way. Windows Hello needs nothing; Linux has none.
+    if (process.platform === 'darwin' && !process.mas) {
+      try {
+        app.configureWebAuthn({ touchID: { keychainAccessGroup: macWebAuthnGroup(MAC_TEAM_ID, DESKTOP_APP_ID) } })
+      } catch (err) {
+        console.warn('[desktop] passkeys: Touch ID not set up', String((err as Error)?.message ?? err))
+      }
+    }
     const uiSes = session.fromPartition('mycel-ui')
     uiSes.protocol.handle(UI_SCHEME, serveUi)
     for (const s of [uiSes, session.defaultSession]) {

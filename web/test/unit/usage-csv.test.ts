@@ -9,8 +9,18 @@ const report = {
 
 test('CSV preserves report range, counts, numeric precision, Korean and quoted multiline labels', () => {
   const csv = usageCsv(report, 'user')
-  expect(csv.startsWith('\uFEFFgroup_by,from,to,key,label,turns,input_tokens,output_tokens,cost_usd,attribution\r\n')).toBe(true)
-  expect(csv).toContain('user,2026-10-01T00:00:00.000Z,2026-11-01T00:00:00.000Z,alice,"한글, ""이름""\n둘째 줄",2,120,30,0.125,turn totals\r\n')
+  expect(csv.startsWith('\uFEFFgroup_by,from,to,key,label,turns,input_tokens,output_tokens,cost_usd,attribution,unpriced_turns\r\n')).toBe(true)
+  expect(csv).toContain('user,2026-10-01T00:00:00.000Z,2026-11-01T00:00:00.000Z,alice,"한글, ""이름""\n둘째 줄",2,120,30,0.125,turn totals,0\r\n')
+})
+
+test.each([
+  [0, 0],
+  [0, 2],
+  [0.125, 1],
+])('CSV preserves cost %s and unpriced turn count %s', (costUsd, unpricedTurns) => {
+  const row = { ...report.rows[0]!, costUsd, unpricedTurns }
+  const csv = usageCsv({ ...report, rows: [row] }, 'user')
+  expect(csv).toEndWith(`,${costUsd},turn totals,${unpricedTurns}\r\n`)
 })
 
 test('untrusted labels and keys cannot become spreadsheet formulas', () => {

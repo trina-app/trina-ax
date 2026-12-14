@@ -9,11 +9,10 @@ Everything about your own account is one click away: your photo at the bottom of
 
 Click your photo at the bottom of the bar on the left. On a phone, open the **Me** tab.
 
-![The account menu: your name, username and role, then Show me as away, Set your status, Settings and Sign out](../images/settings/account-menu.webp "The account menu")
+![The account menu: your name, username and role, then Set your status, Settings and Sign out](../images/settings/account-menu.webp "The account menu")
 
 | Item | Does |
 |---|---|
-| **Show me as away** | Others see you as away until you turn it back |
 | **Set your status** | A short status with an emoji, shown next to your name |
 | **Settings** | Opens the Settings window, at your profile |
 | **Sign out** | Ends this session |
@@ -101,6 +100,61 @@ The tick moves to your choice at once, and at **Off** the bell is crossed out.
 Channels are at **Mentions only** unless you change them, direct messages and group chats at **All messages**. At
 **Mentions only** a new message makes the conversation's name bold but adds no number, in the list, on **Chats** or on
 the app icon; a message that mentions you shows **@** and counts. At **Off** the number is grey and counts nowhere.
+
+## Two-step verification
+
+Owners and admins confirm it's them before they change team settings, so a stolen password alone can't change who has
+access to what. Members are never asked, and signing in never asks: not at sign-up, not during the first setup, not when
+you connect the team's first AI. On teams Trina hosts this is always on. On a server your company runs itself, the
+person who runs it decides ([`MYCEL_ADMIN_STEP_UP`](../reference/environment.md)).
+
+### When you're asked
+
+- **Opening Admin.** The first time on a device, a card says **Confirm it's you before changing team settings** in place
+  of the page. After you confirm, the page opens.
+- **A team setting changed from somewhere else**, such as adding a program for everyone, or changing your own password
+  (owners and admins only). The same card opens first, then you try again.
+- **Once per device for 30 days.** After a check, that browser or app doesn't ask again for 30 days. On a computer other
+  people use, tick **This is a shared computer (ask again next time)**.
+
+### Ways to confirm
+
+| Way | What you do |
+|---|---|
+| **Use a passkey** | Touch the fingerprint sensor, look at the camera or enter your screen lock (Touch ID, Face ID, Windows Hello), or use a phone nearby or a security key. The first time, the passkey is made in the same tap (your password once if it's your first way). |
+| **Text me a code** | On teams Trina hosts, when the card offers it. Pick your country, type your number as you'd dial it at home, and enter the 6-digit code Google texts you. |
+| **Use an authenticator app** | Under **Other ways**. Scan the QR code with Google Authenticator or Microsoft Authenticator, then type the 6-digit code it shows. |
+| **Confirm with Google** | Under **Other ways**, in a web browser. It counts when your Google account uses its own 2-Step Verification. |
+| **Use a recovery code** | Ten codes are shown once, right after your first way: copy, download or print them. Each works once. |
+
+A passkey belongs to the device or password manager that made it and to this team's address. If the device or app you
+use can't make one, the card starts with the next way. After several wrong codes, codes wait for a few minutes; a
+recovery code and the other ways still work, and so does everything else in the app.
+
+### Manage your ways
+
+**Settings › Security & devices › Two-step verification** (owners and admins) lists what you have:
+
+- **Passkeys**: each by name and when it was last used, with **Remove**. **Add** makes another one.
+- **Text message**: your number as "•••• 1234", with **Change number** and **Remove**.
+- **Authenticator app**: **Add** or **Remove**.
+- **Google 2-Step Verification**: counts by itself when you sign in with Google and Google asks for its own second step.
+- **Recovery codes**: how many are left, and **Make new codes** (the old ones stop working).
+- **Trusted devices**: the devices that don't ask now, and **Forget all**.
+
+Keep more than one way, so a lost phone never locks you out of Admin. Adding a way asks you to confirm again if your last
+check was more than 10 minutes ago. Removing a way ends the devices it trusted: they ask again next time. If a passkey or
+your number is the only way you have, add another one before you remove it.
+
+### If you lost every way
+
+You can still sign in and use everything except Admin.
+
+- **An admin:** ask the team owner. In **Admin › Members & invites**, the owner opens your row's menu and chooses
+  **Reset two-step verification**, with their password. Your ways, recovery codes and trusted devices are removed and
+  you're signed out everywhere; the next time you open Admin, you set up a new way.
+- **The owner:** on a team Trina hosts, contact hosting support; they check it's you before anything is reset. On a
+  server your company runs, ask the person who runs it.
 
 ## Delete your account
 

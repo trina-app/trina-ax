@@ -15,8 +15,9 @@ import { startHarness, type Harness } from '../lib/b-harness'
 import { waitFor } from '../lib/wait'
 import { which } from '../../server/src/config'
 import { readZip } from '../../server/src/files/zip-write'
-import { encodePng } from '../../server/src/intro-deck/png'
-import { pdfAvailable, pretendardDir } from '../../server/src/intro-deck/files'
+import { encodePng } from '../../server/src/artifacts/engine/png'
+import { pdfAvailable } from '../../server/src/intro-deck/files'
+import { pretendardDir } from '../../server/src/artifacts/engine/fonts'
 
 setDefaultTimeout(120_000)
 

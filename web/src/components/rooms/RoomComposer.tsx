@@ -41,13 +41,13 @@ import { api, API, errorText, roomFileUrl } from '../../lib/api'
 import { markBusy } from '../../lib/busy'
 import { formatSize } from '../../lib/format'
 import { NO_UPLOADS, nextUploadKey, roomTarget as targetOf, setPlaceUploads, teamCopies, useRoomUploads, type RoomUpload } from '../../store/roomUploads'
-import { cancelUpload, SINGLE_REQUEST_MAX, unreadableFile, uploadFile, uploadPercent } from '../../lib/upload'
+import { cancelUpload, SINGLE_REQUEST_MAX, unreadableFile, uploadErrorText, uploadFile, uploadPercent } from '../../lib/upload'
 import { UploadLabel } from '../UploadLabel'
 import { pastedFiles } from '../../lib/paste'
 import { pastedTextFile, pasteOverLimit } from '../../lib/longPaste'
 import { useVoiceInput } from '../../lib/useVoiceInput'
 import { micState, voiceBlockedInRoom } from '../../lib/voice'
-import { currentLocale, translate, useLocale, useT } from '../../i18n'
+import { currentLocale, useLocale, useT } from '../../i18n'
 import { myUploadMax } from '../../lib/guests'
 import { isAdmin, useMe, useSession } from '../../store/session'
 import { findMessage, keepRoomDraft, onRoomDraftElsewhere, placeKey, restoreRoomDraft, roomDraftMentions, roomDrafts as drafts, useRooms } from '../../store/rooms'
@@ -296,9 +296,9 @@ export function RoomComposer({ roomId, threadRootId = null, members, meId, onSen
   const failure = (e: unknown): Pick<Upload, 'error' | 'plans' | 'full'> => {
     const locale = currentLocale()
     if (isStorageFull(e)) return { error: undefined, plans: storagePlansUrl(e), full: true }
-    // a file the browser could not read is not a lost connection (TC-4483)
-    if (unreadableFile(e)) return { error: translate(locale, 'composer.unreadable') }
-    return { error: errorText(e, locale, translate(locale, 'error.network')), plans: storagePlansUrl(e) }
+    // a file the browser could not read is not a lost connection (TC-4483): no plans link for it
+    if (unreadableFile(e)) return { error: uploadErrorText(e, locale) }
+    return { error: uploadErrorText(e, locale), plans: storagePlansUrl(e) }
   }
   /** A large file from this computer (one that goes in pieces) says what happens to it: waiting for its turn, being
    * checked, its percent, finishing (components/UploadLabel.tsx, as on the Files page). A small one is up in a moment:
@@ -587,7 +587,7 @@ export function RoomComposer({ roomId, threadRootId = null, members, meId, onSen
       className={clsx('relative shrink-0 pb-[var(--box-bottom)]', composerInset)}
       testId="room-composer"
       toolsTestId="room-composer-tools"
-      frameClassName="mx-auto max-w-[780px]"
+      frameClassName="mx-auto max-w-(--chat-col)"
       frameAttrs={{ 'data-editing': editing ? '' : undefined }}
       line={phone}
       drag={drag}
@@ -708,12 +708,12 @@ export function RoomComposer({ roomId, threadRootId = null, members, meId, onSen
       // an edit: ✕ and ✓ in place of the mic and send
       replaceEnd={editing ? editControls : undefined}
       below={<>
-        <div className="mx-auto max-w-[780px] max-sm:px-3">
+        <div className="mx-auto max-w-(--chat-col) max-sm:px-3">
           <ComposerNotices prefix="room" voice={voice} voiceError={voiceError} />
         </div>
         {/* a thread's reply may go to the room too: one quiet choice under the box (off again after each send) */}
         {threadRootId && !editing && (
-          <label className="mx-auto flex max-w-[780px] cursor-pointer items-center gap-2 px-1 pt-1.5 text-xs text-muted select-none max-sm:px-4 max-sm:pt-0.5 max-sm:pb-1" data-testid="room-also-in-room">
+          <label className="mx-auto flex max-w-(--chat-col) cursor-pointer items-center gap-2 px-1 pt-1.5 text-xs text-muted select-none max-sm:px-4 max-sm:pt-0.5 max-sm:pb-1" data-testid="room-also-in-room">
             <input type="checkbox" checked={alsoInRoom} onChange={(e) => setAlsoInRoom(e.target.checked)} className="size-4 accent-[var(--color-accent)]" />
             {t('rooms.alsoToRoom')}
           </label>

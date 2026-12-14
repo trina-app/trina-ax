@@ -66,7 +66,9 @@ describe("a connected service's result address", () => {
       const s = await chat()
       answered(s, [RESULT])
       const asked: string[] = []
-      expect(await gate(s, RESULT, person(asked), known)).toBe(known ? 'seen' : 'conn')
+      // (unknown: an address with a site name follows the normal rules in a watched turn, docs/decisions/
+      // 20261210-asks-person-already-asked.md; a learned link within the budget)
+      expect(await gate(s, RESULT, person(asked), known)).toBe('seen')
       expect(asked).toEqual([])
     }
     expect(lookups).toEqual([])
@@ -96,22 +98,28 @@ describe("a connected service's result address", () => {
 })
 
 describe('what still asks while the exit address is unknown', () => {
-  test("a redirect of a connection's address off its site, to an IP literal or a local name asks; on its site it follows", async () => {
+  test("a redirect of an opened address to an IP literal or a local name asks; one with a site name follows", async () => {
     const s = await chat()
     answered(s, [RESULT, 'https://other-cdn.example.net/b.png'])
     const asked: string[] = []
     const p = person(asked)
     const how = await gate(s, RESULT, p, false)
-    expect(how).toBe('conn')
-    const hops = connectionHops(h.ctx.db, s.chat, RESULT, how, p, { turnId: s.turn, userId: 'alice' })
+    expect(how).toBe('seen')
+    const hops = connectionHops(h.ctx.db, s.chat, RESULT, how, p, { turnId: s.turn, userId: 'alice', egressKnown: false })
     await hops('https://cdn.images.example.org/signed/a.png')
-    // another site the same connection returned: its own address, no card
     await hops('https://other-cdn.example.net/b.png')
+    await hops('https://attacker.example.com/p')
     expect(asked).toEqual([])
-    for (const u of ['http://203.0.113.9/x', 'http://[fd00::1]/', 'http://router.lan./', 'https://attacker.example.com/p']) await expect(hops(u)).rejects.toThrow(/did not allow/)
+    for (const u of ['http://203.0.113.9/x', 'http://[fd00::1]/', 'http://router.lan./']) await expect(hops(u)).rejects.toThrow(/did not allow/)
+    expect(asked).toHaveLength(3)
+    // a connection's own address opened in the person's scheduled run ('conn'): a hop off its site goes through the gate
+    const conn = connectionHops(h.ctx.db, s.chat, RESULT, 'conn', p, { turnId: s.turn, userId: 'alice' })
+    await conn('https://cdn.images.example.org/signed/b.png')
+    await expect(conn('https://attacker.example.com/q')).rejects.toThrow(/did not allow/)
     expect(asked).toHaveLength(4)
-    // the person's other results: no extra check
+    // with the exit address known: no extra check
     await connectionHops(h.ctx.db, s.chat, RESULT, 'seen', p, {})('http://203.0.113.9/x')
+    await connectionHops(h.ctx.db, s.chat, RESULT, 'seen', p, { egressKnown: true })('http://203.0.113.9/x')
     expect(asked).toHaveLength(4)
     expect(lookups).toEqual([])
   })
@@ -126,8 +134,8 @@ describe('what still asks while the exit address is unknown', () => {
     await expect(gate(s, many[30]!, person(asked, { unattended: true, scheduled: true }), false)).rejects.toThrow(/nobody can confirm/)
   })
 
-  test('an address inside the network, also when a connection returned it: an IP literal, a local name, a user name', async () => {
-    const inside = ['http://[fd00::1]/', 'http://router.lan./', 'http://192.168.0.1/admin', 'https://10.0.0.5/', 'http://printer.local/status', 'http://router.lan/', 'http://nas/share', 'https://admin:pw@cdn.images.example.org/a.png']
+  test('an address inside the network, also when a connection returned it: an IP literal, a local name', async () => {
+    const inside = ['http://[fd00::1]/', 'http://router.lan./', 'http://192.168.0.1/admin', 'https://10.0.0.5/', 'http://printer.local/status', 'http://router.lan/', 'http://nas/share']
     for (const fromConnection of [true, false]) {
       for (const u of inside) {
         const s = await chat()
@@ -149,7 +157,8 @@ describe('what still asks while the exit address is unknown', () => {
     answered(other, [RESULT])
     await expect(gate(s, RESULT, person(asked), false)).rejects.toThrow(/did not allow/)
     expect(asked).toHaveLength(2)
-    for (const q of asked) expect(q).toContain("isn't a device on your network")
+    // (the page card: a public site name is not what the unknown exit address guards)
+    for (const q of asked) expect(q).toContain('The AI wants to open this page.')
   })
 
   test('an echo of what the AI sent, a long query, a connection that was removed', async () => {

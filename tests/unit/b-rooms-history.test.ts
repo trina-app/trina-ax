@@ -26,8 +26,6 @@ import { readRoom, searchRooms } from '../../server/src/rooms/reader'
 import { roomTool } from '../../server/src/connectors/remote-mcp/rooms'
 import { loadPrincipal } from '../../server/src/policy/access'
 import { readMigrations } from '../../server/src/db'
-import { hiddenRefusal } from '../../server/src/chat/answer-share'
-import type { HttpError } from '../../server/src/http/errors'
 import type { TurnFiles } from '../../server/src/files/service'
 import type { ReadSource } from '../../server/src/chat/read-scope'
 
@@ -421,7 +419,7 @@ describe('what an answer may not carry past a hidden answer', () => {
   })
 
 
-  test('an answer of my own AI chat that used a hidden answer is not sent to the room, confirmed or not', async () => {
+  test('an answer of my own AI chat that used a room with a hidden answer goes on the press (docs/decisions/20261210-answer-share-just-sends.md)', async () => {
     const { roomId, groupId } = await teamRoom(['alice', 'erin'])
     const db = h.ctx.db
     aiAnswer(roomId, 'alice', 'H-SHARE-SECRET', { sources: [ALICE_OWN] })
@@ -433,34 +431,25 @@ describe('what an answer may not carry past a hidden answer', () => {
     db.query("INSERT INTO messages (id, chat_id, role, content, status) VALUES (?, ?, 'user', 'summarize', 'done')").run(askId, chatId)
     db.query("INSERT INTO messages (id, chat_id, parent_id, role, content, status) VALUES (?, ?, ?, 'assistant', 'SUMMARY: H-SHARE-SECRET', 'done')").run(answerId, chatId, askId)
     db.query('UPDATE chats SET active_leaf_id = ? WHERE id = ?').run(answerId, chatId)
-    const title = `#${(h.ctx.db.query('SELECT g.name FROM rooms r JOIN groups g ON g.id = r.group_id WHERE r.id = ?').get(roomId) as { name: string }).name}`
-    for (const confirm of [undefined, 5]) {
-      const r = await h.req('alice', `/api/chats/${chatId}/messages/${answerId}/share-to-room`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ roomId, clientMessageId: cm(), ...(confirm !== undefined ? { confirm } : {}) }) })
-      expect(r.status).toBe(409)
-      // it says which room it read, how many cannot see part of it (never who), and what to do
-      const e = (await r.json() as { error: { message: string; params: Record<string, unknown> } }).error
-      expect(e.params).toEqual({ reason: 'answer_share_hidden', why: 'read', rooms: title, moreRooms: 0, people: 1 })
-      expect(e.message).toBe(`Not sent: this answer used '${title}', and 1 person you are sending it to cannot see some earlier answers there. Ask again in a new chat without that conversation, or write the message yourself.`)
-      expect(e.message).not.toContain('bob')
-    }
-    // in Korean, and a room alice is not in is counted, never named
-    const ko = (() => { try { hiddenRefusal(db, 'alice', { kind: 'read', rooms: new Map([[roomId, new Set(['bob'])]]) }, 'ko') } catch (x) { return x as HttpError } })()!
-    expect(ko.message).toBe(`이 답은 '${title}' 방의 대화를 참고했어요. 받는 사람 중 1명은 그 방의 예전 답 일부를 볼 수 없어서 보내지 않았어요. 그 방 내용 없이 새 대화에서 다시 물어보거나, 직접 써서 보내 주세요.`)
-    const { roomId: notMine } = await teamRoom(['erin', 'bob'])
-    const two = (() => { try { hiddenRefusal(db, 'alice', { kind: 'read', rooms: new Map([[roomId, new Set(['bob'])], [notMine, new Set(['erin'])]]) }, 'ko') } catch (x) { return x as HttpError } })()!
-    expect(two.message).toStartWith(`이 답은 '${title}' 방 외 1곳의 대화를 참고했어요. 받는 사람 중 2명은`)
-    expect(two.extra.params).toEqual({ reason: 'answer_share_hidden', why: 'read', rooms: title, moreRooms: 1, people: 2 })
-    expect(JSON.stringify(await timeline('bob', roomId))).not.toContain('H-SHARE-SECRET')
+    // bob has a real hidden answer in the room the chat read: the person's press is the yes, it goes
+    expect(hiddenRows(roomId, 'bob').length).toBeGreaterThan(0)
+    const r = await h.req('alice', `/api/chats/${chatId}/messages/${answerId}/share-to-room`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ roomId, clientMessageId: cm() }) })
+    expect(r.status).toBe(200)
+    expect((await r.json() as { status: string }).status).toBe('sent')
+    expect(JSON.stringify(await timeline('bob', roomId))).toContain('SUMMARY: H-SHARE-SECRET')
+    // the first press of an older app (preview) sends too
+    const again = await h.req('alice', `/api/chats/${chatId}/messages/${answerId}/share-to-room`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ roomId, clientMessageId: cm(), preview: true }) })
+    expect((await again.json() as { status: string }).status).toBe('sent')
   })
 })
 
 
-describe('found in the second PR review', () => {
-  /** an answer of alice's own chat that read rooms without its scope saying which (an older chat) */
-  function roomsReadChat(content: string, o: { saved?: { path: string; sha256: string } } = {}) {
+describe('the owner\'s report (2026-12-10): a press is a send', () => {
+  /** an answer of alice's own chat; `roomsSeen`: it read rooms without its scope saying which (an older chat) */
+  function chatOf(content: string, o: { roomsSeen?: boolean; saved?: { path: string; sha256: string } } = {}) {
     const db = h.ctx.db
     const chatId = uuidv7(), askId = uuidv7(), answerId = uuidv7()
-    db.query('INSERT INTO chats (id, user_id, session_read_scope, rooms_seen) VALUES (?, ?, NULL, 1)').run(chatId, 'alice')
+    db.query('INSERT INTO chats (id, user_id, session_read_scope, rooms_seen) VALUES (?, ?, NULL, ?)').run(chatId, 'alice', o.roomsSeen ? 1 : 0)
     db.query("INSERT INTO messages (id, chat_id, role, content, status) VALUES (?, ?, 'user', 'what did they say', 'done')").run(askId, chatId)
     db.query("INSERT INTO messages (id, chat_id, parent_id, role, content, status) VALUES (?, ?, ?, 'assistant', ?, 'done')").run(answerId, chatId, askId, content)
     db.query('UPDATE chats SET active_leaf_id = ? WHERE id = ?').run(answerId, chatId)
@@ -475,58 +464,39 @@ describe('found in the second PR review', () => {
   const shareIt = (a: { chatId: string; answerId: string }, body: Record<string, unknown>) =>
     h.req('alice', `/api/chats/${a.chatId}/messages/${a.answerId}/share-to-room`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ clientMessageId: cm(), ...body }) })
 
-  test('an answer of a chat that read rooms without saying which is not sent past a member with hidden answers, confirmed or not', async () => {
+  test('a private chat that read no room: sent on the press', async () => {
+    const { roomId } = await teamRoom(['alice', 'erin', 'bob'])
+    const r = await shareIt(chatOf('LG supplier registration: steps 1-3'), { roomId })
+    expect(r.status).toBe(200)
+    expect((await r.json() as { status: string }).status).toBe('sent')
+  })
+
+  test('a chat that read rooms without a record of which, people who joined the everyone room late: sent on the press, no refusal', async () => {
     const { roomId, groupId } = await teamRoom(['alice', 'erin'])
     aiAnswer(roomId, 'alice', 'H3-SECRET', { sources: [ALICE_OWN] })
     await setMembers(groupId, ['alice', 'erin', 'bob'])
-    const a = roomsReadChat('RESTATES H3-SECRET')
-    for (const confirm of [undefined, 5]) {
-      const r = await shareIt(a, { roomId, ...(confirm !== undefined ? { confirm } : {}) })
-      expect(r.status).toBe(409)
-      // it says the chat read rooms without a record of which, names the room where a recipient has hidden answers
-      // (alice is in it), counts them, and says what to do
-      const e = (await r.json() as { error: { message: string; params: Record<string, unknown> } }).error
-      expect(e.params.reason).toBe('answer_share_hidden')
-      expect(e.params.why).toBe('unseen')
-      expect(e.params.people).toBeGreaterThanOrEqual(1)
-      // (bob and erin have hidden answers in rooms of earlier tests too: three named at most, the rest counted)
-      const named = String(e.params.rooms).split('\n').filter(Boolean)
-      expect(named.length).toBeGreaterThanOrEqual(1)
-      expect(named.length).toBeLessThanOrEqual(3)
-      for (const n of named) expect(e.message).toContain(`'${n}'`)
-      expect(e.message).toStartWith('Not sent: this chat read conversations earlier, but which ones was not recorded')
-      expect(e.message).toContain('Ask again in a new chat, or write the message yourself.')
-    }
-    expect(JSON.stringify(await timeline('bob', roomId))).not.toContain('H3-SECRET')
-    // where nobody else has anything hidden anywhere (dana was there from the start), the same chat is asked about as
-    // before: a confirm (erin, who has hidden answers since joining a room again in an earlier test, would block it too)
-    expect(h.ctx.db.query("SELECT COUNT(*) n FROM room_hidden_answers WHERE user_id = 'dana'").get()).toEqual({ n: 0 })
-    const { roomId: plain } = await teamRoom(['alice', 'dana'])
-    const ask = await shareIt(a, { roomId: plain })
-    expect(ask.status).toBe(200)
-    expect((await ask.json() as { status: string }).status).toBe('confirm')
+    // members of the everyone room whose history is not worked out yet (they joined late)
+    const all = (h.ctx.db.query("SELECT id FROM rooms WHERE kind = 'all' LIMIT 1").get() as { id: string } | null)?.id
+    if (all) h.ctx.db.query("UPDATE room_members SET history_from_seq = NULL, visible_from_seq = 5 WHERE room_id = ? AND user_id IN ('erin', 'bob')").run(all)
+    const a = chatOf('LG uplus vendor form: done', { roomsSeen: true })
+    const r = await shareIt(a, { roomId })
+    expect(r.status).toBe(200)
+    expect((await r.json() as { status: string }).status).toBe('sent')
+    expect(JSON.stringify(await timeline('bob', roomId))).toContain('LG uplus vendor form: done')
   })
 
-  test('nor an AI-made file attached from such a chat', async () => {
+  test('a linked AI-made file stays a link: no copy goes with it, nothing asked', async () => {
     const { roomId, groupId } = await teamRoom(['alice', 'erin'])
-    aiAnswer(roomId, 'alice', 'H4-SECRET', { sources: [ALICE_OWN] })
     await setMembers(groupId, ['alice', 'erin', 'bob'])
-    const rel = 'users/alice/restated-h4.md', text = 'RESTATES H4-SECRET\n'
+    const rel = 'users/alice/restated-h4.md', text = 'RESTATES H4\n'
     const abs = path.join(h.ctx.files.fx.root, ...rel.split('/'))
     fs.mkdirSync(path.dirname(abs), { recursive: true })
     fs.writeFileSync(abs, text)
-    roomsReadChat('made the file', { saved: { path: rel, sha256: createHash('sha256').update(text).digest('hex') } })
-    // another chat of alice's (its own scope known, nothing read) links the file: it would go as a copy
-    const db = h.ctx.db
-    const chatId = uuidv7(), askId = uuidv7(), answerId = uuidv7()
-    db.query('INSERT INTO chats (id, user_id) VALUES (?, ?)').run(chatId, 'alice')
-    db.query("INSERT INTO messages (id, chat_id, role, content, status) VALUES (?, ?, 'user', 'share it', 'done')").run(askId, chatId)
-    db.query("INSERT INTO messages (id, chat_id, parent_id, role, content, status) VALUES (?, ?, ?, 'assistant', ?, 'done')").run(answerId, chatId, askId, `the file: [restated-h4.md](/files/view?path=${rel})`)
-    db.query('UPDATE chats SET active_leaf_id = ? WHERE id = ?').run(answerId, chatId)
-    const r = await shareIt({ chatId, answerId }, { roomId })
-    expect(r.status).toBe(409)
-    expect(await r.text()).toContain('answer_share_hidden')
-    expect(db.query('SELECT COUNT(*) n FROM room_files WHERE room_id = ? AND name = ?').get(roomId, 'restated-h4.md')).toEqual({ n: 0 })
+    const a = chatOf(`the file: [restated-h4.md](/files/view?path=${rel})`, { saved: { path: rel, sha256: createHash('sha256').update(text).digest('hex') } })
+    const r = await shareIt(a, { roomId })
+    expect(r.status).toBe(200)
+    expect((await r.json() as { status: string }).status).toBe('sent')
+    expect(h.ctx.db.query('SELECT COUNT(*) n FROM room_files WHERE room_id = ? AND name = ?').get(roomId, 'restated-h4.md')).toEqual({ n: 0 })
   })
 })
 

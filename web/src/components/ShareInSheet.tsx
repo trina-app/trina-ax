@@ -4,7 +4,8 @@
 // The common pattern of team chat apps, in our words and parts (the "Share to conversation" dialog's list:
 // chat/ShareToRoom.tsx): what came on top (pictures as small squares, other files by name, the text), then "Ask <AI>"
 // (a new chat only the person sees, with the files and the text in its box; nothing is sent by itself), then my
-// conversations, recent first, under a search. Until one is picked the sheet has no message field and no Send (QA
+// conversations, recent first, under a search (while the team hides its general rooms and DMs, lib/teamChat.ts: the
+// project rooms only).
 // TC-9546: a greyed Send with nothing to send it to); the shared text shows with what came. Picking one opens the
 // message field with the shared text in it and Send; Send uploads the
 // files as that conversation's files (ROOM_FILES_MAX a message: more go as further messages) and sends, then a toast says
@@ -23,6 +24,7 @@ import { appChangesTeam, changeTeamInApp } from '../lib/mobile'
 import { navigateTo } from '../lib/nav'
 import { newChatPath } from '../lib/newChat'
 import { matchRooms } from '../lib/roomRefs'
+import { roomsOffered } from '../lib/rooms'
 import { aiName } from '../lib/tabs'
 import { handFilesToComposer } from '../lib/teamAttach'
 import { uploadFile } from '../lib/upload'
@@ -34,6 +36,7 @@ import { toast } from '../store/ui'
 import { ROOM_OPTION_CLS, RoomOptionLabel } from './chat/RoomRefMenu'
 import { useGuestNoAi } from './GuestView'
 import { useRoomTitle } from './rooms/RoomIcon'
+import { useRoomsHidden } from '../lib/teamChat'
 import { TrinaStar } from './TrinaStar'
 import { Button, inputCls, Modal, Spinner, useMediaQuery } from './ui'
 
@@ -71,6 +74,8 @@ function Sheet() {
   const rooms = useRooms((s) => s.rooms)
   const loaded = useRooms((s) => s.loaded)
   const noAi = useGuestNoAi()
+  // the team hides its general rooms and DMs (lib/teamChat.ts): "Ask <AI>" and the project rooms only
+  const roomsHidden = useRoomsHidden()
   const [query, setQuery] = useState('')
   const [picked, setPicked] = useState<string | null>(null)
   const [note, setNote] = useState(share.text ?? '')
@@ -83,7 +88,7 @@ function Sheet() {
   const files = share.files.length > 0
 
   useEffect(() => { if (!loaded) void useRooms.getState().loadRooms() }, [loaded])
-  const hits = useMemo(() => matchRooms(rooms, query, title, 50), [rooms, query, title])
+  const hits = useMemo(() => matchRooms(roomsOffered(rooms, roomsHidden), query, title, 50), [rooms, query, title, roomsHidden])
   const room = hits.find((r) => r.id === picked && (!files || roomTakesFiles(r))) ?? null
   const label = (r: Room) => (r.kind === 'dm' ? t('composer.roomDm', { name: title(r) }) : title(r))
   const ai = aiName(t)

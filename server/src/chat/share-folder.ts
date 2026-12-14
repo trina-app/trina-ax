@@ -74,7 +74,7 @@ const zodText = (e: z.ZodError) => 'Invalid input: ' + e.issues.map((i) => `${i.
 const oneLine = (s: string, n: number) => { const v = s.replace(/\s+/g, ' ').trim(); return v.length > n ? `${v.slice(0, n - 1)}…` : v }
 const keyOf = (s: { subjectType: string; subjectId: string }) => `${s.subjectType}:${s.subjectId}`
 const NAMED = 'Ask the user to say which folder to share, by its full name in quotes.'
-const SCHEDULED_NO = 'Nothing was changed: a scheduled run has nobody to answer the card a folder share needs. Tell the user to ask in one of their own chats, or to use Share on the folder in Files.'
+const SCHEDULED_NO = 'Nothing was changed: a scheduled run has nobody to answer the card a folder share needs. Tell the user to ask in one of their own chats, or to use Share on the folder in Drive.'
 
 /** Why share_folder is not offered in this turn (and refused when reached anyway), or null: it is. In a run nobody
  * watches only under the person's own "Always allow" for folder shares (kind share_folder; Rule A,
@@ -83,8 +83,8 @@ const SCHEDULED_NO = 'Nothing was changed: a scheduled run has nobody to answer 
 export function shareFolderOff(exec: Pick<TurnExec, 'restricted' | 'templateRun' | 'spec' | 'rt'> & Partial<Pick<TurnExec, 'alwaysPlace'>>): { text: string; summary: string } | null {
   const off = actionOff(exec, 'share_folder')
   if (off === 'schedule') return { text: SCHEDULED_NO, summary: 'share_folder -> refused: scheduled run' }
-  if (off === 'confidential') return { text: 'Nothing was changed: this is a confidential conversation (safe operations), and nothing of it goes to other people. Tell the user they can use Share on the folder in Files.', summary: 'share_folder -> refused: confidential chat' }
-  if (off === 'slack') return { text: 'Nothing was changed: this question came from Slack. Tell the user to ask in the app, or to use Share on the folder in Files.', summary: 'share_folder -> refused: Slack' }
+  if (off === 'confidential') return { text: 'Nothing was changed: this is a confidential conversation (safe operations), and nothing of it goes to other people. Tell the user they can use Share on the folder in Drive.', summary: 'share_folder -> refused: confidential chat' }
+  if (off === 'slack') return { text: 'Nothing was changed: this question came from Slack. Tell the user to ask in the app, or to use Share on the folder in Drive.', summary: 'share_folder -> refused: Slack' }
   if (off === 'restricted') return { text: 'Nothing was changed: this run is limited to one task. Tell the user to ask in one of their own chats.', summary: 'share_folder -> refused: not here' }
   if (isGuestUser(exec.rt.db, exec.spec.userId)) return { text: 'Nothing was changed: a guest cannot share folders.', summary: 'share_folder -> refused: guest' }
   return null
@@ -95,7 +95,7 @@ const BLOCKED: Record<FolderShareBlock, string> = {
   root: 'it is the user\'s whole personal folder, which cannot be shared. Next step: offer to share a folder inside it, or make one and move what they want to share into it.',
   system_place: 'Trina keeps its own files in that folder, so it cannot be shared. Next step: tell the user that in one sentence and offer to share another folder, or the files they meant, with share_with_person.',
   project: 'that folder belongs to a project, so it is not shared here. Next step: tell the user to add the people to the project instead.',
-  team_folder: 'it is a team folder: only the team owner or an admin shares team folders, with Share on the folder in Files.',
+  team_folder: 'it is a team folder: only the team owner or an admin shares team folders, with Share on the folder in Drive.',
   disk: 'this server\'s disk cannot tell a folder from one made again under its name, so folders are not shared on it. Next step: offer to share the files in it with share_with_person.',
   run_active: 'a dev environment task of the user is running and could write into the folder. Next step: tell the user in one plain sentence to stop that task or wait until it ends, then ask again.',
 }
@@ -224,7 +224,7 @@ export function shareFolderTool(exec: TurnExec): Tool {
           }
           if (v.paused) {
             refuse('paused')
-            return no('Nothing was shared: sharing of that folder is paused, because the folder on the server is not the one the user shared. Next step: tell the user to open Share on the folder in Files and press Resume if it is the right folder.', 'refused: paused')
+            return no('Nothing was shared: sharing of that folder is paused, because the folder on the server is not the one the user shared. Next step: tell the user to open Share on the folder in Drive and press Resume if it is the right folder.', 'refused: paused')
           }
           if (v.off) {
             const fx = refusedShareFixes(exec, rel, a.data.add, 'switch')
@@ -377,7 +377,7 @@ export function shareFolderTool(exec: TurnExec): Tool {
           if (e instanceof HttpError && e.code === 'rate_limited') { refuse('limit'); return no(`Nothing was shared: the user has shared many things in a short time. Try again in ${e.retryAfter ?? 1} seconds.`, 'refused: sending budget') }
           if (reason === 'folder_share_run_active') { refuse('place', 'run_active'); return no(`Nothing was shared: ${BLOCKED.run_active}`, 'refused: run_active') }
           if (reason === 'folder_share_place' || reason === 'folder_share_disk') { const b = block ?? (reason === 'folder_share_disk' ? 'disk' : 'system_place'); refuse('place', b); return no(`Nothing was shared: that folder cannot be shared: ${BLOCKED[b]}`, `refused: ${b}`) }
-          if (reason === 'folder_share_paused') { refuse('paused'); return no('Nothing was shared: sharing of that folder is paused. Next step: tell the user to press Resume in Share on the folder in Files.', 'refused: paused') }
+          if (reason === 'folder_share_paused') { refuse('paused'); return no('Nothing was shared: sharing of that folder is paused. Next step: tell the user to press Resume in Share on the folder in Drive.', 'refused: paused') }
           if (reason === 'file_shares_off') { refuse('switched_off'); return no('Nothing was shared: the team turned off sharing by members. Tell the user that in one sentence.', 'refused: switched off') }
           if (reason === 'file_share_full' || reason === 'folder_shares_full') { refuse('full'); return no('Nothing was shared: the folder has as many people as it can, or the user shares as many folders as they can. Tell the user to take someone off first.', 'refused: full') }
           refuse('changed')

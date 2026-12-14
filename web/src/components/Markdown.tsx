@@ -617,12 +617,15 @@ export function urlTransform(url: string): string {
 
 // A size is chosen here, not overridden through className: Tailwind orders the built stylesheet by its own rules, not by
 // the order in the class attribute, so of two sizes on one element either may win (leading-7 and prose-h3:text-reading
-// the same way). text-reading is 15px, 17px on phones (index.css).
+// the same way). text-reading is 16px, 17px on phones (index.css). An answer (docs/decisions/20261209-ui-polish-t3-chrome.md):
+// 16/26 on a computer (phones keep their 28px line) in the ink at 92 % (index.css .answer-reading), paragraphs 12px apart,
+// headings h1 20 · h2 18 · h3 16 at 600 with 20px above and 8px below. The spacing is here, not in the shared classes
+// below, for the same reason.
 const SIZES = {
-  answer: 'text-reading leading-7 prose-h1:text-lg prose-h2:text-base prose-h3:text-reading',
+  answer: 'answer-reading text-reading leading-7 md:leading-reading prose-headings:mt-5 prose-headings:mb-2 prose-headings:leading-snug prose-p:my-3 prose-h1:text-title prose-h2:text-lg prose-h3:text-reading',
   // (inline code is 0.85em; in small text (13px on every width) that would read under 12px, so there it is the text's size;
   // a variant on both sides of 768px, so it wins over the base 0.85em whatever order the classes come out in)
-  small: 'text-xs leading-5 prose-h1:text-sm prose-h2:text-sm prose-h3:text-xs max-md:prose-code:text-[1em] md:prose-code:text-[1em]',
+  small: 'text-xs leading-5 prose-headings:mt-4 prose-headings:mb-1.5 prose-p:my-2 prose-h1:text-sm prose-h2:text-sm prose-h3:text-xs max-md:prose-code:text-[1em] md:prose-code:text-[1em]',
 }
 
 /** `copyQuotes`: an assistant answer in the chat, where each top-level quote copies on its own (ad options, drafts).
@@ -661,7 +664,7 @@ function AnswerMarkdown({ text, streaming, className, size, copyQuotes }: { text
     <MarkdownBoundary resetKey={text} fallback={plain}>
       <div
         className={clsx(
-          'answer prose max-w-none break-words prose-headings:mt-4 prose-headings:mb-1.5 prose-headings:font-semibold prose-p:my-2 prose-blockquote:font-normal prose-code:rounded prose-code:bg-subtle prose-code:px-1 prose-code:py-0.5 prose-code:text-[0.85em] prose-code:font-normal prose-code:box-decoration-clone prose-code:before:content-none prose-code:after:content-none prose-ol:my-2 prose-ul:my-2 prose-li:my-0.5 prose-hr:my-4 prose-table:my-0 prose-th:bg-subtle prose-th:px-3 prose-th:py-1.5 prose-td:px-3 prose-td:py-1.5 [&>*:first-child]:mt-0 [&>*:last-child]:mb-0',
+          'answer prose max-w-none break-words prose-headings:font-semibold prose-blockquote:font-normal prose-code:rounded prose-code:bg-subtle prose-code:px-1 prose-code:py-0.5 prose-code:text-[0.85em] prose-code:font-normal prose-code:box-decoration-clone prose-code:before:content-none prose-code:after:content-none prose-ol:my-2 prose-ul:my-2 prose-li:my-0.5 prose-hr:my-4 prose-table:my-0 prose-th:bg-subtle prose-th:px-3 prose-th:py-1.5 prose-td:px-3 prose-td:py-1.5 [&>*:first-child]:mt-0 [&>*:last-child]:mb-0',
           SIZES[size],
           koreanKeep(text),
           className,

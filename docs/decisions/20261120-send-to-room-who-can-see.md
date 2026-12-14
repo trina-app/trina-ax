@@ -1,7 +1,7 @@
 # Send to conversation: ask only for what someone in the room can't open; Always allow is final
 
 - Date: 2026-11-20
-- Status: accepted
+- Status: superseded by [20261210-answer-share-just-sends](20261210-answer-share-just-sends.md)
 - Supersedes: none (the button keeps the check of [Send to a conversation](20261117-send-to-room-card-two-buttons.md); it now also reads "Always allow" as [Rule A](20261116-always-allow-final-rule-a.md) says)
 - Branch: fix/send-to-room-taint (the owner's screenshot, 2026-11-20: 루마네시스템, a 3-person channel linked to a
   project; QA TC-5521 to TC-5525)

@@ -1,5 +1,6 @@
-// Threads on AI answers in shared chats (docs/decisions/20261116-chat-answer-threads.md): "Reply in thread" and the
-// thread's line only on a finished answer of a shared chat (the page passes onThread; a private chat and a room's ✦ side
+// Threads on AI answers in shared chats (docs/decisions/20261116-chat-answer-threads.md; read-only since the group
+// chat, docs/decisions/20261210-shared-chat-group-chat.md: no "Reply in thread"): the thread's line only on a finished
+// answer of a shared chat (the page passes onThread; a private chat and a room's ✦ side
 // chat never do), never on an answer still being written, one that failed or one hidden from me. The chat thread route
 // lights the Trina place in the rail, and the store puts a live change's summary on the answer.
 import { afterAll, beforeAll, expect, test } from 'bun:test'
@@ -32,15 +33,16 @@ async function render(m: ReturnType<typeof msg>, onThread?: (focus: boolean) => 
   return html
 }
 
-test('a finished answer of a shared chat: Reply in thread, and the line with its replies (a dot and words for new ones)', async () => {
+test('a finished answer of a shared chat: the line with its old thread\'s replies (a dot and words for new ones); no "Reply in thread" since the group chat', async () => {
   const html = await render(msg({ role: 'assistant', content: 'Use the seal.', status: 'done', thread: SUMMARY }), () => {})
-  expect(html).toContain('data-testid="reply-in-thread"')
-  expect(html).toContain('aria-label="Reply in thread"')
+  // docs/decisions/20261210-shared-chat-group-chat.md: old threads are read-only, 답장 is in the chat itself
+  expect(html).not.toContain('reply-in-thread')
+  expect(html).not.toContain('Reply in thread')
   expect(html).toContain('data-testid="chat-thread-line"')
   expect(html).toContain('3 replies')
   expect(html).toContain('New replies')
-  // a stopped answer can have one too
-  expect(await render(msg({ role: 'assistant', content: 'Half', status: 'stopped' }), () => {})).toContain('reply-in-thread')
+  // a stopped answer with no thread: no line
+  expect(await render(msg({ role: 'assistant', content: 'Half', status: 'stopped' }), () => {})).not.toContain('chat-thread-line')
 })
 
 test('no onThread (a private chat, a room\'s side chat): no button, no line, even with a summary', async () => {

@@ -111,6 +111,8 @@ export function learnAlias(db: Database, userId: string, target: { id: string; n
   try {
     // a chat only this person writes in, asked from their app (no Slack question, no scheduled run's message)
     if (db.query("SELECT 1 FROM messages WHERE chat_id = ? AND role = 'user' AND author_id IS NOT NULL AND author_id <> ? LIMIT 1").get(o.chatId, userId)) return null
+    // (a people message by someone else counts the same: chat/people-messages.ts)
+    if (db.query('SELECT 1 FROM chat_people_messages WHERE chat_id = ? AND author_id IS NOT NULL AND author_id <> ? LIMIT 1').get(o.chatId, userId)) return null
     const since = new Date(Date.now() - PENDING_MS).toISOString()
     // (only what the person typed: chat/typed-text.ts, never the AI's question on a card answer)
     rows = (db.query(`SELECT ${TYPED_COLS('m')} FROM messages m LEFT JOIN turns t ON t.user_message_id = m.id WHERE m.chat_id = ? AND m.role = 'user' AND m.auto_sent = 0 AND (t.client_kind IS NULL OR t.client_kind NOT IN ('slack', 'schedule')) AND m.created_at >= ? ORDER BY m.created_at DESC LIMIT 2`).all(o.chatId, since) as TypedRow[]).map((r) => ({ content: typedText(r) }))

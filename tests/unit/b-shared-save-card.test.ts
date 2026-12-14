@@ -20,6 +20,7 @@ import { roomsOf } from '../../server/src/rooms/service'
 import { OUTPUT_PATH_OF, SAVE_CARD_TOOLS, SHARED_TOOLS, WRITE_TARGET_ARGS, WRITE_TARGET_NOT_SAVES } from '../../server/src/rooms/ai-tools'
 import { toolRegistry } from '../../server/src/tools/registry'
 import { pluginsOf } from '../../server/src/plugins/manager'
+import { strictSharedChats } from '../lib/strict-shared'
 
 setDefaultTimeout(60_000)
 const fake = (...ds: unknown[]) => ds.map((d) => '@fake ' + JSON.stringify(d)).join('\n')
@@ -31,6 +32,8 @@ let projectId: string
 let clock = Date.now()
 beforeAll(async () => {
   h = await startHarness({ name: 'b-shared-save-card', askUserTimeoutMs: 2500, stallTimeoutMs: 60_000 })
+  // the strict shared-chat rules are the subject here (a chat only one person wrote in: tests/unit/g-solo-chat.test.ts)
+  strictSharedChats(h.ctx.db)
   for (const u of ['alice', 'bob']) { ws[u] = await h.ws(u); await ws[u]!.next('hello') }
   roomsOf(h.ctx).clock = () => (clock += 10_000)
   const p = await oldProject(h, 'alice', { name: 'Falcon', folderPath: 'projects/falcon', instructions: '' })

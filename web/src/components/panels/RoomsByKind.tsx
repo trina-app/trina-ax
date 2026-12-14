@@ -32,7 +32,7 @@ import { roomCounts } from '@mycel/shared/api'
 import { useRoomsUnreadsOnly } from '../../lib/unreadsOnly'
 import { DROP_OVER, RoomFolderPillView, roomFolderBold, roomFolderPill } from '../nav/NavFolders'
 import { SectionEmpty, SectionMenu, useSectionDrop, useSections } from '../nav/SidebarSections'
-import { RoomRow, RoomSectionAction, roomSections, SECTION_WORD } from '../nav/RoomsList'
+import { ROOM_SECTIONS, RoomRow, RoomSectionAction, roomSections, SECTION_WORD } from '../nav/RoomsList'
 import { useRoomTitle } from '../rooms/RoomIcon'
 import { PanelSection, panelRowBox } from './PanelFrame'
 import { useFolds } from './folds'
@@ -137,8 +137,9 @@ export function withKinds(sections: Section[], o: { guest?: boolean } = {}): Sec
   const projects = sections.some((s) => s.rooms.some(isProjectRoom))
   // a guest makes no channel or DM and is in one place only: an empty Channels or Direct messages with its "+" was a
   // dead end (QA 12-03 #36), so a guest sees a kind section only while it holds a conversation
-  if (o.guest) return [...sections.filter((s) => s.key === 'pinned' || s.key === 'folder'), ...(['team', 'project', 'dm'] as const).map(kind).filter((s) => s.rooms.length > 0)]
-  return [...sections.filter((s) => s.key === 'pinned' || s.key === 'folder'), kind('team'), ...(projects ? [kind('project')] : []), kind('dm')]
+  if (o.guest) return [...sections.filter((s) => s.key === 'pinned' || s.key === 'folder'), ...ROOM_SECTIONS.map(kind).filter((s) => s.rooms.length > 0)]
+  // (the kinds in ROOM_SECTIONS' order: 프로젝트 first, shown while I have a project room listed)
+  return [...sections.filter((s) => s.key === 'pinned' || s.key === 'folder'), ...ROOM_SECTIONS.filter((k) => k !== 'project' || projects).map(kind)]
 }
 
 /** One quiet line at the top of a guest's conversations (QA 12-03 #36): they see only where they were invited. */
@@ -184,7 +185,7 @@ function ChatsSection({ s, shown, folded }: { s: Section; shown: Room[]; folded:
       data-drop={takes && drop.over ? '' : undefined}
     >
       <RoomRows rooms={shown} section={s.key} />
-      {s.folder && !s.rooms.length && <SectionEmpty section={s.folder} />}
+      {s.folder && !s.rooms.length && <SectionEmpty section={s.folder} quiet />}
     </PanelSection>
   )
 }

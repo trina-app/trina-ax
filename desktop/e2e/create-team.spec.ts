@@ -121,6 +121,38 @@ test('S0 → S5 for a Google owner: one sign-in in the browser, a name, the wait
   }
 })
 
+test('"How did you hear about Trina AX?": optional chips, Other\'s words go with the team; an older console still makes it', async () => {
+  // a console before the question (trina-cloud #259) refuses the key: the app asks once more without it
+  fake.sc.noHeardFrom = true
+  const { app, w } = await start()
+  try {
+    await w.getByTestId('create-team').click()
+    await w.getByTestId('signin-google').click()
+    await signInBrowser(app, 1)
+    await expect(w.getByRole('heading', { name: 'Name your team' })).toBeVisible()
+    const group = w.getByRole('group', { name: 'How did you hear about Trina AX? (optional)' })
+    await expect(group.getByRole('button')).toHaveText(['Search', 'A friend or colleague', 'X / Threads', 'YouTube', 'Blog or article', 'Reddit / Hacker News', 'Other'])
+    // one at a time; the picked one again clears it; Other opens its field (100 characters)
+    await w.getByTestId('heard-search').click()
+    await expect(w.getByTestId('heard-search')).toHaveAttribute('aria-pressed', 'true')
+    await w.getByTestId('heard-search').click()
+    await expect(w.getByTestId('heard-search')).toHaveAttribute('aria-pressed', 'false')
+    await expect(w.getByTestId('heard-other-text')).toHaveCount(0)
+    await w.getByTestId('heard-other').click()
+    await expect(w.getByTestId('heard-other-text')).toBeFocused()
+    await expect(w.getByTestId('heard-other-text')).toHaveAttribute('maxlength', '100')
+    await w.getByTestId('heard-other-text').fill('our accountant')
+    // the question never holds Create team back: name and agree are enough
+    await nameTeam(w)
+    await expect(w.getByText('Setting up Acme Cafe…')).toBeVisible()
+    expect(fake.sc.creates).toHaveLength(2)
+    expect(fake.sc.creates[0]!.heardFrom).toEqual({ answer: 'other', other: 'our accountant' })
+    expect('heardFrom' in fake.sc.creates[1]!).toBe(false)
+  } finally {
+    await close(app)
+  }
+})
+
 test('an e-mail owner signs in in the app with a code (no browser) and chooses a password on the setup page', async () => {
   fake.sc.owner = 'email'
   const { app, w } = await start()

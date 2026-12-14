@@ -19,6 +19,7 @@ import { BUSY_TEXT, UPDATE_APP_TEXT } from '../../server/src/chat/browser-upload
 import { loggablePath } from '../../server/src/http/middleware'
 import { localizeStep } from '../../shared/src/step-labels'
 import { keepBrowserWarnSeen } from '../../server/src/chat/browser-notice'
+import { strictSharedChats } from '../lib/strict-shared'
 
 setDefaultTimeout(60_000)
 const fake = (...ds: unknown[]) => ds.map((d) => '@fake ' + JSON.stringify(d)).join('\n')
@@ -32,6 +33,8 @@ let desk: TestSocket, old: TestSocket
 let projectId: string
 beforeAll(async () => {
   h = await startHarness({ name: 'b-browser-upload', askUserTimeoutMs: 3000, stallTimeoutMs: 60_000 })
+  // the strict shared-chat rules are the subject here (a chat only one person wrote in: tests/unit/g-solo-chat.test.ts)
+  strictSharedChats(h.ctx.db)
   desk = await h.ws('alice', { windowId: DESK, client: 'desktop', pane: 1 })
   await desk.next('hello')
   old = await h.ws('alice', { windowId: OLD, client: 'desktop' })

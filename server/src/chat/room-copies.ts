@@ -4,6 +4,7 @@
 // copy ("대화방에 보내기" / post_to_room attaching it, a phone's team pick), the AI is told so in the tool result: the room
 // still shows the copy from when it was sent, and the AI says so. A project room's file kept in the
 // team folder (room_file_refs) is the file itself, not a copy: it is not named here.
+import { roomOff } from '../admin/team-chat'
 import type { Database } from 'bun:sqlite'
 import type { Locale } from '@mycel/shared/api'
 import { memberRow, roomRow, SEE_MEMBER_SQL } from '../rooms/store'
@@ -30,7 +31,8 @@ export function roomCopiesOf(db: Database, userId: string, paths: readonly strin
     const rooms = rows.flatMap((r) => {
       const room = roomRow(db, r.room_id), me = memberRow(db, r.room_id, userId)
       // (a room closed to everyone in it, as the room itself is: rooms/files.ts roomClosed)
-      return room && me && !roomClosed(db, room) ? [{ id: room.id, title: roomTitleFor(db, room, me, locale), at: r.at }] : []
+      // (and, while the team's chat is off, admin/team-chat.ts, a project's own room only)
+      return room && me && !roomClosed(db, room) && !roomOff(db, room.id) ? [{ id: room.id, title: roomTitleFor(db, room, me, locale), at: r.at }] : []
     })
     if (rooms.length) out.push({ path: rel, rooms })
   }

@@ -138,7 +138,7 @@ describe('(b) the address gate: web_fetch of a docs page asks nothing', () => {
       const asked: string[] = []
       await expect(gate(chat, u, person(null, asked))).rejects.toThrow(/did not allow/)
       expect([u, asked.length]).toEqual([u, 1])
-      expect(asked[0]).toContain('주소에 내 정보가 들어 있지 않은지 확인해 주세요')
+      expect(asked[0]).toContain('AI가 이 페이지를 열려고 해요.')
     }
   })
 

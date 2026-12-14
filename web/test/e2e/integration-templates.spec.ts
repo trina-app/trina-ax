@@ -9,6 +9,7 @@ import { CSRF_HEADER } from '@mycel/shared/api'
 import { reset, signIn, adv, choose } from './helpers'
 import { activityRows } from './nav'
 
+
 const KEY = 'member-own-' + 'k'.repeat(24)
 const BOB = { username: 'bob', password: 'bob password 1' }
 const modal = (page: Page) => page.getByRole('dialog').filter({ hasNot: page.getByTestId('settings-menu') })
@@ -186,7 +187,8 @@ test('a member can disconnect; at phone width the group and Connect still work',
 
 for (const scheme of ['light', 'dark'] as const) {
   test(`templates have no serious accessibility problems (${scheme})`, async ({ page }) => {
-    await page.emulateMedia({ colorScheme: scheme })
+    // reduced motion: axe reads colours right after a popup opens, before its fade would end (index.css animate-pop-in)
+    await page.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' })
     await reset(page, { teamLocale: 'en', usersFollowTeam: true })
     await signIn(page)
     await makeTemplate(page)
@@ -272,6 +274,8 @@ test('a new template is for the whole team unless the admin picks people; the me
 // The brief's R2, R4 and R7 in the app: "N connected" opens who it is for (names and states, never a key); an inbox
 // notice and a scheduled task that needed the key both open that template's Connect.
 test('R4: "N connected" opens who it is for, who connected and when, never a key; phone and accessibility', async ({ page }) => {
+  // reduced motion: axe reads colours right after a popup opens, before its fade would end (index.css animate-pop-in)
+  await page.emulateMedia({ reducedMotion: 'reduce' })
   await reset(page, { teamLocale: 'en', usersFollowTeam: true })
   await signIn(page)
   await makeTemplate(page)

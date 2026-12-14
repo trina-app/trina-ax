@@ -49,7 +49,10 @@ async function me(page: Page, row?: string) {
   await page.goto('/')
   await openTab(page, 'me')
   await expect(page.getByTestId('settings-menu')).toBeVisible()
-  if (row) await page.getByTestId(row).click()
+  if (!row) return
+  // a row of the folded 고급 (Phase 1b of docs/decisions/20261209-simple-member-ui.md): open the group first
+  if (!(await page.getByTestId(row).count())) await page.getByTestId('settings-advanced-toggle').click()
+  await page.getByTestId(row).click()
 }
 
 test.describe('TC-261: phone Settings sections use rows and switches, not web buttons (owner, 390)', () => {
@@ -219,7 +222,7 @@ test.describe('TC-261: phone Settings sections use rows and switches, not web bu
     await expect(page.getByRole('dialog')).toBeVisible()
   })
 
-  test('5. Profile — the language is one row with a sheet, the theme a checkmark list', async ({ page }) => {
+  test('5. Profile — the language is one row with a sheet; 화면 — the theme three cards in one radio group', async ({ page }) => {
     await me(page, 'settings-me')
     await expect(page).toHaveURL(/\/settings\/profile$/)
     // one row "Language   Team default (…) ›" (owner 2026-11-16: no list of every language on the page)
@@ -233,6 +236,8 @@ test.describe('TC-261: phone Settings sections use rows and switches, not web bu
     await english.click()
     await expect(page.locator('html')).toHaveAttribute('lang', 'en')
     await expect(page.getByTestId('profile-locale-value')).toHaveText('English')
+    // the theme is 화면's (docs/decisions/20261211-settings-groups-appearance.md): its own row in the list
+    await page.goto('/settings/appearance')
     const dark = page.getByTestId('theme-dark')
     await tall(dark, 48)
     await dark.click()
@@ -247,6 +252,8 @@ test.describe('TC-261: phone Settings sections use rows and switches, not web bu
     await page.keyboard.press('End')
     await expect(dark).toBeFocused()
     await expect(dark).toHaveAttribute('aria-checked', 'true')
+    // once the colours have changed over (axe reads a colour mid-transition as low contrast)
+    await page.evaluate(() => Promise.allSettled(document.getAnimations().map((a) => a.finished)))
     expect(await audit(page)).toEqual([])
   })
 
@@ -273,8 +280,12 @@ test.describe('TC-262: the phone app does not offer what only works on a compute
   test('1. Me › Connectors, tap + — one line "connect on a computer", no form, Save or Advanced', async ({ page }) => {
     await me(page, 'settings-row-connectors')
     await expect(page).toHaveURL(/\/settings\/connectors$/)
+    // the listed services are behind "More services" (Phase 1b)
+    await page.getByTestId('connector-show-all').click()
     const card = page.locator('[data-testid="connector-card"][data-id="notion"]')
-    await card.getByTestId('connector-add').click()
+    // a phone: the tile opens Notion's page (no + on the tile), whose main button is Connect
+    await card.getByTestId('connector-open').click()
+    await page.getByTestId('connector-connect').click()
     await expect(page.getByTestId('integration-on-computer')).toBeVisible()
     await expect(page.getByTestId('integration-on-computer')).toContainText(t['integrations.onComputer'].replace('{name}', 'Notion'))
     await expect(page.getByTestId('integration-save')).toHaveCount(0)
@@ -293,7 +304,7 @@ test.describe('TC-262: the phone app does not offer what only works on a compute
   })
 
   test('3. Me › Apps — a link to send to a computer instead of Mac/Windows downloads; no server terminal hint', async ({ page }) => {
-    await me(page, 'settings-row-apps')
+    await me(page, 'settings-row-about')
     const send = page.getByTestId('apps-send-to-computer')
     await expect(send).toBeVisible()
     await tall(send, 48)
@@ -302,7 +313,7 @@ test.describe('TC-262: the phone app does not offer what only works on a compute
     await expect(page.getByText(/teamax|TeamAX/)).toHaveCount(0)
     await send.click()
     await expect(page.getByText(t['apps.linkCopied'])).toBeVisible()
-    expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(/\/settings\/apps$/)
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(/\/settings\/about$/)
   })
 
   test('3b. Me › Apps in a phone app with share-text-v1 (Android: no navigator.share): the app\'s own share sheet, no copy (QA TC-089)', async ({ page }) => {
@@ -314,13 +325,13 @@ test.describe('TC-262: the phone app does not offer what only works on a compute
       w.ReactNativeWebView = { postMessage(raw) { w.mobileMessages.push(JSON.parse(raw) as MobileMessage); post(raw) } }
     })
     await page.reload()
-    await me(page, 'settings-row-apps')
+    await me(page, 'settings-row-about')
     await page.evaluate(() => navigator.clipboard.writeText('before'))
     await page.getByTestId('apps-send-to-computer').click()
     const sent = () => page.evaluate(() => (window as unknown as { mobileMessages: MobileMessage[] }).mobileMessages.filter((m) => m.type === 'share-text'))
     await expect.poll(async () => (await sent()).length).toBe(1)
     const [m] = (await sent()) as Extract<MobileMessage, { type: 'share-text' }>[]
-    expect(m!.text).toMatch(/^https?:\/\/[^/]+\/settings\/apps$/)
+    expect(m!.text).toMatch(/^https?:\/\/[^/]+\/settings\/about$/)
     // the app's sheet answered: nothing copied, no toast
     await expect(page.getByText(t['apps.linkCopied'])).toHaveCount(0)
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('before')
@@ -367,6 +378,7 @@ test.describe('TC-263: phone Settings has no duplicate entries or loops (owner, 
     await me(page)
     await expect(page.getByTestId('settings-row-dev-env-sites')).toHaveCount(0)
     await expect(page.getByTestId('settings-row-browser')).toHaveCount(0)
+    await page.getByTestId('settings-advanced-toggle').click()
     await page.getByTestId('settings-row-allowances').click()
     await expect(page.getByTestId('settings-section-title')).toHaveText(t['settings.allowances'])
     await expect(page.getByTestId('ai-allowances')).toBeVisible()

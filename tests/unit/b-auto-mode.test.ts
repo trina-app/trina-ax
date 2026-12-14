@@ -8,7 +8,7 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import fs from 'node:fs'
 import path from 'node:path'
-import { API, AUTO_KINDS, CARD_ALWAYS_KINDS, type CardAlwaysKind, type TurnRequest } from '@mycel/shared/api'
+import { API, AUTO_KINDS, CARD_ALWAYS_KINDS, type AutoKind, type CardAlwaysKind, type TurnRequest } from '@mycel/shared/api'
 import { startHarness, type Harness, type TestSocket } from '../lib/b-harness'
 import { RAN_UNDER_AUTO, autoHere, keepAlways, withAlways, type AlwaysPlace } from '../../server/src/chat/always-allow'
 import { autoModeAvailable, autoModeOn, autoModeTeam, recentAutoApprovals, setAutoMode } from '../../server/src/chat/auto-mode'
@@ -37,7 +37,7 @@ const autoRows = (userId = 'alice') => (db().query("SELECT detail FROM audit_log
 const alwaysRows = () => db().query('SELECT COUNT(*) AS n FROM card_always_allow').get() as { n: number }
 
 /** a watched turn of alice with no guest and a clean chat; `ran` collects the kinds auto mode approved */
-function place(o: Partial<AlwaysPlace> = {}, ran: CardAlwaysKind[] = []): AlwaysPlace {
+function place(o: Partial<AlwaysPlace> = {}, ran: AutoKind[] = []): AlwaysPlace {
   return { db: db(), userId: 'alice', chatId: 'chat-auto', turnId: 'turn-auto', locale: 'en', clientKind: 'web', guestAmong: () => false, reads: () => ({ others: false, outside: false }), ranAuto: (k) => ran.push(k), ...o }
 }
 const FREE = { floorFree: true }

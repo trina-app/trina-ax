@@ -18,6 +18,7 @@ import { sharedSection } from '../../server/src/chat/prompt'
 import { tr } from '../../server/src/chat/i18n'
 import { browserWarnSeen, dropBrowserWarned, keepBrowserWarnSeen, listBrowserWarned } from '../../server/src/chat/browser-notice'
 import type { TurnToolProvider } from '../../server/src/services'
+import { strictSharedChats } from '../lib/strict-shared'
 
 setDefaultTimeout(90_000)
 const fake = (...ds: unknown[]) => ds.map((d) => '@fake ' + JSON.stringify(d)).join('\n')
@@ -28,6 +29,8 @@ const ws: Record<string, TestSocket> = {}
 let projectId: string
 beforeAll(async () => {
   h = await startHarness({ name: 'b-shared-chat-everything', askUserTimeoutMs: 4000, stallTimeoutMs: 60_000 })
+  // the strict shared-chat rules are the subject here (a chat only one person wrote in: tests/unit/g-solo-chat.test.ts)
+  strictSharedChats(h.ctx.db)
   // a team room's groupId is a UUIDv7 in the contract; the fixture's group ids are short
   const db = h.ctx.db
   db.exec('PRAGMA foreign_keys = OFF')

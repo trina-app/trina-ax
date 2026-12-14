@@ -192,6 +192,11 @@ describe('P2-B: git reads nothing outside the folder', () => {
   test('a repository above the folder, or the folder as a bare repository', () => {
     const outer = repo(join(proj, 'above'))
     mkdirSync(join(outer, 'sub'), { recursive: true })
+    expect(gitRunsPrograms(join(outer, 'sub'))).toBe(true)
+    // a free read (docs/decisions/20261210-free-reads-like-claude-code.md) checks the repository above itself: a plain
+    // one is read; one whose config names a program asks
+    expect(d('git status', join(outer, 'sub')).kind).toBe('allow')
+    appendFileSync(join(outer, '.git', 'config'), '[core]\n\tfsmonitor = /bin/echo\n')
     asked(join(outer, 'sub'), 'repository above')
     const bare = join(proj, 'bare')
     mkdirSync(bare, { recursive: true })
@@ -546,7 +551,10 @@ describe('third review of #1035', () => {
   test('cd into a subfolder of the folder\'s repository, then git, stays zero-click', () => {
     const dir = repo(join(proj, 'cd-sub'), { 'src/a.ts': 'x\n' })
     expect(d('cd src && git status', dir)).toEqual({ kind: 'allow', rules: [] })
-    repo(join(dir, 'src', 'nested'))
+    const nested = repo(join(dir, 'src', 'nested'))
+    // the nested repository is checked itself (a free read): plain, a read; a config that names a program, asked
+    expect(d('cd src/nested && git status', dir).kind).toBe('allow')
+    appendFileSync(join(nested, '.git', 'config'), '[core]\n\tfsmonitor = /bin/echo\n')
     expect(d('cd src/nested && git status', dir).kind).toBe('ask')
   })
 })

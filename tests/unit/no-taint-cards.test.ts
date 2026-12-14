@@ -14,6 +14,7 @@ import path from 'node:path'
 import { API, uuidv7, type TurnRequest } from '@mycel/shared/api'
 import { startHarness, type Harness, type TestSocket } from '../lib/b-harness'
 import { ensureFolderRow, writeFolderAccess } from '../../server/src/admin/folders'
+import { strictSharedChats } from '../lib/strict-shared'
 
 setDefaultTimeout(120_000)
 const fake = (...ds: unknown[]) => ds.map((d) => '@fake ' + JSON.stringify(d)).join('\n')
@@ -25,6 +26,8 @@ const ws: Record<string, TestSocket> = {}
 let projectId = '', projectFolder = ''
 beforeAll(async () => {
   h = await startHarness({ name: 'no-taint-cards', askUserTimeoutMs: 3000, stallTimeoutMs: 60_000 })
+  // the strict shared-chat rules are the subject here (a chat only one person wrote in: tests/unit/g-solo-chat.test.ts)
+  strictSharedChats(h.ctx.db)
   const p = await h.api('alice').call(API.createProject, { body: { name: 'Heron', participants: [{ subjectType: 'user', subjectId: 'alice' }, { subjectType: 'user', subjectId: 'bob' }], instructions: '' } })
   projectId = p.id
   projectFolder = p.folderPath
@@ -162,12 +165,14 @@ describe('the wider-audience card asks only for private content (B2, B13)', () =
     }
   })
 
-  test('a room\'s messages saved where people outside the room can see: the card asks, whatever the message says; "no" saves nothing', async () => {
+  test('a room\'s messages saved where people outside the room can see: the card asks, whatever my message says; "no" saves nothing', async () => {
     const room = await teamRoom(['alice', 'erin'])
     await say('erin', room, 'the salary numbers for next year')
-    for (const [i, w] of WORDS.entries()) {
+    // a room message is another person's words: the card also when my own message named the place (security review of
+    // #1347; docs/decisions/20261210-asks-person-already-asked.md)
+    for (const [i, w] of ['', '전사 공유에 올려줘', 'simpan di folder bersama', '요약해줘', 'put it where everyone can see', '요약해서 전사 공유에 저장해줘', 'save the summary to Company-wide'].entries()) {
       const r = await run(await newChat(), `${w}\n${fake(roomRead(room), write(`shared/nt-room-${i}.md`), { say: 'ok' })}`)
-      expect(r.cards).toHaveLength(1)
+      expect([w, r.cards.length]).toEqual([w, 1])
       expect(exists(`shared/nt-room-${i}.md`)).toBe(false)
     }
     // ...and into a folder only the room's people can see: no card

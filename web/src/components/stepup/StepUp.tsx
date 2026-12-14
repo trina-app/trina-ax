@@ -3,22 +3,25 @@
 // when Admin is opened (pages/admin/AdminLayout.tsx), with "Back to the app", and never blocks anything else. Settings ›
 // Two-step verification shows it in a dialog before a method is added, removed or new codes are made (`embedded`).
 //
-// - It opens on the method used last on this device (lib/stepUp.ts), or Google when linked: "Confirm with Google"
-//   (useGoogleStepUp.ts), a code from the authenticator app, or one recovery code ("Use a recovery code").
+// - It opens on the method used last on this device (lib/stepUp.ts), else a passkey where this browser can use one
+//   (Passkey.tsx), else Google when linked: "Confirm with Google" (useGoogleStepUp.ts), a code from the authenticator
+//   app, or one recovery code ("Use a recovery code").
 // - Wrong codes lock the step-up for 15 minutes (Me.session.stepUp.lockedUntil): the screen says until when, and that
 //   the rest of the app works as usual.
-// - No method yet: the first-time setup (Setup below) opens on the list of ways, one framed list of rows: Google's own
-//   2-Step Verification (with a Google login linked; greyed in the desktop and phone apps, which can't open Google's
-//   check), an authenticator app (AuthenticatorSetup.tsx), text messages (Sms.tsx). Text messages are never missing:
-//   greyed with "not on this team yet" on a hosted server whose hosting service doesn't send texts yet (Me.server.deployment
-//   hosted, stepUp.smsAvailable false), with "only on hosted teams" on a self-installed one. The first way that works
-//   is marked Recommended (Google, else the app: never texts), and only when two or more ways can be picked. A picked way shows its steps (StepFlow.tsx) and
-//   "Choose another way"; the "why" line shows only over the list.
+// - No method yet: the first-time card (Setup below; docs/AGENTS/plan/20261213-0539-admin-mfa-passkey-sms.md section 3):
+//   "Confirm it's you before changing team settings", one or two buttons of equal weight (a passkey, "Text me a code" on
+//   a hosted server while texts are on, else the authenticator app: lib/stepUp.ts firstWays), and "Other ways": the
+//   authenticator app (AuthenticatorSetup.tsx), Google's own 2-Step Verification (with a Google login linked; greyed in
+//   the desktop and phone apps, which can't open Google's check), and text messages greyed with the reason where they
+//   can't be used ("not on this team yet" on a hosted server whose hosting service doesn't send texts yet, "only on
+//   hosted teams" on a self-installed one). A number that can't be texted brings the card back with the app first. A
+//   picked way shows its steps (StepFlow.tsx) and "Choose another way"; the lead line shows only over the card. "Use a
+//   passkey" makes one in that press (Passkey.tsx usePasskeyAdd: the password first when it is the first method).
 // - A text-message code (Sms.tsx SmsStepUp): sent only when asked; "Didn't get it?" after 30 s.
 // - The recovery codes: shown once at the setup (kept in RecoveryCodes.tsx useShownRecoveryCodes, so the next read of
 //   the account cannot take them off screen), and made right after any step-up that left the person with none (the
 //   first one through Google): "I saved them" before Continue.
-import { ArrowLeft, ChevronRight, KeyRound, LifeBuoy, MessageSquare, ShieldCheck, Smartphone } from 'lucide-react'
+import { ArrowLeft, ChevronRight, Fingerprint, KeyRound, LifeBuoy, MessageSquare, ShieldCheck, Smartphone } from 'lucide-react'
 import clsx from 'clsx'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
@@ -26,12 +29,12 @@ import { PRODUCT } from '@mycel/shared'
 import { api, API, errorText } from '../../lib/api'
 import { canGoogleCheck } from '../../lib/googleCheck'
 import { formatTime } from '../../lib/format'
-import { firstStepUpView, lastStepUpMethod, needsRecoveryCodes, rememberStepUpMethod, stepUpMethods, type StepUpMethod, type StepUpState } from '../../lib/stepUp'
+import { firstStepUpView, firstWays, lastStepUpMethod, needsRecoveryCodes, rememberStepUpMethod, stepUpMethods, type FirstWay, type StepUpMethod, type StepUpState } from '../../lib/stepUp'
 import { useLocale, useT } from '../../i18n'
 import { readMeForStepUp, useMe, useSession } from '../../store/session'
 import { RecoveryCodes, useShownRecoveryCodes } from '../RecoveryCodes'
 import { MfaCodeForm } from '../MfaCodeForm'
-import { Badge, Button, Spinner } from '../ui'
+import { Button, Spinner } from '../ui'
 import { ListIcon, pageRowBox } from '../list/List'
 import { settingDesc, settingName } from '../settings/SettingRow'
 import { AuthenticatorSetup } from './AuthenticatorSetup'
@@ -39,6 +42,7 @@ import { masked, SmsSetup, SmsStepUp } from './Sms'
 import { SharedComputer } from './SharedComputer'
 import { FlowLink } from './FlowLink'
 import { useGoogleStepUp } from './useGoogleStepUp'
+import { PasskeyStepUp, usePasskeyAdd, usePasskeySupport } from './Passkey'
 
 type View = StepUpMethod | 'setup'
 /** the way picked in the first-time setup */
@@ -107,8 +111,8 @@ export function StepUp({ embedded = false, onDone, lead }: {
 
   const setup = !codes && !owe && (!s || hasNoMethod(s))
   return (
-    <Frame embedded={embedded} title={codes || owe ? t('mfa.recoveryTitle') : setup ? t('stepUp.setup.title') : t('stepUp.title')}
-      sub={codes || owe ? t(codes ? 'mfa.recoverySub' : 'stepUp.newCodesSub') : setup ? lead ?? (pick ? undefined : t('stepUp.setup.why')) : lead ?? t('stepUp.why')}>
+    <Frame embedded={embedded} title={codes || owe ? t('mfa.recoveryTitle') : setup ? t('stepUp.card.title') : t('stepUp.title')}
+      sub={codes || owe ? t(codes ? 'mfa.recoverySub' : 'stepUp.newCodesSub') : setup ? lead ?? (pick ? undefined : t('stepUp.card.lead')) : lead ?? t('stepUp.why')}>
       {body}
     </Frame>
   )
@@ -180,8 +184,7 @@ function GoogleCheck({ google, testId }: { google: ReturnType<typeof useGoogleSt
 
 /** One way in the setup's list: its icon, name and one line; greyed with the reason in that line when it can't be used
  * here (aria-disabled, so it stays in the tab order and a screen reader reads the reason). */
-function MethodRow({ icon, name, desc, recommended, disabled, onClick, testId }: { icon: ReactNode; name: string; desc: string; recommended?: boolean; disabled?: boolean; onClick: () => void; testId: string }) {
-  const t = useT()
+function MethodRow({ icon, name, desc, disabled, onClick, testId }: { icon: ReactNode; name: string; desc: string; disabled?: boolean; onClick: () => void; testId: string }) {
   return (
     <li>
       <button type="button" aria-disabled={disabled || undefined} aria-describedby={`${testId}-desc`} onClick={disabled ? undefined : onClick}
@@ -189,10 +192,7 @@ function MethodRow({ icon, name, desc, recommended, disabled, onClick, testId }:
         data-testid={testId} data-disabled={disabled ? 'true' : undefined}>
         <ListIcon className={disabled ? 'opacity-60' : undefined}>{icon}</ListIcon>
         <span className="min-w-0 flex-1">
-          <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-            <span className={clsx(settingName, disabled && 'text-muted')}>{name}</span>
-            {recommended && <Badge tone="accent">{t('stepUp.setup.recommended')}</Badge>}
-          </span>
+          <span className={clsx('block', settingName, disabled && 'text-muted')}>{name}</span>
           <span id={`${testId}-desc`} className={clsx('mt-0.5 block', settingDesc)} data-testid={`${testId}-desc`}>{desc}</span>
         </span>
         {!disabled && <ChevronRight size={16} className="shrink-0 text-faint" aria-hidden />}
@@ -201,12 +201,25 @@ function MethodRow({ icon, name, desc, recommended, disabled, onClick, testId }:
   )
 }
 
-/** No method yet: the list of ways, then the picked one's steps with "Choose another way". */
+/** No method yet: the first-time card (docs/AGENTS/plan/20261213-0539-admin-mfa-passkey-sms.md section 3): one or two
+ * buttons with equal weight (lib/stepUp.ts firstWays: a passkey, "Text me a code", or the authenticator app), "Other
+ * ways" for the rest (the app, Confirm with Google, text messages greyed with the reason where they can't be used), then
+ * the picked one's steps with "Choose another way". A number the hosting service can't text brings the card back with
+ * the authenticator app first. */
 function Setup({ s, userId, hosted, pick, onPick }: { s: StepUpState; userId: string; hosted: boolean; pick: SetupPick | null; onPick: (p: SetupPick | null) => void }) {
   const t = useT()
   const refreshMe = useSession((x) => x.refreshMe)
   const google = useGoogleStepUp(() => rememberStepUpMethod(userId, 'google'))
   const inBrowser = canGoogleCheck()
+  const [more, setMore] = useState(false)
+  const [refused, setRefused] = useState(false)
+  const [shared, setShared] = useState(false)
+  const passkey = usePasskeySupport()
+  // the passkey is made in the press of "Use a passkey" itself (the OS sheet opens in that tap)
+  const add = usePasskeyAdd({ shared, onCodes: (c) => savedOrDone(c, userId, refreshMe, 'passkey') })
+  // a refused number brings the card back: focus moves to its first way (the alert says why)
+  const card = useRef<HTMLDivElement>(null)
+  useEffect(() => { if (refused && !pick) card.current?.querySelector<HTMLButtonElement>('button[data-testid^="step-up-card-"]')?.focus() }, [refused, pick])
   const back = (
     <div className="border-t border-line pt-3">
       <FlowLink icon={<ArrowLeft size={15} aria-hidden />} label={t('stepUp.setup.otherWay')} onClick={() => { google.cancel(); onPick(null) }} testId="step-up-setup-back" />
@@ -232,25 +245,51 @@ function Setup({ s, userId, hosted, pick, onPick }: { s: StepUpState; userId: st
   if (pick === 'sms' && s.smsAvailable) {
     return (
       <div className="space-y-5" data-pick="sms">
-        <SmsSetup testId="step-up-setup-sms" onCodes={(c) => savedOrDone(c, userId, refreshMe, 'sms')} />
+        <SmsSetup testId="step-up-setup-sms" onCodes={(c) => savedOrDone(c, userId, refreshMe, 'sms')} onRefused={() => { setRefused(true); setMore(false); onPick(null) }} />
         {back}
       </div>
     )
   }
-  const googleWorks = s.googleLinked && inBrowser
-  // "Recommended" only when there is a choice: with one usable way it says nothing
-  const choice = Number(googleWorks) + 1 + Number(!!s.smsAvailable) >= 2
+  // a moment while the browser says whether it can make a passkey here
+  if (passkey === null) return <Spinner />
+  const { buttons, other } = firstWays({ passkey, sms: !!s.smsAvailable, smsRefused: refused })
+  const label: Record<FirstWay, string> = { passkey: t('stepUp.card.passkey'), sms: t('stepUp.card.sms'), app: t('stepUp.card.app') }
+  const icon: Record<FirstWay, ReactNode> = { passkey: <Fingerprint size={18} aria-hidden />, sms: <MessageSquare size={18} aria-hidden />, app: <Smartphone size={18} aria-hidden /> }
+  const go = (w: FirstWay) => { if (w === 'passkey') void add.run(); else onPick(w) }
+  const rows = other.includes('app') || s.googleLinked || other.includes('sms')
   return (
-    <ul className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-surface" data-testid="step-up-setup-methods">
-      {s.googleLinked && (
-        <MethodRow icon={<ShieldCheck aria-hidden />} name={t('settings.twoStep.google')} recommended={choice && googleWorks} disabled={!inBrowser}
-          desc={inBrowser ? t('stepUp.setup.googleDesc') : t('stepUp.setup.googleInApp')} onClick={() => onPick('google')} testId="step-up-setup-use-google" />
-      )}
-      <MethodRow icon={<Smartphone aria-hidden />} name={t('settings.twoStep.app')} recommended={choice && !googleWorks} desc={t('stepUp.setup.appDesc')} onClick={() => onPick('app')} testId="step-up-setup-use-app" />
-      <MethodRow icon={<MessageSquare aria-hidden />} name={t('settings.twoStep.sms')} disabled={!s.smsAvailable}
-        desc={s.smsAvailable ? t('settings.twoStep.smsDesc') : hosted ? t('stepUp.setup.smsNotYet') : t('stepUp.setup.smsHostedOnly', { product: PRODUCT.displayName })}
-        onClick={() => onPick('sms')} testId="step-up-setup-use-sms" />
-    </ul>
+    <div ref={card} className="space-y-4" data-testid="step-up-card" data-buttons={buttons.join(' ')}>
+      {refused && <p role="alert" className="rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn" data-testid="step-up-card-cant-text">{t('stepUp.card.cantText')}</p>}
+      <div className={clsx('grid gap-2', buttons.length > 1 && 'sm:grid-cols-2')}>
+        {buttons.map((w) => (
+          <Button key={w} variant={buttons.length === 1 ? 'primary' : 'secondary'} className="min-h-12 w-full gap-2" busy={w === 'passkey' && add.busy} onClick={() => go(w)} data-testid={`step-up-card-${w}`}>
+            {icon[w]}{label[w]}
+          </Button>
+        ))}
+      </div>
+      {add.error && <p role="alert" className="text-sm text-danger" data-testid="step-up-card-passkey-error">{add.error}</p>}
+      {buttons.includes('passkey') && <SharedComputer checked={shared} onChange={setShared} />}
+      {add.dialog}
+      {rows && <div>
+        <button type="button" aria-expanded={more} aria-controls="step-up-other-ways" onClick={() => setMore((x) => !x)} className="inline-flex min-h-10 items-center gap-1 rounded-lg px-1 text-sm text-muted underline-offset-2 transition hover:text-ink hover:underline focus-visible:outline-2 focus-visible:outline-accent max-md:min-h-11" data-testid="step-up-card-other-ways">
+          {t('stepUp.card.otherWays')} <ChevronRight size={14} aria-hidden className={clsx('transition', more && 'rotate-90')} />
+        </button>
+        {more && (
+          <ul id="step-up-other-ways" className="mt-2 divide-y divide-line overflow-hidden rounded-2xl border border-line bg-surface" data-testid="step-up-setup-methods">
+            {other.includes('app') && <MethodRow icon={<Smartphone aria-hidden />} name={t('settings.twoStep.app')} desc={t('stepUp.setup.appDesc')} onClick={() => onPick('app')} testId="step-up-setup-use-app" />}
+            {s.googleLinked && (
+              <MethodRow icon={<ShieldCheck aria-hidden />} name={t('settings.twoStep.google')} disabled={!inBrowser}
+                desc={inBrowser ? t('stepUp.setup.googleDesc') : t('stepUp.setup.googleInApp')} onClick={() => onPick('google')} testId="step-up-setup-use-google" />
+            )}
+            {other.includes('sms') && (
+              <MethodRow icon={<MessageSquare aria-hidden />} name={t('settings.twoStep.sms')} disabled={!s.smsAvailable}
+                desc={s.smsAvailable ? t('settings.twoStep.smsDesc') : hosted ? t('stepUp.setup.smsNotYet') : t('stepUp.setup.smsHostedOnly', { product: PRODUCT.displayName })}
+                onClick={() => onPick('sms')} testId="step-up-setup-use-sms" />
+            )}
+          </ul>
+        )}
+      </div>}
+    </div>
   )
 }
 
@@ -258,12 +297,17 @@ function Setup({ s, userId, hosted, pick, onPick }: { s: StepUpState; userId: st
 function Confirm({ s, userId }: { s: StepUpState; userId: string }) {
   const t = useT()
   const locale = useLocale()
+  const passkey = usePasskeySupport()
   const [view, setView] = useState<View>(() => firstStepUpView(s, lastStepUpMethod(userId)))
+  // this browser can't use a passkey after all: open on the next way the person has (the passkey stays in the list,
+  // saying why)
+  useEffect(() => {
+    if (passkey === false && view === 'passkey') setView(firstStepUpView(s, lastStepUpMethod(userId), false))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [passkey])
   const [shared, setShared] = useState(false)
   const refreshMe = useSession((x) => x.refreshMe)
   const google = useGoogleStepUp(() => rememberStepUpMethod(userId, 'google'))
-  // "Didn't get it?" shows the other ways itself
-  const [smsHelp, setSmsHelp] = useState(false)
   // wrong codes locked the authenticator (never a recovery code or Google): its view says until when; the other ways
   // that still work stay right under it (QA 2026-12-05: the lock offered only "Check again")
   const locked = lockedUntil(s)
@@ -274,12 +318,13 @@ function Confirm({ s, userId }: { s: StepUpState; userId: string }) {
   }
 
   const others = methods.filter((m) => m !== view)
-  const otherLabel = (m: StepUpMethod) => m === 'sms' ? t('stepUp.useSms', { number: masked(s.sms?.last4 ?? '') }) : t(m === 'google' ? 'stepUp.google' : m === 'totp' ? 'stepUp.useApp' : 'stepUp.useRecovery')
-  const otherIcon = (m: StepUpMethod) => m === 'google' ? <ShieldCheck size={15} aria-hidden /> : m === 'totp' ? <KeyRound size={15} aria-hidden /> : m === 'sms' ? <MessageSquare size={15} aria-hidden /> : <LifeBuoy size={15} aria-hidden />
-  const otherButtons = others.map((m) => <FlowLink key={m} icon={otherIcon(m)} label={otherLabel(m)} onClick={() => { google.cancel(); setSmsHelp(false); setView(m) }} testId={`step-up-use-${m}`} />)
+  const otherLabel = (m: StepUpMethod) => m === 'sms' ? t('stepUp.useSms', { number: masked(s.sms?.last4 ?? '') }) : t(m === 'passkey' ? 'stepUp.card.passkey' : m === 'google' ? 'stepUp.google' : m === 'totp' ? 'stepUp.useApp' : 'stepUp.useRecovery')
+  const otherIcon = (m: StepUpMethod) => m === 'passkey' ? <Fingerprint size={15} aria-hidden /> : m === 'google' ? <ShieldCheck size={15} aria-hidden /> : m === 'totp' ? <KeyRound size={15} aria-hidden /> : m === 'sms' ? <MessageSquare size={15} aria-hidden /> : <LifeBuoy size={15} aria-hidden />
+  const otherButtons = others.map((m) => <FlowLink key={m} icon={otherIcon(m)} label={otherLabel(m)} onClick={() => { google.cancel(); setView(m) }} testId={`step-up-use-${m}`} />)
   return (
     <div className="space-y-4" data-testid="step-up-confirm" data-method={view}>
       {s.broken && <p className="rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn" role="note" data-testid="step-up-broken">{t('stepUp.broken')}</p>}
+      {view === 'passkey' && <PasskeyStepUp supported={passkey} onDone={done('passkey')} />}
       {view === 'google' && <GoogleCheck google={google} testId="step-up-method-google" />}
       {view === 'totp' && locked && (
         <div className="space-y-3" data-testid="step-up-locked">
@@ -294,21 +339,19 @@ function Confirm({ s, userId }: { s: StepUpState; userId: string }) {
           <SharedComputer checked={shared} onChange={setShared} />
         </div>
       )}
-      {view === 'sms' && s.sms && <SmsStepUp sms={s.sms} onDone={done('sms')} others={otherButtons} onDidntGetIt={setSmsHelp} />}
+      {view === 'sms' && s.sms && <SmsStepUp sms={s.sms} onDone={done('sms')} />}
       {view === 'recovery' && (
         <div className="space-y-3" data-testid="step-up-method-recovery">
           <p className="text-sm text-muted">{t('stepUp.recoveryHint')}</p>
           <MfaCodeForm mode="recovery" testId="step-up-recovery" onDone={done('recovery')} />
         </div>
       )}
-      {!(view === 'sms' && smsHelp) && (
-        <div className="border-t border-line pt-3" data-testid="step-up-other-ways">
-          {others.length > 0 && <p className="mb-1 text-xs text-faint">{t('stepUp.otherWays')}</p>}
-          {otherButtons}
-          {/* every way lost: the reset paths docs/MFA-RESET.md has (the owner, the server's operator, hosting support) */}
-          <p className={`text-xs text-muted ${others.length > 0 ? 'mt-2' : ''}`} data-testid="step-up-lost-all">{t('stepUp.lostAll')}</p>
-        </div>
-      )}
+      <div className="border-t border-line pt-3" data-testid="step-up-other-ways">
+        {others.length > 0 && <p className="mb-1 text-xs text-faint">{t('stepUp.otherWays')}</p>}
+        {otherButtons}
+        {/* every way lost: the reset paths docs/MFA-RESET.md has (the owner, the server's operator, hosting support) */}
+        <p className={`text-xs text-muted ${others.length > 0 ? 'mt-2' : ''}`} data-testid="step-up-lost-all">{t('stepUp.lostAll')}</p>
+      </div>
     </div>
   )
 }

@@ -106,6 +106,12 @@ const pathChecks = new WeakMap<Database, (userId: string) => (rel: string) => bo
 export function setRoomPathCheck(db: Database, check: (userId: string) => (rel: string) => boolean) { pathChecks.set(db, check) }
 /** One viewer's test of the team files they may open (none set: undefined, nothing opens). */
 export const pathCheckFor = (db: Database, userId: string): ((rel: string) => boolean) | undefined => pathChecks.get(db)?.(userId)
+/** What messages sent from an answer carry for a viewer (chat/answer-room-threads.ts sharedFromFor): "View in chat" for a
+ * viewer who may open that chat, and for a card whose thread is its answer's comments the mark and, for a viewer who may
+ * read them, their summary; set by the rooms service (it knows the chat runtime) */
+type SharedFromOut = { from?: { chatId: string; messageId: string; comments?: 'read' | 'write' }; answerComments?: true; thread?: RoomThreadSummary }
+const sharedFroms = new WeakMap<Database, (viewer: string, ids: readonly string[]) => Map<string, SharedFromOut>>()
+export function setRoomSharedFrom(db: Database, f: (viewer: string, ids: readonly string[]) => Map<string, SharedFromOut>) { sharedFroms.set(db, f) }
 
 
 /** The seq that decides who sees a message: its own, or for a thread reply its root's (a thread follows its root). */
@@ -353,6 +359,9 @@ function shownOut(db: Database, rows: readonly MessageRow[], viewer: MemberRow, 
   // the file links of each, for the files this viewer may open
   const ai = rows.some((r) => r.author_kind === 'ai')
   const opens = ai || rows.some((r) => sharedAnswerOf(r)) ? pathChecks.get(db)?.(viewer.user_id) : undefined
+  // a shared answer sent with the button: where it came from, for a viewer who may open that chat
+  const sharedIds = rows.filter((r) => sharedAnswerOf(r) && !r.thread_root_id).map((r) => r.id)
+  const from = sharedIds.length ? sharedFroms.get(db)?.(viewer.user_id, sharedIds) : undefined
   // messages apps posted (rooms/apps): the app as it is now (or as it was, once removed) and its card
   const apps = appRefsOf(db, rows)
   // the messages they link to, as this viewer may see them (rooms/link-previews.ts)
@@ -379,9 +388,12 @@ function shownOut(db: Database, rows: readonly MessageRow[], viewer: MemberRow, 
       const qApp = shown && q.app_card ? appRefsOf(db, [q]).get(q.id) : undefined
       replyTo = { id: r.reply_to_id, author: shown && q.author_id ? people.get(q.author_id) ?? null : null, excerpt: shown ? excerpt(qApp ? unescapeMarkdown(q.body).replace(/<(https:\/\/[^>\s]+)>/g, '$1').replace(/\s+/g, ' ').trim() : q.body, EXCERPT_QUOTE) : '', fileCount: shown ? quoteFiles.get(q.id) ?? 0 : 0, deleted: !shown, ...(hidden ? { withheld: true as const } : {}), ...(qApp ? { app: qApp } : {}) }
     }
-    const thread = threads.get(r.id)
-    const reacted = reactions.get(r.id)
     const shared = sharedAnswerOf(r)
+    const sf = shared ? from?.get(r.id) : undefined
+    // (a card whose thread is its answer's comments: their summary, for a viewer who may read them; it has no replies of
+    // its own: chat/answer-room-threads.ts)
+    const thread = sf?.answerComments ? sf.thread : threads.get(r.id)
+    const reacted = reactions.get(r.id)
     return {
       id: r.id, roomId: r.room_id, seq: r.seq, authorKind: r.author_kind,
       author: r.author_id ? people.get(r.author_id) ?? null : null,
@@ -397,6 +409,8 @@ function shownOut(db: Database, rows: readonly MessageRow[], viewer: MemberRow, 
       ...(r.author_kind === 'ai' && !r.deleted_at ? { openable: openableFor(opens, r.body) } : {}),
       // an answer of the author's own AI chat: the links of its answer part, for the files this viewer may open
       ...(shared ? { sharedAnswer: shared, openable: openableFor(opens, r.body.slice(shared.at)), ...(attached.get(r.id)?.length ? { attachedLinks: attached.get(r.id)! } : {}) } : {}),
+      ...(sf?.from ? { sharedFrom: sf.from } : {}),
+      ...(sf?.answerComments ? { answerComments: true as const } : {}),
       ...(r.thread_root_id ? { threadRootId: r.thread_root_id, ...(r.also_in_room ? { alsoInRoom: true as const } : {}), ...(followed.has(r.thread_root_id) ? { following: true as const } : {}) } : {}),
       ...(thread ? { thread } : {}),
       ...(reacted?.length ? { reactions: reacted } : {}),
@@ -525,11 +539,14 @@ function lastMessage(db: Database, roomId: string, viewer: MemberRow): RoomLastM
   const m = db.query(`SELECT ${MSG_COLS} FROM room_messages m WHERE m.room_id = ? AND ${SEE_SQL} AND ${TIMELINE_SQL} AND m.event IS NULL AND m.app_quiet = 0 ORDER BY m.seq DESC LIMIT 1`).get(roomId, ...seeArgs(viewer)) as MessageRow | null
   if (!m) return null
   const author = m.author_id ? refsOf(db, [m.author_id]).get(m.author_id) ?? null : null
-  const files = m.deleted_at ? 0 : (db.query('SELECT COUNT(*) n FROM room_files WHERE message_id = ?').get(m.id) as { n: number }).n
+  const counted = m.deleted_at ? { n: 0, pics: 0 } : db.query("SELECT COUNT(*) n, SUM(kind = 'image') pics FROM room_files WHERE message_id = ?").get(m.id) as { n: number; pics: number | null }
+  const files = counted.n
+  // (all pictures: "Sent a photo", the push's words: notifications/push-preview.ts)
+  const photos = files > 0 && counted.pics === files
   const app = m.app_card ? appRefsOf(db, [m]).get(m.id) : undefined
   // an app's message: its plain text (the body escapes Markdown marks: rooms/apps/card.ts)
   const text = app ? unescapeMarkdown(m.body) : m.body
-  return { id: m.id, seq: m.seq, author, excerpt: m.deleted_at ? '' : excerpt(text.replace(/\s+/g, ' ').trim(), EXCERPT_LIST), fileCount: files, deleted: !!m.deleted_at, createdAt: m.created_at, ...(app ? { app } : {}) }
+  return { id: m.id, seq: m.seq, author, excerpt: m.deleted_at ? '' : excerpt(text.replace(/\s+/g, ' ').trim(), EXCERPT_LIST), fileCount: files, ...(photos ? { photos: true as const } : {}), deleted: !!m.deleted_at, createdAt: m.created_at, ...(app ? { app } : {}) }
 }
 
 /** unreadCount reads at most this many messages for its number (one more than it can answer). */

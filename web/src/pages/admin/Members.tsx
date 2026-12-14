@@ -68,7 +68,8 @@ import { inviteGuestName } from '../../lib/guests'
 import { useProjects } from '../../store/projects'
 import { isPrivateChannel } from '../../lib/rooms'
 import { useRooms } from '../../store/rooms'
-import { askTeamForChrome } from '../../lib/chromeAsk'
+import { askTeamForChrome, copyChromeAsk } from '../../lib/chromeAsk'
+import { useRoomsHidden } from '../../lib/teamChat'
 import { useRoomTitle } from '../../components/rooms/RoomIcon'
 
 // the row menu lives in RowMenu.tsx (Groups uses it too); importers of Members keep working
@@ -152,6 +153,10 @@ export default function Members() {
   /** connected a Google account to sign in with (Sign in with Google; GET /api/admin/users `google`) */
   const google = (u: User) => !!users.data?.google?.includes(u.id)
   const navigate = useNavigate()
+  // "Ask everyone to set up Chrome": a draft in the Everyone room, or the same text copied while the team hides its chat
+  // rooms (lib/chromeAsk.ts)
+  const roomsHidden = useRoomsHidden()
+  const askChrome = () => void (roomsHidden ? copyChromeAsk(t) : askTeamForChrome(t, navigate))
   // the team invite link: made and managed in a popup (TeamLinkDialog); the page lists it under the members
   const teamLink = useLoad(() => api.call(API.getTeamLink))
   const [teamLinkOpen, setTeamLinkOpen] = useState(false)
@@ -439,7 +444,7 @@ export default function Members() {
             items={[
               { label: t('members.add'), icon: <UserPlus size={18} aria-hidden />, onSelect: () => setAddOpen(true), testId: 'member-add' },
               { label: t('teamLink.title'), icon: <Link2 size={18} aria-hidden />, onSelect: () => setTeamLinkOpen(true), testId: 'team-link-open' },
-              { label: t('chromeGuide.ask', { product: PRODUCT.displayName }), icon: <Globe size={18} aria-hidden />, onSelect: () => void askTeamForChrome(t, navigate), testId: 'members-ask-chrome' },
+              { label: t(roomsHidden ? 'chromeGuide.copy' : 'chromeGuide.ask', { product: PRODUCT.displayName }), icon: <Globe size={18} aria-hidden />, onSelect: askChrome, testId: 'members-ask-chrome' },
             ]}
           />
           <BarAdd label={t('members.inviteToTeam')} onClick={() => setInviteOpen(true)} testId="invite-new" />
@@ -535,11 +540,12 @@ export default function Members() {
             )
           }}
         </Loadable>
-        {/* a computer: one quiet line under the list (a phone: the bar's ⋯); a draft in the Everyone room, never sent by itself */}
+        {/* a computer: one quiet line under the list (a phone: the bar's ⋯); a draft in the Everyone room, never sent by itself
+            (the team hides its chat rooms: the same text copied, lib/chromeAsk.ts) */}
         {!phone && users.data && (
           <p className="mt-3" data-testid="members-ask-chrome-line">
-            <button type="button" className="inline-flex min-h-6 items-center gap-1.5 rounded-md text-label text-muted hover:text-ink hover:underline" onClick={() => void askTeamForChrome(t, navigate)} data-testid="members-ask-chrome">
-              <Globe size={14} aria-hidden />{t('chromeGuide.ask', { product: PRODUCT.displayName })}
+            <button type="button" className="inline-flex min-h-6 items-center gap-1.5 rounded-md text-label text-muted hover:text-ink hover:underline" onClick={askChrome} data-testid="members-ask-chrome" data-copy={roomsHidden ? '' : undefined}>
+              <Globe size={14} aria-hidden />{t(roomsHidden ? 'chromeGuide.copy' : 'chromeGuide.ask', { product: PRODUCT.displayName })}
             </button>
           </p>
         )}

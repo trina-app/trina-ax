@@ -1,6 +1,6 @@
 // The rail on computers (768 px and wider; docs/AGENTS/plan/20261112-1839-nav-rail.md §2.1): the team's logo on top
 // (TeamMenu.tsx: its menu for every role: Switch team; Invite people and Admin for owners and admins), then five places, each an icon with its name under it, the pressed or hovered one lit as one block behind both (the owner, 2026-11-07: no icon
-// without words): 트리나 · 대화 · 프로젝트 · 파일 · 활동, the order of the phone's tabs (프로젝트's mark: useProjectsMark.ts, the phone tab's too); my photo at the bottom (nav/AccountMenu.tsx:
+// without words): 트리나 · 대화 · 프로젝트 · 파일 · 알림, the order of the phone's tabs (프로젝트's mark: useProjectsMark.ts, the phone tab's too); my photo at the bottom (nav/AccountMenu.tsx:
 // status, away, Settings, Sign out). A place opens what was open in it last in this browser tab (lib/rail.ts);
 // the place already lit opens its start; 트리나 with its "?", pressed from another place, opens the first chat that
 // waits on me. Each place's mark is railBadges.ts. Tab goes through the logo, the places and
@@ -12,9 +12,10 @@ import { useEffect, type KeyboardEvent, type ReactNode } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { useT } from '../../i18n'
 import { useMe } from '../../store/session'
-import { RAIL_ITEMS, railLinkState, railTarget, useRailHere, useRailMemory, type RailItem } from '../../lib/rail'
+import { railItems, railLinkState, railTarget, useRailHere, useRailMemory, type RailItem } from '../../lib/rail'
+import { useRoomsHidden } from '../../lib/teamChat'
 import { aiName } from '../../lib/tabs'
-import { useActivityUnread } from '../../store/inbox'
+import { useActivityCounts } from '../../store/inbox'
 import { useChats } from '../../store/chats'
 import { loadChatList } from '../../lib/chatListLoad'
 import { useRooms } from '../../store/rooms'
@@ -42,9 +43,11 @@ export function Rail({ showList }: { showList: boolean }) {
     if (!chatsLoaded) void loadChatList().catch(() => {})
   }, [chatsLoaded])
   const rooms = useRooms((s) => s.rooms)
-  const notices = useActivityUnread()
+  const notices = useActivityCounts()
   const projects = useProjectsMark()
-  const marks: Record<RailItem, RailMark> = { ai: aiMark(attention), chats: chatsMark(rooms), projects, files: null, activity: activityMark(notices) }
+  // the team hides its chat rooms (lib/teamChat.ts): no 대화방 place (a DM's or a mention's notice comes to 알림)
+  const roomsHidden = useRoomsHidden()
+  const marks: Record<RailItem, RailMark> = { ai: aiMark(attention), chats: chatsMark(rooms), projects, files: null, activity: activityMark(notices.calls, notices.unread) }
   // 트리나 with its "?": the first chat that waits on me (not the one on screen), wherever it sits in the list, so it
   // never waits below the project groups (UX review S2); without one the place opens as any place does
   const waiting = useWaitingChats()
@@ -66,41 +69,43 @@ export function Rail({ showList }: { showList: boolean }) {
     const n = e.key === 'Home' ? 0 : e.key === 'End' ? stops.length - 1 : (i + (e.key === 'ArrowDown' ? 1 : -1) + stops.length) % stops.length
     stops[n]?.focus()
   }
+  /** one place: its icon, its name under it and its mark */
+  const place = (item: RailItem) => {
+    const lit = item === current
+    const to = item === 'ai' && firstWaiting ? `/c/${firstWaiting.id}` : railTarget(item, current, last, meId)
+    return (
+      <li key={item}>
+        {/* 트리나's "?" says what it means on hover (QA 12-02 #76: an amber "?" with no words); the other places' names
+            are on screen already, so their tip stays away */}
+        <Tooltip label={item === 'ai' && marks.ai?.kind === 'ask' ? t('rail.aiWaiting', { ai: label.ai }) : label[item]}>
+          <Link
+            to={to}
+            state={railLinkState(item)}
+            aria-current={lit ? 'page' : undefined}
+            className={clsx('flex w-full flex-col items-center gap-0.5 rounded-lg px-1 py-1.5 text-micro leading-tight focus-visible:-outline-offset-2', lit ? 'bg-hover font-semibold text-ink' : 'text-muted hover:bg-hover hover:text-ink')}
+            data-rail-stop=""
+            data-testid={`rail-${item}`}
+          >
+            <span className="relative flex h-8 w-11 items-center justify-center">
+              {icon(item, lit)}
+              <Mark mark={marks[item]} item={item} />
+            </span>
+            {/* up to two lines, never an ellipsis: ja "プロジェクト", "アクティビティ" were cut (QA 2026-11-22 F15). It
+                takes the item's side padding too (the lit block is behind it: 8 px more, so the lit item's
+                bolder "Projects", "Activity" fit on one line, QA 12-03 NEW-B-1/2); a word too wide even then is
+                hyphenated where the page's language allows before it is broken (break-words) */}
+            <span className="-mx-1 line-clamp-2 self-stretch text-center leading-tight break-words hyphens-auto" data-testid="rail-label">{label[item]}</span>
+            <MarkWords mark={marks[item]} item={item} />
+          </Link>
+        </Tooltip>
+      </li>
+    )
+  }
   return (
     <nav aria-label={t('rail.label')} onKeyDown={onKey} className="flex h-full w-[clamp(72px,4.5rem,88px)] shrink-0 flex-col items-stretch border-r border-line bg-subtle" data-testid="rail">
       <TeamMenu />
       <ul className="mt-2 flex flex-col gap-1 px-1">
-        {RAIL_ITEMS.filter((item) => !guestHidden.has(item)).map((item) => {
-          const lit = item === current
-          const to = item === 'ai' && firstWaiting ? `/c/${firstWaiting.id}` : railTarget(item, current, last, meId)
-          return (
-            <li key={item}>
-              {/* 트리나's "?" says what it means on hover (QA 12-02 #76: an amber "?" with no words); the other places' names
-                  are on screen already, so their tip stays away */}
-              <Tooltip label={item === 'ai' && marks.ai?.kind === 'ask' ? t('rail.aiWaiting', { ai: label.ai }) : label[item]}>
-                <Link
-                  to={to}
-                  state={railLinkState(item)}
-                  aria-current={lit ? 'page' : undefined}
-                  className={clsx('flex w-full flex-col items-center gap-0.5 rounded-lg px-1 py-1.5 text-micro leading-tight focus-visible:-outline-offset-2', lit ? 'bg-hover font-semibold text-ink' : 'text-muted hover:bg-hover hover:text-ink')}
-                  data-rail-stop=""
-                  data-testid={`rail-${item}`}
-                >
-                  <span className="relative flex h-8 w-11 items-center justify-center">
-                    {icon(item, lit)}
-                    <Mark mark={marks[item]} item={item} />
-                  </span>
-                  {/* up to two lines, never an ellipsis: ja "プロジェクト", "アクティビティ" were cut (QA 2026-11-22 F15). It
-                      takes the item's side padding too (the lit block is behind it: 8 px more, so the lit item's
-                      bolder "Projects", "Activity" fit on one line, QA 12-03 NEW-B-1/2); a word too wide even then is
-                      hyphenated where the page's language allows before it is broken (break-words) */}
-                  <span className="-mx-1 line-clamp-2 self-stretch text-center leading-tight break-words hyphens-auto" data-testid="rail-label">{label[item]}</span>
-                  <MarkWords mark={marks[item]} item={item} />
-                </Link>
-              </Tooltip>
-            </li>
-          )
-        })}
+        {railItems(roomsHidden).filter((item) => !guestHidden.has(item)).map(place)}
       </ul>
       <div className="mt-auto flex flex-col items-center">
         {showList && (
@@ -122,12 +127,8 @@ function Mark({ mark, item }: { mark: RailMark; item: RailItem }) {
   if (!mark) return null
   const at = 'absolute -top-1 right-0'
   const testId = `rail-${item}-mark`
-  if (mark.kind === 'ask')
-    return (
-      <span aria-hidden className={clsx(at, 'min-w-4 rounded-full bg-warn px-1 text-center text-nano leading-4 font-bold text-canvas')} data-testid={testId} data-mark="ask">
-        ?
-      </span>
-    )
+  // waiting on my answer: the standard dot in amber, as the phone's 트리나 tab (a "?" was unclear: QA 12-11)
+  if (mark.kind === 'ask') return <span aria-hidden className={clsx(at, 'right-1.5 size-2 rounded-full bg-warn')} data-testid={testId} data-mark="ask" />
   if (mark.kind === 'dot') return <span aria-hidden className={clsx(at, 'right-1.5 size-2 rounded-full bg-accent')} data-testid={testId} data-mark="dot" />
   return (
     <span aria-hidden className={clsx(at, 'min-w-4 rounded-full bg-accent px-1 text-center text-nano leading-4 font-medium text-accent-ink')} data-testid={testId} data-mark="count" data-n={mark.n}>
@@ -142,7 +143,8 @@ function MarkWords({ mark, item }: { mark: RailMark; item: RailItem }) {
   if (!mark) return null
   const words =
     mark.kind === 'ask' ? (item === 'ai' ? t('rail.aiWaiting', { ai: aiName(t) }) : t('marker.card'))
-    : mark.kind === 'dot' ? t('marker.new')
-    : item === 'chats' ? t('rail.unreadRooms', { n: mark.n }) : item === 'projects' ? t('rail.unreadProjects', { n: mark.n }) : t('notifications.unread', { count: mark.n })
+    // (알림's dot: unread notices that do not call me, never "a new answer" nor a number: QA 12-11)
+    : mark.kind === 'dot' ? t(item === 'activity' ? 'feed.otherUnread' : 'marker.new')
+    : item === 'chats' ? t('rail.unreadRooms', { n: mark.n }) : item === 'projects' ? t('rail.unreadProjects', { n: mark.n }) : t('feed.callsUnread', { count: mark.n })
   return <span className="sr-only" data-testid={`rail-${item}-mark-words`}>, {words}</span>
 }

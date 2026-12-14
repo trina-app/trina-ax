@@ -93,7 +93,7 @@ test('⌘K → a word → Enter opens the room at an old message, marked; 최근
   await reset(page)
   await signIn(page)
   await open(page)
-  await expect(input(page)).toHaveAttribute('placeholder', '기록·대화 메시지, 파일, 프로젝트 등 검색')
+  await expect(input(page)).toHaveAttribute('placeholder', '채팅·대화 메시지, 파일, 프로젝트 등 검색')
   await input(page).fill('견적')
   await expect(messages(page)).toBeVisible()
   await expect(messages(page).getByText('대화 메시지')).toBeVisible()

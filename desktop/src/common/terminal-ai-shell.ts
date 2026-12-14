@@ -211,8 +211,9 @@ function bashVerify(v: string, folder: string, noClick: boolean): string[] {
   ]
 }
 
-/** the commands the read-only set and its wrappers run (terminal-rules.ts READ_ONLY, WRAPPERS) */
-const RO_NAMES = ['ls', 'cat', 'head', 'tail', 'grep', 'wc', 'which', 'diff', 'stat', 'du', 'pwd', 'echo', 'cd', 'git', 'timeout', 'time', 'nice', 'nohup', 'stdbuf', 'noglob']
+/** the commands the read-only set, the free reads and their wrappers run (terminal-rules.ts READ_ONLY, FREE_READ,
+ * WRAPPERS) */
+const RO_NAMES = ['ls', 'cat', 'head', 'tail', 'grep', 'egrep', 'fgrep', 'rg', 'find', 'file', 'wc', 'which', 'diff', 'stat', 'du', 'pwd', 'echo', 'cd', 'git', 'basename', 'dirname', 'realpath', 'sort', 'uniq', 'cut', 'tr', 'timeout', 'time', 'nice', 'nohup', 'stdbuf', 'noglob']
 
 /** the marker the seal script prints, as it reaches the tab */
 export const sealMark = (token: string) => `\u001b]777;mycel-sealed;${token}\u0007`

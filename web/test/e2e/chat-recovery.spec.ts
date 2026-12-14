@@ -115,7 +115,8 @@ test('preparing a request preserves an upload in progress', async ({ page }) => 
     await input(page).fill('Keep pending attachment')
     await page.getByTestId('file-input').setInputFiles({ name: 'pending.txt', mimeType: 'text/plain', buffer: Buffer.from('pending notes') })
     await expect(page.getByTestId('attachment-chip')).toContainText('pending.txt')
-    await expect(page.getByTestId('send')).toBeDisabled()
+    // Send works while a file uploads (docs/decisions/20261210-send-while-uploading.md); nothing is sent here
+    await expect(page.getByTestId('send')).toBeEnabled()
     const before = await mutations(page)
     await retry.click()
     await expect(input(page)).toBeFocused()

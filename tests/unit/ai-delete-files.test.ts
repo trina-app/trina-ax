@@ -268,16 +268,16 @@ describe('each folder that never goes says what it is (QA TC-016), and still nev
     stays('shared/alice-plan', R.project(true), { who: ['alice'] })
   })
 
-  test('a group: the Files screen, and deleting the group keeps its folder; not the skill reason', () => {
+  test('a group: Drive, and deleting the group keeps its folder; not the skill reason', () => {
     // groups/finance (the Finance group's folder) holds no skills; groups/marketing does: both are a group's folder
     expect(has('groups/finance/skills')).toBe(false)
     stays('groups/finance', R.group(true), { guard: true })
     put('groups/marketing/skills/brief/SKILL.md', '---\nname: brief\ndescription: b\n---\nx\n')
     stays('groups/marketing', R.group(true), { guard: true })
-    expect(R.group(true)).toBe('a group\'s folder, or a folder that holds one (what the group\'s members share): it does not go to the trash from a chat. The user deletes it on the Files screen; deleting the group itself keeps its folder')
+    expect(R.group(true)).toBe('a group\'s folder, or a folder that holds one (what the group\'s members share): it does not go to the trash from a chat. The user deletes it in Drive; deleting the group itself keeps its folder')
     // a member of the group (writes it) cannot delete it on the Files screen: an admin does, no one by name
     stays('groups/marketing', R.group(false), { who: ['alice'], guard: true })
-    expect(R.group(false)).toContain('An admin deletes it on the Files screen')
+    expect(R.group(false)).toContain('An admin deletes it in Drive')
     expect(R.group(true) + R.group(false)).not.toMatch(/skill/i)
   })
 
@@ -310,7 +310,7 @@ describe('each folder that never goes says what it is (QA TC-016), and still nev
     for (const inner of ['shared/hold-secret/plan', 'shared/hold-locked/vault']) expect(refusedOf('alice', [inner])?.[0]?.error).toMatch(/not found or no access/)
     for (const rel of ['shared/hold-secret', 'shared/hold-locked']) {
       stays(rel, R.managed(false), { who: ['alice'] })
-      expect(R.managed(false)).toBe('a group, project or rule folder, or a folder that holds one: it does not go to the trash from a chat. An admin deletes it on the Files screen')
+      expect(R.managed(false)).toBe('a group, project or rule folder, or a folder that holds one: it does not go to the trash from a chat. An admin deletes it in Drive')
     }
     // the owner and an admin read them: what they are
     stays('shared/hold-secret', R.project(true))
@@ -343,7 +343,7 @@ describe('each folder that never goes says what it is (QA TC-016), and still nev
     h.ctx.db.query("INSERT INTO folders (id, path) VALUES ('f_del_rule2', 'shared/locked-plan')").run()
     h.ctx.db.query("INSERT INTO folder_rules (id, folder_id, subject_type, subject_id, access) VALUES ('r_del_rule2', 'f_del_rule2', 'user', 'carol', 'write')").run()
     stays('shared/locked-plan', R.rule(true))
-    expect(R.rule(true)).toBe('a folder with its own permissions, or a folder that holds one: it does not go to the trash from a chat. The user deletes it on the Files screen')
+    expect(R.rule(true)).toBe('a folder with its own permissions, or a folder that holds one: it does not go to the trash from a chat. The user deletes it in Drive')
     // no project, no group, no skills in it: what the place is, to a member of the team who reads it; the owner and
     // admins read a folder right in projects/ only as its members (docs/DECISIONS.md "Project contents only for members")
     put('projects/old-launch/notes.md')
@@ -359,8 +359,8 @@ describe('each folder that never goes says what it is (QA TC-016), and still nev
     stays('projects/old-launch', AI_SKILL_TRASH_REFUSAL, { who: ['alice'], guard: true })
     h.ctx.db.query("DELETE FROM folder_rules WHERE id = 'r_del_projects_alice'").run()
     // a top-level folder: the owner and an admin delete it themselves, a member is told an admin does
-    expect(refusedOf('carol', ['shared'])?.[0]?.error).toBe('a top-level folder never goes to the trash from a chat; the user deletes it on the Files screen')
-    expect(refusedOf('alice', ['shared'])?.[0]?.error).toBe('a top-level folder never goes to the trash from a chat; an admin deletes it on the Files screen')
+    expect(refusedOf('carol', ['shared'])?.[0]?.error).toBe('a top-level folder never goes to the trash from a chat; the user deletes it in Drive')
+    expect(refusedOf('alice', ['shared'])?.[0]?.error).toBe('a top-level folder never goes to the trash from a chat; an admin deletes it in Drive')
   })
 })
 
@@ -849,7 +849,7 @@ describe('the card, the answer, the audit and the restore', () => {
       for (const x of rows) expect(Math.abs(Date.parse(x.purge_at) - Date.now() - 7 * 86_400_000)).toBeLessThan(120_000)
       // the result says what went and where to restore it
       expect(r.content).toContain('Moved to the team trash (2):\n- shared/del-card\n- users/alice/del-card.md')
-      expect(r.content).toContain('Files › Trash')
+      expect(r.content).toContain('Drive › Trash')
       // the day the AI is told is the team's day, the one the card shows (QA TC-015)
       expect(r.content).toContain(`restore each item until ${restoreUntilDay(rows[0]!.purge_at, teamTimeZone(h.ctx.db))} (in the team's time zone, ${teamTimeZone(h.ctx.db)})`)
       // one audit row: the card, the turn, the trash ids
@@ -1107,7 +1107,7 @@ describe('the prompt', () => {
     expect(withTool).toContain('nothing is deleted unless the user asks, and then only with delete_files (to the team trash, with Undo under your answer)')
     const without = buildTurnPrompt(h.ctx.files, input(['move_files', 'copy_files']))
     expect(without).not.toContain('delete_files')
-    expect(without).toContain('you cannot delete files here: the user deletes them on the Files screen')
+    expect(without).toContain('you cannot delete files here: the user deletes them in Drive')
     expect(filePlacementRule(true, null, true)).toContain('only with delete_files')
   })
 })

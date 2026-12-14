@@ -35,7 +35,7 @@ const record = async (page: import('@playwright/test').Page) => {
   await page.waitForTimeout(800)
   await page.getByRole('button', { name: '녹음 끝내기' }).click()
 }
-const NOTE = '기밀 대화에서는 녹음을 바깥 음성 서비스(OpenRouter)로 보내지 않아서 음성 입력을 쓸 수 없어요.'
+const NOTE = '기밀 채팅에서는 녹음을 바깥 음성 서비스(OpenRouter)로 보내지 않아서 음성 입력을 쓸 수 없어요.'
 
 test('voice input in a chat names that chat; on the new-chat page it names none', async ({ page }) => {
   await reset(page)
@@ -76,7 +76,7 @@ test('the server is the gate: a recording it refuses shows its note in the compo
   // the team moves voice input to OpenRouter after this page loaded (it still thinks it is on this server)
   await speech(page, 'openrouter', true)
   await record(page)
-  await expect(page.getByRole('alert')).toContainText('기밀 대화라서 녹음을 바깥 음성 서비스(OpenRouter)로 보내지 않았어요.')
+  await expect(page.getByRole('alert')).toContainText('기밀 채팅이라서 녹음을 바깥 음성 서비스(OpenRouter)로 보내지 않았어요.')
   await expect(page.getByTestId('composer-input')).toHaveValue('')
 })
 
@@ -264,12 +264,12 @@ test('Esc for a menu opened during a clicked recording closes the menu and leave
 
 test('while the job runs its own label shows (a first recording downloads the speech model), the box read-only and focused', async ({ page }) => {
   await reset(page)
-  await page.request.post('/__test/transcribe-progress', { data: { message: '음성 인식 모델 내려받는 중 (488 MB, 처음 한 번만)', progress: 0.25, ms: 2500 } })
+  await page.request.post('/__test/transcribe-progress', { data: { message: '음성 인식 모델 다운로드 중 (488 MB, 처음 한 번만)', progress: 0.25, ms: 2500 } })
   await signIn(page)
   const box = page.getByTestId('composer-input')
   await box.click()
   await holdSpace(page)
-  await expect(box).toHaveAttribute('placeholder', '음성 인식 모델 내려받는 중 (488 MB, 처음 한 번만) · 25%')
+  await expect(box).toHaveAttribute('placeholder', '음성 인식 모델 다운로드 중 (488 MB, 처음 한 번만) · 25%')
   await expect(box).toHaveAttribute('readonly', '')
   await expect(box).toHaveAttribute('aria-busy', 'true')
   await expect(box).toBeFocused()
@@ -279,7 +279,7 @@ test('while the job runs its own label shows (a first recording downloads the sp
   // a box with text: the label shows over it
   await box.fill('회의 메모')
   await holdSpace(page)
-  await expect(page.getByTestId('voice-progress')).toHaveText('음성 인식 모델 내려받는 중 (488 MB, 처음 한 번만) · 25%')
+  await expect(page.getByTestId('voice-progress')).toHaveText('음성 인식 모델 다운로드 중 (488 MB, 처음 한 번만) · 25%')
   await expect(box).toHaveValue('회의 메모 받아쓴 문장입니다')
   await expect(page.getByTestId('voice-progress')).toHaveCount(0)
 })

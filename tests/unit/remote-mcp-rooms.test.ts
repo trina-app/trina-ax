@@ -12,7 +12,8 @@ import { uuidv7 } from '@mycel/shared/api'
 import { RemoteOAuth } from '../../server/src/connectors/remote-mcp/oauth'
 import { RemoteTools } from '../../server/src/connectors/remote-mcp/tools'
 import { challenge, OAuthError } from '../../server/src/connectors/remote-mcp/policy'
-import { mentionsEveryone, ROOM_TOOLS } from '../../server/src/connectors/remote-mcp/rooms'
+import { mentionsEveryone, ROOM_TOOLS, TEAM_CHAT_HIDDEN_SEND } from '../../server/src/connectors/remote-mcp/rooms'
+import { setSetting } from '../../server/src/admin/settings'
 import { scopeSources } from '../../server/src/connectors/remote-mcp/scope'
 import { listRooms, readRoom, searchRooms } from '../../server/src/rooms/reader'
 import { roomFilesOf } from '../../server/src/rooms/files'
@@ -311,4 +312,32 @@ test('no message, name or room id reaches the log', async () => {
   const logged = f.rec.all()
   expect(f.rows(team).map(r => r.body)).toContain('@HELPER 보낸 비밀 문장 둘')
   for (const secret of ['로그에 남으면 안 되는 문장', '보낸 비밀 문장', '로그 비밀방', team, 'HELPER']) expect(logged).not.toContain(secret)
+})
+
+test('the team hides its general rooms and DMs (teamChat): rooms and its search show project rooms only; room_send refuses any other room', async () => {
+  const f = await setup('team-chat-hidden')
+  const general = await f.room(f.reader, { kind: 'group', userIds: [f.helper.id], name: 'random-talk' })
+  const project = await f.room(f.reader, { kind: 'group', userIds: [f.helper.id], name: 'launch-room' })
+  const db = f.h.ctx.db
+  const pid = uuidv7()
+  db.query('INSERT INTO projects (id, name, folder_path, created_by, created_at) VALUES (?,?,?,?,?)').run(pid, 'Launch', `projects/launch-${pid}`, f.reader.id, new Date().toISOString())
+  db.query("INSERT INTO room_project_links (room_id, project_id, linked_by, linked_at, mode) VALUES (?, ?, ?, ?, 'room')").run(project, pid, f.reader.id, new Date().toISOString())
+  await f.say(f.helper, general, 'budget numbers in the general room')
+  await f.say(f.helper, project, 'budget numbers in the project room')
+  setSetting(db, 'teamChat', 'hidden')
+  const c = await f.connect(f.reader.client.cookie!, { rooms: true, roomsWrite: true })
+  const list = text(await f.call(c.token, 'rooms'))
+  expect(list).toContain('launch-room')
+  expect(list).not.toContain('random-talk')
+  // a search with words: the project room's message only
+  const found = text(await f.call(c.token, 'rooms', { query: 'budget' }))
+  expect(found).toContain('in the project room')
+  expect(found).not.toContain('in the general room')
+  // a post: the general room refused, nothing sent; the project room takes it
+  const refused = await f.call(c.token, 'room_send', { room: general, text: 'hello' })
+  expect(refused.isError).toBe(true)
+  expect(text(refused)).toBe(TEAM_CHAT_HIDDEN_SEND)
+  expect(f.rows(general).some((r) => r.body === 'hello')).toBe(false)
+  const sent = await f.call(c.token, 'room_send', { room: project, text: 'hello project' })
+  expect(text(sent)).toContain('Sent as the user')
 })

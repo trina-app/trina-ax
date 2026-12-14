@@ -108,7 +108,7 @@ for (const width of [1440, 390] as const) {
         await expect(page.getByTestId('free-roam-who')).toHaveText("You're Mina at Steepling, a made-up company.")
         // how much they can still ask, in questions: floor((300k - 1k) / 35k)
         await expect(page.getByTestId('free-roam-left')).toHaveText('About 8 questions left')
-        await expect(page.getByTestId('free-roam-practice')).toHaveText('Gmail, Drive, Higgsfield: practice only')
+        await expect(page.getByTestId('free-roam-practice')).toHaveText('Practice: Gmail, Google Drive, Higgsfield')
         // one quiet Start free, a link to the sign-up address in a new tab (owner, QA 2026-11-22 F8)
         const start = page.getByTestId('free-roam-bar-start-free')
         await expect(start).toHaveText('Start free')
@@ -117,7 +117,8 @@ for (const width of [1440, 390] as const) {
         if (width === 1440) await expect(page.getByTestId('sidebar-team')).toHaveText('Steepling')
         // no mic in the box (voice is fenced), though the team's voice input is on
         await expect(page.getByTestId('voice-button')).toHaveCount(0)
-        // no Scheduled in the Trina panel (a computer; a phone's drawer has the same condition)
+        // no Scheduled in the Trina panel (a computer; a phone's drawer has the same condition; back there since
+        // docs/decisions/20261210-remove-more-menu.md)
         if (width === 1440) {
           await expect(page.getByTestId('trina-panel').getByTestId('nav-skills')).toBeVisible()
           await expect(page.getByTestId('nav-scheduled')).toHaveCount(0)
@@ -324,10 +325,16 @@ for (const width of [1440, 390] as const) {
         await expect(page.getByTestId('account-deletion-link')).toHaveCount(0)
         await expect(page.getByTestId('account-deletion-keep')).toHaveCount(0)
         await shot(page, `${at}-8-profile`)
-        for (const to of ['/settings/account/delete', '/settings/security', '/settings/apps']) {
+        for (const to of ['/settings/account/delete', '/settings/security']) {
           await page.goto(to)
           await expect(page).toHaveURL(/\/settings$/)
         }
+        // the apps are part of 앱 받기·정보 (docs/decisions/20261210-remove-more-menu.md): their old address opens it, with
+        // only the version in a demo
+        await page.goto('/settings/apps')
+        await expect(page).toHaveURL(/\/settings\/about$/)
+        await expect(page.getByTestId('about-version')).toBeVisible()
+        await expect(page.getByTestId('apps-team-address')).toHaveCount(0)
         await page.goto('/settings/notifications')
         await expect(page.getByTestId('notifications-device')).toBeVisible()
         await expect(page.getByTestId('notification-sound')).toBeVisible()

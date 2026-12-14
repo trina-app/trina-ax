@@ -20,8 +20,7 @@ import { addMember, harness, OWNER_PW, withOwner, type Client, type Harness } fr
 const codeFor = (secret: string, ms: number) => totpAt(base32Decode(secret), stepOf(ms))
 const ADAM_PW = 'river stone lamp 7'
 /** an admin endpoint that is not a Welcome setup one: it always needs the step-up */
-/** a team Google data endpoint (stepUp 'google-data'): the step-up guards it; any other admin endpoint never asks */
-const ADMIN = '/api/admin/google-drive/shares'
+const ADMIN = '/api/admin/audit'
 
 describe('TOTP (RFC 6238)', () => {
   test('the RFC 6238 SHA-1 test vectors (last 6 digits)', () => {
@@ -43,11 +42,14 @@ describe('TOTP (RFC 6238)', () => {
   })
 })
 
-describe('owners and admins step up before the team\'s Google data', () => {
+describe('owners and admins step up before the administrative interface', () => {
   let h: Harness
   let owner: Client
   let secret = ''
   let recovery: string[] = []
+  /** the code that confirmed the enrolment and its time step: replayed below as the very same string */
+  let spentCode = ''
+  let spentStep = 0
   const now = () => h.auth.now()
   beforeAll(async () => {
     h = await harness('admin-mfa', {}, { mfa: true })
@@ -55,15 +57,14 @@ describe('owners and admins step up before the team\'s Google data', () => {
   })
   afterAll(() => h.close())
 
-  test('right after setup the owner uses the app and Admin; the team\'s Google data answers 403 step_up_required', async () => {
+  test('right after setup the owner uses the app; the administrative interface answers 403 step_up_required', async () => {
     const me = await owner.call('GET', '/api/me')
-    expect(me.session.stepUp).toEqual({ verified: false, methods: { totp: false, google: false, sms: false }, googleLinked: false, recoveryLeft: 0, sms: null, smsAvailable: false })
+    expect(me.session.stepUp).toEqual({ verified: false, methods: { totp: false, google: false, sms: false, passkey: false }, googleLinked: false, recoveryLeft: 0, sms: null, smsAvailable: false })
     const r = await owner.try('GET', ADMIN)
     expect(r.status).toBe(403)
     expect(r.body.error.params).toEqual({ reason: 'step_up_required' })
-    // member-level endpoints answer as for anyone, and so does the rest of Admin
+    // member-level endpoints answer as for anyone
     expect((await owner.try('GET', '/api/chats')).status).toBe(200)
-    for (const p of ['/api/admin/audit', '/api/admin/users', '/api/admin/settings']) expect(`${p} ${(await owner.try('GET', p)).status}`).toBe(`${p} 200`)
   })
 
   test('enrolment: the password first time, a sealed secret, a wrong code refused, the right code turns it on with ten recovery codes', async () => {
@@ -84,7 +85,9 @@ describe('owners and admins step up before the team\'s Google data', () => {
     expect(fs.statSync(keyFile).mode & 0o077).toBe(0)
     const bad = await owner.try('POST', '/api/me/mfa/enrol/confirm', { code: '000000' === codeFor(secret, now()) ? '111111' : '000000' })
     expect(bad.status).toBe(400)
-    const ok = await owner.call('POST', '/api/me/mfa/enrol/confirm', { code: codeFor(secret, now()) })
+    spentStep = stepOf(now())
+    spentCode = totpAt(base32Decode(secret), spentStep)
+    const ok = await owner.call('POST', '/api/me/mfa/enrol/confirm', { code: spentCode })
     expect(ok.recoveryCodes).toHaveLength(10)
     recovery = ok.recoveryCodes
     // only hashes are stored
@@ -93,7 +96,7 @@ describe('owners and admins step up before the team\'s Google data', () => {
     expect(hashes.some((x) => recovery.includes(x.code_hash))).toBe(false)
     // this sign-in is stepped up now: admin endpoints answer
     expect((await owner.try('GET', ADMIN)).status).toBe(200)
-    expect((await owner.call('GET', '/api/me')).session.stepUp).toEqual({ verified: true, methods: { totp: true, google: false, sms: false }, googleLinked: false, recoveryLeft: 10, sms: null, smsAvailable: false })
+    expect((await owner.call('GET', '/api/me')).session.stepUp).toEqual({ verified: true, methods: { totp: true, google: false, sms: false, passkey: false }, googleLinked: false, recoveryLeft: 10, sms: null, smsAvailable: false })
     // a second enrolment is refused while one is set up
     expect((await owner.try('POST', '/api/me/mfa/enrol', { password: OWNER_PW })).status).toBe(409)
     const audit = h.ctx.db.query("SELECT action FROM audit_log WHERE action LIKE 'auth.mfa_%' ORDER BY id").all() as { action: string }[]
@@ -104,10 +107,14 @@ describe('owners and admins step up before the team\'s Google data', () => {
     const c = h.client()
     await c.login('olga', OWNER_PW)
     expect((await c.try('GET', ADMIN)).status).toBe(403)
-    // the code just used at the enrolment is spent (same step): refused
-    const replay = await c.try('POST', '/api/me/mfa/verify', { code: codeFor(secret, now()) })
-    expect(replay.status).toBe(400)
-    // the next step's code is accepted (one step of drift)
+    // the code just used at the enrolment is spent: the very same code is refused, whatever the clock says now (a code
+    // made again from the clock here would belong to the next step once the 30 s window rolls, and be a new code)
+    expect((await c.try('POST', '/api/me/mfa/verify', { code: spentCode })).status).toBe(400)
+    // and still refused in the next window, while the one step of drift still reaches back to it
+    h.advance(Math.max(0, (spentStep + 1) * 30_000 - now()) + 1_000)
+    expect(stepOf(now())).toBe(spentStep + 1)
+    expect((await c.try('POST', '/api/me/mfa/verify', { code: spentCode })).status).toBe(400)
+    // a newer step's code is accepted
     h.advance(30_000)
     expect((await c.call('POST', '/api/me/mfa/verify', { code: codeFor(secret, now()) })).ok).toBe(true)
     expect((await c.try('GET', ADMIN)).status).toBe(200)
@@ -123,7 +130,7 @@ describe('owners and admins step up before the team\'s Google data', () => {
     expect((await e.call('GET', '/api/me')).session.stepUp.recoveryLeft).toBe(9)
   })
 
-  test('an admin steps up too; a member is never asked; a member made admin steps up for the team\'s Google data only', async () => {
+  test('an admin steps up too; a member is never asked; a member made admin steps up for the admin pages only', async () => {
     h.advance(60_000)
     const verified = h.client()
     await verified.login('olga', OWNER_PW)
@@ -136,7 +143,7 @@ describe('owners and admins step up before the team\'s Google data', () => {
     expect((await member.client.try('POST', '/api/me/mfa/enrol', { password: member.password })).status).toBe(403)
     expect((await member.client.try('POST', '/api/me/mfa/verify', { code: '123456' })).status).toBe(403)
     await verified.call('PATCH', `/api/admin/users/${member.id}`, { role: 'admin' })
-    // the open sign-in goes on; only the team's Google data asks
+    // the open sign-in goes on; only the administrative interface asks
     expect((await member.client.try('GET', '/api/chats')).status).toBe(200)
     const r = await member.client.try('GET', ADMIN)
     expect(r.status).toBe(403)
@@ -237,7 +244,7 @@ describe('recovery', () => {
       expect((await owner.call('POST', `/api/admin/users/${admin.id}/mfa-reset`, { password: OWNER_PW })).ok).toBe(true)
       const again = h.client({ ip: '10.0.0.31' })
       await again.login('adam', ADAM_PW)
-      expect((await again.call('GET', '/api/me')).session.stepUp).toEqual({ verified: false, methods: { totp: false, google: false, sms: false }, googleLinked: false, recoveryLeft: 0, sms: null, smsAvailable: false })
+      expect((await again.call('GET', '/api/me')).session.stepUp).toEqual({ verified: false, methods: { totp: false, google: false, sms: false, passkey: false }, googleLinked: false, recoveryLeft: 0, sms: null, smsAvailable: false })
       expect((await again.try('POST', '/api/me/mfa/enrol', { password: ADAM_PW })).status).toBe(200)
     } finally { await h.close() }
   })

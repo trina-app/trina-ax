@@ -31,6 +31,7 @@ import { updateTeamSettings } from '../../server/src/admin/settings'
 
 import { expectNoRawPlace } from '../lib/card-places'
 import { docx, UNC } from '../lib/office-fixture'
+import { strictSharedChats } from '../lib/strict-shared'
 setDefaultTimeout(120_000)
 const PLAN: DevEnvPlan = { format: 1, plan: 'team', maxRunning: 3, cpus: 1, memoryMiB: 1024, pids: 256, diskGiB: 4, network: 'open' }
 // a fake system: every command runs with sh in the run's cwd (the copy-in script starts at "set -u")
@@ -66,6 +67,8 @@ const turnOn = () => saveTeamSetting(h.ctx.db, { ...teamSetting(h.ctx.db), enabl
 beforeAll(async () => {
   process.env.MYCEL_DEV_ENV = '1'
   h = await startHarness({ name: 'places-copy', askUserTimeoutMs: 4000, stallTimeoutMs: 60_000 })
+  // the strict shared-chat rules are the subject here (a chat only one person wrote in: tests/unit/g-solo-chat.test.ts)
+  strictSharedChats(h.ctx.db)
   for (const u of ['alice', 'bob', 'erin']) { ws[u] = await h.ws(u); await ws[u]!.next('hello') }
   base = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-'))
   setSrtSystem(sys, { base, id: 'mycel', plan: PLAN })

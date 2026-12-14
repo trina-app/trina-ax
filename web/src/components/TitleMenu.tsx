@@ -21,13 +21,16 @@ export interface TitleMenuItem {
 }
 
 /** heading: the name is the page's heading (the chat screen), with this test id; the menu itself stays outside it.
- * compact: a phone's name with a line under it (a shared chat's "Shared by"): the button only as tall as its text, its
- * 44px tap box from touch-hit, so both lines fit the 56px bar. */
-export function TitleMenu({ name, items, testId, heading, compact = false }: { name: string; items: TitleMenuItem[]; testId: string; heading?: string; compact?: boolean }) {
+ * `more`: a phone whose header has a ⋯
+ * of its own (a group chat's: pages/Chat.tsx): the name is plain words, and the ⋯ opens this sheet (`more.request`
+ * counts up; the keyboard goes back to `more.back` when it closes). */
+export function TitleMenu({ name, items, testId, heading, more }: { name: string; items: TitleMenuItem[]; testId: string; heading?: string; more?: { request: number; back: () => void } }) {
   const phone = useMediaQuery('(max-width: 767.98px)')
   // a phone's sheet: opened as a click would, the keyboard back on the name when it closes
   const [sheet, setSheet] = useState(0)
   const nameButton = useRef<HTMLButtonElement>(null)
+  const plain = phone && !!more
+  useEffect(() => { if (plain && more.request) setSheet((n) => n + 1) }, [plain, more?.request]) // eslint-disable-line react-hooks/exhaustive-deps
   const box = useRef<HTMLDivElement>(null)
   const [open, setOpen] = useState(false)
   // phones: Back closes the menu, not the page (lib/backCloses.ts)
@@ -62,13 +65,21 @@ export function TitleMenu({ name, items, testId, heading, compact = false }: { n
       aria-expanded={phone ? undefined : open}
       aria-current="page"
       onClick={() => (phone ? setSheet((n) => n + 1) : setOpen((v) => !v))}
-      className={clsx('flex max-w-full min-w-0 items-center gap-1 rounded-md px-1.5 hover:bg-hover', compact ? 'touch-hit' : 'py-1 max-md:min-h-11')}
+      className={clsx('flex max-w-full min-w-0 items-center gap-1 rounded-md px-1.5 hover:bg-hover', 'py-1 max-md:min-h-11')}
       data-testid={testId}
     >
       <span className="truncate" title={name}>{name}</span>
       <ChevronDown size={14} className="shrink-0 text-faint" aria-hidden />
     </button>
   )
+  if (plain)
+    return (
+      <div className="min-w-0">
+        <h1 className="min-w-0 px-1.5 font-medium text-ink" data-testid={heading}><span className="block truncate" title={name}>{name}</span></h1>
+        <MenuButton label={name} sheetTitle={name} className="contents" buttonClassName="hidden!" openRequest={sheet} focusBack={more.back}
+          items={items.map((it) => ({ label: it.label, icon: it.icon, onSelect: it.onSelect, danger: it.danger, testId: it.testId, disabled: it.disabled, hint: it.hint }))} />
+      </div>
+    )
   return (
     <div ref={box} className="relative min-w-0" onKeyDown={onKeyDown}>
       {heading ? (

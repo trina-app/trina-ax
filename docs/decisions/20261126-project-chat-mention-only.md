@@ -1,7 +1,7 @@
 # Project chats tell nobody of others' messages; only a mention notifies
 
 - Date: 2026-11-26
-- Status: accepted
+- Status: accepted (its "no unread mark on the row" line: superseded by [20261210-shared-chat-group-chat.md](20261210-shared-chat-group-chat.md), a bold row as in a project room; the mention-only rule stands)
 - Supersedes: the "Rule (project chats)" and "Known difference" parts of
   [20261122-project-chat-notices-threads-mention-only.md](20261122-project-chat-notices-threads-mention-only.md); the
   "Kept" project-chat part of [20261122-ai-session-no-main-mention.md](20261122-ai-session-no-main-mention.md); the

@@ -112,6 +112,27 @@ export class SlackApi {
     } catch { return false }
   }
 
+  /** May bytes go to this address (files.getUploadURLExternal's upload_url)? Slack's file host only (the fake Slack's in
+   * tests). */
+  uploadUrlOk(raw: unknown): raw is string {
+    if (demoOffline() || typeof raw !== 'string' || raw.length > 4096) return false
+    let u: URL
+    try { u = new URL(raw) } catch { return false }
+    if (u.username || u.password || u.hash) return false
+    if (this.testing) return u.origin === new URL(this.base).origin
+    return u.protocol === 'https:' && u.hostname === 'files.slack.com' && (u.port === '' || u.port === '443')
+  }
+
+  /** The bytes of a file to the address files.getUploadURLExternal gave (a picture for a card, send.ts). */
+  async upload(url: string, bytes: ArrayBuffer, contentType: string): Promise<boolean> {
+    if (!this.uploadUrlOk(url)) return false
+    try {
+      const r = await fetch(url, { method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(this.deps.timeoutMs ?? TIMEOUT_MS), headers: { 'Content-Type': contentType }, body: bytes })
+      try { await r.body?.cancel() } catch {}
+      return r.status === 200
+    } catch { return false }
+  }
+
   /** The Socket Mode address apps.connections.open gave: Slack's wss:// only (the fake Slack's ws:// in tests). */
   socketUrlOk(raw: unknown): raw is string {
     if (demoOffline() || typeof raw !== 'string' || raw.length > 4096) return false

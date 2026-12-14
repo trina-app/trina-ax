@@ -11,8 +11,10 @@ import { useT, type MessageKey } from '../../i18n'
 import { usePopoverFit } from '../../lib/popoverFit'
 import { isDesktop } from '../../lib/desktop'
 import { useOverlayEntry } from '../../lib/backCloses'
+import { useSwipeDown } from '../../lib/sheetSwipe'
 import { ENGINE_LABEL, LEVEL_KEY, modelHintKey } from './EngineMenu'
 import { Tooltip } from '../Tooltip'
+import { composerControl } from './composerBox'
 import type { EngineChoice } from './Composer'
 
 export type PickerModel = { id: string; label: string }
@@ -133,6 +135,8 @@ export function ModelPicker(p: ModelPickerProps) {
     return () => { document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', esc) }
   }, [open])
   const close = () => { setOpen(false); button.current?.focus() }
+  // a phone's sheet goes on a swipe down too (lib/sheetSwipe.ts)
+  useSwipeDown(panel, open && !!p.phone, () => setOpen(false))
   // a phone's sheet: the keyboard (and a screen reader) goes into it as it opens
   useEffect(() => { if (open && p.phone) panel.current?.focus({ preventScroll: true }) }, [open, p.phone])
   /** Tab stays inside the open picker (aria-modal): from the last control to the first and back */
@@ -155,7 +159,7 @@ export function ModelPicker(p: ModelPickerProps) {
         aria-label={p.name}
         onClick={() => setOpen((v) => !v)}
         className={clsx('touch-hit flex min-w-0 items-center gap-1.5 text-xs whitespace-nowrap',
-          p.pill ? 'h-9 rounded-full border border-line px-3 text-label text-ink' : 'rounded-lg px-2 py-1.5 text-muted hover:bg-hover hover:text-ink')}
+          p.pill ? 'h-9 rounded-full border border-line px-3 text-label text-ink' : clsx(composerControl, 'px-2 text-muted hover:bg-hover hover:text-ink'))}
         data-testid="engine-picker"
         data-engine={p.current.engine ?? ''}
       >
@@ -166,14 +170,14 @@ export function ModelPicker(p: ModelPickerProps) {
       </button>
       {open && (p.phone ? (
         <>
-          <div aria-hidden className="fixed inset-0 z-30 bg-black/40" onClick={() => setOpen(false)} />
-          <div ref={panel} role="dialog" aria-modal="true" tabIndex={-1} onKeyDown={trap} aria-label={t('composer.engine')} className="fixed inset-x-0 outline-none bottom-[var(--kb-inset,0px)] z-30 flex max-h-[calc(var(--app-h,100dvh)-var(--safe-top)-2rem)] flex-col rounded-t-2xl border border-line bg-surface pb-[max(0.5rem,var(--safe-bottom))] shadow-lg" data-testid="engine-list" data-layout="sheet">
+          <div aria-hidden className="fixed inset-0 z-30 animate-scrim-in bg-scrim" onClick={() => setOpen(false)} />
+          <div ref={panel} role="dialog" aria-modal="true" tabIndex={-1} onKeyDown={trap} aria-label={t('composer.engine')} className="fixed inset-x-0 outline-none bottom-[var(--kb-inset,0px)] z-30 flex max-h-[calc(var(--app-h,100dvh)-var(--safe-top)-2rem)] flex-col rounded-t-2xl border border-line-soft bg-surface pb-[max(0.5rem,var(--safe-bottom))] shadow-pop" data-testid="engine-list" data-layout="sheet">
             <PickerBody {...p} onDone={() => setOpen(false)} onEscape={close} />
           </div>
         </>
       ) : (
         <div ref={panel} role="dialog" aria-modal="true" tabIndex={-1} onKeyDown={trap} aria-label={t('composer.engine')} style={fit.style} data-side={fit.side}
-          className="absolute right-0 z-30 flex w-[min(36rem,calc(100vw-2rem))] outline-none flex-col overflow-hidden rounded-xl border border-line bg-surface shadow-lg" data-testid="engine-list" data-layout="panel">
+          className="absolute right-0 z-30 flex w-[min(30rem,calc(100vw-2rem))] outline-none flex-col overflow-hidden rounded-xl border border-line-soft bg-surface shadow-pop animate-pop-in" data-testid="engine-list" data-layout="panel">
           <PickerBody {...p} onDone={() => setOpen(false)} onEscape={close} />
         </div>
       ))}

@@ -58,7 +58,9 @@ export function projectJoins(ctx: AppContext, before: JoinState | null, after: J
       }
       if (!gained.length) continue
       for (const g of gained) {
-        const id = audit(ctx.db, { actor: by.actor, action: 'project.member_gained', target: pr.id, detail: { projectId: pr.id, userId: g.id, via: by.via, ...(by.actor === g.id ? { self: true } : {}) } })
+        // (the project's name as it was: the person's own "added you to '<name>'" notice keeps naming it after they stop
+        // seeing it, QA 12-11; the name they were let in to see, never a later rename)
+        const id = audit(ctx.db, { actor: by.actor, action: 'project.member_gained', target: pr.id, detail: { projectId: pr.id, userId: g.id, name: pr.name, via: by.via, ...(by.actor === g.id ? { self: true } : {}) } })
         // their scheduled tasks that paused because they did not see it start again (chat/schedules.ts resumeForProject)
         try { getChatRuntime(ctx).schedules.resumeForProject(g.id, pr.id) } catch (e) { ctx.log.warn('paused project tasks not resumed', { err: e }) }
         // the person themselves when someone else let them in (QA TC-r2u-03: added to a project, told nothing): the same

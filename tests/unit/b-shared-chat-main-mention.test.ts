@@ -1,12 +1,11 @@
-// The main box of an AI chat mentions nobody (owner 2026-11-22, docs/decisions/20261122-ai-session-no-main-mention.md):
-// in a chat shared with people (and a project's shared chat, b-project-chat-message-notices.test.ts) a main message
-// with "@name" in it, even from an older page that still sends `mentions`, gives the others the plain new-message
-// notice only (the chat row's number, the push), never a mention: no row under Mentions, no "@" on the chat row, no
-// mention in the desktop ring. A person is mentioned in a thread under an AI answer: that reply is a Mentions row and
-// pushed (#321/#360), as before (b-chat-thread-mentions.test.ts, b-project-chat-message-notices.test.ts).
+// @person mentions in a shared chat's main box (owner 2026-12-10, docs/decisions/20261210-main-box-mentions.md, which
+// supersedes 20261122-ai-session-no-main-mention): a main message with "@name" keeps the mention for a person who sees the
+// chat (never the sender, never someone outside), and it rings like a room mention: the notice says mention, the chat
+// row has its "@", the desktop ring says mention, the phone push goes, and an Activity row lists it. Everyone else gets
+// the plain new-message notice. A mention never starts Trina by itself: a people message with one starts no turn.
 import { afterEach, expect, setDefaultTimeout, test } from 'bun:test'
 import crypto from 'node:crypto'
-import { activityTabHas, type InboxNotification } from '@mycel/shared/api'
+import type { InboxNotification } from '@mycel/shared/api'
 import { PushService } from '../../server/src/notifications/push-service'
 import type { NativeSend } from '../../server/src/notifications/push-native'
 import { getChatRuntime } from '../../server/src/chat/runtime'
@@ -17,7 +16,7 @@ let h: Harness, p: PushService | undefined
 afterEach(async () => { await p?.stop(); p = undefined; await h?.close() })
 const cm = () => 'cm-' + crypto.randomUUID()
 
-test('a main message naming someone with "@": the plain notice for everyone, no mention', async () => {
+test('a main message naming someone with "@": a mention for them, the plain notice for the others; a people message with one starts nothing', async () => {
   h = await harness('shared-chat-main-mention')
   const owner = await withOwner(h)
   const nora = await addMember(h, owner, { username: 'nora' })
@@ -43,35 +42,33 @@ test('a main message naming someone with "@": the plain notice for everyone, no 
   if (r.status === 'confirm') r = await put(r.confirmKey)
   expect(r.status).toBe('saved')
   const ended = async () => { for (let i = 0; i < 600 && h.ctx.db.query("SELECT 1 FROM turns WHERE chat_id = ? AND status IN ('queued','running')").get(chat.id); i++) await new Promise((x) => setTimeout(x, 50)) }
-  type List = { items: InboxNotification[]; roomUnreadCount: number; noticeUnreadCount: number }
-  const rows = async (c: typeof nora.client) => (await c.call('GET', '/api/notifications?only=rooms')) as List
-  const mentionRows = (l: List) => l.items.filter((i) => activityTabHas(i, 'mentions'))
-  const before = await rows(nora.client)
-
-  // "@nora" typed in the main box, sent the way an older page did (with `mentions`): the server ignores them
-  const sentMsg = await owner.call('POST', `/api/chats/${chat.id}/messages`, { content: '@NORA can you check?', mentions: [nora.id], attachmentIds: [], clientMessageId: cm() })
+  // "@nora" typed in the main box, to Trina: the mention is kept for nora (she sees the chat), the send is what asks Trina
+  const sentMsg = await owner.call('POST', `/api/chats/${chat.id}/messages`, { content: '@NORA can you check?', mentions: [nora.id, 'nobody-here'], attachmentIds: [], clientMessageId: cm() })
   await ended()
   const msgId = sentMsg.userMessage.id as string
-  // the plain new-message notice, for nora and jun alike (#339/#360): no mention
-  for (const u of [nora.id, jun.id]) {
-    expect(h.ctx.db.query('SELECT kind, mention FROM chat_message_notices WHERE user_id = ? AND source_id = ?').all(u, msgId)).toEqual([{ kind: 'message', mention: 0 }])
-  }
-  // nothing under Mentions, nothing listed or counted on 대화's 멘션·스레드
-  const list = await rows(nora.client)
-  expect(list.items.filter((i) => i.code === 'chat.message')).toEqual([])
-  expect(mentionRows(list)).toEqual(mentionRows(before))
-  expect(list.roomUnreadCount).toBe(before.roomUnreadCount)
-  // the chat row: the unread number, no "@"
+  expect(sentMsg.userMessage.mentions).toEqual([nora.id])
+  expect(h.ctx.db.query('SELECT kind, mention FROM chat_message_notices WHERE user_id = ? AND source_id = ?').all(nora.id, msgId)).toEqual([{ kind: 'message', mention: 1 }])
+  expect(h.ctx.db.query('SELECT kind, mention FROM chat_message_notices WHERE user_id = ? AND source_id = ?').all(jun.id, msgId)).toEqual([{ kind: 'message', mention: 0 }])
+  // an Activity row for nora (the mention), none for jun
+  const list = (await nora.client.call('GET', '/api/notifications')) as { items: InboxNotification[] }
+  expect(list.items.filter((i) => i.code === 'chat.message').length).toBe(1)
+  expect(((await jun.client.call('GET', '/api/notifications')) as { items: InboxNotification[] }).items.filter((i) => i.code === 'chat.message')).toEqual([])
+  // the chat row: the unread number and the "@"
   const view = await nora.client.call('GET', `/api/chats/${chat.id}`)
   expect(view.unreadCount).toBeGreaterThan(0)
-  expect(Object.keys(view)).not.toContain('mentioned')
-  // the desktop ring is a plain message's
+  expect(view.mentioned).toBe(true)
+  // the desktop ring says it is a mention
   type Upd = { type: string; data: { chatId: string; notice?: { messageId: string; mention?: true } } }
   const rings = (told as { target: string; data: Upd }[]).filter((e) => e.target === nora.id && e.data?.type === 'chat.updated' && e.data.data.notice?.messageId === msgId)
   expect(rings.length).toBeGreaterThan(0)
-  for (const e of rings) expect(e.data.data.notice).toEqual({ messageId: msgId })
-  // the phone push of the plain notice still goes (main messages notify like a channel's)
+  for (const e of rings) expect(e.data.data.notice).toEqual({ messageId: msgId, mention: true })
+  // the phone push goes
   await p.tick()
   expect(sent.some((s) => s.payload.code === 'room.chat_message')).toBe(true)
-
+  // a people message with a mention starts no turn
+  const turns = () => (h.ctx.db.query('SELECT COUNT(*) n FROM turns WHERE chat_id = ?').get(chat.id) as { n: number }).n
+  const n = turns()
+  const pm = await nora.client.call('POST', `/api/chats/${chat.id}/people-messages`, { content: `@jun ping`, clientId: cm(), mentions: [jun.id] })
+  expect(pm.mentions).toEqual([jun.id])
+  expect(turns()).toBe(n)
 })

@@ -9,8 +9,9 @@
 // invites many people, so the owner hands the role over after people join (Admin › Members, a person's "…").
 // Under the message, one quiet line for someone from outside the team: "Invite a guest" (GuestInviteFlow: the one group
 // chat or project first, then the guest form); not where the dialog around it has a Guest choice (`guestLine` false).
+// The setup steps put their one team chat question under it (`teamChat`, docs/decisions/20261213-team-chat-switch.md).
 import clsx from 'clsx'
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { teamFolderPath } from '../../lib/newChat'
 import type { WelcomeProgress } from '@mycel/shared/api'
@@ -25,6 +26,7 @@ import { TeamLinkPanel } from './TeamLinkPanel'
 import { quietLink } from './SkillShareReview'
 import { useTeamPrepared } from './TeamPrepared'
 import { GuestInviteFlow } from '../GuestInviteChoice'
+import { mayInviteGuests } from '../../lib/guests'
 
 /** The skills the owner shared from 내 스킬 가져오기 (docs/DECISIONS.md "SK"): the one the link opens, which "바꾸기"
  * changes among them. The message names that one only (docs/DECISIONS.md "W5"). */
@@ -70,9 +72,11 @@ export interface InviteStepProps {
   /** false: no "Someone from outside the team? Invite a guest" line (the dialog around it has a Guest choice already:
    * TeamMenu.tsx InvitePeople) */
   guestLine?: boolean
+  /** the setup steps' team chat question (TeamChatQuestion.tsx), above the step's buttons; absent elsewhere */
+  teamChat?: ReactNode
 }
 
-export function InviteStep({ onDone, onSkip, skillPath, made, retarget, prepare, title, shared, steps, guestLine = true }: InviteStepProps) {
+export function InviteStep({ onDone, onSkip, skillPath, made, retarget, prepare, title, shared, steps, guestLine = true, teamChat }: InviteStepProps) {
   const t = useT()
   // copied or sent: "다 했어요" takes over as the primary (the panel's copy button was the one before)
   const [sent, setSent] = useState(false)
@@ -81,6 +85,8 @@ export function InviteStep({ onDone, onSkip, skillPath, made, retarget, prepare,
   const phone = useMediaQuery(SHARE_PHONE_QUERY)
   // a phone with a share sheet sends the message from there (TeamLinkPanel's primary), so the line says send, not paste
   const sharing = phone && canShareText()
+  // guest invites are the owner's and admins' (Phase 1b; the server answers a member 403)
+  const me = useMe()
   return (
     <div className="space-y-4" data-testid="invite-step">
       <div>
@@ -90,13 +96,14 @@ export function InviteStep({ onDone, onSkip, skillPath, made, retarget, prepare,
       {/* folded: the message and "메시지 복사"; the link and its settings wait under "링크 관리" (no "링크 끄기" here) */}
       <EmptyTeamLine steps={steps} />
       <TeamLinkPanel skillPicker={false} skillPath={skillPath} made={made} retarget={retarget} prepare={prepare} shared={shared} folded onSent={() => setSent(true)} />
-      {guestLine && (
+      {guestLine && mayInviteGuests(me) && (
         <p className="text-label text-muted" data-testid="invite-step-guest">
           {t('teamLink.guestLine')}{' '}
           <button type="button" className={clsx(quietLink, 'touch-hit')} onClick={() => setGuest(true)} data-testid="invite-step-guest-open">{t('guest.invite.row')}</button>
         </p>
       )}
       {guest && <GuestInviteFlow onClose={() => setGuest(false)} />}
+      {teamChat}
       <div className="flex flex-wrap justify-end gap-2 border-t border-line pt-4">
         {onSkip && (
           <Button variant="ghost" onClick={onSkip} data-testid="invite-step-skip">

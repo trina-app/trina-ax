@@ -1,7 +1,7 @@
 # 활동's panel: one filter line with "⋯", an Unreads switch, two-line rows, no gear
 
 - Date: 2026-11-27
-- Status: accepted
+- Status: accepted (its filter line, "⋯" menu and 안 읽음 switch: superseded by [20261209-simple-member-ui-2.md](20261209-simple-member-ui-2.md), filters 전체 · 나를 부른 것 only; its two-line rows and no gear stay)
 - Supersedes: the chip list and the "unread first, then 읽음" order of [Every notice is in one 활동](20261126-one-activity.md)
   (its one list stays)
 - Branch: ui/activity-lean (the owner, 2026-11-27: "야 이거 너무 번잡하긴 하네. 이거 슬랙이랑 똑같이 갈려고 했는데..";

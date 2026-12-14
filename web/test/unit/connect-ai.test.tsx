@@ -293,7 +293,7 @@ describe('Home\'s one line without AI (QA TC-5447)', () => {
       expect(m.find('welcome-ai-keys')).toBeNull()
       expect(m.find('no-ai-other')).toBeNull()
       await openWays(m)
-      const rows = q('welcome-ai-ways')!.querySelectorAll('button')
+      const rows = q('welcome-ai-ways')!.querySelectorAll('button[data-way]')
       expect(rows.map((b) => b.getAttribute('data-testid'))).toEqual(['welcome-ai-keys', 'welcome-ai-claude', 'welcome-ai-chatgpt'])
       expect(rows.filter((b) => b.className.includes('bg-accent'))).toHaveLength(0)
       // the key: the simple dialog on the two API keys
@@ -353,7 +353,7 @@ describe('Home\'s one line without AI (QA TC-5447)', () => {
     const m = await card({ action: 'connect_team' })
     try {
       await openWays(m)
-      expect(q('welcome-ai-ways')!.querySelectorAll('button').map((b) => b.getAttribute('data-testid'))).toEqual(['welcome-ai-keys'])
+      expect(q('welcome-ai-ways')!.querySelectorAll('button[data-way]').map((b) => b.getAttribute('data-testid'))).toEqual(['welcome-ai-keys'])
       await m.click(q('welcome-ai-keys')!)
       await m.until(() => q('kind-anthropic-api-key'), 'the key dialog')
       expect(q('shared-subscriptions-off')).toBeNull()
@@ -388,7 +388,7 @@ describe('the welcome step\'s AI connection (docs/decisions/20261207-no-ai-conne
     const m = await mount(<MemoryRouter><ConnectAiPanel /></MemoryRouter>)
     try {
       await m.until(() => m.find('welcome-ai-ways'), 'the ways')
-      const rows = m.get('welcome-ai-ways').querySelectorAll('button')
+      const rows = m.get('welcome-ai-ways').querySelectorAll('button[data-way]')
       expect(rows.map((b) => b.getAttribute('data-testid'))).toEqual(['welcome-ai-keys', 'welcome-ai-claude', 'welcome-ai-chatgpt'])
       expect(rows.filter((b) => b.className.includes('bg-accent'))).toHaveLength(0)
       expect(new Set(rows.map((b) => b.className)).size).toBe(1) // the same button each

@@ -1,7 +1,7 @@
 # A share blocked by hidden earlier answers says which room, how many people, and what to do
 
 - Date: 2026-12-08
-- Status: accepted
+- Status: superseded by [20261210-answer-share-just-sends](20261210-answer-share-just-sends.md)
 - Supersedes: none
 - Branch: fix/share-hidden-message (the owner, 2026-12-08)
 

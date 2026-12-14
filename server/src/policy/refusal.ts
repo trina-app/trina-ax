@@ -141,7 +141,7 @@ const t = (ko: string, en: string, id: string, ja: string, es: string, zh: strin
 // admin.groups, rooms.title, sideChat.open, integrations.title, admin.integrations, tabs.me, settings.providers,
 // settings.usage, admin.system; tests/unit/ai-situation.test.ts compares them)
 const LABEL = {
-  files: t('파일', 'Files', 'File', 'ファイル', 'Archivos', '文件'),
+  files: t('드라이브', 'Drive', 'Drive', 'ドライブ', 'Drive', '云盘'),
   trash: t('휴지통', 'Trash', 'Sampah', 'ゴミ箱', 'Papelera', '回收站'),
   settings: t('설정', 'Settings', 'Pengaturan', '設定', 'Configuración', '设置'),
   admin: t('관리자', 'Admin', 'Admin', '管理', 'Administración', '管理'),
@@ -187,8 +187,8 @@ export const AI_NAME = PRODUCT_NAMED_AFTER_AI ? t('트리나', 'Trina', 'Trina',
 
 /** Where a person does something themselves, by the names their app shows (`L`). */
 export const SCREEN = {
-  files: (L: Locale) => `the Files screen ("${LABEL.files[L]}")`,
-  trash: (L: Locale) => `the Files screen's trash ("${LABEL.files[L]} › ${LABEL.trash[L]}")`,
+  files: (L: Locale) => `Drive ("${LABEL.files[L]}")`,
+  trash: (L: Locale) => `Drive's trash ("${LABEL.files[L]} › ${LABEL.trash[L]}")`,
   // the connections pages ("MCP" before #289): the person's own are under Settings › Connectors, the team's under
   // Admin › Connected apps. `app`: one connection's page there (a Google app's)
   connectors: (L: Locale, app?: string) => app
@@ -208,7 +208,7 @@ export const SCREEN = {
   deleteAccount: (L: Locale) => `Settings › Profile › Delete account ("${LABEL.settings[L]} › ${LABEL.profile[L]} › ${LABEL.deleteAccount[L]}")`,
   /** the owner's handover: Admin › Members & invites, the person's ⋯ menu */
   handover: (L: Locale) => `Admin › Members & invites › a person's ⋯ › Transfer ownership ("${LABEL.admin[L]} › ${LABEL.members[L]}", "${LABEL.handover[L]}")`,
-  fileHistory: (L: Locale) => `the file's ⋯ › Version history on the Files screen ("${LABEL.files[L]}", "${LABEL.history[L]}")`,
+  fileHistory: (L: Locale) => `the file's ⋯ › Version history in Drive ("${LABEL.files[L]}", "${LABEL.history[L]}")`,
   restoreButton: (L: Locale) => `Restore ("${LABEL.restore[L]}")`,
   connectedFolders: (L: Locale) => `Admin › System › Connected folders ("${LABEL.admin[L]} › ${LABEL.system[L]} › ${LABEL.connectedFolders[L]}")`,
   rooms: (L: Locale) => `Conversations ("${LABEL.rooms[L]}")`,
@@ -218,7 +218,7 @@ export const SCREEN = {
    * (web chat.continuePrivately) */
   continuePrivately: (L: Locale) => LABEL.continuePrivately[L],
   /** Files › Shared with me: what teammates shared with the person one by one */
-  sharedWithMe: (L: Locale) => `Files › Shared with me ("${LABEL.files[L]} › ${LABEL.sharedWithMe[L]}")`,
+  sharedWithMe: (L: Locale) => `Drive › Shared with me ("${LABEL.files[L]} › ${LABEL.sharedWithMe[L]}")`,
 } as const satisfies Record<string, (L: Locale) => string>
 
 // ---------------- who can give access ----------------

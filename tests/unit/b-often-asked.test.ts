@@ -11,7 +11,7 @@ import { ChatStore } from '../../server/src/chat/store'
 import { setSetting, updateTeamSettings } from '../../server/src/admin/settings'
 import {
   buildSnapshot, genericShape, isAppPrompt, LAST_RUN_KEY, masker, oftenAskedFor, oftenAskedSwitched, passing, questionLine, readQuestions, SINCE_KEY,
-  readerLocales, storeLists, teamNames, typedIn, writtenIn, type AiItem,
+  oneLanguage, readerLocales, storeLists, teamNames, typedIn, writtenIn, type AiItem,
 } from '../../server/src/chat/often-asked'
 
 const e = makeEnv('b-often-asked'), store = new ChatStore(e.db)
@@ -478,6 +478,14 @@ describe('the reader\'s language', () => {
   test('the script of a language: Korean Hangul, Japanese kana, Chinese Han alone, the rest Latin alone', () => {
     expect(['파일 찾아 줘', 'Slack 메시지 요약해 줘'].map((t) => writtenIn(t, 'ko'))).toEqual([true, true])
     expect(['Find my files', '会議のまとめ', '整理会议记录'].map((t) => writtenIn(t, 'ko'))).toEqual([false, false, false])
+    // shown only in one language (QA 12-10): a Latin word in a Korean, Japanese or Chinese suggestion leaves it out,
+    // an all-capital acronym aside; a Latin-script one with Korean, kana or Han too
+    expect(['Sheets 만들어 줘', 'calendar에 뭐 있어?', 'connector 확인해 줘'].map((t) => oneLanguage(t, 'ko'))).toEqual([false, false, false])
+    expect(['회의록 요약해 줘', 'PDF 요약해 줘', 'CSV 파일 정리해 줘'].map((t) => oneLanguage(t, 'ko'))).toEqual([true, true, true])
+    expect(oneLanguage('calendarを確認して', 'ja')).toBe(false)
+    expect(oneLanguage('整理 report', 'zh')).toBe(false)
+    expect(oneLanguage('Summarize the meeting notes', 'en')).toBe(true)
+    expect(oneLanguage('Resume 회의록', 'en')).toBe(false)
     expect(['会議のメモをまとめて', '整理会议记录'].map((t) => writtenIn(t, 'ja'))).toEqual([true, false])
     expect(['整理会议记录', '会議のメモをまとめて', '회의록 정리'].map((t) => writtenIn(t, 'zh'))).toEqual([true, false, false])
     for (const l of ['en', 'es', 'id'] as const) expect([l, writtenIn('Find my files', l), writtenIn('파일 찾아 줘', l), writtenIn('Slack 메시지', l)]).toEqual([l, true, false, false])

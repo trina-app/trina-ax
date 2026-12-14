@@ -22,6 +22,7 @@ import type { SharedConnections } from '../../server/src/services'
 import { TurnExec } from '../../server/src/chat/turn'
 import type { TurnToolProvider } from '../../server/src/services'
 import { keepBrowserWarnSeen } from '../../server/src/chat/browser-notice'
+import { strictSharedChats } from '../lib/strict-shared'
 
 setDefaultTimeout(90_000)
 const fake = (...ds: unknown[]) => ds.map((d) => '@fake ' + JSON.stringify(d)).join('\n')
@@ -37,6 +38,8 @@ const ws: Record<string, TestSocket> = {}
 let projectId: string
 beforeAll(async () => {
   h = await startHarness({ name: 'b-shared-chat-connections', askUserTimeoutMs: 3000, stallTimeoutMs: 60_000 })
+  // the strict shared-chat rules are the subject here (a chat only one person wrote in: tests/unit/g-solo-chat.test.ts)
+  strictSharedChats(h.ctx.db)
   h.ctx.db.query("INSERT INTO users (id, username, name, role) VALUES ('gina', 'gina', 'Gina Han', 'member')").run()
   addTestPerson('gina', { id: 'gina', name: 'Gina Han', role: 'member', locale: 'en' })
   for (const u of ['alice', 'bob', 'gina']) { ws[u] = await h.ws(u); await ws[u]!.next('hello') }

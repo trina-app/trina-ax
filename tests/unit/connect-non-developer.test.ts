@@ -248,9 +248,11 @@ describe('the chat card', () => {
     const chat = await newChat()
     for (const u of ['https://aipm.example.com/settings', 'https://aipm.example.com/settings/integrations', 'https://app.aipm.example.com/ai-tools']) expect(await gate(chat, u, person(null)), u).toBe('seen')
     expect(asked).toEqual([])
-    // not while the exit address is not known yet: only the exact typed address opens then (the fail-safe of
-    // p0-webfetch-gate.test.ts and egress-learn.test.ts), another address on the site asks
-    await gate(chat, 'https://aipm.example.com/api/mcp', person(null), { egressKnown: false }).catch(() => null)
+    // also while the exit address is not known yet: an address with a site name follows these rules then
+    // (docs/decisions/20261210-asks-person-already-asked.md); one without a site name asks
+    expect(await gate(chat, 'https://aipm.example.com/api/mcp', person(null), { egressKnown: false })).toBe('seen')
+    expect(asked).toEqual([])
+    await gate(chat, 'https://203.0.113.20/api/mcp', person(null), { egressKnown: false }).catch(() => null)
     expect(asked).toHaveLength(1)
     asked.length = 0
     expect([...chatSites(h.ctx.db, chat, 'alice')]).toEqual(['example.com'])

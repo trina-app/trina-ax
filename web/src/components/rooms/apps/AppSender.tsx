@@ -9,6 +9,7 @@ import { useRooms } from '../../../store/rooms'
 import { mayManageApps, useRoomApps } from '../../../store/roomApps'
 import { useMe } from '../../../store/session'
 import { MenuButton } from '../MenuButton'
+import { SENDER_NAME } from '../../messages/senderName'
 import { SenderTag, useAppName } from './AppParts'
 
 export function AppSender({ roomId, app }: { roomId: string; app: RoomAppRef }) {
@@ -28,7 +29,7 @@ export function AppSender({ roomId, app }: { roomId: string; app: RoomAppRef }) 
         compact
         icon={<span className="truncate" data-testid="app-sender-name">{name}</span>}
         // the name as the run's name looks: no button padding, the words in ink
-        buttonClassName="min-w-0 max-w-full truncate rounded-sm p-0! text-sm! font-medium text-ink! hover:underline hover:bg-transparent! max-sm:p-0!"
+        buttonClassName={`min-w-0 max-w-full truncate rounded-sm p-0! text-sm! ${SENDER_NAME} text-ink! hover:underline hover:bg-transparent! max-sm:p-0!`}
         className="min-w-0"
         heading={heading}
         startAligned

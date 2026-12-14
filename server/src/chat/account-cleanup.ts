@@ -26,6 +26,11 @@ export function registerChatAccountCleanup(ctx: AppContext): void {
       'chat_thread_follows.user_id', 'chat_thread_notices.user_id',
       // a new message in a chat shared with people (chat/message-notices.ts): their notices and the chats they muted
       'chat_message_notices.user_id', 'chat_mutes.user_id',
+      // a shared chat as a group chat (chat/people-messages.ts, migration 484): their notices of people messages and their
+      // levels; their people messages stay (KEPT_WITH_ACCOUNT), and their id leaves every mention list (after)
+      'chat_people_notices.user_id', 'chat_notify_levels.user_id',
+      // where they read each answer's comments to (migration 489)
+      'chat_comment_reads.user_id',
       // "Ask for access" on a chat's or project's link (chat/access-requests.ts): their asks and their Activity rows
       'access_requests.requester_id', 'access_request_notices.user_id',
       // what their AI read in chats (chat/carried-reads.ts): paths and hashes of their turns
@@ -38,6 +43,14 @@ export function registerChatAccountCleanup(ctx: AppContext): void {
     // and they leave every chat's audience they were named in (chat_audience: a subject, not a users(id) column; their
     // messages there stay under the tombstone name). removeAccount does it in its own write too; this covers accounts
     // deleted before this build. Their own people-shared chats go with their other chats (auth/sweeper.ts)
-    after: (c, userId) => { c.db.query("DELETE FROM chat_audience WHERE subject_type = 'user' AND subject_id = ?").run(userId) },
+    after: (c, userId) => {
+      c.db.query("DELETE FROM chat_audience WHERE subject_type = 'user' AND subject_id = ?").run(userId)
+      // their id leaves the mentions of people messages and of messages to Trina (the thread replies' rule: nobody is
+      // told of a mention of an account that is gone)
+      for (const table of ['chat_people_messages', 'messages']) {
+        c.db.query(`UPDATE ${table} SET mentions = (SELECT json_group_array(value) FROM json_each(${table}.mentions) WHERE value <> ?1)
+          WHERE mentions <> '[]' AND json_valid(mentions) AND EXISTS (SELECT 1 FROM json_each(${table}.mentions) WHERE value = ?1)`).run(userId)
+      }
+    },
   })
 }

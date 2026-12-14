@@ -4,6 +4,9 @@ import { expect, test, type Page } from '@playwright/test'
 import { reset, signIn } from './helpers'
 import { DICTS } from '../../src/i18n'
 
+// the panel slides in over 200ms (components/floatPanel.ts): the divider is measured and grabbed right after it opens
+test.use({ reducedMotion: 'reduce' })
+
 async function ask(page: Page, text: string) {
   await page.getByTestId('composer-input').fill(text)
   await page.getByTestId('send').click()

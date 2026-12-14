@@ -60,8 +60,10 @@ export default ({ config, projectRoot }: ConfigContext): ExpoConfig => {
       // system is dark. The edition's one tile for all three (Trina: the light paper tile, owner 2026-11-16).
       ...(chosen.assets ? { icon: { light: chosen.assets.icon, dark: chosen.assets.icon, tinted: chosen.assets.icon } } : {}),
       ...(product.appleTeamId ? { appleTeamId: product.appleTeamId } : {}),
-      // universal links: the App ID needs the Associated Domains capability before a signed build (STORE-SUBMISSION.md)
-      ...(linkHost ? { associatedDomains: [`applinks:${linkHost}`] } : {}),
+      // universal links: the App ID needs the Associated Domains capability before a signed build (STORE-SUBMISSION.md).
+      // webcredentials: the team page's passkeys in the WebView (passkey-v1, the admin step-up; iOS 16+), checked
+      // against the webcredentials apps of the root domain's apple-app-site-association (shared/src/app-links.ts)
+      ...(linkHost ? { associatedDomains: [`applinks:${linkHost}`, `webcredentials:${linkHost}`] } : {}),
       // HTTPS only; the app adds no encryption of its own (export compliance questionnaire skipped).
       infoPlist: { ITSAppUsesNonExemptEncryption: false, CFBundleAllowMixedLocalizations: true, ...IOS_USAGE.en },
       // React Native's required-reason APIs (its template's manifest); Expo modules ship their own. No tracking.

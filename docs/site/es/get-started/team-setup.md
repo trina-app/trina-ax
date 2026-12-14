@@ -81,7 +81,7 @@ Al final, **Todo listo** resume la configuración: cada paso con lo que hizo, o 
 
 ## Volver a la configuración
 
-- **Seguir con la configuración · 2/5** aparece cerca de la parte superior de las listas de Trina, Chats, Archivos y Actividad, junto a la barra de la izquierda, hasta que termine los pasos. Abre los pasos donde los dejó. En un teléfono está arriba de la lista **☰** de la pestaña **Trina** y de la pestaña **Archivos**, e Inicio la muestra como una fila discreta bajo el cuadro de mensaje.
+- **Seguir con la configuración · 2/5** aparece cerca de la parte superior de las listas de Trina, Chats, Drive y Actividad, junto a la barra de la izquierda, hasta que termine los pasos. Abre los pasos donde los dejó. En un teléfono está arriba de la lista **☰** de la pestaña **Trina** y de la pestaña **Drive**, e Inicio la muestra como una fila discreta bajo el cuadro de mensaje.
 - Al abrir la app en Inicio también vuelve a los pasos, una vez por sesión del navegador.
 - ✕ oculta la fila. **Ver la configuración inicial otra vez** en Administración › Inicio la vuelve a mostrar.
 - La tarjeta del objetivo del equipo y **Preparado en su equipo** en Inicio tienen **Ocultar**. **Configuración › Perfil** los vuelve a mostrar (el objetivo del equipo también desde Administración › Inicio).

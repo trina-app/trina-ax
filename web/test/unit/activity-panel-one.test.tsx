@@ -1,9 +1,8 @@
-// The one Activity (docs/decisions/20261126-one-activity.md, 20261127-activity-lean.md): 활동's list beside the rail
-// (components/panels/ActivityPanel.tsx) holds every notice, mentions and thread replies with the app's own, newest first;
-// its filter line is 전체 · 멘션 · 스레드 and "⋯" (DM · 트리나, 요청 for admins), a filter picked there shows as its own
-// chip; a link's ?tab= picks a filter; "Mark all as read" reads the filter's tab on the server and is not offered under
-// the client's own filters; the 안 읽음 switch hides read rows and is remembered; rows are "where · when" then "who:
-// line" (a 1:1 DM names its person once); a conversation row stays selected once its room drops ?m=.
+// 알림's list beside the rail (components/panels/ActivityPanel.tsx; docs/decisions/20261209-simple-member-ui-2.md) holds
+// every notice, mentions and thread replies with the app's own, under its day, newest first; two filters 전체 · 나를
+// 부른 것 (no "⋯", no 안 읽음 switch); a link's ?tab= picks the nearest filter; "Mark all as read" reads the filter's tab
+// on the server; rows are "where · when" then "who: line" (a 1:1 DM names its person once); a conversation row stays
+// selected once its room drops ?m=.
 import { afterAll, afterEach, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { MemoryRouter, useLocation } from 'react-router-dom'
 import { activityTabHas, InboxNotification, uuidv7, type ActivityTab, type Me } from '@mycel/shared/api'
@@ -11,7 +10,7 @@ import { useLocaleStore } from '../../src/i18n'
 import { useSession } from '../../src/store/session'
 import { ActivityPanel, noticePage, NOTICE_STATE_KEY, openNotice } from '../../src/components/panels/ActivityPanel'
 import { RAIL_STATE_KEY } from '../../src/lib/rail'
-import { UNREADS_ONLY_KEY, useUnreadsOnly } from '../../src/lib/unreadsOnly'
+import { translate } from '../../src/i18n'
 import { installDom, mount, removeDom, type Mounted } from './dom-host'
 import { ME } from './rooms-fixtures'
 
@@ -43,7 +42,8 @@ beforeAll(() => {
     if (method === 'GET' && url.pathname === '/api/notifications') {
       asked.push(url.searchParams.get('only'))
       const unread = inbox.filter((x) => !x.readAt).length
-      return json({ items: inbox, nextCursor: null, unreadCount: unread, roomUnreadCount: 1, noticeUnreadCount: unread - 1 })
+      const calls = inbox.filter((x) => !x.readAt && activityTabHas(x, 'calls')).length
+      return json({ items: inbox, nextCursor: null, unreadCount: unread, callsUnreadCount: calls, roomUnreadCount: 1, noticeUnreadCount: unread - 1 })
     }
     if (method === 'POST' && url.pathname === '/api/notifications/read') {
       const body = JSON.parse(String(init?.body)) as { tab: ActivityTab; only?: string }
@@ -57,7 +57,6 @@ beforeAll(() => {
 })
 afterEach(() => {
   useSession.setState({ status })
-  useUnreadsOnly.getState().set(false)
   sessionStorage.clear()
   asked.length = 0
   sent.length = 0
@@ -79,14 +78,21 @@ async function panel(entry: string) {
   return m
 }
 
-test('every notice in one list: the mention with who, the line and where, beside the app\'s own; asked without only', async () => {
+test('every notice in one list: the mention with who, the line and where, beside the app\'s own, under 오늘; asked without only', async () => {
   const m = await panel('/activity')
   try {
     await m.until(() => rowsOf(m).length === 3, 'three rows')
     expect(asked.every((x) => x === null)).toBe(true)
-    // one line: 전체 · 멘션 · 스레드 and "⋯"; no gear (Settings, and the empty main area)
-    expect(chipsOf(m)).toEqual(['all', 'mentions', 'threads', 'more'])
+    // two filters, no "⋯", no 안 읽음 switch, no gear (Settings, and the empty main area)
+    expect(chipsOf(m)).toEqual(['all', 'calls'])
+    expect(m.find('activity-chip-more')).toBeNull()
+    expect(m.find('activity-panel-unreads')).toBeNull()
     expect(m.find('activity-panel-settings')).toBeNull()
+    expect(m.get('activity-chip-calls').textContent).toContain(translate('ko', 'feed.tab.calls'))
+    // the mention and the scheduled run call me: a dot on 나를 부른 것
+    expect(m.find('activity-chip-calls-dot')).not.toBeNull()
+    // under their day
+    expect([...body(m).querySelectorAll('[data-testid="activity-panel-day-label"]')].map((x) => x.textContent)).toEqual([translate('ko', 'feed.today')])
     // newest first, read and unread together
     expect(rowsOf(m).map((r) => r.getAttribute('data-chip'))).toEqual(['conversation', 'requests', 'trina'])
     const row = rowsOf(m).find((r) => r.getAttribute('data-chip') === 'conversation')!
@@ -97,22 +103,21 @@ test('every notice in one list: the mention with who, the line and where, beside
     // two lines: where (and when) first, then "who: line"
     expect(row.querySelector('[data-testid="activity-panel-text"]')!.textContent).toBe('#마케팅')
     expect(row.querySelector('[data-testid="activity-panel-meta"]')!.textContent).toBe('민준: 견적서 확인해 주세요')
-    // no line to 대화's 멘션·스레드 any more
-    expect(m.find('activity-panel-to-chats')).toBeNull()
     expect(m.find('activity-panel-mark-all')).not.toBeNull()
   } finally { await m.unmount() }
 })
 
-test('?tab=mentions picks 멘션: only the mention; Mark all as read reads that tab on the server alone', async () => {
+test('?tab=mentions (an old link) picks 나를 부른 것: the mention and Trina\'s answer; Mark all as read reads that tab on the server alone', async () => {
   const m = await panel('/activity?tab=mentions')
   try {
-    await m.until(() => rowsOf(m).length === 1, 'the mention alone')
-    expect(m.get('activity-chip-mentions').getAttribute('aria-pressed')).toBe('true')
+    await m.until(() => rowsOf(m).length === 2, 'the mention and the scheduled run')
+    expect(m.get('activity-chip-calls').getAttribute('aria-pressed')).toBe('true')
+    expect(rowsOf(m).map((r) => r.getAttribute('data-chip'))).toEqual(['conversation', 'trina'])
     await m.click('activity-panel-mark-all')
     await m.until(() => sent.length === 1, 'the call')
-    expect(sent).toEqual([{ tab: 'mentions' }])
-    // the app's own notices stay unread
-    expect(inbox.filter((x) => !x.readAt).map((x) => x.code)).toEqual(['connection.reconnect', 'schedule.success'])
+    expect(sent).toEqual([{ tab: 'calls' }])
+    // the app's other notice stays unread
+    expect(inbox.filter((x) => !x.readAt).map((x) => x.code)).toEqual(['connection.reconnect'])
   } finally { await m.unmount() }
 })
 
@@ -121,100 +126,58 @@ function Where() {
   return <output data-testid="where">{`${pathname}${search}`}</output>
 }
 
-test('a chip picked on /activity writes the address (so Back finds it, not the chip the link named)', async () => {
+test('a filter picked on /activity writes the address (so Back finds it, not the one the link named)', async () => {
   inbox = [mention(), reconnect(), scheduled()]
   useSession.setState({ status: { kind: 'signed-in', me } } as never)
   const m = await mount(<MemoryRouter initialEntries={['/activity?tab=mentions']}><ActivityPanel /><Where /></MemoryRouter>)
   try {
-    await m.until(() => rowsOf(m).length === 1, 'the mention alone')
-    await m.click('activity-chip-threads')
-    await m.until(() => m.get('where').textContent === '/activity?tab=threads', 'the address follows the chip')
-    expect(m.get('activity-chip-threads').getAttribute('aria-pressed')).toBe('true')
+    await m.until(() => rowsOf(m).length === 2, 'what calls me')
     await m.click('activity-chip-all')
     await m.until(() => m.get('where').textContent === '/activity', '전체 drops tab')
+    await m.click('activity-chip-calls')
+    await m.until(() => m.get('where').textContent === '/activity?tab=calls', 'the address follows the filter')
+    expect(m.get('activity-chip-calls').getAttribute('aria-pressed')).toBe('true')
   } finally { await m.unmount() }
 })
 
-test('트리나 is the client\'s own chip: its rows, and no Mark all as read (the server cannot read it alone)', async () => {
-  const m = await panel('/activity?tab=trina')
+test('an old link to a removed filter (DM, 스레드, 트리나, 요청) opens 전체 with every row', async () => {
+  for (const old of ['dms', 'threads', 'trina', 'requests']) {
+    const m = await panel(`/activity?tab=${old}`)
+    try {
+      await m.until(() => rowsOf(m).length === 3, 'every row')
+      expect(m.get('activity-chip-all').getAttribute('aria-pressed')).toBe('true')
+    } finally { await m.unmount() }
+  }
+})
+
+test('나를 부른 것 with nothing in it says what goes there; no Mark all as read', async () => {
+  inbox = [reconnect()]
+  useSession.setState({ status: { kind: 'signed-in', me } } as never)
+  const m = await mount(<MemoryRouter initialEntries={['/activity?tab=calls']}><ActivityPanel /></MemoryRouter>)
   try {
-    await m.until(() => rowsOf(m).length === 1, 'the scheduled run alone')
+    await m.until(() => m.find('activity-panel-empty'), 'the empty line')
+    expect(m.get('activity-panel-empty').textContent).toBe(translate('ko', 'feed.callsEmpty'))
     expect(m.find('activity-panel-mark-all')).toBeNull()
   } finally { await m.unmount() }
 })
 
-test('DM is in "⋯" and still a link\'s ?tab=dms: picked, it shows as its own chip before "⋯"; with nothing in it, it says where plain DMs are', async () => {
-  const m = await panel('/activity?tab=dms')
-  try {
-    await m.until(() => m.find('activity-panel-empty'), 'the empty line')
-    expect(m.get('activity-panel-empty').textContent).toContain('대화')
-    expect(chipsOf(m)).toEqual(['all', 'mentions', 'threads', 'dms', 'more'])
-    expect(m.get('activity-chip-dms').getAttribute('aria-pressed')).toBe('true')
-  } finally { await m.unmount() }
-})
-
-test('"⋯" holds DM and 트리나 (a member), a pick from it becomes a chip and 전체 brings the list back', async () => {
-  const m = await panel('/activity')
+test('rows under their day: 오늘, 어제, then a date, newest first', async () => {
+  const now = new Date()
+  const at = (back: number) => new Date(now.getFullYear(), now.getMonth(), now.getDate() - back, 12).toISOString()
+  inbox = [
+    { ...reconnect(), createdAt: minute(1) },
+    { ...scheduled(), id: uuidv7(), createdAt: at(1) },
+    { ...reconnect(), id: uuidv7(), sourceId: 's-9', createdAt: at(5), readAt: at(5) },
+  ]
+  useSession.setState({ status: { kind: 'signed-in', me } } as never)
+  const m = await mount(<MemoryRouter initialEntries={['/activity']}><ActivityPanel /></MemoryRouter>)
   try {
     await m.until(() => rowsOf(m).length === 3, 'three rows')
-    await m.click('activity-chip-more')
-    await m.until(() => body(m).querySelector('[data-testid="activity-more-trina"]'), 'the menu')
-    const items = [...body(m).querySelectorAll('[role="menuitemradio"]')].map((x) => x.getAttribute('data-testid'))
-    expect(items).toEqual(['activity-more-dms', 'activity-more-trina'])
-    expect(body(m).querySelector('[data-testid="activity-more-trina"]')!.textContent).toContain('트리나가 한 일')
-    // something unread under 트리나: "⋯" and the item say so
-    expect(m.find('activity-chip-more-dot')).not.toBeNull()
-    expect(body(m).querySelector('[data-testid="activity-more-trina-dot"]')).not.toBeNull()
-    ;(body(m).querySelector('[data-testid="activity-more-trina"]') as unknown as HTMLElement).click()
-    await m.until(() => rowsOf(m).length === 1, 'the scheduled run alone')
-    expect(chipsOf(m)).toEqual(['all', 'mentions', 'threads', 'trina', 'more'])
-    expect(m.get('activity-chip-trina').getAttribute('aria-pressed')).toBe('true')
-    await m.click('activity-chip-all')
-    await m.until(() => rowsOf(m).length === 3, 'every row again')
-    expect(chipsOf(m)).toEqual(['all', 'mentions', 'threads', 'more'])
-  } finally { await m.unmount() }
-})
-
-test('안 읽음: off by default; on, only unread rows (a row read while open stays), remembered; nothing unread: "모두 읽었어요." and "모두 보기"', async () => {
-  inbox = [mention(), { ...reconnect(), readAt: minute(1) }, scheduled()]
-  useSession.setState({ status: { kind: 'signed-in', me } } as never)
-  const m = await mount(<MemoryRouter initialEntries={['/activity']}><ActivityPanel /></MemoryRouter>)
-  try {
-    await m.until(() => rowsOf(m).length === 3, 'every row, the read one too')
-    expect(m.get('activity-panel-unreads').getAttribute('aria-pressed')).toBe('false')
-    await m.click('activity-panel-unreads')
-    await m.until(() => rowsOf(m).length === 2, 'the unread ones')
-    expect(m.get('activity-panel-unreads').getAttribute('aria-pressed')).toBe('true')
-    expect(localStorage.getItem(UNREADS_ONLY_KEY)).toBe('yes')
-    expect(useUnreadsOnly.getState().on).toBe(true)
-    // the switch on under 요청, whose one row is read: all caught up, and a way back
-    inbox = [mention(), { ...reconnect(), readAt: minute(1) }]
-  } finally { await m.unmount() }
-  const admin = { ...me, user: { ...me.user, role: 'admin' } } as unknown as Me
-  useSession.setState({ status: { kind: 'signed-in', me: admin } } as never)
-  const n = await mount(<MemoryRouter initialEntries={['/activity?tab=requests']}><ActivityPanel /></MemoryRouter>)
-  try {
-    await n.until(() => n.find('activity-panel-empty'), 'the empty line')
-    expect(n.get('activity-panel-empty').textContent).toContain('모두 읽었어요.')
-    await n.click('activity-panel-show-all')
-    await n.until(() => rowsOf(n).length === 1, 'the read request again')
-    expect(useUnreadsOnly.getState().on).toBe(false)
-    expect(localStorage.getItem(UNREADS_ONLY_KEY)).toBeNull()
-  } finally { await n.unmount() }
-})
-
-test('안 읽음 on, "Mark all as read" empties the list to "모두 읽었어요." (rows read one by one stay; all at once they go)', async () => {
-  useUnreadsOnly.getState().set(true)
-  inbox = [mention(), { ...mention(), id: uuidv7(), createdAt: minute(2) }]
-  useSession.setState({ status: { kind: 'signed-in', me } } as never)
-  const m = await mount(<MemoryRouter initialEntries={['/activity']}><ActivityPanel /></MemoryRouter>)
-  try {
-    await m.until(() => rowsOf(m).length === 2, 'the two unread mentions')
-    await m.click('activity-panel-mark-all')
-    await m.until(() => m.find('activity-panel-empty'), 'the empty line')
-    expect(rowsOf(m).length).toBe(0)
-    expect(m.get('activity-panel-empty').textContent).toContain('모두 읽었어요.')
-    expect(sent).toEqual([{ tab: 'all' }])
+    const labels = [...body(m).querySelectorAll('[data-testid="activity-panel-day-label"]')].map((x) => x.textContent)
+    expect(labels).toHaveLength(3)
+    expect(labels.slice(0, 2)).toEqual([translate('ko', 'feed.today'), translate('ko', 'sidebar.yesterday')])
+    const sections = [...body(m).querySelectorAll('[data-testid="activity-panel-day"]')]
+    expect(sections.map((x) => x.querySelectorAll('[data-testid="activity-panel-row"]').length)).toEqual([1, 1, 1])
   } finally { await m.unmount() }
 })
 

@@ -9,7 +9,7 @@ import type { DesktopBridge } from '@mycel/shared/desktop-bridge'
 import { keepPageFocus } from '../common/keyboard-focus'
 
 // constants come from the main process: this preload stays free of shared runtime code (zod etc.)
-const info = ipcRenderer.sendSync('bridge:info') as { global: string; bridgeVersion: number; appVersion: string; platform: DesktopBridge['platform']; store?: boolean; workFiles?: number; workFilesWide?: number; downloads?: boolean; localApps?: number; dictation?: number; dictationScope?: string; googleSignIn?: number; paneVersion?: number; chromeProfiles?: number; chromeLocal?: number; locale?: string | null; shareIn?: number; terminalRules?: number; terminalChat?: number; device?: { name?: unknown; osVersion?: unknown; computer?: unknown } } | null
+const info = ipcRenderer.sendSync('bridge:info') as { global: string; bridgeVersion: number; appVersion: string; platform: DesktopBridge['platform']; store?: boolean; passkeys?: number; workFiles?: number; workFilesWide?: number; downloads?: boolean; localApps?: number; dictation?: number; dictationScope?: string; googleSignIn?: number; paneVersion?: number; chromeProfiles?: number; chromeLocal?: number; locale?: string | null; shareIn?: number; terminalRules?: number; terminalChat?: number; device?: { name?: unknown; osVersion?: unknown; computer?: unknown } } | null
 
 const on = (channel: string) => (cb: (payload: any) => void) => {
   const handler = (_e: IpcRendererEvent, payload: unknown) => cb(payload)
@@ -24,6 +24,8 @@ const bridge: DesktopBridge = {
   appVersion: info?.appVersion ?? '0.0.0',
   platform: info?.platform ?? 'darwin',
   store: info?.store === true,
+  // the system's passkey sheet answers the page (main/main.ts, common/passkeys.ts)
+  ...(typeof info?.passkeys === 'number' && info.passkeys > 0 ? { passkeys: info.passkeys } : {}),
   // the app's language when someone chose one (the page checks it like any language it reads)
   ...(typeof info?.locale === 'string' ? { locale: info.locale } : {}),
   // this computer for the team server (main/device-info.ts): a plain name, the system's version, the computer's id
@@ -75,6 +77,16 @@ const bridge: DesktopBridge = {
             return off
           },
           show: (id: number) => ipcRenderer.send('bridge:download-show', Number(id)),
+          // progress: a download began (with the address the page asked for) and how far it is; the page cancels and
+          // opens one by its number (docs/decisions/20261212-download-progress.md)
+          onStart: (cb: (d: { id: number; url: string; name: string; total: number; direct: boolean }) => void) => {
+            const off = on('bridge:download-start')(cb)
+            ipcRenderer.send('bridge:downloads-progress-ready')
+            return off
+          },
+          onProgress: (cb: (d: { id: number; received: number; total: number }) => void) => on('bridge:download-progress')(cb),
+          cancel: (id: number) => ipcRenderer.send('bridge:download-cancel', Number(id)),
+          open: (id: number) => ipcRenderer.invoke('bridge:download-open', Number(id)).then((r: unknown) => r === true),
         },
       }
     : {}),
@@ -100,15 +112,6 @@ const bridge: DesktopBridge = {
           output: (callId: string) => ipcRenderer.invoke('bridge:terminal-output', String(callId)),
           // Auto mode's sheet on the app's own card (the page only opens it; the mode chosen comes back)
           autoMode: (o?: unknown) => ipcRenderer.invoke('bridge:terminal-auto-mode', o && typeof o === 'object' ? { ...(o as object) } : {}),
-          // the chat's linked folder's Claude Code sessions and one's summary (read-only; nothing leaves the computer here)
-          claudeSessions: () => ipcRenderer.invoke('bridge:terminal-claude-sessions'),
-          claudeSummary: (id: string) => ipcRenderer.invoke('bridge:terminal-claude-summary', String(id)),
-          // recent sessions from any folder (Home), one's summary by its id, linking a chat to that session's own folder
-          // (the app takes the folder from the session; the page never names a path), and the folder panel's "open this one"
-          recentClaudeSessions: () => ipcRenderer.invoke('bridge:terminal-claude-recent'),
-          claudeSummaryById: (id: string) => ipcRenderer.invoke('bridge:terminal-claude-summary-by-id', String(id)),
-          linkClaudeSessionFolder: (chatId: string, id: string) => ipcRenderer.invoke('bridge:terminal-claude-link', String(chatId), String(id)),
-          onClaudeSessionOpen: (cb: (id: string) => void) => on('bridge:terminal-claude-open')((id) => typeof id === 'string' && cb(id)),
         },
       }
     : {}),

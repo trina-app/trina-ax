@@ -18,6 +18,7 @@ import { integrationsOf } from '../../server/src/integrations/connections/servic
 import { integrationToolProvider } from '../../server/src/integrations/connections/tools'
 import { namedAsChange, plainName, readKind, readsHere } from '../../server/src/integrations/connections/read-mark'
 import type { SharedConnections } from '../../server/src/services'
+import { strictSharedChats } from '../lib/strict-shared'
 
 setDefaultTimeout(90_000)
 const fake = (...ds: unknown[]) => ds.map((d) => '@fake ' + JSON.stringify(d)).join('\n')
@@ -33,6 +34,8 @@ let projectId: string
 let teamApi = ''
 beforeAll(async () => {
   h = await startHarness({ name: 'b-shared-readonly-tools', askUserTimeoutMs: 3000, stallTimeoutMs: 60_000 })
+  // the strict shared-chat rules are the subject here (a chat only one person wrote in: tests/unit/g-solo-chat.test.ts)
+  strictSharedChats(h.ctx.db)
   for (const u of ['alice', 'bob']) { ws[u] = await h.ws(u); await ws[u]!.next('hello') }
   projectId = (await oldProject(h, 'alice', { name: 'Falcon', folderPath: 'projects/falcon', instructions: '' })).id
   await h.api('alice').call(API.updateProject, { params: { id: projectId }, body: { shareChats: true } })
@@ -196,7 +199,11 @@ describe('the name check (read-mark.ts)', () => {
   test('a title with a change word, a non-ASCII name, or no read-only mark: a change', () => {
     expect(kind('get_item', 'Send it')).toBe('change')
     expect(kind('get_сtatus')).toBe('change')
-    expect(readKind(true, LISTED, { name: 'search_tasks', title: null, readOnly: false })).toBe('change')
+    // no read-only mark but a name that says it reads: the read card in a shared chat, never the write card
+    // (docs/decisions/20261210-connector-reads-no-ask.md); a read in the person's own chat
+    expect(readKind(true, LISTED, { name: 'search_tasks', title: null, readOnly: false })).toBe('unsure')
+    expect(readKind(false, LISTED, { name: 'search_tasks', title: null, readOnly: false })).toBe('read')
+    expect(readKind(true, LISTED, { name: 'create_task', title: null, readOnly: false })).toBe('change')
   })
   test('outside a shared chat, and for a Google app, the mark is taken as it is', () => {
     expect(readKind(false, LISTED, { name: 'send_message', title: null, readOnly: true })).toBe('read')
@@ -224,7 +231,8 @@ describe('the name check (read-mark.ts)', () => {
     expect(kind('get_post', 'Get post')).toBe('unsure')
     expect(kind('get_item', 'Get and delete an item')).toBe('change')
     expect(kind('get_post\u200b')).toBe('change')
-    expect(readKind(true, LISTED, { name: 'get_post', title: null, readOnly: false })).toBe('change')
+    expect(readKind(true, LISTED, { name: 'get_post', title: null, readOnly: false })).toBe('unsure')
+    expect(readKind(true, LISTED, { name: 'get_post', title: 'Send a post', readOnly: false })).toBe('change')
   })
   test('plainName: NFKC and no invisible characters', () => {
     expect(plainName('ｓｅｎｄ')).toBe('send')

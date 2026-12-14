@@ -2,9 +2,10 @@
 // upload session (8 MB chunks, sha256 checked by the server). A session survives a dropped connection and a page
 // reload: it is remembered per file (name, size, mtime, target) and continues from the chunks the server already has.
 import { createSHA256 } from 'hash-wasm'
-import { t } from '../i18n'
+import { t, translate } from '../i18n'
+import { errorText } from './api'
 import { UPLOADS_KEY } from './localData'
-import { API, ApiError, SMALL_UPLOAD_MAX, UPLOAD_CHUNK_SIZE, UPLOAD_SESSION_MAX, type ApiClient, type UploadComplete, type UploadSession, type UploadTarget } from '@mycel/shared/api'
+import { API, ApiError, SMALL_UPLOAD_MAX, UPLOAD_CHUNK_SIZE, UPLOAD_SESSION_MAX, type ApiClient, type UploadComplete, type UploadSession, type UploadTarget, type Locale } from '@mycel/shared/api'
 
 /** Up to this size one request is enough; bigger files go chunked. */
 export const SINGLE_REQUEST_MAX = 8 * 1024 * 1024
@@ -128,6 +129,10 @@ export const noAnswer = (e: unknown) => e instanceof TypeError && (NO_ANSWER.tes
 /** The browser could not read the file's bytes (a folder dropped as a file, a file moved or taken away since it was
  * picked, one the system does not let it read): a DOMException of the read, not a lost connection (TC-4483). */
 export const unreadableFile = (e: unknown) => e instanceof DOMException && (e.name === 'NotFoundError' || e.name === 'NotReadableError' || e.name === 'SecurityError')
+/** The words of a failed upload, the same on every screen: a file the browser could not read says so, never "could not
+ * reach the team server" (no request went out; QA 12-11 saw that on the file screen). Anything else: errorText. */
+export const uploadErrorText = (e: unknown, locale: Locale): string =>
+  unreadableFile(e) ? translate(locale, 'composer.unreadable') : errorText(e, locale, translate(locale, 'error.network'))
 // a file that cannot be read (a DOMException), an answer that is not what was asked for or a fault in the page is not made
 // better by sending again
 const retryable = (e: unknown) => noAnswer(e) || (e instanceof ApiError && ((e.status >= 500 && e.code !== 'storage_full') || e.code === 'rate_limited' || e.code === 'unavailable'))

@@ -345,6 +345,10 @@ const es: Strings = {
   browserFailed: 'No se pudo abrir el navegador.',
   channelName: 'Notificaciones',
 }
+
+/** The native screens' tables by locale, for `bun run check:i18n` (keys, placeholders and voice rules like the web and desktop tables). */
+export const MOBILE_STRINGS = { ko, en, id, ja, es, zh } as const
+
 /** "팀({team})으로 돌아가기" with its values (a value is never read as a pattern). */
 export function fill(s: string, params: Record<string, string>): string {
   return s.replace(/\{(\w+)\}/g, (m, k: string) => params[k] ?? m)

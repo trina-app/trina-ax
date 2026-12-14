@@ -5,7 +5,7 @@
 // bar says "Usage", so the title is for screen readers; the period and Refresh go under the line instead of squeezing it
 // to four lines; the numbers (answers and the estimate) share one row; nothing is framed.
 import { claudeFamily, modelDisplayName } from '@mycel/shared'
-import { RefreshCw } from 'lucide-react'
+import { ChevronRight, RefreshCw } from 'lucide-react'
 import { useEffect, useId, useState } from 'react'
 import { Link } from 'react-router-dom'
 import type { MyUsage as MyUsageData, MyUsageLimit } from '@mycel/shared/api'
@@ -165,6 +165,19 @@ export default function MyUsage() {
           )}
         </>
       )}
+      {/* storage: one row to "Files you sent" (pages/SentFiles.tsx), the person's own files in conversations, largest
+          first. The page left the nav and menus in Phase 1b (docs/decisions/20261209-simple-member-ui.md); it is reached
+          from here, the admin's "Ask people to clean up" notice and the "storage full" message. */}
+      <section className="mt-6 border-t border-line pt-5" aria-labelledby={`${ids}-storage`} data-testid="my-usage-storage">
+        <h3 id={`${ids}-storage`} className="text-title-sm font-semibold">{t('myUsage.storage')}</h3>
+        <Link to="/sent-files" className="mt-2 flex min-h-11 items-center justify-between gap-3 rounded-lg px-1 hover:bg-hover" data-testid="my-usage-sent-files">
+          <span className="min-w-0">
+            <span className="block text-sm font-medium">{t('myUsage.sentFiles')}</span>
+            <span className="block text-xs text-muted">{t('myUsage.sentFilesDesc')}</span>
+          </span>
+          <ChevronRight size={16} className="shrink-0 text-faint" aria-hidden />
+        </Link>
+      </section>
     </section>
   )
 }

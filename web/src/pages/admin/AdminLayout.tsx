@@ -25,7 +25,7 @@
 // answers. Until then (Me.session.stepUp not verified), and while the recovery codes it made are on screen, Admin shows
 // the step-up screen (components/stepup/StepUp.tsx) in place of every page, with "Back to the app"; nothing else in the
 // app waits for it.
-import { Activity, Bot, Cable, Cpu, FolderLock, Gauge, House, KeyRound, Puzzle, ScrollText, Settings2, Users, UsersRound } from 'lucide-react'
+import { Activity, Bot, Cable, Cpu, FolderLock, Gauge, House, KeyRound, Palette, Puzzle, ScrollText, Settings2, Users, UsersRound } from 'lucide-react'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { Link, Navigate, NavLink, useLocation, useParams } from 'react-router-dom'
 import clsx from 'clsx'
@@ -48,7 +48,7 @@ import { AdminBarSlot } from './barActions'
 import { SetupReturn, useSetupReturnShown } from '../../components/onboarding/SetupReturn'
 import { StepUp } from '../../components/stepup/StepUp'
 import { useShownRecoveryCodes } from '../../components/RecoveryCodes'
-import { needsRecoveryCodes } from '../../lib/stepUp'
+import { needsRecoveryCodes, stepUpPending } from '../../lib/stepUp'
 
 const Home = lazy(() => import('./Home'))
 const PhoneRoot = lazy(() => import('./PhoneRoot'))
@@ -60,6 +60,7 @@ const Integrations = lazy(() => import('./Integrations'))
 const AiApps = lazy(() => import('./AiApps'))
 const Plugins = lazy(() => import('./Plugins'))
 const TeamSettingsPage = lazy(() => import('./TeamSettings'))
+const Brand = lazy(() => import('./Brand'))
 const Usage = lazy(() => import('./Usage'))
 const Audit = lazy(() => import('./Audit'))
 const System = lazy(() => import('./System'))
@@ -102,6 +103,8 @@ const MENU: { label: MessageKey | null; items: Section[] }[] = [
     label: 'admin.group.team',
     items: [
       { id: 'settings', label: 'admin.settings', icon: Settings2 },
+      // the brand kit every slide, document and dashboard is drawn with (Brand.tsx)
+      { id: 'brand', label: 'admin.brand', icon: Palette },
       // owner: everything; admins: the storage use (and, in office mode, the automatic update card)
       { id: 'system', label: 'admin.system', icon: Activity },
     ],
@@ -154,7 +157,7 @@ export function redirectOf(section: string, sub: string | undefined, search: str
   }
   // a connector this app does not list (a typo, an old link): the list
   // (a team connection's page is /admin/connectors/mcp/<id>; Slack's is its own)
-  if (section === 'connectors' && sub && sub !== 'mcp' && sub !== SLACK_APP.id && !APP_CONNECTORS.some((c) => c.id === sub) && !CONNECTORS.some((c) => c.id === sub)) return '/admin/connectors'
+  if (section === 'connectors' && sub && sub !== 'mcp' && sub !== 'cli' && sub !== SLACK_APP.id && !APP_CONNECTORS.some((c) => c.id === sub) && !CONNECTORS.some((c) => c.id === sub)) return '/admin/connectors'
   if (section === 'plugins' && !sub && q.get('focus')) return `/admin/plugins/${encodeURIComponent(q.get('focus')!)}`
   // a phone: an engine is a page of its own (?engine= opened its row in place)
   if (phone && section === 'providers' && !sub && q.get('engine') && q.get('tab') !== 'team') return `/admin/providers/${encodeURIComponent(q.get('engine')!)}`
@@ -266,9 +269,7 @@ export default function AdminLayout() {
     void bar.beforeBack().then((ok) => ok && goBack())
   }
   if (!admin) return <AdminOnly />
-  // Admin opens without a step-up (docs/decisions/20261207-step-up-google-data-only.md): only the team's Google data asks,
-  // in the step-up dialog (StepUpDialog.tsx); recovery codes a step-up just made stay on screen until saved
-  if (shownCodes || needsRecoveryCodes(me.session.stepUp)) return <StepUp />
+  if (stepUpPending(me) || shownCodes || needsRecoveryCodes(me.session.stepUp)) return <StepUp />
   if (redirect) return <Navigate to={redirect} replace state={resized ? { [BELOW]: entryBelow(location.key) ?? null } : undefined} />
   const current = menu.flatMap((g) => g.items).find((s) => s.id === section)
 
@@ -287,6 +288,7 @@ export default function AdminLayout() {
       {section === 'usage' && <Usage />}
       {section === 'audit' && <Audit />}
       {section === 'settings' && <TeamSettingsPage />}
+      {section === 'brand' && <Brand />}
       {section === 'system' && <System />}
       {section === 'sign-in' && <SignInMethods />}
     </Suspense>

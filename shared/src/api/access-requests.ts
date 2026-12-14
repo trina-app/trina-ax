@@ -39,8 +39,9 @@ export const LinkAccessRequestResult = z.discriminatedUnion('status', [
   z.object({ status: z.literal('open') }),
 ])
 export type LinkAccessRequestResult = z.infer<typeof LinkAccessRequestResult>
-/** Share or Decline. A chat's first share with someone runs the Share dialog's check (chat/people-share.ts): the answer
- * is then 'confirm' with what the asker would start to see and the key the Share again carries. */
+/** Share or Decline. Share saves at once (the press is the approval, docs/decisions/20261210-answer-share-just-sends.md).
+ * `confirmKey` and the 'confirm' answer stay for older apps only: the server ignores the key and no longer answers
+ * 'confirm'. */
 export const AccessRequestAnswerBody = z.object({ answer: z.enum(['approve', 'decline']), confirmKey: z.string().max(200).optional() }).strict()
 export const AccessRequestAnswer = z.discriminatedUnion('state', [
   z.object({ state: z.enum(['approved', 'declined', 'closed']) }),

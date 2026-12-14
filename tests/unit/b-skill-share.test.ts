@@ -279,7 +279,7 @@ describe('draft turns and the save', () => {
     h.ctx.db.query('DELETE FROM message_sources WHERE message_id = ?').run(la.id)
     const u = await refusal(lost)
     expect(u.body.error.params?.reason).toBe('unverified')
-    expect(u.body.error.message).toBe('이 대화가 읽은 파일을 모두 확인할 수 없어서 팀 스킬로 만들 수 없어요.')
+    expect(u.body.error.message).toBe('이 채팅이 읽은 파일을 모두 확인할 수 없어서 팀 스킬로 만들 수 없어요.')
     // a confidential conversation (1A)
     const conf = await source()
     h.ctx.db.query('INSERT INTO safe_ops_chats (chat_id, material) VALUES (?, 1)').run(conf)
@@ -367,7 +367,7 @@ describe('draft turns and the save', () => {
     const s = await settled('carol', draft, src)
     expect(s).toEqual({ status: 'failed', draft: null, problem: 'unreadable', saved: null })
     const items = await messages('carol', draft)
-    expect(items.filter((x) => x.role === 'user').map((x) => x.content)).toEqual(['이 대화를 팀 스킬로 정리해 주세요.', expect.stringContaining('JSON을 읽지 못했어요')])
+    expect(items.filter((x) => x.role === 'user').map((x) => x.content)).toEqual(['이 채팅을 팀 스킬로 정리해 주세요.', expect.stringContaining('JSON을 읽지 못했어요')])
   })
 
   test('다시 정리하기: a failed draft is not reused; starting again makes a new one', async () => {

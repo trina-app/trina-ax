@@ -172,7 +172,7 @@ describe('the draft from a form (no server)', () => {
     // one save: make_file once, no template, straight into the folder; a save the person allowed is never repeated
     expect(xlsx).toContain('make_file은 한 번만 불러요')
     expect(xlsx).toContain('`template`은 주지 않고')
-    expect(xlsx).toContain('팀원이 허락한 저장(대화방에서는 저장마다 허락을 물어요)을 다시 하지 않고')
+    expect(xlsx).toContain('팀원이 허락한 저장(대화에서는 저장마다 허락을 물어요)을 다시 하지 않고')
     expect(xlsx).not.toContain('edit_hwp')
     const docx = formSteps(material({ path: 'shared/양식/주간보고_양식.docx', type: 'docx', like: '주간보고 양식' }))
     expect(docx).toContain('python-docx')

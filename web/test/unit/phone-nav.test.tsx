@@ -21,6 +21,7 @@ import { TRINA_STAR } from '../../src/components/TrinaStar'
 import { PhoneTopBar } from '../../src/components/PhoneTopBar'
 import SettingsDialog from '../../src/components/settings/SettingsDialog'
 import { useBackLink } from '../../src/lib/back'
+import { badgeText } from '../../src/lib/rooms'
 import { aiName, hidesTabs, landingPath, pageTitleKey, START_TAB, TAB_ROOT, tabOf } from '../../src/lib/tabs'
 import { useAiAccess } from '../../src/store/aiAccess'
 import { useChats } from '../../src/store/chats'
@@ -51,6 +52,8 @@ const welcomeBefore = (({ loaded, progress }) => ({ loaded, progress }))(useWelc
 const aiAccessBefore = (({ loaded, usable, action, requested, sending, failed }) => ({ loaded, usable, action, requested, sending, failed }))(useAiAccess.getState())
 const historyBefore = Object.getOwnPropertyDescriptor(globalThis, 'history')
 let inboxCount = 0
+/** the unread rows of 나를 부른 것 (callsUnreadCount): 알림's number */
+let callsCount = 0
 beforeAll(() => {
   installDom()
   useLocaleStore.setState({ locale: 'ko' })
@@ -58,7 +61,7 @@ beforeAll(() => {
   ;(globalThis as Record<string, unknown>).matchMedia = (q: string) => ({ matches: q === '(max-width: 767.98px)', addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} })
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const key = `${init?.method ?? 'GET'} ${String(input).split('?')[0]}`
-    if (key === 'GET /api/notifications') return json({ items: [], nextCursor: null, unreadCount: inboxCount })
+    if (key === 'GET /api/notifications') return json({ items: [], nextCursor: null, unreadCount: inboxCount, callsUnreadCount: callsCount })
     if (key === 'GET /api/me/credentials') return json({ allowed: false, items: [] })
     return json({ error: { code: 'not_found', message: key } }, 404)
   }) as unknown as typeof fetch
@@ -80,6 +83,7 @@ afterEach(() => {
   useChats.setState(chatsBefore)
   useInbox.setState({ unread: inboxBefore })
   inboxCount = 0
+  callsCount = 0
   if (historyBefore) Object.defineProperty(globalThis, 'history', historyBefore)
   else delete (globalThis as Record<string, unknown>).history
 })
@@ -202,15 +206,17 @@ describe('the tab bar', () => {
   })
 
   // the stores' current state needs a client render (a server render reads their first state)
-  test('one count per kind: conversations with unread messages on 대화 (muted rooms left out, as the rail), unread notices on 활동', async () => {
+  test('one count per kind: the app icon\'s rooms part on 대화 (muted rooms left out, as the rail), what calls me on 알림', async () => {
     useRooms.setState({ rooms: [room({ kind: 'group', unreadCount: 3 }), room({ unreadCount: 4 }), room({ unreadCount: 2, muted: true }), room({ unreadCount: 120, kind: 'dm' })] })
-    inboxCount = 4
+    inboxCount = 6
+    callsCount = 4
     const m = await mount(<MemoryRouter initialEntries={['/']}><BottomTabs /></MemoryRouter>)
     try {
       await m.until(() => m.find('tab-activity-unread'), 'the Inbox count')
-      // two conversations, not 123 messages: the rail's number (rail/railBadges.ts chatsMark)
-      expect(m.get('tab-chats-unread').textContent).toBe(`2${ko('rail.unreadRooms', { n: 2 })}`)
-      expect(m.get('tab-activity-unread').textContent).toBe(`4${ko('notifications.unread', { count: 4 })}`)
+      // the group chat's 3 and the DM's 120 messages, as the app icon counts them (the channel's plain messages and the
+      // muted room left out): the rail's number (rail/railBadges.ts chatsMark), shown as 99+
+      expect(m.get('tab-chats-unread').textContent).toBe(`${badgeText(123)}${ko('rail.unreadRooms', { n: 123 })}`)
+      expect(m.get('tab-activity-unread').textContent).toBe(`4${ko('feed.callsUnread', { count: 4 })}`)
       // no count on 트리나 (no AI chat wants me) or 파일
       expect(m.get('tab-ai').textContent).toBe(aiName(ko))
       expect(m.get('tab-files').textContent).toBe(ko('sidebar.files'))

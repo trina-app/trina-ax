@@ -589,3 +589,22 @@ describe('the installed app\'s icon', () => {
     expect(calls).toEqual([['set']])
   })
 })
+
+test('a shared chat\'s message: a click opens it at its own path, /p/ for a people message (the signed-in notice says which), /m/ otherwise', async () => {
+  const chatId = '0190f5a0-0000-7000-8000-0000000000e1', peopleId = '0190f5a0-0000-7000-8000-0000000000e2', messageId = '0190f5a0-0000-7000-8000-0000000000e3'
+  const people = worker()
+  people.configure({ messages: pushMessages('en') })
+  people.item({ id: 'event-1', code: 'chat.message', readAt: null, link: 'chat', chatId, chatMessage: { messageId: peopleId, people: true, mention: true } })
+  // the payload cannot pick the path: only the signed-in notice says it is a people message
+  await people.push({ ...payload, code: 'chat.message', chatPeople: false, chatId: 'evil' })
+  expect(people.shown[0]!.options.data).toMatchObject({ chatId, chatMessageId: peopleId, chatPeople: true })
+  await people.clickShown()
+  expect(people.navigated).toEqual([`https://team.example/c/${chatId}/p/${peopleId}`])
+  const main = worker()
+  main.configure({ messages: pushMessages('en') })
+  main.item({ id: 'event-1', code: 'chat.message', readAt: null, link: 'chat', chatId, chatMessage: { messageId } })
+  await main.push({ ...payload, code: 'chat.message', chatPeople: true })
+  expect(main.shown[0]!.options.data).not.toHaveProperty('chatPeople')
+  await main.clickShown()
+  expect(main.navigated).toEqual([`https://team.example/c/${chatId}/m/${messageId}`])
+})

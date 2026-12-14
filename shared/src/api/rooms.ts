@@ -535,6 +535,19 @@ export const RoomMessage = z.object({
    * AI's answer"; its team-file links are checked in `openable` like an AI message's). The author is still me. cut: the
    * answer was longer than fits and ends with a line that says so. Never on a deleted message */
   sharedAnswer: z.object({ at: z.number().int().nonnegative(), cut: z.boolean() }).optional(),
+  /** a shared answer sent with the button: the chat and the answer it came from ("View in chat"), only for a viewer who
+   * may open that chat now (docs/decisions/20261210-answer-to-room-thread.md); absent for everyone else */
+  sharedFrom: z.object({
+    chatId: z.string(), messageId: z.string(),
+    /** an answer card whose thread is its answer's comments (`answerComments`), for a viewer who may read them in the
+     * chat (they open it, the answer is not withheld from them): 'write' while they may comment now, else 'read' */
+    comments: z.enum(['read', 'write']).optional(),
+  }).optional(),
+  /** an answer of a shared project chat sent to this, its project's room: its thread is the answer's comments in the
+   * chat (option D step 2, docs/decisions/20261211-answer-comments-room-thread.md). The room's own thread holds no
+   * replies (a reply there: 409 answer_comments); a viewer with `sharedFrom.comments` reads and writes them through the
+   * chat's comment API, and `thread` is their summary; anyone else sees the card alone. */
+  answerComments: z.literal(true).optional(),
   /** a shared answer that went with copies of the files it links to ("첨부해서 보내기"): its links (as `answerFilePaths`
    * names them, text its body has) whose file is one of `files`, with that file's id. The app opens the team file when
    * the link is in `openable`, else this copy, and shows a lock only when there is neither. Only files of this message;
@@ -602,6 +615,8 @@ export const RoomLastMessage = z.object({
   /** at most 120 characters; '' when it is files only or deleted */
   excerpt: z.string(),
   fileCount: z.number().int().nonnegative(),
+  /** every file of it is a picture: a files-only line says "Sent a photo", as its push does (QA 12-10) */
+  photos: z.literal(true).optional(),
   deleted: z.boolean(),
   createdAt: IsoTime,
   /** a message an app posted (author null): the app, shown as its name with the "App" tag */
@@ -1051,15 +1066,8 @@ export const AnswerShareConfirm = z.object({
   /** what the answer made beside the chat (a video, a page, a picture: its artifacts) that goes with the message as files,
    * always (it is the answer's own content), by the names the files get */
   artifacts: z.array(z.object({ name: z.string() })).max(10).optional(),
-  /** the answer's part of the message exactly as it would go (a preview's first press: ShareAnswerToRoomBody.preview) */
-  text: z.string().max(ROOM_MESSAGE_MAX).optional(),
-  /** nothing in it needs the person's look (server/src/chat/explicit-send.ts: no source some member cannot see that the
-   * person did not name, every file that goes is their own): the app sends at once with the offered files and shows
-   * Undo instead of this step (docs/decisions/20261123-do-then-undo.md). Only on a first ask */
-  direct: z.literal(true).optional(),
-  /** asked again after a confirmKey: `changed`, something changed meanwhile (the app says so); `choice`, the same state,
-   * but the files I chose to attach change the provenance line (shown for that choice) */
-  reason: z.enum(['changed', 'choice']).optional(),
+  /** asked again after a confirmKey: `changed`, something changed meanwhile */
+  reason: z.enum(['changed']).optional(),
 })
 export type AnswerShareConfirm = z.infer<typeof AnswerShareConfirm>
 

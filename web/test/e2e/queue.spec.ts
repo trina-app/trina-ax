@@ -10,7 +10,7 @@ test('estimated queue rank survives reload and another window, then updates and 
   await expect(page).toHaveURL(/\/c\/[0-9a-f-]{36}$/)
   const chatUrl = page.url(), chatId = chatUrl.split('/').at(-1)!
   await expect(page.getByTestId('queue-position')).toContainText('현재 예상 순서 3')
-  await expect(page.getByTestId('queue-position')).toContainText('순서가 바뀔 수 있어요')
+  await expect(page.getByTestId('queue-position')).toContainText('하나가 끝나면 바로 시작해요')
   await page.reload()
   await expect(page.getByTestId('queue-position')).toContainText('현재 예상 순서 3')
   const second = await context.newPage()

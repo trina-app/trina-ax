@@ -119,7 +119,7 @@ describe('accessRouteFor: every route', () => {
     expect(route('bob', 'groups/marketing/alices-brief.txt')).toEqual({ kind: 'shared', by: 'person' })
   })
 
-  test('the words for the AI name the folder as the Files screen does, never a path', () => {
+  test('the words for the AI name the folder as Drive does, never a path', () => {
     const w = routeWords(h.ctx, route('alice', 'groups/marketing/erins-brief.txt')!, 'alice')
     expect(w).toContain('"Marketing" group')
     expect(w).not.toContain('groups/marketing')

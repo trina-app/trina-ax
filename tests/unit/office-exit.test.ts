@@ -324,7 +324,7 @@ describe('files this answer read vouch only in the bytes it read', () => {
 })
 
 describe('copies and renames by the AI', () => {
-  test('a copy inside the team folder is checked; the same file copied by a person on the Files screen is not', async () => {
+  test('a copy inside the team folder is checked; the same file copied by a person in Drive is not', async () => {
     const src = `${P.folderPath}/src.docx`
     await h.api('alice').call(API.upload, { body: { fields: { folder: P.folderPath, name: 'src.docx', onExists: 'replace' }, file: new Blob([Buffer.from(docx({ link: UNC }))]) } } as never)
     const svc = componentC(h.ctx).files

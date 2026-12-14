@@ -52,6 +52,11 @@ code.cmd { flex: 1; min-width: 0; font: 12px/1.4 ui-monospace, "SF Mono", Menlo,
 button.x { padding: 0 8px; line-height: 22px; font-size: 16px; }
 label.check { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; color: var(--text); }
 label.check input { flex: none; margin-top: 3px; }
+/* the site choice (ask for each site, all sites here, all my profiles): whole rows as easy to hit as a button */
+label.check.mode { align-items: center; min-height: 44px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; font-size: 14px; cursor: pointer; }
+label.check.mode input { margin-top: 0; accent-color: var(--accent); }
+label.check.mode:hover { background: var(--c-hover); }
+label.check.mode:has(input:checked) { border-color: var(--accent); background: var(--c-accent-soft); }
 .small { font-size: 11px; }
 .rows { display: flex; flex-direction: column; gap: 8px; }
 button.link.danger { color: var(--stop); }

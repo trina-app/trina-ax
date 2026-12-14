@@ -8,7 +8,7 @@ import type { AppContext } from '../context'
 import { getChatRuntime } from '../chat/runtime'
 import { Audiences, isSharedRow, severalAuthors } from '../chat/shared'
 import { IN_PEOPLE_AUDIENCE_SQL, NOT_HIDDEN_SQL } from '../chat/chat-audience'
-import { isConversationRow, unreadOf } from '../chat/message-notices'
+import { chatCounts, isConversationRow, levelOf, unreadOf } from '../chat/message-notices'
 import { CHAT_COLS, type ChatRow } from '../chat/store'
 import { notInternalChat } from '../chat/internal-chats'
 import { roomsOf } from '../rooms/service'
@@ -45,8 +45,9 @@ function markedChats(ctx: AppContext, userId: string): (MarkedChat & { id: strin
       return { id: r.id, runState, ...(waiting ? { waiting: true as const } : {}), ...(waiting && rt.askSeen(r, userId) ? { askSeen: true as const } : {}), ...answers }
     }
     const waiting = rt.waitsForPerson(r.id, userId)
-    // a chat shared with people or a project's shared chat: my unread messages there, as its row shows them (chat/shared.ts chatView)
-    const unread = isConversationRow(r) ? unreadOf(ctx.db, userId, r.id).n : 0
+    // a chat shared with people or a project's shared chat: my unread messages there at my level, as its row shows them
+    // (chat/shared.ts chatView; 'off' is quiet and counts nowhere)
+    const unread = isConversationRow(r) ? chatCounts(levelOf(ctx.db, userId, r), unreadOf(ctx.db, userId, r.id)).number : 0
     return { id: r.id, runState, ...(waiting ? { waiting: true as const } : {}), ...(waiting && rt.askSeen(r, userId) ? { askSeen: true as const } : {}), ...(r.user_id === userId ? rt.store.answerState(r, userId) : {}), ...(unread ? { unseen: true as const, unreadCount: unread } : {}) }
   })
 }

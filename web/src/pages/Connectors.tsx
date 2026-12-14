@@ -33,7 +33,7 @@ import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from '
 import { isRecommendable, isRecommended, isRequestableService, recommendedFirst, SLACK, type Integration, type IntegrationList, type MyIntegrationTemplate, type SlackAdmin } from '@mycel/shared/api'
 import { api, API, errorText } from '../lib/api'
 import { connectionHref, connectorAuth, connectorFor, connectorHref, connectorLogo, connectorTeamApp, CONNECTORS, CONNECTORS_HOME, customConnectorAction, isConnected, servesAt, serverAppMissing, SLACK_ADMIN_PATH, SLACK_APP, slackLogo, type Connector } from '../lib/connectors'
-import { aboutKey, builtInLogo, builtInName, BUILT_IN_ORDER, driveCardState, DRIVE_TOOL_LIST, fits, GOOGLE, GOOGLE_PRIVACY, GOOGLE_TERMS, googleAppCardState, isGoogleApp, lineKey, unavailableKeys, type BuiltInId } from '../lib/googleApps'
+import { aboutKey, builtInLogo, builtInName, BUILT_IN_ORDER, isBuiltIn, driveCardState, DRIVE_TOOL_LIST, fits, GOOGLE, GOOGLE_PRIVACY, GOOGLE_TERMS, googleAppCardState, isGoogleApp, lineKey, unavailableKeys, type BuiltInId } from '../lib/googleApps'
 import { connectionRowStatus, emptyForm, onTeamServer, splitByScope, toInput } from '../lib/integrations'
 import { useLocale, useT } from '../i18n'
 import { putCached, readIntegrations, SHARED, useCachedRead } from '../store/listCache'
@@ -42,11 +42,12 @@ import { isAdmin, isOwner, useMe } from '../store/session'
 import { useFreeRoam } from '../store/demo'
 import { Button, EmptyState, ErrorNote, Skeleton, Switch, inputCls } from '../components/ui'
 import { useRecommendedTools } from '../lib/teamTools'
-import { ConnectorRow, DiscoverCard, DISCOVER_FIRST, type DiscoverItem } from '../components/integrations/ConnectorsView'
+import { ConnectorRow, DiscoverGrid, twinLines, type DiscoverItem } from '../components/integrations/ConnectorsView'
 import { DriveTeamShares, useDriveParts } from '../components/integrations/DriveConnector'
 import { AppDetail } from '../components/integrations/AppDetail'
 import { GoogleAppDetail, Note, useGoogleApps } from '../components/integrations/GoogleAppConnector'
 import { useDriveConnection } from '../components/settings/DriveConnection'
+import { TeamCliTools } from '../components/settings/TeamCliTools'
 import { SlackAccount } from '../components/settings/SlackAccount'
 import { SettingsHold, useSettingsTeamPage } from '../components/settings/SettingsBar'
 import { MyRequests } from '../components/integrations/AnswerDialog'
@@ -65,8 +66,11 @@ import { mobileApp } from '../lib/mobile'
 import { setupReturnState, setupReturnStep } from '../lib/welcome'
 import { showSlackCard } from '../lib/slackState'
 
-/** How many Discover cards show before "Show all" (ConnectorsView.tsx). */
-export const POPULAR_FIRST = DISCOVER_FIRST
+/** The Discover cards shown before "More services" (docs/decisions/20261209-simple-member-ui.md, Phase 1b): Google's
+ * (Drive, Gmail, Calendar, Docs, Sheets) and what the team recommends each person connect; every other service is behind
+ * the button. A search shows every match. */
+export const firstDiscover = <C extends { id: string }>(cards: readonly C[], recommended: Parameters<typeof isRecommended>[0]): C[] =>
+  cards.filter((c) => isBuiltIn(c.id) || isRecommended(recommended, c.id))
 
 function useConnectorsState() {
   const admin = isAdmin(useMe())
@@ -233,7 +237,7 @@ function useSlackAdmin(admin: boolean) {
 
 /** Settings › Connectors: the list */
 function ConnectorsHome() {
-  const t = useT()
+  const t = useT(), locale = useLocale()
   const navigate = useNavigate()
   const { list, drive, google, asks, requests, actions, setDialog, admin, local, listed: listedConnect } = useConnectors()
   const hosted = useMe()?.server.deployment === 'hosted'
@@ -260,6 +264,8 @@ function ConnectorsHome() {
 
   const mine = list.data ? splitByScope(list.data.items).mine : []
   const team = list.data ? splitByScope(list.data.items).team : null
+  // two of one's own connections with one name: a line under each says which is which
+  const twinLine = twinLines(mine, t, locale)
   const fromTeam = useFromTeam({
     team, latest: list.data?.items, version: requests, query,
     onOpen: (i) => navigate(connectionHref(i.id)),
@@ -346,7 +352,8 @@ function ConnectorsHome() {
   const cards = freeRoam ? [] : recommendedFirst([...builtIns.map((c) => { const offLine = offLineOf(c); return offLine ? { ...c, offLine } : c }), ...slackCard, ...localCards, ...listed, ...askable].map(tag), recommended)
     .filter((c) => c.state === 'available' || (c.state === 'off' && (c.setUp || !!c.offLine)))
     .filter((c) => fits(q, c.name, c.line))
-  const shownCards = q || all ? cards : cards.slice(0, POPULAR_FIRST)
+  const first = firstDiscover(cards, recommended)
+  const shownCards = q || all ? cards : first
 
   // Your connectors: the built-in ones connected (or needing a new sign-in), the person's own connections, and what the
   // team provides (useFromTeam), one line each, by name
@@ -362,7 +369,7 @@ function ConnectorsHome() {
       const app = onTeamServer(i) ? undefined : localAppOf(i)
       return { name: i.name, row: (
         <ConnectorRow key={i.id} id={i.id} catalogId={c?.id} logo={c ? connectorLogo(c) : app ? localAppLogo(app) : connectionIconUrl(i)} name={i.name}
-          status={connectionRowStatus(i)} onOpen={() => navigate(connectionHref(i.id))} />
+          line={twinLine(i)} status={connectionRowStatus(i)} onOpen={() => navigate(connectionHref(i.id))} />
       ) }
     }),
     ...fromTeam.rows,
@@ -389,7 +396,7 @@ function ConnectorsHome() {
     <>
       <div className="relative w-[calc(100vw-2rem)] min-w-0 sm:w-60">
         <Search size={15} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-faint" aria-hidden />
-        <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t('integrations.search')} aria-label={t('integrations.search')} className={`${inputCls} pl-9`} data-testid="connector-search" />
+        <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t('catalog.search')} aria-label={t('catalog.search')} className={`${inputCls} pl-9`} data-testid="connector-search" />
       </div>
       {addCustom && (
         <Button onClick={addCustom} data-testid="integration-add">
@@ -440,20 +447,20 @@ function ConnectorsHome() {
             {/* the desktop app: the programs this computer confirmed, each with Remove (LocalProgramsHere.tsx) */}
             {!q && !freeRoam && desk && <LocalProgramsHere items={list.data?.items ?? []} />}
             {!q && !freeRoam && <SlackAccount />}
+            {/* the team's CLI tools this person may ask the AI to use: read-only (settings/TeamCliTools.tsx) */}
+            {!q && !freeRoam && <TeamCliTools />}
             {cards.length > 0 && !freeRoam && (
               <section aria-labelledby="connectors-discover" data-testid="connector-discover">
                 <div className="mb-1 flex items-center gap-2">
                   <h3 id="connectors-discover" className="text-title-sm font-semibold" data-testid="connector-discover-title">{q ? t('connectors.results') : t('connectors.discover')}</h3>
-                  {!q && cards.length > POPULAR_FIRST && (
+                  {!q && cards.length > first.length && (
                     // a text link; on a phone 44 px tall (and at least as wide), still without a box
                     <button type="button" className="touch-hit ml-auto text-sm text-muted hover:text-ink max-md:inline-flex max-md:min-h-11 max-md:min-w-11 max-md:items-center max-md:justify-end" aria-expanded={all} onClick={() => setAll((v) => !v)} data-testid="connector-show-all">
-                      {all ? t('connectors.showLess') : t('connectorsPage.showAll', { count: cards.length })}
+                      {all ? t('connectors.showLess') : t('connectors.moreServices', { count: cards.length - first.length })}
                     </button>
                   )}
                 </div>
-                <ul className="grid gap-x-6 sm:grid-cols-2" data-testid="connector-list">
-                  {shownCards.map((c) => <DiscoverCard key={c.id} c={c} admin={admin} linkState={fromStep} />)}
-                </ul>
+                <DiscoverGrid cards={shownCards} admin={admin} linkState={fromStep} />
               </section>
             )}
           </>

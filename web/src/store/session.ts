@@ -1,9 +1,10 @@
 // Who is signed in (GET /api/me), first-run setup state, and the person's language / theme / text size.
 import { create } from 'zustand'
-import { SETUP_TOKEN_HEADER, type Locale, type Me, type TextSize, type Theme, type UserPrefs } from '@mycel/shared/api'
+import { SETUP_TOKEN_HEADER, type ChatWidth, type Locale, type Me, type TextSize, type Theme, type UserPrefs } from '@mycel/shared/api'
 import { api, API, isApiError, onStepUpRequired } from '../lib/api'
 import { optimistic, optimisticPending, optimisticPendingKeys } from '../lib/optimistic'
 import { applyTheme, storedTheme, storeTheme } from '../lib/theme'
+import { applyChatWidth } from '../lib/chatWidth'
 import { applyTextSize, pickTextSize, storedTextSize, storeTextSize, textSizeFailed, textSizeSettled, unsavedTextSize } from '../lib/textSize'
 import { toast } from './ui'
 import { browserLocale, loadLocale, pickLocale, t as tNow, recentLocale, signedOutPick, storedLocale, storeLocale, storeRecentLocale, useLocaleStore } from '../i18n'
@@ -11,6 +12,7 @@ import { recoveryLocale } from '../i18n/recovery-locale'
 import { forgetSetupToken, keptSetupToken, readSetupLink, rememberSetupToken } from '../lib/setupLink'
 import { googleSignUpDone } from '../lib/googleSignUp'
 import { forgetFileUploads } from '../lib/fileUploads'
+import { forgetSendUploads } from '../lib/sendUploads'
 import { forgetFolderUploads } from '../lib/folderRuns'
 import { forgetTeamAttach } from '../lib/teamAttach'
 import { forgetStarters } from '../lib/starter'
@@ -144,6 +146,7 @@ export function forgetPersonInTab() {
   forgetStarters()
   forgetSkillList()
   forgetFileUploads()
+  forgetSendUploads()
   forgetFolderUploads()
 }
 
@@ -428,6 +431,17 @@ export function readMeForStepUp(): Promise<void> {
   return stepUpRead
 }
 onStepUpRequired(() => { void readMeForStepUp() })
+
+/** The chat width on the page (lib/chatWidth.ts) follows the account's prefs as shown: a pick at once (updatePrefs shows
+ * it before the server answers, and a refusal puts it back), and the default once signed out. */
+let shownChatWidth: ChatWidth | undefined
+useSession.subscribe((s) => {
+  // (a test's partial account may have no prefs)
+  const w = s.status.kind === 'signed-in' ? s.status.me?.user?.prefs?.chatWidth : undefined
+  if (w === shownChatWidth) return
+  shownChatWidth = w
+  applyChatWidth(w)
+})
 
 type Get = () => SessionState
 type Set = (s: Partial<SessionState>) => void

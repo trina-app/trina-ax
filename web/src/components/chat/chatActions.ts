@@ -4,7 +4,7 @@
 // "Optimistic changes: the screen first, the server after"): `changeChat` for a value of the chat (its name, engine,
 // project, list folder), `trashChat` for the trash and back.
 import { useNavigate, useParams } from 'react-router-dom'
-import type { Chat } from '@mycel/shared/api'
+import type { Chat, ChatNotifyLevel } from '@mycel/shared/api'
 import { api, API, errorText, isApiError } from '../../lib/api'
 import { askPrivately, askPrivatelyHome, lastOwnQuestion } from './privateAsk'
 import { useLocale, useT } from '../../i18n'
@@ -270,6 +270,20 @@ export function useChatActions() {
     }
   }
 
+  /** My notice level for a shared chat (docs/decisions/20261210-shared-chat-group-chat.md): 'all', 'mentions', 'off',
+   * or null for the chat's default again (a project's chat: mentions; another shared chat: all) */
+  const setNotify = async (chat: Chat, level: ChatNotifyLevel | null, onShown?: (c: Chat) => void): Promise<boolean> => {
+    try {
+      const c = keepFaces(currentChat(chat), await api.call(API.setChatNotifyLevel, { params: { id: chat.id }, body: { level } }))
+      useChats.getState().upsertChat(c)
+      onShown?.(c)
+      return true
+    } catch (e) {
+      toast({ level: 'error', text: errorText(e, locale, t('error.network')) })
+      return false
+    }
+  }
+
   /** "Leave this chat" (a chat someone shared with me by name; docs/decisions/20261122-shared-chat-leave-and-lost-notices.md):
    * asks first in plain words, then it leaves my lists and the screen (Home first when it is on screen). Refused (in it
    * through a group, gone): the server's words, and it stays. `onShown`: a list's own copy, told it left. */
@@ -339,7 +353,7 @@ export function useChatActions() {
     return r.ok && r.newest ? r.reply : null
   }
 
-  return { rename, remove, togglePin, hide, leave, toggleMute, fork, detachFork }
+  return { rename, remove, togglePin, hide, leave, toggleMute, setNotify, fork, detachFork }
 }
 
 /** How many names the delete confirm lists before "and N others". */
@@ -347,7 +361,7 @@ const DELETE_NAMES = 3
 /** The people and groups a chat I shared is shared with, by name (not me). [] when the list can't be read. */
 async function othersIn(chatId: string, me: string): Promise<string[]> {
   try {
-    const a = await api.call(API.getChatAudience, { params: { id: chatId } })
+    const a = await api.call(API.getChatAudience, { params: { id: chatId }, query: { files: '0' } })
     return a.subjects.filter((x) => !(x.subjectType === 'user' && x.subjectId === me) && !x.inactive).map((x) => x.name)
   } catch { return [] }
 }

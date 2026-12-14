@@ -16,7 +16,7 @@ habilidades.
 
 1. Debajo de una respuesta de la IA que le gustó, pase el puntero sobre la respuesta y pulse el botón de marcador
    **Sugerir como habilidad** (el nombre aparece al pasar el puntero). Para un archivo de su propia carpeta, elija
-   **⋯** › **Sugerir como habilidad** en su fila en **Archivos**.
+   **⋯** › **Sugerir como habilidad** en su fila en **Drive**.
 2. Se abre la ventana **Sugerir como habilidad del equipo**. Revise el **Nombre de la habilidad** (se convierte en
    `/nombre` en el chat), la **Descripción (una frase)** y los **Pasos**, y elija la **Carpeta** donde debe ir.
 3. Pulse **Sugerir**.
@@ -89,7 +89,7 @@ Un proyecto del equipo en `projects/<project>/` puede tener habilidades propias 
 
 :::steps
 #### Cree la carpeta
-Solo los responsables de habilidades. En **Archivos**, abra **Habilidades del equipo** y pulse **Nueva carpeta** en la
+Solo los responsables de habilidades. En **Drive**, abra **Habilidades del equipo** y pulse **Nueva carpeta** en la
 barra de herramientas, escriba el nombre de la habilidad y pulse **Crear**: así se crea `skills/<name>/`. El nombre usa letras minúsculas (de cualquier idioma), dígitos y guiones sueltos, sin espacios, puntos ni mayúsculas, y coincide con el nombre de la carpeta.
 
 #### Escriba SKILL.md

@@ -4,7 +4,7 @@
 import path from 'node:path'
 import { afterEach, expect, setDefaultTimeout, test } from 'bun:test'
 import { addMember, harness, withOwner, type Harness } from './a-lib'
-import { addGuest, groupChat } from './guest-lib'
+import { addGuest, groupChat, guestInviteCall } from './guest-lib'
 import { addCred, testCredCtx } from '../lib/credentials'
 
 setDefaultTimeout(60_000)
@@ -45,7 +45,7 @@ test('User.guest in the admin list; Person.guest only for people who see the gue
 
 test('the invite page names the place by kind and name only; a member link has none; the optional name is taken', async () => {
   const { owner, mia, room } = await setup()
-  const inv = await mia.client.call('POST', '/api/guest-invites', { place: { kind: 'room', id: room }, name: 'Kim from Acme' })
+  const inv = await guestInviteCall(h, mia.client, { place: { kind: 'room', id: room }, name: 'Kim from Acme' })
   const info = await h.client().call('GET', `/api/invites/${inv.url.split('/invite/')[1]}`)
   expect(info.guestPlace).toEqual({ kind: 'room', name: 'Client call' })
   expect(JSON.stringify(info)).not.toContain(room)

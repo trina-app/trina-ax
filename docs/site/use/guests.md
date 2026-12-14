@@ -14,7 +14,7 @@ channel.
 | **Team files** | The folders they may open | Only the files of their project (none in a private channel or group chat) |
 | **AI** | The team's AI settings | No AI, unless an AI is picked for them |
 | **Seat** | Takes one | Doesn't take one |
-| **Largest file they can upload** | 1 GB in a chat, 20 GB in Files | 100 MB, unless an owner or admin raises it to 1 GB in **Admin › Members & invites**, above the **Guests** list |
+| **Largest file they can upload** | 1 GB in a chat, 20 GB in Drive | 100 MB, unless an owner or admin raises it to 1 GB in **Admin › Members & invites**, above the **Guests** list |
 
 Next to a guest's name you see a **Guest** tag, and a chat or project with guests in it says so at the top
 ("Includes 1 guest").
@@ -104,7 +104,7 @@ was turned off, the person who made it can no longer invite them, or the private
 ![The invite page: Olga invited you to Acme, You'll join only the 'Quote prep' group chat, then Name, Username and Password](../images/guests/invite-page.webp "The page the guest opens")
 
 After they sign in, Trina opens their private channel, group chat or project. The bar on the left only has what they can use: there is no
-**Files**, no team projects or channels, and no **Trina** when their AI is off. Their **Settings** has only their own
+**Drive**, no team projects or channels, and no **Trina** when their AI is off. Their **Settings** has only their own
 things, such as their profile and notifications.
 
 ![A guest's view: the Chats list shows only the Quote prep group chat, and the bar on the left has only Chats and Activity](../images/guests/guest-room.webp "What a guest sees")

@@ -24,6 +24,7 @@ import { waitFor } from '../lib/wait'
 import { recordOlderAnswers, WITHHELD_ANSWER } from '../../server/src/chat/shared'
 import { answerRecord, setHiddenAnswersCutover, withheldFrom } from '../../server/src/chat/shared-answers'
 import { runExport } from '../../server/src/system/export'
+import { strictSharedChats } from '../lib/strict-shared'
 
 setDefaultTimeout(90_000)
 const fake = (...ds: unknown[]) => ds.map((d) => '@fake ' + JSON.stringify(d)).join('\n')
@@ -38,6 +39,8 @@ const ws: Record<string, TestSocket> = {}
 let projectId: string
 beforeAll(async () => {
   h = await startHarness({ name: 'b-shared-chat-audience', askUserTimeoutMs: 2500, stallTimeoutMs: 60_000 })
+  // the strict shared-chat rules are the subject here (a chat only one person wrote in: tests/unit/g-solo-chat.test.ts)
+  strictSharedChats(h.ctx.db)
   h.ctx.db.query("INSERT INTO users (id, username, name, role) VALUES ('gina', 'gina', 'Gina Han', 'member')").run()
   addTestPerson('gina', { id: 'gina', name: 'Gina Han', role: 'member', locale: 'en' })
   for (const u of ['alice', 'bob', 'carol', 'erin', 'gina']) { ws[u] = await h.ws(u); await ws[u]!.next('hello') }
@@ -356,8 +359,10 @@ describe("a group's skills in a shared chat are its members' only (as in a room)
     expect(r.done.content).not.toContain('GROUP-SKILL-BODY-55')
     const yes = await askWithCard('alice', chat.id, fake({ tool: 'skill', args: { name: 'GROUP-BRIEF-SKILL' }, sayResult: true }), 'share')
     expect(yes.done.content).toContain('GROUP-SKILL-BODY-55')
-    // a "/name" run asks the same
-    const cmd = await askWithCard('alice', chat.id, '/GROUP-BRIEF-SKILL\n' + fake({ echo: 'message' }), 'skip')
+    // a "/name" run asks the same (in another chat: this one's yes holds for the skill here,
+    // docs/decisions/20261210-solo-project-chat-private-rules.md)
+    const other = await h.api('alice').call(API.createChat, { body: { projectId: p.id } })
+    const cmd = await askWithCard('alice', other.id, '/GROUP-BRIEF-SKILL\n' + fake({ echo: 'message' }), 'skip')
     expect(cmd.done.content).not.toContain('GROUP-SKILL-BODY-55')
   })
 })

@@ -1,0 +1,8 @@
+{
+  "name": "team-cli-vercel",
+  "private": true,
+  "version": "0.0.0",
+  "dependencies": {
+    "vercel": "68.9.0"
+  }
+}

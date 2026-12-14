@@ -28,6 +28,7 @@ import { useBackLabel } from '../lib/backStack'
 import { parentOf, rootTab } from '../lib/screens'
 import { stackNow } from '../lib/screenHistory'
 import { aiName, hidesTabs, pageTitleKey, START_TAB, TAB_ROOT, tabOf } from '../lib/tabs'
+import { useRoomsHidden } from '../lib/teamChat'
 import { useAttention } from '../store/sessionMarkers'
 import { useUi } from '../store/ui'
 import { useTrinaDrawer } from './phone/TrinaDrawer'
@@ -50,7 +51,8 @@ export function PhoneTopBar({ pageFailed = false }: { pageFailed?: boolean } = {
   const attention = useAttention()
   // 대화's new chat: a guest only with someone of their place to talk to (components/GuestView.tsx)
   const canStart = useCanStartChat()
-  const tab = tabOf(path)
+  const roomsHidden = useRoomsHidden()
+  const tab = tabOf(path, roomsHidden)
   const up = parentOf(`${path}${search}`) ?? TAB_ROOT[tab ?? START_TAB]
   const back = useGoBack(up)
   // /settings is 나 on a phone: a page under it goes back to "‹ Me", not "‹ Settings" (QA TC-5614)
@@ -81,9 +83,11 @@ export function PhoneTopBar({ pageFailed = false }: { pageFailed?: boolean } = {
         <MeButton />
       </div>
     )
-  const rooms = path === '/rooms'
+  // while the team hides its chat rooms the list is a page under 알림 (an old link): its ‹ back, no tab's buttons
+  // (lib/teamChat.ts)
+  const rooms = path === '/rooms' && !roomsHidden
   const titleKey = pageTitleKey(path)
-  const title = path === '/' ? aiName(t) : rooms ? t('tabs.chats') : titleKey ? t(titleKey) : ''
+  const title = path === '/' ? aiName(t) : path === '/rooms' ? t('tabs.chats') : titleKey ? t(titleKey) : ''
   // a tab's own list at the bottom of its stack: no ‹, it is where the tab starts (the list opened on top of another
   // tab's screens, from search, keeps its ‹ back there)
   const root = !!rootTab(`${path}${search}`) && !stackNow()?.below

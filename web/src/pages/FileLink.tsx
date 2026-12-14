@@ -19,8 +19,8 @@
 import { Tooltip } from '../components/Tooltip'
 import { ChevronLeft, ChevronRight, Download, Folder, Lock, Trash2 } from 'lucide-react'
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { FILE_REQUEST_NOTE_MAX, fileLinkUrl, type SharedFileView, type SharedFolderEntry, type SharedFolderList } from '@mycel/shared/api'
+import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { artifactDocUrl, FILE_REQUEST_NOTE_MAX, fileLinkUrl, type SharedFileView, type SharedFolderEntry, type SharedFolderList } from '@mycel/shared/api'
 import { api, API, ApiError, errorText, isApiError, startDownload } from '../lib/api'
 import { formatDate, formatSize } from '../lib/format'
 import { previewFits, previewKind, previewLimit } from '../lib/preview'
@@ -96,6 +96,8 @@ function LinkPage() {
   if (error) return <Centered><ErrorNote onRetry={load}>{errorText(error, locale, t('error.network'))}</ErrorNote></Centered>
   if (!view) return <Centered><Skeleton lines={3} className="w-full" /></Centered>
   if (view.status === 'open' && view.kind === 'folder') return <OpenFolder id={id} view={view} />
+  // an artifact opens in its viewer (through a share it is never served as a raw file)
+  if (view.status === 'open' && view.artifact) return <Navigate to={artifactDocUrl(view.artifact)} replace />
   if (view.status === 'open') return <OpenFile id={id} view={view} />
   if (view.status === 'trashed')
     return (
@@ -338,7 +340,8 @@ function FolderList({ id, view, sub }: { id: string; view: FolderOpen; sub: stri
               return (
                 <ListRow
                   key={x.name}
-                  to={placeUrl(id, inner, !x.dir)}
+                  // an artifact opens in its viewer (through a share it is never served as a raw file)
+                  to={x.artifact ? artifactDocUrl(x.artifact) : placeUrl(id, inner, !x.dir)}
                   state={state}
                   icon={x.dir ? <Folder size={18} className="text-accent-text" aria-hidden /> : <FileKindIcon name={x.name} />}
                   name={x.name}
@@ -379,6 +382,8 @@ function FolderFile({ id, view, sub }: { id: string; view: FolderOpen; sub: stri
   if (gone) return <Closed />
   if (error) return <Centered><ErrorNote onRetry={read}>{errorText(error, locale, t('error.network'))}</ErrorNote></Centered>
   if (!entry) return <Centered><Skeleton lines={3} className="w-full" /></Centered>
+  // an artifact opens in its viewer, as from a file share
+  if (entry.artifact) return <Navigate to={artifactDocUrl(entry.artifact)} replace />
   const names = [view.name, ...sub.split('/')]
   return <OpenFile id={id} sub={sub} view={{ ...entry, sharedBy: view.mine ? null : view.sharedBy, ...(view.formerSharer ? { formerSharer: true as const } : {}) }} above={<FolderCrumbs id={id} names={names.slice(0, -1)} file />} />
 }

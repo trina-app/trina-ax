@@ -9,10 +9,11 @@
 //                                         Windows exe started with no arguments does the same)
 import os from 'node:os'
 import path from 'node:path'
-import { browserEnv, extensionIds, pathsFor, pathsOfProgram, sysOf } from './paths'
+import { browserEnv, extensionIds, ownInstall, pathsFor, pathsOfProgram, sysOf } from './paths'
 import { runHost, VERSION } from './host'
 import { refreshSkills } from './skill'
 import { runMcp } from './mcp'
+import { StaleCheck } from './stale'
 import { install, parseOnly, registerHost, removeOldCopies, skillRefused, status, uninstall } from './install'
 import { terminalOutput } from './console'
 import { hardenProcess } from './child'
@@ -26,7 +27,8 @@ const sys = sysOf()
 const mode0 = process.argv[2] ?? ''
 // the helper, the MCP server and an uninstall started from Settings › Apps use the folder they run from; install and
 // setup use this person's
-const paths = (mode0 === 'mcp' || mode0 === 'uninstall' || mode0.startsWith('chrome-extension://') ? pathsOfProgram() : null) ?? pathsFor(home)
+const own = mode0 === 'mcp' || mode0 === 'uninstall' || mode0.startsWith('chrome-extension://') ? pathsOfProgram() : null
+const paths = own ?? pathsFor(home)
 const args = process.argv.slice(2)
 const flag = (name: string) => args.find((a) => a === `--${name}` || a.startsWith(`--${name}=`))
 /** `--name=value` or `--name value` */
@@ -79,12 +81,14 @@ async function main() {
   switch (mode) {
     case 'mcp':
       // the helper's manifests follow the program and any browser installed since (Claude Code does the same); on
-      // Windows the registry keys point at one manifest for every browser already, so nothing to do at each start
-      if (sys !== 'win32' && fs.existsSync(paths.program)) try { registerHost({ env, ids, paths }) } catch { /* the tools say what is missing */ }
+      // Windows the registry keys point at one manifest for every browser already, so nothing to do at each start. Only
+      // the person's own install: a copy run from another folder never points their browsers at itself
+      if (sys !== 'win32' && fs.existsSync(paths.program) && ownInstall(paths, home, sys)) try { registerHost({ env, ids, paths }) } catch { /* the tools say what is missing */ }
       if (sys === 'win32') removeOldCopies(paths.bin)
       // our skills follow the program's version (only an unchanged one of ours; docs/decisions/20261206-chrome-agent-skill.md)
-      try { if (!skillRefused(paths)) refreshSkills(home, process.env, sys, VERSION) } catch { /* the old guide stays */ }
-      runMcp({ paths, env, ids }, { stdin: process.stdin, stdout: process.stdout, exit: (c) => process.exit(c) })
+      try { if (!skillRefused(paths) && ownInstall(paths, home, sys)) refreshSkills(home, process.env, sys, VERSION) } catch { /* the old guide stays */ }
+      // a session that outlives an update says so (stale.ts): only a program run from its install folder looks at its file
+      runMcp({ paths, env, ids, ...(own && self ? { stale: new StaleCheck({ file: own.program, version: VERSION }) } : {}) }, { stdin: process.stdin, stdout: process.stdout, exit: (c) => process.exit(c) })
       return
     case 'install': {
       const p = value('profiles')

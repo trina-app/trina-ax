@@ -101,7 +101,7 @@ describe('its creator restores it', () => {
     expect(db().query("SELECT 1 FROM audit_log WHERE action = 'project.restore' AND target = ? AND actor_id = 'alice'").get(p.id)).toBeTruthy()
   })
 
-  test('in Files › Trash: its row names the project for the creator and admins; the creator restores it there', async () => {
+  test('in Drive › Trash: its row names the project for the creator and admins; the creator restores it there', async () => {
     const { p, trashId } = await trashed('Files trash row')
     const row = async (u: string) => (await h.api(u).call(API.trash, { query: { limit: 200 } })).items.find((x) => x.id === trashId)
     for (const u of ['alice', 'carol', 'dana']) expect((await row(u))?.project).toEqual({ id: p.id, name: 'Files trash row' })
@@ -119,8 +119,8 @@ describe('its creator restores it', () => {
     expect([now.inTrash, now.instructions]).toEqual([false, 'Secret plan'])
   })
 
-  test('an admin who is not a member restores it in Files › Trash, still without its contents', async () => {
-    const { p, trashId } = await trashed('Admin in Files trash')
+  test('an admin who is not a member restores it in Drive › Trash, still without its contents', async () => {
+    const { p, trashId } = await trashed('Admin in Drive trash')
     await h.api('carol').call(API.restoreTrash, { params: { id: trashId } })
     const now = await h.api('carol').call(API.getProject, { params: { id: p.id }, query: { manage: '1' } })
     expect([now.inTrash, now.member, now.instructions]).toEqual([false, false, ''])
@@ -154,7 +154,7 @@ describe('its creator restores it', () => {
     expect((await h.api('alice').call(API.trash, { query: { limit: 200 } })).items.some((x) => x.id === trashId)).toBe(false)
   })
 
-  test('restored from Files › Trash: audited as project.restore, as from its page (review #769 3)', async () => {
+  test('restored from Drive › Trash: audited as project.restore, as from its page (review #769 3)', async () => {
     const { p, trashId } = await trashed('Audited restore')
     await h.api('carol').call(API.restoreTrash, { params: { id: trashId } })
     const rows = db().query("SELECT actor_id AS actor, detail FROM audit_log WHERE action = 'project.restore' AND target = ?").all(p.id) as { actor: string; detail: string }[]
@@ -165,7 +165,7 @@ describe('its creator restores it', () => {
     expect((db().query("SELECT count(*) AS n FROM audit_log WHERE action = 'project.restore' AND target = ?").get(p.id) as { n: number }).n).toBe(2)
   })
 
-  test('Delete for good from Files › Trash is the project\'s own delete: its shared chats to their creators\' trash, the row gone (review #769 2)', async () => {
+  test('Delete for good from Drive › Trash is the project\'s own delete: its shared chats to their creators\' trash, the row gone (review #769 2)', async () => {
     const { p, chat, trashId } = await trashed('Purged from Files')
     await h.api('carol').call(API.purgeTrash, { params: { id: trashId } })
     expect(db().query('SELECT 1 FROM projects WHERE id = ?').get(p.id)).toBeNull()

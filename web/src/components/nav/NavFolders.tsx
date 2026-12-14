@@ -4,11 +4,12 @@
 //   - SectionAddButton: a section header's "+";
 //   - drag (a mouse): dragRow on a row, useDropTarget on a section (a row says its kind in the drag's type, so a
 //     section only takes its own kind);
-//   - a folded room section's one pill (roomFolderPill): the strongest of its rooms, "@" › how many rooms are unread.
+//   - a folded room section's one pill (roomFolderPill): the strongest of its rooms, "@" › their part of the app icon's
+//     number (shared roomsCount, the 대화 count's unit).
 // On screen they are never "folders". They are mine only: nothing here is shown to or sent for anyone else.
 import { Plus } from 'lucide-react'
 import { useEffect, useState, type DragEvent } from 'react'
-import type { NavFolder, NavFolderKind, CountedRoomFields } from '@mycel/shared/api'
+import { roomsCount, type NavFolder, type NavFolderKind, type CountedRoomFields } from '@mycel/shared/api'
 import { useT } from '../../i18n'
 import { badgeText, roomCounts } from '../../lib/rooms'
 import { foldersOf, useNavFolders, watchNavFolders } from '../../store/navFolders'
@@ -81,14 +82,16 @@ export function useDropTarget(kind: NavFolderKind, onDrop: (id: string) => void)
 /** how a folder looks while a row is held over it */
 export const DROP_OVER = 'rounded-lg bg-accent-soft ring-2 ring-accent ring-inset'
 
-/** A folded room folder's (or 대화 section's) one pill: the strongest of its rooms, "@" (an unread mention) › how many of its rooms
- * count (shared roomCounts, as the 대화 count: muted rooms left out, a room at 멘션만 only with a mention; a followed thread's
- * reply without a mention adds nothing: docs/decisions/20261119-room-unread-after-read.md). */
+/** A folded room folder's (or 대화 section's) one pill: the strongest of its rooms, "@" (an unread mention) › their part of
+ * the app icon's number (shared roomsCount, the 대화 count's unit: each unread message of a room at 모든 메시지; muted
+ * rooms left out, a room at 멘션만 only with a mention; a followed thread's reply without a mention adds nothing:
+ * docs/decisions/20261119-room-unread-after-read.md, docs/decisions/20261211-rooms-mark-counts-like-icon.md). */
 export type RoomFolderPill = { kind: 'mention' } | { kind: 'unread'; n: number }
 export function roomFolderPill(rooms: CountedRoomFields[]): RoomFolderPill | null {
   const loud = rooms.map(roomCounts).filter((c) => c.counts)
   if (loud.some((c) => c.mention)) return { kind: 'mention' }
-  return loud.length ? { kind: 'unread', n: loud.length } : null
+  const n = roomsCount(rooms)
+  return n > 0 ? { kind: 'unread', n } : null
 }
 
 /** A folded room folder's (or 대화 section's) name is bold while one of its rooms is (roomCounts `bold`), muted ones left

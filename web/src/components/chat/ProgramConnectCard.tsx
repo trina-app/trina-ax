@@ -6,14 +6,18 @@
 // typed here is sealed in this browser (lib/connectCard.ts connectProgram). A program on this computer takes its
 // values in the desktop app's own window, never here. Several programs in one paste: one row each, with a tick box.
 // An install line (npm i -g, pip install: `install`) is a row of its own: it installs into the person's own dev
-// environment on the team server, for them alone, so it is off while "Everyone" is chosen.
+// environment on the team server, for them alone, so it is off while "Everyone" is chosen. `notes`: the server's lines
+// about parts of the paste not on the card (an install line that does not run here, and its real cause).
 import clsx from 'clsx'
-import { Lock, Monitor, Plug, Server, Terminal, TriangleAlert } from 'lucide-react'
+import { Info, Lock, Monitor, Plug, Server, Terminal, TriangleAlert } from 'lucide-react'
 import { useId, useState } from 'react'
 import type { ConnectProgram, ProgramPlace } from '@mycel/shared/api'
 import { errorText } from '../../lib/api'
 import { connectProgram, skipConnect, type ConnectAccess, type ConnectServiceRequest } from '../../lib/connectCard'
 import { canSeal } from '../../lib/seal'
+import { stepUpPending } from '../../lib/stepUp'
+import { useMe } from '../../store/session'
+import { openStepUp } from '../stepup/StepUpDialog'
 import { useLocale, useT } from '../../i18n'
 import { toast } from '../../store/ui'
 import { Badge, Button, inputCls } from '../ui'
@@ -31,7 +35,12 @@ export const programFieldKey = (item: number, name: string) => `${item}\u0000${n
 export default function ProgramConnectCard({ request: r }: { request: ConnectServiceRequest }) {
   return (
     <ProgramCard program={r.program!} team={r.scope === 'team'} why={r.why}
-      onConnect={async (o) => (await connectProgram(r, o))?.state === 'connected'}
+      onConnect={async (o) => {
+        const res = await connectProgram(r, o)
+        // nothing was added (a pasted program that is no connector): the card closes, so its reason shows as a notice
+        if (res?.state === 'skipped' && res.lastError) toast({ level: 'warn', text: res.lastError })
+        return res?.state === 'connected'
+      }}
       onSkip={() => skipConnect(r).then(() => {})} />
   )
 }
@@ -60,6 +69,9 @@ export function ProgramCard({ program: p, team, why, initialValues, skipLabel, o
   const [busy, setBusy] = useState<Busy>(null)
   const [error, setError] = useState<string | null>(null)
   const secure = canSeal()
+  // an owner or admin whose sign-in has not confirmed it's them: "Everyone" is offered with the way to confirm (Connect
+  // for everyone is refused until then, and that refusal opens the same step)
+  const confirmFirst = stepUpPending(useMe())
   // a program for everyone runs on the team server (a computer serves only its owner)
   const places: ProgramPlace[] = who === 'everyone' ? p.places.filter((x) => x === 'server') : p.places
   const place: ProgramPlace = places.includes(chosen) ? chosen : places[0] ?? 'server'
@@ -119,6 +131,12 @@ export function ProgramCard({ program: p, team, why, initialValues, skipLabel, o
           </p>
         )}
         {why && <p className="whitespace-pre-wrap text-muted [overflow-wrap:anywhere]">{why}</p>}
+        {p.notes?.map((n, i) => (
+          <p key={i} role="note" className="flex items-start gap-1.5 text-xs text-muted" data-testid="connect-program-note">
+            <Info size={12} className="mt-0.5 shrink-0" aria-hidden />
+            <span className="min-w-0 [overflow-wrap:anywhere]">{n}</span>
+          </p>
+        ))}
         <div className="space-y-2" data-testid="connect-program-items">
           {p.items.map((it, i) => {
             const off = offRow(i)
@@ -208,6 +226,13 @@ export function ProgramCard({ program: p, team, why, initialValues, skipLabel, o
               ))}
             </div>
           </fieldset>
+        )}
+        {/* for everyone (chosen, or a team card), from a sign-in not confirmed yet: confirm first, here */}
+        {who === 'everyone' && confirmFirst && (
+          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5" data-testid="connect-access-step-up">
+            <p className="text-xs text-muted">{t('programs.everyoneStepUp')}</p>
+            <Button size="sm" type="button" disabled={working} onClick={() => openStepUp('action')} data-testid="connect-access-step-up-open">{t('stepUp.confirm')}</Button>
+          </div>
         )}
 
         {busy === 'connect' && (

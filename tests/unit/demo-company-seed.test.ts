@@ -196,13 +196,15 @@ for (const locale of STEEPLING_LOCALES) {
       expect(listed.length - rooms.length).toBe(c.company.projects.length)
       const unread = (slug: string) => { const r = rooms.find((x) => x.id === s.rooms[slug]!.id)!; return [r.unreadCount, r.threadsUnread] }
       for (const x of c.company.rooms) expect(unread(x.slug), x.slug).toEqual(x.slug === 'customer-voice' || x.slug === 'dm-omar' ? [1, 0] : x.slug === 'social-calendar' ? [0, 1] : [0, 0])
-      // Chats › Mentions & threads 3: those two rooms and Sara's reply under the banner answer (a chat-thread reply is a
-      // conversation row since TC-7700, not an Activity one) + Omar's DM, by design: the room rows are not in Activity
-      // (QA TC-5700); nothing at the build's time
+      // Chats › Mentions & threads 2: those two rooms (+ Omar's DM, which is no row), by design: the room rows are not in
+      // Activity (QA TC-5700); Activity 1: Sara's people message naming her in the banner chat (a mention in a shared
+      // chat is an Activity row, chat/message-notices.ts); nothing at the build's time
       const inbox = await mina.call(API.listNotifications, { query: { limit: 100 } })
-      expect(inbox.noticeUnreadCount).toBe(0)
-      expect(inbox.roomUnreadCount).toBe(3)
+      expect(inbox.noticeUnreadCount).toBe(1)
+      expect(inbox.roomUnreadCount).toBe(2)
       expect(inbox.unreadCount).toBe(3)
+      const talked = c.company.chats.filter((x) => x.thread?.length).map((x) => s.chats[x.slug]!.id)
+      expect(inbox.items.filter((n) => !n.readAt && n.eventType === 'chat.message').map((n) => n.chatId)).toEqual(talked)
       // (the seed's own member changes raise #335's "added you to '<project>'" and the group chats' "added you to <chat>"
       // (room.added): read by the seed, dated at the build)
       expect(inbox.items.filter((n) => n.eventType !== 'project.joined' && n.eventType !== 'room.added').every((n) => Date.parse(n.createdAt) < Date.now() - 10 * 60_000)).toBe(true)
@@ -420,7 +422,7 @@ describe('the builder\'s routes are not there without the demo file\'s builder: 
         // the free-roam audit's two (QA TC-5614, TC-5618): not there either
         const id = '01a1f758-2656-7058-84d5-497e9999f691'
         for (const call of [
-          () => owner.call(API.demoBuilderThreadTimes, { body: { chatId: id, times: [{ replyId: id, at: new Date().toISOString() }] } }),
+          () => owner.call(API.demoBuilderPeopleMessageTimes, { body: { chatId: id, times: [{ messageId: id, at: new Date().toISOString() }] } }),
           () => owner.call(API.demoBuilderFileTimes, { body: { times: [{ path: 'shared/a.md', at: new Date().toISOString() }], hideFromRecent: ['skills'] } }),
         ]) expect((await call().then(() => null, (e) => e as ApiError))?.status).toBe(404)
       } finally { await h.close() }

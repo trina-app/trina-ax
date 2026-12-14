@@ -29,8 +29,10 @@ function watch(el: Element, fn: () => void): ResizeObserver | undefined {
 
 /** `sizing`: one of the constants in lib/panelWidth.ts (the same object on every render: a new one measures again).
  * `testId`, `overlayTestId`: the divider's test id and that of the cover laid over the panel while dragging.
- * `onRemember`: told what is remembered after a width is set for good (null: forgotten, the default again). */
-export function PanelDivider({ sizing, label, testId = 'panel-divider', overlayTestId = 'panel-drag-overlay', onRemember }: { sizing: PanelSizing; label: string; testId?: string; overlayTestId?: string; onRemember?: (kept: number | null) => void }) {
+ * `onRemember`: told what is remembered after a width is set for good (null: forgotten, the default again).
+ * `floating`: the panel floats (components/floatPanel.ts): the grab fills the 8px gap on its left, its line in the
+ * middle of the gap. */
+export function PanelDivider({ sizing, label, testId = 'panel-divider', overlayTestId = 'panel-drag-overlay', onRemember, floating = false }: { sizing: PanelSizing; label: string; testId?: string; overlayTestId?: string; onRemember?: (kept: number | null) => void; floating?: boolean }) {
   const start = sizing.side === 'start'
   const handle = useRef<HTMLDivElement>(null)
   const [remembered] = useState(() => readPanelFraction(sizing))
@@ -192,7 +194,7 @@ export function PanelDivider({ sizing, label, testId = 'panel-divider', overlayT
         className={clsx(
           'absolute inset-y-0 z-30 hidden w-1.5 cursor-col-resize touch-none select-none md:block',
           // (the list panel's: across its border, half over the column beside it, clear of the list's scroll bar)
-          start ? '-right-[3px] after:left-[2px]' : '-left-px after:left-0',
+          start ? '-right-[3px] after:left-[2px]' : floating ? '-left-2 w-2! after:left-[3px] after:rounded-full' : '-left-px after:left-0',
           'after:absolute after:inset-y-0 after:w-0.5 after:transition-colors',
           'hover:after:bg-accent focus-visible:after:bg-accent data-[dragging]:after:bg-accent focus:outline-none',
         )}

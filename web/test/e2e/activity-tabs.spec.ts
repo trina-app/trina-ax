@@ -1,6 +1,6 @@
-// Activity's tabs (web/src/pages/Activity.tsx): every tab keeps the page where it is. The column is measured on each
-// tab at 1440 and 390 wide (on a computer 활동's list is the panel beside the rail: the tabs are 대화's 멘션·스레드, All ·
-// Mentions · Threads), with a long list under All (the page scrolls) and a short one under Mentions (it does not):
+// 알림's tabs (web/src/pages/Activity.tsx; docs/decisions/20261209-simple-member-ui-2.md): every tab keeps the page where
+// it is. The column is measured on each tab at 390 and 360 wide (on a computer 알림's list is the panel beside the rail),
+// 전체 · 나를 부른 것, with a long list under 전체 (the page scrolls) and a short one under 나를 부른 것 (it does not):
 // the tabs and the first row start at the same x on every tab. The tab's focus ring is inside the tab, so the tab
 // list's scroll box does not cut it. With SHOTS=1 it also saves each tab into $SHOTS_DIR (default test-results/activity-tabs).
 import { expect, test, type Page } from '@playwright/test'
@@ -32,7 +32,7 @@ async function routeInbox(page: Page) {
 // scroll bars that take room, as on Windows or a Mac with a mouse (headless Chromium hides them by default)
 test.use({ launchOptions: { ignoreDefaultArgs: ['--hide-scrollbars'] } })
 
-const PHONE_TABS = ['all', 'dms', 'mentions', 'threads'] as const
+const PHONE_TABS = ['all', 'calls'] as const
 // the page with its tabs is a phone's: a computer has 활동's list beside the rail with its chips (activity-panel.spec.ts)
 const SIZES = [['390', { width: 390, height: 844 }, true], ['360', { width: 360, height: 740 }, true]] as const
 
@@ -64,19 +64,18 @@ for (const [name, viewport, mobile] of SIZES) {
     for (const tab of TABS) {
       await page.getByTestId(`activity-tab-${tab}`).click()
       await expect(page.getByTestId(`activity-tab-${tab}`)).toHaveAttribute('aria-selected', 'true')
-      if (tab === 'threads') await expect(page.getByTestId('notification-item')).toHaveCount(0)
-      else await expect(page.getByTestId('notification-item').first()).toBeVisible()
+      await expect(page.getByTestId('notification-item').first()).toBeVisible()
       seen[tab] = await where()
       if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS_DIR ?? 'test-results/activity-tabs'}/activity-${name}-${tab}.png` })
     }
     for (const tab of TABS) expect({ tab, ...(seen[tab] as object) }).toEqual({ tab, ...(seen.all as object) })
     // a click shows no ring (index.css draws it for keyboard focus only)
-    expect(await page.getByTestId('activity-tab-threads').evaluate((e) => e === document.activeElement && !e.matches(':focus-visible'))).toBe(true)
+    expect(await page.getByTestId('activity-tab-calls').evaluate((e) => e === document.activeElement && !e.matches(':focus-visible'))).toBe(true)
     // keyboard focus on a tab: its ring is drawn inside it, where the tab list's scroll box does not cut it
-    await page.getByTestId('activity-tab-mentions').focus()
+    await page.getByTestId('activity-tab-calls').focus()
     await page.keyboard.press('Shift+Tab')
     await page.keyboard.press('Tab')
-    const ring = await page.getByTestId('activity-tab-mentions').evaluate((e) => { const s = getComputedStyle(e); return { style: s.outlineStyle, offset: parseFloat(s.outlineOffset), width: parseFloat(s.outlineWidth) } })
+    const ring = await page.getByTestId('activity-tab-calls').evaluate((e) => { const s = getComputedStyle(e); return { style: s.outlineStyle, offset: parseFloat(s.outlineOffset), width: parseFloat(s.outlineWidth) } })
     expect(ring.style).toBe('solid')
     expect(ring.offset + ring.width).toBeLessThanOrEqual(0)
     if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS_DIR ?? 'test-results/activity-tabs'}/activity-${name}-focus.png` })

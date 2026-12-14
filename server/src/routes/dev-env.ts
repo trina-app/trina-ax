@@ -21,6 +21,7 @@ import { pollSrt, startJobTracker } from '../devenv/jobs'
 import { issuePreview, startPreviewGateway } from '../devenv/preview'
 import { devEnvMsg, siteProblemMessage } from '../devenv/messages'
 import { isManager } from '../policy/access'
+import { registerTeamCliRoutes } from './team-cli'
 
 const isAdmin = (p: Principal) => p.role === 'owner' || p.role === 'admin'
 
@@ -43,6 +44,8 @@ export const devEnvRoutes: RouteModule = {
     if (g) ctx.onClose(() => g.stop())
   },
   register(kit, ctx: AppContext) {
+    // the team's CLI tools (routes/team-cli.ts): their admin page says itself when this server cannot run them
+    registerTeamCliRoutes(kit, ctx)
     // a shared chat's jobs and dev servers: the tracker reads who sees the chat from the chat (devenv/shared-chat.ts)
     setSharedResolver(sharedChatResolver)
     const project = (id: string, userId: string) => {

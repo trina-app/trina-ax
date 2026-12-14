@@ -217,6 +217,22 @@ describe('who starts to read a project is recorded and its members are told', ()
     const hers = (await h.api('alice').call(API.listNotifications, { query: {} })).items.filter((x) => x.code === 'project.joined' && x.projectJoined?.project?.id === pr)
     expect(hers).toEqual([])
   })
+
+  test('taken out again, the notice still names the project as it was when they were added, never a later rename (QA 12-11: "프로젝트에 추가됐어요." named nothing)', async () => {
+    const pr = (await h.api('alice').call(API.createProject, { body: { name: 'Gone kit', participants: [], instructions: '' } })).id
+    const acc = await h.api('alice').call(API.getProjectAccess, { params: { id: pr } })
+    const parts = acc.participants.filter((x) => !x.creator).map((x) => ({ subjectType: x.subjectType, subjectId: x.subjectId }))
+    await h.api('alice').call(API.putProjectParticipants, { params: { id: pr }, body: { participants: [...parts, { subjectType: 'user', subjectId: 'bob' }], expectedHash: acc.rulesHash } })
+    const acc2 = await h.api('alice').call(API.getProjectAccess, { params: { id: pr } })
+    await h.api('alice').call(API.putProjectParticipants, { params: { id: pr }, body: { participants: parts, expectedHash: acc2.rulesHash } })
+    h.ctx.db.query('UPDATE projects SET name=? WHERE id=?').run('Secret new name', pr)
+    const gained = h.ctx.db.query("SELECT id FROM audit_log WHERE action='project.member_gained' AND target=? ORDER BY id DESC LIMIT 1").get(pr) as { id: number }
+    const mine = (await h.api('bob').call(API.listNotifications, { query: {} })).items.filter((x) => x.code === 'project.joined' && x.sourceId === String(gained.id))
+    expect(mine.length).toBe(1)
+    expect(mine[0]!.projectJoined).toMatchObject({ you: true, by: 'Alice Kim', project: null, projectName: 'Gone kit' })
+    expect(mine[0]!.link).toBeNull()
+    expect(JSON.stringify(mine[0])).not.toContain('Secret new name')
+  })
 })
 
 describe('Admin › Folder permissions answers a project folder as the permission function does', () => {

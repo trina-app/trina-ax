@@ -163,7 +163,7 @@ test('Settings: a section pushes, so Back returns to the list (it left Settings 
   const down = await menu.evaluate((el) => el.scrollTop)
   await page.getByTestId('settings-row-about').click()
   await expect(page).toHaveURL(/\/settings\/about$/)
-  await expect(page.getByTestId('settings-section-title')).toHaveText(t['settings.about'])
+  await expect(page.getByTestId('settings-section-title')).toHaveText(t['settings.appsAbout'])
   // ‹ names 나, never "Settings" (QA TC-5614)
   await expect(page.getByTestId('settings-back-label')).toHaveText(t['tabs.me'])
   await page.goBack()

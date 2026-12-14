@@ -51,6 +51,8 @@ import { othersNotesFor, parseNotes } from './step-record'
 import { TEXT, tr } from './i18n'
 import { canSeeProject } from './projects'
 import { saveTypedOnly, sourceTyped, typedAfterEdit, typedRowOf } from './typed-text'
+import { copyPeopleToFork } from './people-messages'
+import { quoteFor, staticFor } from './reply-quote'
 
 /** Why this chat cannot be forked by this person (a 409 or 403 with its reason), or null. */
 function refusal(rt: ChatRuntime, userId: string, r: ChatRow, projectId: string | null): { code: 'conflict' | 'forbidden'; reason: string } | null {
@@ -122,7 +124,11 @@ export function forkChat(rt: ChatRuntime, userId: string, chatId: string, o: For
   for (const m of msgs) { ids.set(m.id, newId()); if (m.turn_id) turnIds.set(m.turn_id, newId()) }
   const forkId = newId()
   const now = new Date().toISOString()
+  // the people messages it copies (chat/people-messages.ts): those up to the end of its last answer
+  const lastMsg = msgs[msgs.length - 1]!
+  const until = lastMsg.updated_at ?? lastMsg.created_at
   const others = msgs.some((m) => m.role === 'user' && m.author_id !== userId)
+    || !!db.query('SELECT 1 FROM chat_people_messages WHERE chat_id = ? AND deleted_at IS NULL AND created_at <= ? AND (author_id IS NULL OR author_id <> ?) LIMIT 1').get(src.id, until, userId)
   const c = db.query('SELECT session_tainted, others_words, room_outside, session_read_scope FROM chats WHERE id = ?').get(src.id) as { session_tainted: number; others_words: number; room_outside: number; session_read_scope: string | null }
   // the line back says the original's title; the fork itself is "<title> (이어서)" (once: a fork of a fork keeps one)
   // until its first new message names it as a new chat's first message does (title_source 'fork', chat/title.ts;
@@ -216,6 +222,12 @@ export function forkChat(rt: ChatRuntime, userId: string, chatId: string, o: For
       if (t && turnId && m.role === 'assistant') insTurn.run(turnId, forkId, t.user_id, t.engine, t.model, t.status, t.started_at, t.ended_at, id, parent, t.shared_checked, t.stop_reason)
       insMsg.run(id, forkId, parent, m.role, m.author_id, withheld ? '' : shown.content, JSON.stringify(atts), steps, notes, m.status, error, m.role === 'assistant' && t ? turnId : null,
         m.engine, m.model, files, m.created_at, m.updated_at, m.stop_reason, m.history_trimmed, m.history_small_model, m.stopped_for ?? null, withheld ? 1 : 0)
+      // a quote-reply: made static as this person sees it now (chat/reply-quote.ts; a hidden answer as withheld); its
+      // mentions copied, never ringing (no notice is made for a copy)
+      if (m.role === 'user' && !withheld && (m.reply_kind || m.reply_quote || (m.mentions && m.mentions !== '[]'))) {
+        const q = quoteFor(db, rt.store, src.id, m, userId, (x) => view?.withheld?.(x) ?? false)
+        db.query('UPDATE messages SET reply_quote = ?, mentions = ? WHERE id = ?').run(q ? staticFor(q, ids) : null, m.mentions ?? '[]', id)
+      }
       // a message of the person that was not all typed (an answer to the AI's cards, a request the server wrote): the copy
       // has no card answer and no client id, so it keeps only which words were typed (chat/typed-text.ts; re-audit
       // 2026-12-03b P2-5), never all of it as typed
@@ -236,7 +248,9 @@ export function forkChat(rt: ChatRuntime, userId: string, chatId: string, o: For
         if (!withheld) insSrc.run(id, m.id)
       }
     }
-    audit(db, { actor: userId, action: 'chat.fork', target: forkId, detail: { from: src.id, messages: msgs.length, projectId, ...(a.shared ? {} : { own: true }) } })
+    // what people wrote to each other up to that answer, as this person sees it (quotes static, mentions never ringing)
+    const people = copyPeopleToFork(rt, src, forkId, userId, until, L, ids)
+    audit(db, { actor: userId, action: 'chat.fork', target: forkId, detail: { from: src.id, messages: msgs.length, projectId, ...(people ? { people } : {}), ...(a.shared ? {} : { own: true }) } })
   })()
 
   // the copied uploads' thumbnails (a failure: none, the picture's own file is shown or its tile)

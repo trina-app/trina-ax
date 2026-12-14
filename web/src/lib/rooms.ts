@@ -23,6 +23,13 @@ export const isPrivateChannel = (room: Pick<Room, 'kind' | 'name'>): boolean => 
  * project's, and its files go to the project: no Add people, Remove, Rename, Leave or guest invites in it. */
 export const isProjectRoom = (room: Partial<Pick<Room, 'project' | 'projectRoom'>>): boolean => !!room.projectRoom || !!room.project?.room
 
+/** The rooms a picker offers (the "#" list, Send to room, the share sheet, Settings › Connectors' "Add to a
+ * conversation"): every one, or while the team hides its general rooms and DMs (lib/teamChat.ts) a project's own rooms
+ * only (docs/decisions/20261209-simple-member-ui.md). */
+export function roomsOffered<R extends Partial<Pick<Room, 'project' | 'projectRoom'>>>(rooms: readonly R[], roomsHidden: boolean): R[] {
+  return roomsHidden ? rooms.filter((r) => isProjectRoom(r)) : [...rooms]
+}
+
 /** The room's Files button in its header (docs/decisions/20261121-department-room-files.md): a room whose files go to a
  * team folder (a project's room, by projectRoom even for a member who cannot open the project; a department's team
  * room with a folder I can open) shows it only while it holds files of its own (Room.roomFiles); every other room
@@ -228,12 +235,13 @@ export function mentionAt(text: string, caret: number, names: readonly string[] 
   return { start: at, query }
 }
 
-/** The members whose name holds the query (names that start with it first), never the person typing, at most `limit`. */
+/** The members whose name holds the query, or whose handle (their id, the sign-in name: "@qa-member2", QA 12-10)
+ * starts with it (a start of either first), never the person typing, at most `limit`. */
 export function matchMembers<T extends { id: string; name: string }>(members: T[], query: string, meId: string | null, limit = 8): T[] {
   const q = query.toLocaleLowerCase()
-  const starts = (m: T) => m.name.toLocaleLowerCase().startsWith(q)
+  const starts = (m: T) => m.name.toLocaleLowerCase().startsWith(q) || m.id.toLocaleLowerCase().startsWith(q)
   return members
-    .filter((m) => m.id !== meId && m.name.toLocaleLowerCase().includes(q))
+    .filter((m) => m.id !== meId && (m.name.toLocaleLowerCase().includes(q) || m.id.toLocaleLowerCase().startsWith(q)))
     .sort((a, b) => Number(!starts(a)) - Number(!starts(b)) || a.name.localeCompare(b.name))
     .slice(0, limit)
 }
@@ -341,8 +349,8 @@ export function readUpTo(th: { messages: RoomMessage[]; nextCursor: string | nul
   return 0
 }
 
-/** Every room's own number, added (messages, not rooms; the 대화 tab and the rail count conversations instead:
- * components/rail/railBadges.ts chatsMark), by roomCounts: a room that does not count adds nothing (a muted room's badge
+/** Every room's own number, added, by roomCounts (the 대화 tab and the rail use shared roomsCount instead,
+ * components/rail/railBadges.ts chatsMark: the same except a room at 멘션만 with a mention, 1 there, not its row's number): a room that does not count adds nothing (a muted room's badge
  * is grey; plain messages in a room at 멘션만 have no number), nor a hidden one (docs/DECISIONS.md "대화 숨기기": what comes
  * for me brings it back first, and then it counts). */
 export function totalUnread(rooms: (CountedRoomFields & Partial<Pick<Room, 'hidden'>>)[]): number {

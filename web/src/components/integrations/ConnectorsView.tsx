@@ -1,8 +1,8 @@
 // What Admin › Connectors and Settings › Connectors (pages/Connectors.tsx) share, like Claude's Connectors: the
 // title row of Admin's page (the title, the search and Add with its ⌄ menu), which stays at the top while the page
-// scrolls; one line of the connected ones (ConnectorRow); and one row of Discover (DiscoverCard). A listed service's or a
+// scrolls; one line of the connected ones (ConnectorRow); and Discover's grid of tiles (DiscoverGrid). A listed service's or a
 // connection's page is ConnectionPage.tsx.
-import { Check, Loader2, Plus, Search } from 'lucide-react'
+import { Check, Loader2, Plus, Search, Settings } from 'lucide-react'
 import clsx from 'clsx'
 import { useId, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
@@ -10,12 +10,15 @@ import type { Integration } from '@mycel/shared/api'
 import { connectorLogo, type Connector } from '../../lib/connectors'
 import { isConnectionIcon } from '../../lib/connectionLogo'
 import { desktop } from '../../lib/desktop'
-import { useT } from '../../i18n'
+import { formatDate } from '../../lib/format'
+import { useLocale, useT } from '../../i18n'
 import { ConnectionRow, connectionLogo } from './ConnectionRow'
 import { RoomAppEntry } from './RoomAppEntry'
+import { CatalogPicker, type CatalogItem } from '../catalog/CatalogPicker'
 import { useFreeRoam } from '../../store/demo'
 import { Button, IconButton, StickyHeader, inputCls, useMediaQuery } from '../ui'
 import { SplitAction, type AddMenuItem } from '../PageActions'
+import { Tooltip } from '../Tooltip'
 
 // the split button (Add ⌄, a connector's Connect ⌄) is every page's now (components/PageActions.tsx)
 export { SplitAction, type AddMenuItem } from '../PageActions'
@@ -23,23 +26,26 @@ export { SplitAction, type AddMenuItem } from '../PageActions'
 /** `onAdd`: this person may add a connection by its address (owners and admins; without it no Add button, and a
  * member adds from Discover). `moreAdd`: other ways to add (Admin: ask a member to connect), in a small menu next to
  * Add connection. */
-export function ConnectorsHeader({ title, query, onQuery, onAdd, moreAdd }: {
+export function ConnectorsHeader({ title, query, onQuery, onAdd, moreAdd, noSearch }: {
   title: string
   query: string
   onQuery: (q: string) => void
   onAdd?: () => void
   moreAdd?: AddMenuItem[]
+  /** a page where searching the list does nothing (Admin's CLI tools pages): no search box, and on a phone, whose bar
+   * names the page, no header row at all */
+  noSearch?: boolean
 }) {
   const t = useT()
   return (
-    <StickyHeader className="-mt-3 mb-2 flex flex-wrap items-center gap-x-4 gap-y-3 py-3" testId="connectors-header">
+    <StickyHeader className={`-mt-3 mb-2 flex flex-wrap items-center gap-x-4 gap-y-3 py-3 ${noSearch ? 'max-md:hidden' : ''}`} testId="connectors-header">
       {/* a phone: the bar above says the name (Admin's and Settings' phone bar), so only the search row stays here */}
       <h2 className="text-title font-semibold tracking-tight max-md:sr-only">{title}</h2>
       <div className="flex w-full items-center gap-2 sm:ml-auto sm:w-auto">
-        <div className="relative min-w-0 flex-1 sm:w-52 sm:flex-none">
+        {!noSearch && <div className="relative min-w-0 flex-1 sm:w-52 sm:flex-none">
           <Search size={15} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-faint" aria-hidden />
-          <input type="search" value={query} onChange={(e) => onQuery(e.target.value)} placeholder={t('integrations.search')} aria-label={t('integrations.search')} className={`${inputCls} pl-9`} data-testid="connector-search" />
-        </div>
+          <input type="search" value={query} onChange={(e) => onQuery(e.target.value)} placeholder={t('catalog.search')} aria-label={t('catalog.search')} className={`${inputCls} pl-9`} data-testid="connector-search" />
+        </div>}
         {onAdd && (moreAdd?.length ? (
           <SplitAction label={t('integrations.add')} icon={<Plus size={15} aria-hidden />} onPrimary={onAdd} items={moreAdd} testId="integration-add" menuLabel={t('integrations.addMore')} />
         ) : (
@@ -96,28 +102,42 @@ export interface DiscoverItem { id: string; name: string; line: string; logo: st
   /** off, with this short line on its right for everyone (why it cannot be connected now, or "Ask admin to add it") */
   offLine?: string; onOpen: () => void; onAdd: () => void }
 
-/** One Discover row: logo, name, one line, and one + on the right (for one the team has not set up yet: an owner or
- * admin "Set up", a member "Not set up yet" or "Asked"). The row opens its page. `linkState`: the history state "Set up"
- * carries to Admin (opened from the welcome steps: their way back, onboarding/SetupReturn.tsx). */
-export function DiscoverCard({ c, admin, linkState }: { c: DiscoverItem; admin: boolean; linkState?: unknown }) {
+/** Discover (Connectors' and Admin › Connectors'): the shared catalog grid (components/catalog/CatalogPicker.tsx,
+ * docs/decisions/20261212-catalog-picker-grid.md). A tile: logo, name and one line (what it is), or up to two (why it
+ * cannot be connected now: "아직 설정 안 됨", "요청 보냄"), and one icon-size control at its right: the + that connects
+ * at once, or an owner's or admin's "Set up" (a gear to Admin). A phone's two columns show no control: the tile opens the page, whose
+ * main button is Connect (or Set up), and where "Add to a conversation" is. The tile opens its page, which has the rest (what it does, "Add to a conversation"
+ * for a service with a conversation app). The page's own search filters the cards. `linkState`: the history state "Set
+ * up" carries to Admin (opened from the welcome steps: their way back, onboarding/SetupReturn.tsx). */
+export function DiscoverGrid({ cards, admin, linkState }: { cards: readonly DiscoverItem[]; admin: boolean; linkState?: unknown }) {
   const t = useT()
-  return (
-    <ConnectionRow testId="connector-card" data={{ 'data-id': c.id, 'data-state': c.state }} className="border-b border-line" onOpen={c.onOpen} openTestId="connector-open"
-      logo={<LogoTile src={c.logo} className={connectionLogo} />} name={c.name} line={c.line}
-      // a listed service with a conversation app (Sentry, Notion, ...): "Add to a conversation" under it
-      children={<RoomAppEntry catalogId={c.id} />}
-      end={c.state === 'off' && c.offLine ? (
-        <span className="max-w-28 text-right text-xs text-faint" data-testid="connector-off">{c.offLine}</span>
-      ) : c.state === 'off' && (!admin || c.noSetUp) ? (
-        <span className="max-w-28 text-right text-xs text-faint" data-testid="connector-off">{t(c.asked ? 'serviceRequest.asked' : c.noSetUp ? 'drive.notReadyShort' : 'gapps.off.notSetUp')}</span>
-      ) : c.state === 'off' ? (
-        <Link to={c.setUpTo ?? '/admin/connectors'} state={linkState} className="touch-hit rounded-lg px-2 py-1 text-xs font-medium text-muted hover:bg-hover hover:text-ink max-md:inline-flex max-md:min-h-11 max-md:items-center" data-testid="connector-set-up">{t('connectors.setUp')}</Link>
-      ) : (
+  const items: CatalogItem[] = cards.map((c) => {
+    const off = c.state === 'off'
+    const offLine = !off ? null : c.offLine ?? (!admin || c.noSetUp ? t(c.asked ? 'serviceRequest.asked' : c.noSetUp ? 'drive.notReadyShort' : 'gapps.off.notSetUp') : null)
+    return {
+      id: c.id,
+      name: c.name,
+      icon: <LogoTile src={c.logo} className="size-7 rounded-lg p-1" />,
+      line: offLine ?? c.line,
+      lineTestId: offLine ? 'connector-off' : undefined,
+      // why it cannot be connected: read whole (two lines), not only on hover
+      lineWrap: !!offLine,
+      testId: 'connector-open',
+      cardTestId: 'connector-card',
+      cardData: { 'data-id': c.id, 'data-state': c.state },
+      action: off ? (offLine ? undefined : (
+        // icon-size, as the + (QA 0.50.0 walk: the word "설정하기" took the tile's line); its words are its label and tooltip
+        <Tooltip label={t('connectors.setUp')}>
+          <Link to={c.setUpTo ?? '/admin/connectors'} state={linkState} aria-label={t('connectors.setUp')} className="touch-hit inline-flex size-8 items-center justify-center rounded-full border border-line text-muted hover:bg-hover hover:text-ink" data-testid="connector-set-up"><Settings size={16} aria-hidden /></Link>
+        </Tooltip>
+      )) : (
         <IconButton label={t('integrations.discover.add', { name: c.name })} className="rounded-full border border-line" onClick={c.onAdd} data-testid="connector-add">
           <Plus size={16} aria-hidden />
         </IconButton>
-      )} />
-  )
+      ),
+    }
+  })
+  return <CatalogPicker testId="connector-list" searchable={false} items={items} searchLabel={t('connectors.discover')} onPick={(id) => cards.find((c) => c.id === id)?.onOpen()} />
 }
 
 /** A service's logo. On white in both themes, like the logo pages of most of them: they are drawn for a light background. */
@@ -130,6 +150,23 @@ export function InitialTile({ name, className }: { name: string; className?: str
   return <span className={`flex shrink-0 items-center justify-center rounded-xl border border-line bg-subtle text-base font-semibold text-muted ${className ?? 'size-10'}`} aria-hidden>{name.trim().charAt(0).toUpperCase() || '?'}</span>
 }
 
+/** Two connections in one list with the same name (two "Higgsfield"): each gets one short line under its name, so they
+ * are told apart and the right one is opened or deleted. The account the service named, else how it connects (with a sign-in or a key)
+ * and the day it was added. undefined for a name said once. A plain function: a list may be drawn inside a render callback. */
+export function twinLines(list: readonly Pick<Integration, 'name'>[], t: ReturnType<typeof useT>, locale: ReturnType<typeof useLocale>) {
+  const key = (n: string) => n.trim().toLocaleLowerCase()
+  const seen = new Map<string, number>()
+  for (const i of list) seen.set(key(i.name), (seen.get(key(i.name)) ?? 0) + 1)
+  return (i: Pick<Integration, 'name' | 'kind' | 'auth' | 'account' | 'createdAt'>): string | undefined => {
+    if ((seen.get(key(i.name)) ?? 0) < 2) return undefined
+    if (i.account) return i.account
+    const added = t('connectors.addedOn', { date: formatDate(i.createdAt, locale) })
+    // a program, or a service with no sign-in: only the day (never "None · Added …")
+    if (i.kind === 'local' || i.auth === 'none') return added
+    return `${t(i.auth === 'oauth' ? 'integrations.auth.oauth' : 'integrations.auth.key')} · ${added}`
+  }
+}
+
 /** What one row of "Your connectors" says on its right: one status or one button, nothing else. `off`: set up and
  * turned off (Admin › Connected apps › Slack); `connecting`: on and not connected yet (Slack, lib/slackState.ts). */
 export type RowStatus = 'connected' | 'on' | 'off' | 'connecting' | 'signin' | 'reconnect' | 'attention' | 'elsewhere' | 'unconfirmed' | 'connect'
@@ -137,8 +174,10 @@ export type RowStatus = 'connected' | 'on' | 'off' | 'connecting' | 'signin' | '
 /** One row of Connectors' "Your connectors", like Claude's list: logo, name (a small "Team" label for what the team
  * provides) and one status on the right. The row opens the connector's page, where everything else is (switches,
  * errors, "Run without asking", disconnect). `onConnect`: the Connect button (a team template not connected yet). */
-export function ConnectorRow({ id, catalogId, logo, name, team, note, status, onOpen, onConnect, testId = 'connected-app' }: {
+export function ConnectorRow({ id, catalogId, logo, name, team, line, note, status, onOpen, onConnect, testId = 'connected-app' }: {
   id: string
+  /** one short line under the name: what tells it apart from another row of the same name (twinLines) */
+  line?: string
   /** the listed service it is (lib/connectors.ts connectorFor): one with a conversation app gets "Get updates in a
    * conversation" under the row (RoomAppEntry) */
   catalogId?: string | null
@@ -162,7 +201,7 @@ export function ConnectorRow({ id, catalogId, logo, name, team, note, status, on
   if (freeRoam && status !== 'connected' && status !== 'on') return null
   return (
     <ConnectionRow testId={testId} data={{ 'data-id': id, 'data-state': status }} className="border-b border-line last:border-b-0" onOpen={freeRoam ? undefined : onOpen} openTestId="connector-row-open"
-      logo={logo ? <LogoTile src={logo} className={connectionLogo} /> : <InitialTile name={name} className={connectionLogo} />} name={name}
+      logo={logo ? <LogoTile src={logo} className={connectionLogo} /> : <InitialTile name={name} className={connectionLogo} />} name={name} line={line}
       badge={team && <span className="shrink-0 rounded-full border border-line px-1.5 text-micro text-muted" data-testid="connector-row-team">{t('connectors.team')}</span>}
       children={freeRoam ? undefined : <RoomAppEntry catalogId={catalogId} />}
       more={phone && note ? <span className="mt-1 flex">{note}</span> : undefined}

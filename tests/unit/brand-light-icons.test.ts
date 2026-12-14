@@ -6,7 +6,7 @@ import { afterEach, expect, test } from 'bun:test'
 import fs from 'node:fs'
 import path from 'node:path'
 import appConfig from '../../mobile/app.config'
-import { decodePng } from '../../server/src/intro-deck/png'
+import { decodePng } from '../../server/src/artifacts/engine/png'
 
 const root = path.resolve(import.meta.dir, '../..')
 const mobileRoot = path.join(root, 'mobile')

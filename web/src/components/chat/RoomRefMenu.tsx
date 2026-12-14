@@ -8,8 +8,10 @@ import clsx from 'clsx'
 import { Fragment, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
 import { PRODUCT_NAMED_AFTER_AI, roomRefParts, roomRefTitle, type Room } from '@mycel/shared/api'
 import { useT } from '../../i18n'
-import { deleteToken, insertRoomRef, keepPicked, matchRooms, roomMenuWanted, roomRefAt, tokenRanges, toWire, type PickedRoom, type TokenRange } from '../../lib/roomRefs'
+import { deleteToken, insertRoomRef, keepPicked, matchRooms, roomMenuWanted, roomRefAt, tokenRanges, toWire, type PickedRoom } from '../../lib/roomRefs'
 import { useRooms } from '../../store/rooms'
+import { roomsOffered } from '../../lib/rooms'
+import { useRoomsHidden } from '../../lib/teamChat'
 import { RoomIcon, useRoomTitle } from '../rooms/RoomIcon'
 import { scrollToShow } from './SkillMenu'
 
@@ -32,7 +34,9 @@ export function useRoomRefMenu({ text, setText, input, initial = [], enabled = t
   const wanted = roomMenuWanted({ enabled, at, closedFor, text })
   // the rooms are the 대화 list's (store/rooms.ts); read once when "#" is typed before it ever loaded
   useEffect(() => { if (wanted && !rooms.length) void loadRooms().catch(() => {}) }, [wanted, rooms.length, loadRooms])
-  const hits = useMemo(() => (wanted ? matchRooms(rooms, at!.query, title, 50) : []), [wanted, rooms, at, title])
+  // while the team hides its general rooms and DMs (lib/teamChat.ts): a project's own rooms only, as ShareToRoom
+  const roomsHidden = useRoomsHidden()
+  const hits = useMemo(() => (wanted ? matchRooms(roomsOffered(rooms, roomsHidden), at!.query, title, 50) : []), [wanted, rooms, at, title, roomsHidden])
   const open = hits.length > 0
   const ranges = useMemo(() => tokenRanges(text, picked), [text, picked])
   useEffect(() => setActive(0), [at?.start, at?.query])
@@ -186,31 +190,13 @@ export function RoomOptionLabel({ room, end }: { room: Room; end?: ReactNode }) 
   )
 }
 
-/** The tokens as the box shows them: a layer behind the text box with the same text, the tokens marked (the box's own
- * text is then transparent; its caret and a see-through selection stay). Same padding, size and wrapping as the box. */
-export function TokenLayer({ text, ranges, className, scrollTop }: { text: string; ranges: readonly Pick<TokenRange, 'start' | 'end'>[]; className: string; scrollTop: number }) {
-  const ref = useRef<HTMLDivElement>(null)
-  useEffect(() => { if (ref.current) ref.current.scrollTop = scrollTop }, [scrollTop, text])
-  const parts: { s: string; token: boolean }[] = []
-  let at = 0
-  for (const r of ranges) { if (r.start > at) parts.push({ s: text.slice(at, r.start), token: false }); parts.push({ s: text.slice(r.start, r.end), token: true }); at = r.end }
-  parts.push({ s: text.slice(at), token: false })
-  return (
-    <div ref={ref} aria-hidden className={clsx('pointer-events-none absolute inset-0 overflow-hidden whitespace-pre-wrap text-ink [overflow-wrap:break-word] [scrollbar-gutter:stable]', className)} data-testid="room-ref-layer">
-      {parts.map((p, i) => (p.token
-        // no padding or weight of its own: the glyphs must stand exactly where the box's own (transparent) ones are
-        ? <span key={i} className="rounded-[4px] bg-accent-soft text-accent-text shadow-[0_0_0_2px_var(--c-accent-soft)]" data-testid="room-ref-token">{p.s}</span>
-        : <Fragment key={i}>{p.s}</Fragment>))}
-      {/* a last empty line still takes its height */}
-      {text.endsWith('\n') ? '​' : null}
-    </div>
-  )
-}
+/** A "#" room's token in the box (TokenTextarea's tokenClass) and in a sent message (RoomRefChip): one look */
+export const ROOM_TOKEN_CLASS = 'rounded-[4px] bg-accent-soft text-accent-text shadow-[0_0_0_2px_var(--c-accent-soft)]'
 
 /** A room a sent message names ("#마케팅"), in the message: the same look as the box's token. */
 export function RoomRefChip({ title }: { title: string }) {
   const t = useT()
-  return <span className="rounded-[4px] bg-accent-soft text-accent-text shadow-[0_0_0_2px_var(--c-accent-soft)] [overflow-wrap:anywhere]" title={t('composer.roomChip', { name: title })} data-testid="room-ref-chip">#{title}</span>
+  return <span className={clsx(ROOM_TOKEN_CLASS, '[overflow-wrap:anywhere]')} title={t('composer.roomChip', { name: title })} data-testid="room-ref-chip">#{title}</span>
 }
 
 /** A sent text with its "#" room tokens as chips ("#마케팅"), the rest as it was typed. */

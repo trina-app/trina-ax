@@ -5,7 +5,7 @@ import { TEAM_NAME_MAX, teamNameProblem } from '@mycel/shared/cloud-protocol/tea
 test('plain text: kept up to 60 characters, cut after', () => {
   expect(capTeamName('A'.repeat(60))).toBe('A'.repeat(60))
   expect(capTeamName('A'.repeat(75))).toBe('A'.repeat(60))
-  expect(capTeamName('포텐랩')).toBe('포텐랩')
+  expect(capTeamName('트리나')).toBe('트리나')
 })
 
 test('emoji count one each, not two: 60 emoji stay, a 61st is cut, no split pair', () => {

@@ -103,14 +103,14 @@ describe('the card', () => {
     const chat = await chatOf()
     const asked: Asked[] = []
     await gate(chat, 'https://first.example/page', person('allow', asked))
-    expect(values(asked[0])).toEqual(['allow', 'site', ALL_SITES_ANSWER, 'deny'])
+    expect(values(asked[0])).toEqual(['site', 'allow', ALL_SITES_ANSWER, 'deny'])
     expect(asked[0]!.options![2]!.label).toBe('Allow all websites')
     // re-QA 12-03 #18: a short card like the others: the question is one sentence and the address, the four choices are
     // buttons, and what each "always" covers is one sentence in the line under them, the risk sentence included
     // re-QA 12-03 #18: a short card like the others: the question is one sentence, the address and the one risk line
     // (in the question, so every app that answers the card shows it, the Chrome side panel too), the four choices are
     // buttons, and what "always allow this site" covers is the one line under them
-    expect(asked[0]!.question).toBe(`The AI wants to open a new address. Check that it holds none of your information.\n\nhttps://first.example/page\n\nAllow all websites: ${WEB_ALLOW_ALL_RISK.en}`)
+    expect(asked[0]!.question).toBe(`The AI wants to open this page.\n\nhttps://first.example/page\n\nAllow all websites: ${WEB_ALLOW_ALL_RISK.en}`)
     expect(asked[0]!.extra?.buttons).toBe(true)
     expect(asked[0]!.extra?.note).toBe('Always allow: other pages on first.example open without asking in all your chats. Remove it in Settings › Allowed for Trina.')
     expect(asked[0]!.question).not.toMatch(/token/i)
@@ -126,7 +126,7 @@ describe('the card', () => {
       updateTeamSettings(db(), { browserAllowAll: true, webAllowAll: true, ...s })
       const none: Asked[] = []
       await gate(chat, `https://off-${JSON.stringify(s).length}.example/`, person('allow', none))
-      expect(values(none[0])).toEqual(['allow', 'site', 'deny'])
+      expect(values(none[0])).toEqual(['site', 'allow', 'deny'])
     }
   })
 
@@ -235,9 +235,10 @@ describe('with the switch on', () => {
     expect(typed).toEqual([])
     const asked: Asked[] = []
     expect(await gate(chat, 'https://found.example/', person(ALL_SITES_ANSWER, asked), { egressKnown: false })).toBe('confirmed')
-    expect(asked[0]!.question).toContain("isn't a device on your network")
-    // no "this site in this conversation" (①b stays off while the address is unknown), "Allow all websites" offered
-    expect(values(asked[0])).toEqual(['allow', ALL_SITES_ANSWER, 'deny'])
+    // (an address with a site name: the page card with its usual answers, docs/decisions/
+    // 20261210-asks-person-already-asked.md; the exit-address card is for addresses without a site name)
+    expect(asked[0]!.question).toContain('The AI wants to open this page.')
+    expect(values(asked[0])).toEqual(['site', 'allow', ALL_SITES_ANSWER, 'deny'])
     expect(webAllowAll(db(), 'alice')).toBe(true)
     const later: Asked[] = []
     expect(await gate(chat, 'https://other-plain.example/news', person(null, later), { egressKnown: false })).toBe('all')
@@ -363,7 +364,7 @@ describe('only the person turns it on', () => {
     // the real card of a plain address offers it on the first card; the person's pick turns it on
     const r3 = await send(fake({ tool: 'web_fetch', args: { url: 'https://real-card.example/a' } }, { tool: 'web_fetch', args: { url: 'https://after-card.example/b' } }, { say: 'done' }))
     const real = await alice.next('turn.request', (f) => f.data.turnId === r3.turnId, 20_000)
-    expect(req(real).options!.map((o) => o.value)).toEqual(['allow', 'site', ALL_SITES_ANSWER, 'deny'])
+    expect(req(real).options!.map((o) => o.value)).toEqual(['site', 'allow', ALL_SITES_ANSWER, 'deny'])
     expect(req(real).question).toContain(WEB_ALLOW_ALL_RISK.en)
     expect((real.data.request as { buttons?: boolean; row?: boolean })).toMatchObject({ buttons: true, row: true })
     await h.api('alice').call(API.answerTurn, { params: { id: r3.turnId }, body: { kind: 'ask_user', requestId: real.data.request.requestId, answer: ALL_SITES_ANSWER } })

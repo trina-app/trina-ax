@@ -444,7 +444,7 @@ describe('Ask Trina with the typed text (docs/decisions/20261130-past-chat-searc
 
 // re-QA 12-03 #59: 전체 showed 5 기록 rows of 15 and no way to the rest
 describe('기록 on 전체: the first few, then a row to all of them', () => {
-  test('more than HISTORY_FEW: a "show all" row opens the 기록 tab with every chat found', async () => {
+  test('more than HISTORY_FEW: a "show all" row opens the 채팅 tab with every chat found', async () => {
     const { v, input } = await openPalette()
     await v.type(input, '보고서')
     const section = await v.until(() => v.find('search-section-chats'), 'the chats of 보고서')
@@ -466,5 +466,45 @@ describe('기록 on 전체: the first few, then a row to all of them', () => {
     await v.settle(100)
     expect([...rowsIn(section)].map((r) => r.getAttribute('data-key'))).not.toContain('chats:more')
     await v.unmount()
+  })
+})
+
+describe('the tabs (docs/decisions/20261209-simple-member-ui.md)', () => {
+  test('no 예약 작업 tab: scheduled tasks are in More', async () => {
+    const { v } = await openPalette()
+    await v.until(() => v.find('search-tab-all'), 'the tabs')
+    expect(v.find('search-tab-scheduled')).toBeNull()
+    expect(v.find('search-tab-rooms')).not.toBeNull()
+    await v.unmount()
+  })
+  test('the team hides its general rooms and DMs: the rooms type stays; a project room is found, a general room and its messages are not; a person opens their card', async () => {
+    const PROJ = room({ kind: 'group', name: '견적 프로젝트방', projectRoom: true, activityAt: at(-1) } as never)
+    useRooms.setState({ rooms: [TEAM, DM, PROJ], loaded: true })
+    useSession.setState({ status: { kind: 'signed-in', me: { ...me, team: { ...me.team, teamChat: 'hidden' } } } } as never)
+    try {
+      const { v, input } = await openPalette()
+      await v.until(() => v.find('search-tab-all'), 'the tabs')
+      expect(v.find('search-tab-rooms')).not.toBeNull()
+      await v.type(input, '견적')
+      const section = await v.until(() => v.find('search-section-people'), 'the project room')
+      expect(section.textContent).toContain('견적 프로젝트방')
+      // the general room "견적 요청" and its messages (the server's hits are in it) are not shown
+      expect(section.textContent).not.toContain('견적 요청')
+      await v.settle(300)
+      expect(v.find('search-section-messages')).toBeNull()
+      await v.unmount()
+      // a person (their DM is not listed): the row opens their card, with no Message, never the new-DM picker
+      const again = await openPalette()
+      await again.v.type(again.input, 'ben')
+      const people = await again.v.until(() => again.v.find('search-section-people'), 'Ben')
+      await again.v.click(rowsIn(people)[0]!)
+      await again.v.until(() => again.v.find('person-card'), 'the card')
+      expect(again.v.get('person-card-name').textContent).toBe(BEN.name)
+      expect(again.v.find('person-card-message')).toBeNull()
+      expect(again.v.find('picker-count')).toBeNull()
+      await again.v.unmount()
+    } finally {
+      useSession.setState({ status: { kind: 'signed-in', me } } as never)
+    }
   })
 })

@@ -205,7 +205,8 @@ export interface TurnToolProvider {
   name: string
   /** `seen`: outside content the prompt itself carries (a Slack thread asked from): put in the chat's read scope and
    * marked as outside content by the turn once its session starts (chat/turn.ts) */
-  build(t: { userId: string; chatId: string; turnId: string; browser: boolean; desktop?: boolean; scheduled: boolean; shared?: SharedConnections }): { tools: TurnTool[]; prompt?: string | null; context?: string | null; seen?: import('./chat/read-scope').ReadSource[] }
+  build(t: { userId: string; chatId: string; turnId: string; browser: boolean; desktop?: boolean; scheduled: boolean; shared?: SharedConnections; /** auto mode approves a card of this kind for this call now and
+   * records it (chat/always-allow.ts autoAllow). Absent: never */ auto?: (kind: import('@mycel/shared/api').AutoKind, call?: { floorFree: boolean }) => boolean }): { tools: TurnTool[]; prompt?: string | null; context?: string | null; seen?: import('./chat/read-scope').ReadSource[] }
 }
 
 /**
@@ -220,6 +221,10 @@ export interface SharedConnections {
   audience(): string[]
   /** someone who sees the chat now is a guest: no team connection is offered or run (guests have connectors off) */
   guestHere(): boolean
+  /** only the asker wrote in this chat and no guest is in it (chat/solo-chat.ts; docs/decisions/
+   * 20261210-solo-project-chat-private-rules.md): changes at a service follow the private-chat rules (the connection's
+   * own rule, Always, the explicit-ask skip, an earlier yes), and no notice comes before a call. Absent: never */
+  solo?(): boolean
   /** Before a call: the people who see the chat but could not see what `sources` hold get the asker's card first (Allow
    * once / Always allow / "<connector> 전체 항상 허용" / Cancel; only the asker sees it), and what the call brings in joins
    * the answer's read record. `key`: the connection as it is now (version and account): "Allow" holds for that only. `bind`:

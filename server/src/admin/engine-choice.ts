@@ -131,7 +131,8 @@ const checkModel = (model: string | null | undefined) => {
 const notAllowed = (locale: Locale): never => fail('forbidden', tr('engineChoiceNotAllowed', locale), { params: { reason: 'engine_choice_not_allowed' } })
 /** An engine that is off: the owner and admins are told where to turn it on when it is the switch in Admin that is off
  * (not an engine this installation lacks, or the API engine without its settings), everyone else to pick another. */
-const engineOff = (ctx: Ctx, locale: Locale, p: Person, id: EngineId): never => {
+/** The "engine is off" refusal (also chat/send-gates.ts: the server's continue on an engine nobody may use now) */
+export const engineOff = (ctx: Ctx, locale: Locale, p: Person, id: EngineId): never => {
   const admin = (p.role === 'owner' || p.role === 'admin') && !enginesEnabled(ctx.db)[id]
   return fail('conflict', tr(admin ? 'engineOffAdmin' : 'engineOff', locale), { params: { reason: 'engine_off' } })
 }

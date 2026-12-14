@@ -12,6 +12,7 @@
 //   ways), so the button is never one that fails. Anyone else (an account that is gone, the AI, an app) has no card:
 //   `PersonButton` draws its children as they were.
 // - Yourself: no Message; "Edit profile" (Settings › Profile) in its place.
+import { useRoomsHidden } from '../lib/teamChat'
 import clsx from 'clsx'
 import { useRef, type MouseEvent, type PointerEvent, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
@@ -26,10 +27,10 @@ import { useMe } from '../store/session'
 import { useStatusOf } from '../store/statusMessages'
 import { toast } from '../store/ui'
 import { GuestTag } from './GuestTag'
-import { PresenceFace, PresenceText } from './Presence'
 import { MenuButton } from './rooms/MenuButton'
 import { useStatusWords } from './StatusMessage'
 import { Button } from './ui'
+import { Avatar } from './Avatar'
 
 /** Where the person shows: a photo, a name over a message, a name in a sentence (an @mention), or a list's row (the
  * whole row opens the card: the row's <li> must be `relative`). */
@@ -107,13 +108,16 @@ export function PersonButton({ user, look, className, boxClassName, onGo, childr
   )
 }
 
-/** The card itself, inside the menu: who it is, then the one thing to do. */
-function PersonCard({ person, close, onGo }: { person: Person; close: () => void; onGo?: () => void }) {
+/** The card itself, inside the menu (or ⌘K's dialog while the team hides its rooms): who it is, then the one thing to
+ * do. */
+export function PersonCard({ person, close, onGo }: { person: Person; close: () => void; onGo?: () => void }) {
   const t = useT()
   const locale = useLocale()
   const navigate = useNavigate()
   const me = useMe()
   const self = me?.user.id === person.id
+  // no Message while the team hides its chat rooms (lib/teamChat.ts): a DM that exists still opens from its notice in 알림
+  const roomsHidden = useRoomsHidden()
   const status = useStatusOf(person.id)
   const words = useStatusWords()
   const message = async () => {
@@ -134,14 +138,13 @@ function PersonCard({ person, close, onGo }: { person: Person; close: () => void
   }
   return (
     <div className="flex flex-col gap-3 p-2 md:w-72 max-md:px-3 max-md:pt-2 max-md:pb-1" data-testid="person-card" data-person={person.id}>
-      <div className="flex items-center gap-3 [--presence-bg:var(--c-surface)]">
-        <PresenceFace user={person} size={56} />
+      <div className="flex items-center gap-3">
+        <Avatar user={person} size={56} />
         <div className="min-w-0 flex-1">
           <p className="flex flex-wrap items-center gap-x-1.5 text-base">
             <span className="line-clamp-2 min-w-0 font-semibold break-words text-ink" data-testid="person-card-name">{person.name}</span>
             {personIsGuest(person) && <GuestTag />}
             {self && <span className="shrink-0 text-meta text-faint">{t('rooms.you')}</span>}
-            <PresenceText userId={person.id} offline />
           </p>
           {person.title && <p className="line-clamp-2 text-sm break-words text-muted" data-testid="person-card-title">{person.title}</p>}
           {status && <p className="truncate text-sm text-muted" data-testid="person-card-status">{status.text ? `${status.emoji} ${words(status)}` : words(status) === status.emoji ? status.emoji : `${status.emoji} ${words(status)}`}</p>}
@@ -151,7 +154,7 @@ function PersonCard({ person, close, onGo }: { person: Person; close: () => void
         <Button role="menuitem" className="w-full" onClick={profile} data-testid="person-card-profile">
           {t('person.editProfile')}
         </Button>
-      ) : (
+      ) : roomsHidden ? null : (
         <Button role="menuitem" variant="primary" className="w-full" onClick={() => void message()} data-testid="person-card-message">
           {t('person.message')}
         </Button>

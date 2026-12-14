@@ -1,16 +1,15 @@
-// 활동 beside the rail (docs/AGENTS/plan/20261112-1839-nav-rail.md §2.1, phase P3), with the server's `navRail` switch
-// on: the one Activity (docs/decisions/20261126-one-activity.md, 20261127-activity-lean.md): every notice on the left
-// (GET /api/notifications, no only=), one line of filters 전체 · 멘션 · 스레드 · "⋯" (DM · 트리나 · 요청, 요청 for the owner
-// and admins only; a pick from it shows as its own chip), newest first, the 안 읽음 switch, the rail's 활동 number the same
-// as the list's unread rows; a notice opens on the right while 활동 stays lit; one with no page of its own opens as
-// itself; a mention opens its room with 활동 lit; an old ?tab=mentions or ?in=chats link picks its filter.
+// 알림 beside the rail (활동 before; docs/decisions/20261209-simple-member-ui-2.md), with the server's `navRail` switch
+// on: every notice on the left (GET /api/notifications, no only=), under its day (오늘, 어제, a date), newest first; two
+// filters 전체 · 나를 부른 것 (no "⋯", no 안 읽음 switch); the rail's number counts the unread rows of 나를 부른 것
+// (mentions of me, Trina's answers to my asks), a dot for any other unread row; a notice opens on the right while 알림
+// stays lit; one with no page of its own opens as itself; a mention opens its room with 알림 lit; an old ?tab= link
+// picks the nearest filter.
 import { expect, test, type Page } from '@playwright/test'
-import { CSRF_HEADER } from '@mycel/shared/api'
+import { activityTabHas, CSRF_HEADER } from '@mycel/shared/api'
 import { navRail, openRail, reset, signIn } from './helpers'
-import { DICTS, translate } from '../../src/i18n'
+import { DICTS } from '../../src/i18n'
 
 const t = DICTS.ko
-const tr = (key: 'activity.chip.trinaDid', params: Record<string, string>) => translate('ko', key, params)
 const MEMBER = { username: 'bob', password: 'bob password 1' }
 const id = (n: number) => `019a5f00-0000-7000-8000-${String(n).padStart(12, '0')}`
 const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString()
@@ -37,7 +36,9 @@ async function routeNotices(page: Page, items: Item[]) {
     const url = new URL(route.request().url())
     asked.push(url.searchParams.get('only') ?? '')
     const unread = items.filter((x) => !x.readAt).length
-    return route.fulfill({ json: { items: url.searchParams.get('only') === 'rooms' ? [] : items, nextCursor: null, unreadCount: unread, roomUnreadCount: 0, noticeUnreadCount: unread } })
+    // 나를 부른 것: a mention of me, or Trina's answer to my ask (shared activityTabHas)
+    const calls = items.filter((x) => !x.readAt && activityTabHas(x as never, 'calls')).length
+    return route.fulfill({ json: { items: url.searchParams.get('only') === 'rooms' ? [] : items, nextCursor: null, unreadCount: unread, callsUnreadCount: calls, roomUnreadCount: 0, noticeUnreadCount: unread } })
   })
   await page.route(/\/api\/notifications\/[^/]+\/read$/, (route) => {
     const item = items.find((x) => route.request().url().includes(String(x.id)))!
@@ -63,21 +64,18 @@ async function start(page: Page, who?: typeof MEMBER) {
 /** where the two-notices test saves its 1440 and 390 shots (none unless set) */
 const SHOTS = process.env.SHOTS_DIR
 const rows = (page: Page) => page.getByTestId('activity-panel').getByTestId('activity-panel-row')
-/** the filters on the line, by their test ids ("more": the "⋯") */
+/** the filters on the line, by their test ids */
 const line = (page: Page) => page.getByTestId('activity-panel-chips').locator('button[data-testid^="activity-chip-"]').evaluateAll((els) => els.map((e) => String(e.getAttribute('data-testid')).replace('activity-chip-', '')))
-/** a filter of the "⋯" menu */
-async function pickMore(page: Page, chip: string) {
-  await page.getByTestId('activity-chip-more').click()
-  await page.getByTestId(`activity-more-${chip}`).click()
-}
 
-test('owner: the notices on the left, newest first; 전체 · 멘션 · 스레드 · ⋯ (DM · 트리나 · 요청); the rail\'s number is the list\'s', async ({ page }) => {
+test('owner: the notices on the left, newest first; 전체 · 나를 부른 것; the rail\'s number counts what calls me', async ({ page }) => {
   const chatId = await start(page)
   const asked = await routeNotices(page, week(chatId))
   await page.reload()
   await page.getByTestId('rail-activity').click()
   await expect(page.getByTestId('activity-panel')).toBeVisible()
   await expect(page.getByTestId('rail-activity')).toHaveAttribute('aria-current', 'page')
+  await expect(page.getByTestId('rail-activity')).toContainText(t['inbox.title'])
+  await expect(page.getByTestId('panel-title')).toHaveText(t['inbox.title'])
   // the list asks for every notice (store/chatMentions.ts reads its conversation rows with only=rooms on its own)
   expect(asked).toContain('')
   expect(asked).not.toContain('notices')
@@ -88,36 +86,51 @@ test('owner: the notices on the left, newest first; 전체 · 멘션 · 스레�
   // no gear in the panel: the empty right side has the settings link
   await expect(page.getByTestId('activity-panel-settings')).toHaveCount(0)
   await expect(page.getByTestId('activity-pick-settings')).toHaveAttribute('href', '/settings/notifications')
-  // the rail says 4, as many as the unread rows
-  await expect(page.getByTestId('rail-activity-mark')).toHaveAttribute('data-n', '4')
+  // four unread rows; the rail says 2: the two scheduled runs (Trina's answers); a sign-in again and a join only dot
   await expect(page.getByTestId('activity-panel-dot')).toHaveCount(4)
-  // the line: 전체 · 멘션 · 스레드 · ⋯, one row; ⋯ holds DM, 트리나 (the scheduled runs) and 요청 (the connection), its dot
-  // for what is unread there
-  await expect.poll(() => line(page)).toEqual(['all', 'mentions', 'threads', 'more'])
-  await expect(page.getByTestId('activity-chip-more-dot')).toHaveCount(1)
-  await page.getByTestId('activity-chip-more').click()
-  await expect(page.getByRole('menu').locator('[data-menu-label]')).toHaveText([t['feed.tab.dms'], tr('activity.chip.trinaDid', { name: '트리나' }), t['activity.chip.requests']])
-  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('rail-activity-mark')).toHaveAttribute('data-n', '2')
+  // two filters, no "⋯", no 안 읽음 switch
+  await expect.poll(() => line(page)).toEqual(['all', 'calls'])
+  await expect(page.getByTestId('activity-chip-calls')).toHaveText(new RegExp(`^${t['feed.tab.calls']}`))
+  await expect(page.getByTestId('activity-chip-more')).toHaveCount(0)
+  await expect(page.getByTestId('activity-panel-unreads')).toHaveCount(0)
+  await expect(page.getByTestId('activity-chip-calls-dot')).toHaveCount(1)
   await expect(page.getByTestId('activity-panel-mark-all')).toBeVisible()
-  await pickMore(page, 'trina')
-  // picked, 트리나 shows as its own chip before "⋯"; "⋯" stays "⋯"
-  await expect.poll(() => line(page)).toEqual(['all', 'mentions', 'threads', 'trina', 'more'])
-  await expect(page.getByTestId('activity-chip-trina')).toHaveAttribute('aria-pressed', 'true')
+  await page.getByTestId('activity-chip-calls').click()
+  await expect(page.getByTestId('activity-chip-calls')).toHaveAttribute('aria-pressed', 'true')
   await expect(rows(page)).toHaveCount(3)
-  // "Mark all as read" is the server's tabs': never under 트리나 or 요청, which the server cannot read alone
-  await expect(page.getByTestId('activity-panel-mark-all')).toHaveCount(0)
   expect(await rows(page).evaluateAll((els) => els.map((e) => e.getAttribute('data-chip')))).toEqual(['trina', 'trina', 'trina'])
-  await pickMore(page, 'requests')
-  await expect(rows(page)).toHaveCount(1)
-  await expect.poll(() => line(page)).toEqual(['all', 'mentions', 'threads', 'requests', 'more'])
-  await expect(rows(page).first()).toHaveAttribute('data-chip', 'requests')
-  // no line to 대화's 멘션·스레드 any more: they are here
-  await expect(page.getByTestId('activity-panel-to-chats')).toHaveCount(0)
+  await expect(page.getByTestId('activity-panel-mark-all')).toBeVisible()
   // nothing picked: the right side says where to look
   await expect(page.getByTestId('activity-pick')).toContainText(t['activity.pick'])
 })
 
-test('a notice opens on the right while 활동 stays lit; it is read; Back and the rail keep 활동', async ({ page }) => {
+test('a mention of me counts; with nothing that calls me, the rail shows a dot; the rows sit under 오늘, 어제 and a date', async ({ page }) => {
+  await start(page)
+  const now = new Date()
+  const noon = (back: number) => new Date(now.getFullYear(), now.getMonth(), now.getDate() - back, 12).toISOString()
+  const items: Item[] = [
+    notice(1, 'room.mention', 1, { link: 'room', room: { id: id(501), kind: 'team', name: '마케팅', from: '김민지', fromId: 'minji', message: id(601), count: 1, people: 1, at: ago(1), reason: 'mention', preview: '@다현 확인 부탁드려요' } }),
+    notice(2, 'team.joined', 0, { createdAt: noon(1), joined: { name: '민준' } }),
+    notice(3, 'team.joined', 0, { createdAt: noon(4), readAt: noon(4), joined: { name: '지아' } }),
+  ]
+  await routeNotices(page, items)
+  await page.reload()
+  await page.getByTestId('rail-activity').click()
+  await expect(rows(page)).toHaveCount(3)
+  await expect(page.getByTestId('rail-activity-mark')).toHaveAttribute('data-n', '1')
+  const days = page.getByTestId('activity-panel-day-label')
+  await expect(days).toHaveCount(3)
+  await expect(days.nth(0)).toHaveText(t['feed.today'])
+  await expect(days.nth(1)).toHaveText(t['sidebar.yesterday'])
+  await expect(page.getByTestId('activity-panel-day').nth(2).getByTestId('activity-panel-row')).toHaveCount(1)
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/notifications-panel-1440.png` })
+  // the mention read: nothing calls me, one join unread: a dot, no number
+  await rows(page).first().click()
+  await expect(page.getByTestId('rail-activity-mark')).toHaveAttribute('data-mark', 'dot')
+})
+
+test('a notice opens on the right while 알림 stays lit; it is read; Back and the rail keep 알림', async ({ page }) => {
   const chatId = await start(page)
   await routeNotices(page, week(chatId))
   await page.reload()
@@ -130,7 +143,8 @@ test('a notice opens on the right while 활동 stays lit; it is read; Back and t
   await expect(page.getByTestId('activity-panel')).toBeVisible()
   await expect(first).toHaveAttribute('aria-current', 'page')
   await expect(first).not.toHaveAttribute('data-unread', '')
-  await expect(page.getByTestId('rail-activity-mark')).toHaveAttribute('data-n', '3')
+  // the run read: one thing still calls me (the other run)
+  await expect(page.getByTestId('rail-activity-mark')).toHaveAttribute('data-n', '1')
   // another place and back: 활동 opens that chat again, still lit
   await page.getByTestId('rail-files').click()
   await expect(page.getByTestId('files-panel')).toBeVisible()
@@ -171,15 +185,12 @@ test('a job\'s notice opens the chat 트리나 showed last: every rail place sti
   }
 })
 
-test('member: no 요청 in "⋯" (it is for the owner and admins)', async ({ page }) => {
+test('member: the same two filters', async ({ page }) => {
   const chatId = await start(page, MEMBER)
   await routeNotices(page, week(chatId))
   await page.reload()
   await page.getByTestId('rail-activity').click()
-  await expect.poll(() => line(page)).toEqual(['all', 'mentions', 'threads', 'more'])
-  await page.getByTestId('activity-chip-more').click()
-  await expect(page.getByRole('menu').locator('[data-menu-label]')).toHaveText([t['feed.tab.dms'], tr('activity.chip.trinaDid', { name: '트리나' })])
-  await expect(page.getByTestId('activity-more-requests')).toHaveCount(0)
+  await expect.poll(() => line(page)).toEqual(['all', 'calls'])
 })
 
 // QA TC-1088: with no notification the right side said both "No notifications yet." and "Pick a notification on the
@@ -199,59 +210,73 @@ test('the right side: no pick hint while the list is empty; with notices, the hi
   await expect(rows(page)).toHaveCount(5)
   await expect(page.getByTestId('activity-pick-hint')).toHaveText(t['activity.pick'])
   await expect(page.getByTestId('activity-pick')).not.toContainText(t['notifications.empty'])
+  // no unread total beside the list (the rail's badge counts what calls me; QA 12-10)
+  items.push(...week(chatId).map((x) => ({ ...x, id: `${x.id}-new`, readAt: null })))
+  await page.reload()
+  await expect(page.getByTestId('activity-pick')).not.toContainText(/unread notification|읽지 않은 알림/)
 })
 
-test('"Mark all as read" reads every notice; an old ?tab=mentions or ?in=chats link picks its chip in 활동', async ({ page }) => {
+test('"Mark all as read" under 나를 부른 것 reads those rows, under 전체 every one; old ?tab= links pick the nearest filter', async ({ page }) => {
   const chatId = await start(page)
   const items = week(chatId)
   await routeNotices(page, items)
-  let body: unknown = null
+  const bodies: unknown[] = []
   await page.route('**/api/notifications/read', (route) => {
-    body = route.request().postDataJSON()
-    for (const x of items) x.readAt ??= new Date().toISOString()
-    return route.fulfill({ json: { read: 4 } })
+    const body = route.request().postDataJSON() as { tab: string }
+    bodies.push(body)
+    for (const x of items) if (body.tab === 'all' || activityTabHas(x as never, 'calls')) x.readAt ??= new Date().toISOString()
+    return route.fulfill({ json: { read: 2 } })
   })
   await page.reload()
   await page.getByTestId('rail-activity').click()
+  await page.getByTestId('activity-chip-calls').click()
   await page.getByTestId('activity-panel-mark-all').click()
+  expect(bodies).toEqual([{ tab: 'calls' }])
+  // what called me is read: the number goes, a dot stays for the two other unread rows
+  await expect(page.getByTestId('rail-activity-mark')).toHaveAttribute('data-mark', 'dot')
+  await expect(page.getByTestId('activity-panel-mark-all')).toHaveCount(0)
+  await page.getByTestId('activity-chip-all').click()
+  await expect(page.getByTestId('activity-panel-dot')).toHaveCount(2)
+  await page.getByTestId('activity-panel-mark-all').click()
+  expect(bodies).toEqual([{ tab: 'calls' }, { tab: 'all' }])
   await expect(page.getByTestId('activity-panel-dot')).toHaveCount(0)
-  expect(body).toEqual({ tab: 'all' })
   await expect(page.getByTestId('rail-activity-mark')).toHaveCount(0)
   await expect(page.getByTestId('activity-panel-mark-all')).toHaveCount(0)
+  // an old link to 멘션: 나를 부른 것
   await page.goto('/activity?tab=mentions')
-  await expect(page).toHaveURL(/\/activity\?tab=mentions$/)
   await expect(page.getByTestId('rail-activity')).toHaveAttribute('aria-current', 'page')
-  await expect(page.getByTestId('activity-chip-mentions')).toHaveAttribute('aria-pressed', 'true')
-  await expect(page.getByTestId('activity-panel-empty')).toHaveText(t['feed.emptyFiltered'])
-  // 대화's old 멘션·스레드 link: the one Activity, its tab kept, never a 404
+  await expect(page.getByTestId('activity-chip-calls')).toHaveAttribute('aria-pressed', 'true')
+  await expect(rows(page)).toHaveCount(3)
+  // 대화's old 멘션·스레드 link and a removed filter: 전체, never a 404
   await page.goto('/activity?in=chats&tab=threads')
   await expect(page).toHaveURL(/\/activity\?tab=threads$/)
-  await expect(page.getByTestId('rail-activity')).toHaveAttribute('aria-current', 'page')
-  await expect(page.getByTestId('activity-chip-threads')).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByTestId('activity-chip-all')).toHaveAttribute('aria-pressed', 'true')
   await page.goto('/activity?in=chats')
   await expect(page).toHaveURL(/\/activity$/)
   await expect(page.getByTestId('activity-panel')).toBeVisible()
-  // DM (in "⋯"): a link still picks it, as its own chip; it says where plain DMs are
-  await page.goto('/activity?tab=dms')
-  await expect(page.getByTestId('activity-chip-dms')).toHaveAttribute('aria-pressed', 'true')
-  await expect.poll(() => line(page)).toEqual(['all', 'mentions', 'threads', 'dms', 'more'])
-  await expect(page.getByTestId('activity-panel-empty')).toHaveText(t['feed.dmsEmpty'])
+  for (const old of ['dms', 'trina', 'requests']) {
+    await page.goto(`/activity?tab=${old}`)
+    await expect(page.getByTestId('activity-chip-all')).toHaveAttribute('aria-pressed', 'true')
+    await expect(rows(page)).toHaveCount(5)
+  }
 })
 
-test('a chip picked after a link stays on Back: the address follows the chip, Back never puts the link\'s chip back', async ({ page }) => {
+test('a filter picked after a link stays on Back: the address follows the filter, Back never puts the link\'s back', async ({ page }) => {
   const chatId = await start(page)
   await routeNotices(page, week(chatId))
-  await page.goto('/activity?tab=threads')
-  await expect(page.getByTestId('activity-chip-threads')).toHaveAttribute('aria-pressed', 'true')
-  await pickMore(page, 'trina')
-  await expect(page).toHaveURL(/\/activity\?tab=trina$/)
-  // a notice opens on the right; Back: 활동 with 트리나 still picked
+  await page.goto('/activity?tab=mentions')
+  await expect(page.getByTestId('activity-chip-calls')).toHaveAttribute('aria-pressed', 'true')
+  await page.getByTestId('activity-chip-all').click()
+  await expect(page).toHaveURL(/\/activity$/)
+  await page.getByTestId('activity-chip-calls').click()
+  await expect(page).toHaveURL(/\/activity\?tab=calls$/)
+  // a notice opens on the right; Back: 알림 with 나를 부른 것 still picked
   await rows(page).first().click()
   await expect(page).toHaveURL(new RegExp(`/c/${chatId}$`))
   await page.goBack()
-  await expect(page).toHaveURL(/\/activity\?tab=trina$/)
-  await expect(page.getByTestId('activity-chip-trina')).toHaveAttribute('aria-pressed', 'true')
-  await expect(page.getByTestId('activity-chip-threads')).toHaveAttribute('aria-pressed', 'false')
+  await expect(page).toHaveURL(/\/activity\?tab=calls$/)
+  await expect(page.getByTestId('activity-chip-calls')).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByTestId('activity-chip-all')).toHaveAttribute('aria-pressed', 'false')
 })
 
 // Two people joined one project: both notices open that project. Only the one opened is selected (a fill, semibold),
@@ -268,13 +293,14 @@ test('two notices to one project: only the one opened is selected, at 1440 and 3
   const two = rows(page)
   await expect(two).toHaveCount(2)
   const text = (i: number) => two.nth(i).getByTestId('activity-panel-text')
-  for (const i of [0, 1]) await expect(text(i)).not.toHaveClass(/font-semibold/)
+  for (const i of [0, 1]) await expect(text(i)).not.toHaveClass(/font-(semibold|medium)/)
   await two.nth(1).click()
   await expect(page).toHaveURL(new RegExp(`/projects/${project}$`))
   await expect(two.nth(1)).toHaveAttribute('aria-current', 'page')
   await expect(two.nth(0)).not.toHaveAttribute('aria-current', 'page')
-  await expect(text(1)).toHaveClass(/font-semibold/)
-  await expect(text(0)).not.toHaveClass(/font-semibold/)
+  // the open row is medium (docs/decisions/20261209-ui-polish-t3-chrome.md), the others read weight
+  await expect(text(1)).toHaveClass(/font-medium/)
+  await expect(text(0)).not.toHaveClass(/font-(semibold|medium)/)
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/activity-one-selected-1440-light.png` })
   // the other one: it alone
   await two.nth(0).click()
@@ -312,93 +338,28 @@ test('two notices to one project: only the one opened is selected, at 1440 and 3
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/activity-one-selected-390-light.png` })
 })
 
-// docs/decisions/20261127-activity-lean.md: 안 읽음 is a switch, off by default, remembered in this browser and the same
-// switch as the phone page's; with nothing unread it says so and offers the whole list again
-test('안 읽음: only the unread rows, remembered over a reload and shared with the phone; all read: "모두 읽었어요." and "모두 보기"', async ({ page }) => {
-  const chatId = await start(page)
-  const items = week(chatId)
-  await routeNotices(page, items)
-  await page.reload()
-  await page.getByTestId('rail-activity').click()
-  const unreads = page.getByTestId('activity-panel-unreads')
-  await expect(unreads).toHaveAttribute('aria-pressed', 'false')
-  await expect(unreads).toHaveText(t['feed.unreads'])
-  await expect(rows(page)).toHaveCount(5)
-  await unreads.click()
-  await expect(rows(page)).toHaveCount(4)
-  // a row read while the list is open stays until the switch is flipped or the list opens again
-  await rows(page).nth(3).click()
-  await expect(page).toHaveURL(/\/activity\?n=/)
-  await expect(rows(page)).toHaveCount(4)
-  await expect(rows(page).nth(3)).not.toHaveAttribute('data-unread', '')
-  await page.reload()
-  await expect(page.getByTestId('activity-panel-unreads')).toHaveAttribute('aria-pressed', 'true')
-  await expect(rows(page)).toHaveCount(3)
-  // the phone's page: the same switch, on
-  await page.setViewportSize({ width: 390, height: 844 })
-  await page.goto('/activity')
-  await expect(page.getByTestId('activity-unreads')).toHaveAttribute('aria-pressed', 'true')
-  await page.setViewportSize({ width: 1440, height: 860 })
-  // everything read: all caught up, and "모두 보기" turns the switch off
-  for (const x of items) x.readAt ??= ago(1)
-  await page.goto('/activity')
-  await expect(page.getByTestId('activity-panel-empty')).toContainText(t['feed.caughtUp'])
-  await page.getByTestId('activity-panel-show-all').click()
-  await expect(rows(page)).toHaveCount(5)
-  await expect(page.getByTestId('activity-panel-unreads')).toHaveAttribute('aria-pressed', 'false')
-})
-
-// one line that never wraps: a chip with no room moves into "⋯" (스레드 first), 전체 and a picked filter stay, "⋯" is
-// never pushed out; below a 1052 px window the switch is its bell (the word its name and tooltip)
-for (const locale of ['ko', 'en', 'id', 'ja', 'es'] as const) {
-  test(`one filter line at 240 and 288 px in ${locale}; the switch's bell below 1052`, async ({ page }) => {
+// the two filters fit the panel's one line in every language, at 240 and 288 px; the title is never cut
+for (const locale of ['ko', 'en', 'id', 'ja', 'es', 'zh'] as const) {
+  test(`the two filters on one line in ${locale}`, async ({ page }) => {
     const d = DICTS[locale]
     await page.setViewportSize({ width: 1100, height: 760 })
     await reset(page, { teamLocale: locale, usersFollowTeam: true })
     await signIn(page)
     const chat = await page.request.post('/api/chats', { headers: { [CSRF_HEADER]: '1' }, data: { title: 'Weekly' } })
     await routeNotices(page, week(((await chat.json()) as { id: string }).id))
-    const fits = async (title = true) => {
-      const box = page.getByTestId('activity-panel-chips')
-      const panel = (await page.getByTestId('activity-panel').boundingBox())!
-      const more = (await page.getByTestId('activity-chip-more').boundingBox())!
-      // one line (28 px chips, the 4 px above), "⋯" inside the panel, every chip before it
-      expect((await box.boundingBox())!.height).toBeLessThanOrEqual(34)
-      expect(more.x + more.width).toBeLessThanOrEqual(panel.x + panel.width)
-      for (const c of await box.locator('button[data-testid^="activity-chip-"]:not([data-testid="activity-chip-more"])').all()) {
-        const b = (await c.boundingBox())!
-        expect(b.x + b.width).toBeLessThanOrEqual(more.x)
-      }
-      // the title is never cut (below 1052 the hide button joins the header, and a long title such as Japanese's
-      // アクティビティ is cut there, as it was with the gear)
-      if (title) expect(await page.getByTestId('panel-title').evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true)
-    }
-    for (const width of [1100, 1440]) {
+    for (const width of [1000, 1100, 1440]) {
       await page.setViewportSize({ width, height: 760 })
       await page.goto('/activity')
       await expect(rows(page)).toHaveCount(5)
-      await expect(page.getByTestId('activity-panel-unreads')).toHaveText(d['feed.unreads'])
-      await fits()
-      // a picked menu filter: its own chip, "⋯" still there
-      await pickMore(page, 'requests')
-      await expect(page.getByTestId('activity-chip-requests')).toHaveAttribute('aria-pressed', 'true')
-      await fits()
-      // a chip that moved is in the menu, and works from there
-      const moved = await page.getByTestId('activity-chip-threads').count() ? null : 'threads'
-      if (moved) {
-        await page.getByTestId('activity-chip-more').click()
-        await expect(page.getByTestId('activity-more-threads')).toBeVisible()
-        await page.keyboard.press('Escape')
-      }
-      await page.getByTestId('activity-chip-all').click()
-      if (SHOTS && (locale === 'ko' || locale === 'es')) await page.getByTestId('activity-panel').screenshot({ path: `${SHOTS}/activity-line-${width}-${locale}.png` })
+      await expect(page.getByTestId('activity-chip-calls')).toContainText(d['feed.tab.calls'])
+      const box = page.getByTestId('activity-panel-chips')
+      const panel = (await page.getByTestId('activity-panel').boundingBox())!
+      expect((await box.boundingBox())!.height).toBeLessThanOrEqual(34)
+      const calls = (await page.getByTestId('activity-chip-calls').boundingBox())!
+      expect(calls.x + calls.width).toBeLessThanOrEqual(panel.x + panel.width)
+      expect(await page.getByTestId('panel-title').evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true)
+      if (SHOTS && (locale === 'ko' || locale === 'es')) await page.getByTestId('activity-panel').screenshot({ path: `${SHOTS}/notifications-line-${width}-${locale}.png` })
     }
-    // below 1052: the bell, named by the word
-    await page.setViewportSize({ width: 1000, height: 760 })
-    const bell = page.getByTestId('activity-panel-unreads')
-    await expect(bell).toHaveAttribute('aria-label', d['feed.unreads'])
-    await expect(bell).toHaveText('')
-    await fits(locale !== 'ja')
   })
 }
 

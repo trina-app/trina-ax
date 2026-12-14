@@ -8,7 +8,9 @@
 // apart, its query highlighted, as one runs never open: it always needs a person), and the "allow" team connections
 // the task names that a run could send to without asking (taskConnections: never every one the person can use); the
 // person creates it, creates it without those sends, or declines. Only what the card showed is carried into runs
-// (schedules.allowed_urls, write_connections).
+// (schedules.allowed_urls, write_connections). The rooms and teammates its runs post to (`post_to`) are found before the
+// card, named on it, and kept on its yes (schedules.post_places): runs post there without a card, and nowhere else
+// (docs/decisions/20261213-scheduled-post-to-room.md).
 import { z } from 'zod'
 import type { ConfirmDetail, Locale } from '@mycel/shared/api'
 import type { AppContext } from '../context'
@@ -30,12 +32,22 @@ import { teamTimeNote, timingInZone, zoneOnlyNote } from '@mycel/shared/schedule
 import { Audiences, isSharedRow } from '../chat/shared'
 import type { ChatRow } from '../chat/store'
 import { profileIdsAsNames } from '../chrome/store'
+import type { PostPlace } from '../chat/schedules'
+import { findPeople, findRoom, PERSON_REF, titleOf } from '../rooms/reader'
+import { roomsOf } from '../rooms/service'
+import { roomTitleFor } from '../chat/room-title'
+import { roomListOff } from '../chat/room-tools'
+import { isProjectRoom } from '../rooms/project-room'
+import { tr } from '../chat/i18n'
 
 export const SCHEDULE_TOOL_NAMES = ['schedule_create', 'schedule_list', 'schedule_delete'] as const
 
 /** Schedules run in the team's time zone (chat/schedules.ts); "Now:" in the instructions is in the person's device zone
  * when it differs (QA TC-4549, chat/prompt.ts timeLine), so the AI converts the person's time to the team's. */
 export const SCHEDULE_TIME_DESCRIPTION = 'HH:MM, 24-hour, in the team\'s time zone (convert a time the user gives in their own device zone, when the instructions name one)'
+
+/** at most this many rooms or teammates in one task's post_to */
+export const MAX_POST_PLACES = 5
 
 const CreateInput = z.object({
   title: z.string().max(80).describe('Short name, e.g. "Weekly meeting digest"'),
@@ -55,6 +67,7 @@ const CreateInput = z.object({
     to: z.array(z.string().max(500)).min(1).max(MAX_PINS).describe('exactly where runs may send: a page or database id, an e-mail address, a channel id or name, a webhook address'),
   })).max(10).optional().describe('For the user\'s own (personal) connections: the only recipients runs may send to; a run sends nowhere else. The card shows them.'),
   save_to: z.string().max(1000).optional().describe('Only when runs must save files in a team folder that more people can see than what they read (e.g. "shared/weekly-reports"): that existing folder. After the user\'s yes on the card, runs may make NEW files there and in its sub-folders without asking (never change, replace, move or delete existing files; never skills or instruction files), at most 20 per run. Leave it out for the user\'s own folder, where runs always may save.'),
+  post_to: z.array(z.string().max(200)).min(1).max(MAX_POST_PLACES).optional().describe('Only when runs post or send a message to the user\'s team chat rooms or to teammates ("post it to the team room", "send Bob the weekly summary"): those rooms (name, #name or room id) or teammates (name, title or person:<id>). The card names them; after the user\'s yes every run posts there with post_to_room without asking, and nowhere else. Leave it out when runs post nowhere.'),
   reads: z.array(z.string().max(1000)).max(MAX_SOURCES).optional().describe('The places runs read whose content may go into save_to although fewer people can see them: "my folder", team folder paths, and rooms as #[name](room:<id>) or their ids. A run that read anything else that fewer people can see does not save there. Rooms listed here also let a run that read them send to the user\'s own connections at their pinned recipients (never to a team connection after a room read).'),
 })
 
@@ -269,6 +282,8 @@ export const TEXT = {
     ko: '읽을 수 있는 대화: {rooms}', en: 'Conversations it may read: {rooms}', id: 'Percakapan yang boleh dibaca: {rooms}',
     ja: '読んでよいトーク：{rooms}', es: 'Conversaciones que puede leer: {rooms}', zh: '它可以读取的对话：{rooms}',
   } satisfies L5,
+  /** the rooms and teammates its runs post to without asking (post_to; docs/decisions/20261213-scheduled-post-to-room.md) */
+  postsLine: { ko: '실행할 때마다 묻지 않고 여기에 올려요: {list}', en: 'On each run it posts here without asking: {list}', id: 'Setiap kali berjalan, tugas ini memposting di sini tanpa bertanya: {list}', ja: '実行のたびに確認なしでここに投稿します：{list}', es: 'En cada ejecución publica aquí sin preguntar: {list}', zh: '每次运行时，它会不经询问发布到这里：{list}' } satisfies L5,
   /** the person's own connections and the recipients the card pins */
   sendsLine: { ko: '보낼 수 있는 곳: {list}', en: 'Where it may send: {list}', id: 'Tempat yang boleh dikirimi: {list}', ja: '送信してよい先：{list}', es: 'Adónde puede enviar: {list}', zh: '它可以发送到：{list}' } satisfies L5,
   /** the person's own folder, as the app names it (web scheduled.sourceMineFiles; shared/folder-labels.ts OWN_FILES_LABEL) */
@@ -318,7 +333,7 @@ export type CardMode = 'create' | 'review' | 'edit' | 'recheck'
 /** What the card says about saving and sending, in words (chat/schedule-scope.ts): the save folder with how many can
  * read it now and the places whose content may go there; the rooms a run may read (no save folder; never a post to them);
  * the person's own connections with the recipients they are pinned to. */
-export interface CardScope { save?: { folder: string; readers: number; sources: string[]; create?: boolean } | null; rooms?: string[]; sends?: { name: string; pins: string[] }[] }
+export interface CardScope { save?: { folder: string; readers: number; sources: string[]; create?: boolean } | null; rooms?: string[]; sends?: { name: string; pins: string[] }[]; /** where runs post (post_to), as the person reads them */ posts?: string[] }
 
 const quoted = (v: string) => `'${v.replace(/\s+/g, ' ').trim()}'`
 /** The card's lines for a CardScope (none for an empty one). */
@@ -333,6 +348,7 @@ export function scopeLines(scope: CardScope | undefined, L: Locale): string[] {
     const open = scope.save.create ? /^\s?[(（]/.exec(line.slice(at)) : null
     lines.push(open ? `${line.slice(0, at + open[0].length)}${TEXT.newFolder[L]}${line.slice(at + open[0].length)}` : line)
   } else if (scope.rooms?.length) lines.push(fill(TEXT.roomsLine[L], { rooms: scope.rooms.join(', ') }))
+  if (scope.posts?.length) lines.push(fill(TEXT.postsLine[L], { list: scope.posts.map((x) => x.replace(/\s+/g, ' ').trim()).join(', ') }))
   if (scope.sends?.length) lines.push(fill(TEXT.sendsLine[L], { list: scope.sends.map((x) => `${x.name.replace(/\s+/g, ' ').trim()} · ${x.pins.map(quoted).join(', ')}`).join('; ') }))
   return lines
 }
@@ -579,8 +595,9 @@ function scopeNote(db: Database, userId: string, save: SaveFolder | null, source
  * 20261201-undo-not-cards.md, replacing the own-words rule of 20261123-do-then-undo.md: like Claude Code, only what
  * reaches other people asks). The step then says it was made, with Pause and Delete, and its runs send, post and share
  * nothing (quiet). The card shows when:
- * - its runs may send: a connection it may send to, a pinned recipient of the person's own connection, or an "Always
- *   allow" the person set for posting or sharing (a run posts or shares only under one of those);
+ * - its runs may send: a connection it may send to, a pinned recipient of the person's own connection, a room or
+ *   teammate it posts to (post_to), or an "Always allow" the person set for posting or sharing (a run posts or shares
+ *   only under one of those);
  * - its runs post where someone outside the team reads: a guest among the people of the shared chat it runs in;
  * - what it saves or reads reaches other people: a save folder or room places for it (the card names them);
  * - data could leave through an address: one the person did not type in this chat, a random-looking part, a long query;
@@ -605,6 +622,57 @@ export function madeWithoutCard(ctx: AppContext, turnId: string | null | undefin
   return true
 }
 
+/**
+ * The rooms and teammates a task's `post_to` names, found as post_to_room finds them (rooms/reader.ts findRoom,
+ * findPeople), each with how the card names it. One match each, or nothing is made: no match, or several (the AI gets
+ * them to ask the user, outside a shared chat, where a group chat's title is its members' names), refused. The card shows
+ * what was found, so the person sees exactly where runs will post.
+ */
+/** a guest (someone outside the team) is never a place runs post to unasked: post_to_room's card names them as such */
+const guestPlace = (shown: string) => new ToolError(`${shown} is a guest from outside the team, so a scheduled task cannot message them without asking; nothing was created. Tell the user they can send it in a chat instead.`)
+
+export function resolvePostPlaces(ctx: AppContext, userId: string, refs: readonly string[], L: Locale, o: { chatId?: string | null; projectId?: string | null; shared?: boolean } = {}): { place: PostPlace; label: string }[] {
+  const db = ctx.db
+  const rooms = roomsOf(ctx)
+  try { rooms.syncFor(userId) } catch { /* the lookup reads what is there */ }
+  const hidden = roomListOff(db, userId)
+  const out = new Map<string, { place: PostPlace; label: string }>()
+  for (const raw of refs) {
+    const ref = raw.trim()
+    const shown = said(ref)
+    const f = ref.startsWith(PERSON_REF) ? null : findRoom(db, userId, ref)
+    const p = findPeople(db, userId, ref, { projectId: o.projectId ?? null, chatId: o.chatId ?? null })
+    const listed = f ? ('many' in f ? f.many : [f.one]) : []
+    const ids = new Set(listed.map((r) => r.room.id))
+    // a teammate whose 1:1 chat is already a match is that match
+    const people = (p ? ('one' in p ? [p.one] : p.many) : []).filter((t) => !t.dmRoomId || !ids.has(t.dmRoomId))
+    // an exact room name wins over a teammate named only in part
+    const persons = f?.exact ? people.filter((t) => t.exact) : people
+    const found = [...listed.map((r) => ({ room: r })), ...persons.map((t) => ({ person: t }))]
+    if (!found.length) throw new ToolError(`no room or teammate of the user matches ${shown}, so nothing was created. Use the room's name or id (rooms lists them) or the teammate's name, or ask the user.`)
+    if (found.length > 1) {
+      const list = o.shared ? '' : `:\n${found.slice(0, 10).map((x) => 'room' in x && x.room ? `- room "${titleOf(x.room.view).replace(/\s+/g, ' ').slice(0, 80)}" · post_to "${x.room.room.id}"` : `- teammate ${('person' in x ? x.person!.name : '').replace(/\s+/g, ' ').slice(0, 80)} · post_to "${PERSON_REF}${'person' in x ? x.person!.id : ''}"`).join('\n')}`
+      throw new ToolError(`several rooms or teammates match ${shown}, so nothing was created. Ask the user which one they mean, then call schedule_create again with its id${list}`)
+    }
+    const one = found[0]!
+    if ('room' in one && one.room) {
+      const r = one.room
+      if (hidden && !isProjectRoom(db, r.room.id)) throw new ToolError(`this team keeps its chat rooms and direct messages off the screen, so runs can post only to a project's own chat room; ${shown} is not one, so nothing was created. Tell the user.`)
+      // a 1:1 chat is kept as its other person (the same place: post_to_room matches a 1:1 chat by its person)
+      const peer = r.room.kind === 'dm' ? (db.query('SELECT m.user_id AS id, u.name FROM room_members m JOIN users u ON u.id = m.user_id WHERE m.room_id = ? AND m.user_id <> ? LIMIT 1').get(r.room.id, userId) as { id: string; name: string } | null) : null
+      if (peer && isGuestUser(db, peer.id)) throw guestPlace(shown)
+      if (peer) out.set(`person:${peer.id}`, { place: { kind: 'person', id: peer.id }, label: tr('postRoomDm', L, { name: peer.name.replace(/\s+/g, ' ').trim().slice(0, 40) }) })
+      else out.set(`room:${r.room.id}`, { place: { kind: 'room', id: r.room.id }, label: roomTitleFor(db, r.room, r.me, L) })
+    } else if ('person' in one && one.person) {
+      const t = one.person
+      if (isGuestUser(db, t.id)) throw guestPlace(shown)
+      if (hidden) throw new ToolError(`this team keeps its direct messages off the screen, so runs cannot post to ${shown}; nothing was created. Tell the user.`)
+      out.set(`person:${t.id}`, { place: { kind: 'person', id: t.id }, label: tr('postRoomDm', L, { name: t.name.replace(/\s+/g, ' ').trim().slice(0, 40) }) })
+    }
+  }
+  return [...out.values()]
+}
+
 export function registerScheduleTools(ctx: AppContext, reg: ToolRegistry) {
   const rt = getChatRuntime(ctx)
   const local = (iso: string | null, zone = rt.timeZone) => {
@@ -620,7 +688,8 @@ export function registerScheduleTools(ctx: AppContext, reg: ToolRegistry) {
     description: 'Create a scheduled task for the user: the server sends `prompt` for them on the schedule, each run in a new chat with their access (they see it in their chat list); a task made in a shared chat runs in that chat instead, as the user, and reads its messages like any turn there. ' +
       'Use it when the user asks for something recurring or later ("every Monday at 9…", "tomorrow at 8…"). A task whose runs only work for the user is made at once, and its step has Pause and Delete; the user confirms first on a card (title, schedule, whole prompt) only when its runs may send or post for them. Then confirm the schedule back in plain words. ' +
       'Runs are unattended (no questions, nothing that needs a confirmation), so write the prompt to work on its own. Only web addresses written in the prompt (shown on the card) open in a run without asking. ' +
-      'A run sends or changes something at a connected service only when the task names that connection (in `connections`, or its name in the title or prompt) and the user allows it on the card; name one only when runs need to send there.',
+      'A run sends or changes something at a connected service only when the task names that connection (in `connections`, or its name in the title or prompt) and the user allows it on the card; name one only when runs need to send there. ' +
+      'A run posts to a team chat room or messages a teammate only at the places named in `post_to` (shown on the card): when the user asks for a task that posts or sends to a room or a person ("every morning at 9 post today\'s to-dos to the team room", "every Friday send Bob the weekly summary"), name them there, or its runs post nowhere.',
     input: CreateInput,
     describe: (a) => `schedule_create ${a.repeat} ${a.repeat === 'cron' ? a.cron ?? '' : a.time ?? ''}`,
     async run(input, t) {
@@ -648,6 +717,8 @@ export function registerScheduleTools(ctx: AppContext, reg: ToolRegistry) {
         const can = writable.length ? `: ${writable.slice(0, 20).map((r) => r.name).join(', ')}${writable.length > 20 ? ` and ${writable.length - 20} more` : ''}` : ', and this user has none'
         throw new ToolError(`a scheduled run sends only to the user's team connections set to send without asking${can}, and to the user's own connections at the recipients given in send_to. ${them} ${scope.unknown.length === 1 ? 'is' : 'are'} not one of them, so nothing was created. If the task needs one of those, use its exact name; otherwise leave it out and tell the user that runs cannot send there (they can do that in a chat).`)
       }
+      // where its runs post (post_to): found before the card, which names them
+      const places = a.post_to?.length ? resolvePostPlaces(ctx, t.user.id, a.post_to, t.person?.locale ?? 'en', { chatId: shared?.id ?? (t.turnId ? (ctx.db.query('SELECT chat_id FROM turns WHERE id = ?').get(t.turnId) as { chat_id: string } | null)?.chat_id ?? null : null), projectId: info.projectId, shared: !!shared }) : []
       const person = t.person
       if (!person) throw new ToolError('a scheduled task runs with nobody watching, so the user confirms it on a card first; nobody can confirm it here, so it was not created. Ask the user to create it in a chat.')
       const L = person.locale
@@ -663,17 +734,20 @@ export function registerScheduleTools(ctx: AppContext, reg: ToolRegistry) {
       const timing = inputTiming(parsed.data, new Date(), rt.timeZone)
       // the card says the time on the person's own clock, the team's as a note (audit 2026-12-02 A3)
       const zone: CardZone = { team: rt.timeZone, viewer: person.timeZone ?? null, at: nextRun(timing, new Date(), rt.timeZone) ?? new Date() }
-      const card = scheduleCard({ ...parsed.data, ...timing, prompt: profileIdsAsNames(ctx.db, t.user.id, parsed.data.prompt) }, offered.map((r) => r.name), L, 'create', { urlsOpen, allSites, zone, scope: cardScope(ctx.db, t.user.id, L, scope.save, scope.sources, scope.sends),
+      const card = scheduleCard({ ...parsed.data, ...timing, prompt: profileIdsAsNames(ctx.db, t.user.id, parsed.data.prompt) }, offered.map((r) => r.name), L, 'create', { urlsOpen, allSites, zone, scope: { ...cardScope(ctx.db, t.user.id, L, scope.save, scope.sources, scope.sends), posts: places.map((x) => x.label) },
         ...(shared ? { sharedWith: new Audiences(ctx.db, ctx.files).ofChat(shared).length } : {}) })
       const options = scheduleOptions(L, offered.length > 0 || scope.sends.length > 0)
       // the person's own words asked for it and it sends nowhere: made without the card, undone from its step
       // made without the card unless its runs may send or post as the person (madeWithoutCard), undone from its step
-      const quiet = madeWithoutCard(ctx, t.turnId, t.user.id, person, parsed.data, { sends: offered.length > 0 || scope.sends.length > 0 || !!scope.save || scope.sources.length > 0, urls: card.urls, longQuery: card.longQuery.length, sharedChat: shared })
+      const quiet = madeWithoutCard(ctx, t.turnId, t.user.id, person, parsed.data, { sends: offered.length > 0 || scope.sends.length > 0 || !!scope.save || scope.sources.length > 0 || places.length > 0, urls: card.urls, longQuery: card.longQuery.length, sharedChat: shared })
       // the card offers "Always allow" for scheduled tasks (kind schedule_create); once on, its first answer (create, and
       // send where it may) without the card (Rule A)
+      // a task that posts to rooms or people (post_to): the person's Always for scheduled tasks skips its card only when
+      // their Always for room posts is on too; otherwise they see the line naming where it posts (review of #1450)
+      const always = places.length && !person.alwaysOn?.('post_to_room') ? {} : { always: 'schedule_create' as const }
       const answer = quiet ? 'create' : person.choose
-        ? await person.choose(card.question, options, { ...card.extra, always: 'schedule_create' })
-        : (await person.confirm(card.question, TEXT.create[L], TEXT.deny[L], { ...card.extra, always: 'schedule_create' })) ? 'create' : null
+        ? await person.choose(card.question, options, { ...card.extra, ...always })
+        : (await person.confirm(card.question, TEXT.create[L], TEXT.deny[L], { ...card.extra, ...always })) ? 'create' : null
       if (answer !== 'create' && answer !== 'create_write') throw new ToolError('the user did not allow this scheduled task, so it was not created. Do not try again unless the user asks; tell the user it was not created.')
       // the card may have waited: its save folder must still be the one it showed (the same folder on disk, the same rules)
       let save = scope.save
@@ -696,18 +770,20 @@ export function registerScheduleTools(ctx: AppContext, reg: ToolRegistry) {
       const own = answer === 'create_write' ? scope.sends : []
       let s: ScheduleRow
       try {
-        s = rt.schedules.create(t.user.id, parsed.data, new Date(), { allowedUrls: card.urls, writeConnections: sends.map((r) => r.id), save, sources: scope.sources, personalSends: own.map((x) => ({ connectionId: x.connectionId, pins: x.pins })), ...(quiet ? { quiet: true } : {}) }, { chatId: shared?.id ?? null })
+        s = rt.schedules.create(t.user.id, parsed.data, new Date(), { allowedUrls: card.urls, writeConnections: sends.map((r) => r.id), save, sources: scope.sources, personalSends: own.map((x) => ({ connectionId: x.connectionId, pins: x.pins })), ...(quiet ? { quiet: true } : { postPlaces: places.map((x) => x.place) }) }, { chatId: shared?.id ?? null })
       } catch (e) { made?.drop(); throw e }
       made?.record()
       const blocked = !urlsOpen && card.urls.length > card.longQuery.length && !card.urls.filter((u) => !card.longQuery.includes(u)).every(allSites) ? ' This server does not know its own public internet address yet, so its runs cannot open the web addresses in the prompt until it does or the user turns on "Allow all websites" (the card said so); tell the user.' : ''
       const longQuery = card.longQuery.length ? ` Its runs never open ${card.longQuery.length === 1 ? 'the address' : `the ${card.longQuery.length} addresses`} with a query over ${MAX_UNCONFIRMED_QUERY} characters: such an address always needs a person to confirm it (the card said so); tell the user.` : ''
       const sendNote = sends.length ? ` Its runs may send to ${sends.map((r) => r.name).join(', ')} without asking.` : offered.length || scope.sends.length ? ' The user chose that its runs never send to connected services; tell the user if the task needs that.' : ''
+      // (the AI names the places as the user does; ids only, as for a refusal, in a shared chat)
+      const postNote = places.length && !quiet ? ` Its runs post to ${shared ? `${places.length} place${places.length === 1 ? '' : 's'} the user named` : places.map((x) => `"${x.label.replace(/\s+/g, ' ').slice(0, 60)}"`).join(', ')} with post_to_room without asking (the card named ${places.length === 1 ? 'it' : 'them'}), and nowhere else.` : ''
       const scopeText = scopeNote(ctx.db, t.user.id, save, scope.sources, own, !!scope.save?.create)
       const here = shared ? ' Its runs are turns in this shared chat, as this user: they read this chat\'s messages, post their results here, and skip places some people here cannot open.' : ''
       const quietNote = quiet ? ' It was made without a confirmation card because its runs send and post nothing; the step under your answer shows it with Pause and Delete buttons. Say in one short sentence that it is made, when it first runs, and that they can pause or delete it there.' : ''
       // the person's own clock first, as the card and the Scheduled page say it, so the answer agrees with them
       const theirs = zone.viewer && zone.viewer !== rt.timeZone ? ` On the user's clock (${zone.viewer}, as the card and the Scheduled page show it): ${scheduleWhen(s, 'en', { ...zone, at: s.next_run_at ? new Date(s.next_run_at) : zone.at })}, first run ${local(s.next_run_at, zone.viewer)}; say it that way.` : ''
-      return { text: `Scheduled "${s.title}": ${describeSchedule(s)}. First run: ${local(s.next_run_at)}.${theirs} Id ${s.id}. The user can turn it off on the Scheduled page.${quietNote}${here}${blocked}${longQuery}${sendNote}${scopeText}`, summary: `schedule_create ${s.id} ${timingOf(s).repeat} ${s.time}${shared ? ' in a shared chat' : ''} (${quiet ? 'asked in the user\'s own words, no card' : 'confirmed by the user'}${sends.length ? `, may send to ${sends.length} connections` : ''}${scope.save ? ', save folder' : ''}${own.length ? `, ${own.length} pinned own connections` : ''})`, structured: { id: s.id, nextRunAt: s.next_run_at }, stepScheduled: { id: s.id, title: s.title, nextRunAt: s.next_run_at, ...(quiet ? { quiet: true as const } : {}) } }
+      return { text: `Scheduled "${s.title}": ${describeSchedule(s)}. First run: ${local(s.next_run_at)}.${theirs} Id ${s.id}. The user can turn it off on the Scheduled page.${quietNote}${here}${blocked}${longQuery}${sendNote}${postNote}${scopeText}`, summary: `schedule_create ${s.id} ${timingOf(s).repeat} ${s.time}${shared ? ' in a shared chat' : ''} (${quiet ? 'asked in the user\'s own words, no card' : 'confirmed by the user'}${sends.length ? `, may send to ${sends.length} connections` : ''}${scope.save ? ', save folder' : ''}${own.length ? `, ${own.length} pinned own connections` : ''}${places.length && !quiet ? `, posts to ${places.length} places` : ''})`, structured: { id: s.id, nextRunAt: s.next_run_at }, stepScheduled: { id: s.id, title: s.title, nextRunAt: s.next_run_at, ...(quiet ? { quiet: true as const } : {}) } }
     },
   })
   reg.register({

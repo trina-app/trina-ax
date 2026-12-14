@@ -86,7 +86,7 @@ function RowDropdown({ name, items, rowFocus }: { name: string; items: MemberMen
         <MoreHorizontal size={16} aria-hidden />
       </IconButton>
       {open && (
-        <div role="menu" aria-label={label} style={pos ?? undefined} className="fixed z-30 w-52 rounded-lg border border-line bg-surface p-1 shadow-lg">
+        <div role="menu" aria-label={label} style={pos ?? undefined} className="fixed z-30 w-52 rounded-lg border border-line-soft bg-surface p-1 shadow-pop animate-pop-in">
           {items.map((it) => (
             <button
               key={it.testId}

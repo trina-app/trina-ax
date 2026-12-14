@@ -8,7 +8,7 @@ import { afterEach, expect, setDefaultTimeout, test } from 'bun:test'
 import { afterAccessChange, captureState } from '../../server/src/admin/folders'
 import { roomsOf } from '../../server/src/rooms/service'
 import { addMember, harness, RecordingHub, withOwner, type Client, type Harness } from './a-lib'
-import { addGuest } from './guest-lib'
+import { addGuest, guestInviteCall, guestInviteTry } from './guest-lib'
 
 setDefaultTimeout(120_000)
 let h: Harness
@@ -317,10 +317,10 @@ test('a guest link never names a project room: create refused, an old link of a 
   await mia.client.call('POST', `/api/rooms/${roomId}/messages`, { body: 'secret plan before the guest', clientMessageId: cm() })
   // create: refused for a member (also read-only) and the creator
   setRule(launch.id, { type: 'user', id: nora.id }, 'read')
-  for (const c of [nora.client, mia.client]) expect((await c.try('POST', '/api/guest-invites', { place: { kind: 'room', id: roomId } })).status).toBeGreaterThanOrEqual(400)
+  for (const c of [nora.client, mia.client]) expect((await guestInviteTry(h, c, { place: { kind: 'room', id: roomId } })).status).toBeGreaterThanOrEqual(400)
   // an invite made for a channel before it became the project's room (0.5.21): its accept is refused
   const ch = await mia.client.call('POST', '/api/rooms', { kind: 'group', userIds: [nora.id], name: 'Launch talk' })
-  const inv = await mia.client.call('POST', '/api/guest-invites', { place: { kind: 'room', id: ch.id } })
+  const inv = await guestInviteCall(h, mia.client, { place: { kind: 'room', id: ch.id } })
   // (the project's own room set aside, so the channel's 0.5.21 link is the one the start pass settles)
   h.ctx.db.query('DELETE FROM room_project_links WHERE room_id = ?').run(roomId)
   h.ctx.db.query('UPDATE rooms SET archived_at = ? WHERE id = ?').run(new Date().toISOString(), roomId)

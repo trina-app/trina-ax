@@ -1,5 +1,6 @@
-// The chat's folder chip (docs/decisions/20261209-folder-chip-icon.md): one icon until a folder is linked, then the
-// folder's name; a press asks the desktop app to open its folder panel.
+// The chat's folder chip (docs/decisions/20261209-folder-chip-icon.md, 20261212-folder-chip-when-needed.md): shown only
+// while a program the AI started runs, something needs the person (the dot) or the chat is in GitHub mode; a press asks
+// the desktop app to open its folder panel.
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { act } from 'react'
 import type { DesktopFolderChip } from '@mycel/shared'
@@ -9,6 +10,7 @@ import { installDom, mount, removeDom } from './dom-host'
 
 let push: ((c: DesktopFolderChip) => void) | undefined
 const opened: unknown[] = []
+let first: DesktopFolderChip = { name: 'shop', dot: false, running: 1, canLink: true, auto: false }
 beforeAll(() => {
   installDom()
   useLocaleStore.setState({ locale: 'en' })
@@ -18,7 +20,7 @@ beforeAll(() => {
       version: 1,
       composerBox: () => {},
       openFolder: (box: unknown) => opened.push(box),
-      chip: async () => ({ name: 'shop', dot: false, running: 0, canLink: true, auto: false }),
+      chip: async () => first,
       onChip: (cb: (c: DesktopFolderChip) => void) => { push = cb; return () => { push = undefined } },
       output: async () => null,
     },
@@ -28,6 +30,8 @@ afterAll(() => {
   delete (globalThis as Record<string, unknown>).mycelDesktop
   removeDom()
 })
+
+const idle: DesktopFolderChip = { name: 'shop', dot: false, running: 0, canLink: true, auto: false }
 
 describe('folder chip', () => {
   test('a press asks the app to open the folder panel', async () => {
@@ -39,22 +43,53 @@ describe('folder chip', () => {
   })
 })
 
-describe('folder chip, no folder linked (docs/decisions/20261209-folder-chip-icon.md)', () => {
-  test('one icon, no words; its tooltip and name say what it does; linked: the folder name; the count and dot stay', async () => {
+describe('folder chip, only when it matters (docs/decisions/20261212-folder-chip-when-needed.md)', () => {
+  test('hidden in an idle chat: a linked folder, and no folder with one to link', async () => {
+    first = idle
     const m = await mount(<FolderChip />)
-    await m.until(() => m.find('chat-folder-chip'), 'the chip')
+    // the first answer has come in: still nothing
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)) })
+    expect(m.find('chat-folder-chip')).toBeFalsy()
     await act(async () => push?.({ name: null, dot: false, running: 0, canLink: true, auto: false }))
-    await m.until(() => !m.find('chat-folder-name'), 'icon only')
-    const chip = m.get('chat-folder-chip')
-    expect(chip.textContent).toBe('')
-    expect(chip.getAttribute('aria-label')).toBe('Link a folder on this computer')
-    await act(async () => push?.({ name: null, dot: true, running: 2, canLink: true, auto: false }))
+    expect(m.find('chat-folder-chip')).toBeFalsy()
+    // an older app without the github field: not GitHub
+    await act(async () => push?.({ ...idle, github: false }))
+    expect(m.find('chat-folder-chip')).toBeFalsy()
+    await m.unmount()
+  })
+
+  test('running: the folder name and the count; it goes when the program stops', async () => {
+    first = idle
+    const m = await mount(<FolderChip />)
+    await act(async () => push?.({ ...idle, running: 2 }))
     await m.until(() => m.find('chat-folder-running')?.textContent === '2', 'the count')
-    expect(m.find('chat-folder-dot')).toBeTruthy()
-    expect(m.get('chat-folder-chip').getAttribute('aria-label')).toBe('Link a folder on this computer · 2 programs running · Something needs you')
-    await act(async () => push?.({ name: 'shop', dot: false, running: 0, canLink: true, auto: false }))
-    await m.until(() => m.find('chat-folder-name')?.textContent === 'shop', 'the folder name')
-    expect(m.get('chat-folder-chip').getAttribute('aria-label')).toBe("This chat's folder: shop")
+    expect(m.get('chat-folder-name').textContent).toBe('shop')
+    expect(m.get('chat-folder-chip').getAttribute('aria-label')).toBe("This chat's folder: shop · 2 programs running")
+    await act(async () => push?.(idle))
+    await m.until(() => !m.find('chat-folder-chip'), 'hidden again')
+    await m.unmount()
+  })
+
+  test('the dot: something needs the person, with or without a folder', async () => {
+    first = idle
+    const m = await mount(<FolderChip />)
+    await act(async () => push?.({ ...idle, dot: true }))
+    await m.until(() => m.find('chat-folder-dot'), 'the dot')
+    expect(m.get('chat-folder-chip').getAttribute('aria-label')).toBe("This chat's folder: shop · Something needs you")
+    await act(async () => push?.({ name: null, dot: true, running: 0, canLink: true, auto: false }))
+    await m.until(() => !m.find('chat-folder-name'), 'icon only')
+    expect(m.get('chat-folder-chip').getAttribute('aria-label')).toBe('This chat has no folder yet · Something needs you')
+    await m.unmount()
+  })
+
+  test('GitHub mode: shown with nothing running and nothing waiting', async () => {
+    first = idle
+    const m = await mount(<FolderChip />)
+    await act(async () => push?.({ ...idle, github: true }))
+    await m.until(() => m.find('chat-folder-chip'), 'the chip')
+    expect(m.get('chat-folder-name').textContent).toBe('shop')
+    expect(m.find('chat-folder-running')).toBeFalsy()
+    expect(m.find('chat-folder-dot')).toBeFalsy()
     await m.unmount()
   })
 })

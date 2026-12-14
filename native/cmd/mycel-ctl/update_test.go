@@ -824,7 +824,7 @@ func TestAppOnlyUpdateWaitsForRunningAnswers(t *testing.T) {
 }
 
 // An unscheduled run waits at most --max-wait in all: root files and the app share one deadline, and the answers still
-// running then are stopped for the update (they can be sent again).
+// running then are stopped for the update (they go on by themselves after the restart).
 func TestUnscheduledUpdateSharesOneDeadline(t *testing.T) {
 	tb := newTestBase(t, "0.1.0")
 	systemdRunDir = filepath.Join(t.TempDir(), "none")

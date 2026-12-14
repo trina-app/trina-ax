@@ -124,36 +124,19 @@ test("the owner: a group chat's ⋯ has 초대하기, the add list with Invite a
   await expect(page.getByTestId('guest-invite-where')).toContainText("'견적 준비' 비공개 채널만")
 })
 
-test('a member: no Invite people; New conversation offers their group chats and the projects they made only', async ({ page }) => {
+test('a member: no Invite people and no Invite a guest (owners and admins only since Phase 1b; the server refuses a member too)', async ({ page }) => {
   await start(page)
   await page.request.post('/__test/project', { data: { name: '내 프로젝트', by: 'bob' } })
-  await page.request.post('/__test/project', { data: { name: '남의 프로젝트', by: 'olga' } })
   await signIn(page, BOB)
   // the team link is the owner's and admins': a member's team menu has no Invite people (only Switch team)
   await page.getByTestId('team-menu').click()
   await expect(page.getByTestId('team-menu-switch')).toBeVisible()
   await expect(page.getByTestId('team-menu-invite')).toHaveCount(0)
   await page.keyboard.press('Escape')
+  // New conversation: people only, no guest row (docs/decisions/20261209-simple-member-ui.md: members ask an admin)
   await page.goto('/rooms?new=1')
-  await page.getByTestId('invite-guest-row').click()
-  await expect(page.getByTestId('guest-place-room')).toHaveText(/견적 준비/)
-  await expect(page.getByTestId('guest-place-project')).toHaveCount(1)
-  await expect(page.getByTestId('guest-place-project')).toContainText('내 프로젝트')
-  await page.getByTestId('guest-place-project').click()
-  // a member's AI choices: none and own, never Team AI
-  await expect(page.getByTestId('guest-ai-team')).toHaveCount(0)
-  const created = page.waitForRequest((r) => r.url().endsWith('/api/guest-invites') && r.method() === 'POST')
-  await page.getByTestId('guest-invite-create').click()
-  expect((await created).postDataJSON()).toMatchObject({ place: { kind: 'project' } })
-  await expect(page.getByTestId('guest-invite-ready')).toBeVisible()
-})
-
-test('a member with no group chat and no project of theirs: a plain line instead of places', async ({ page }) => {
-  await start(page, { rooms: [] })
-  await signIn(page, BOB)
-  await page.goto('/rooms?new=1')
-  await page.getByTestId('invite-guest-row').click()
-  await expect(page.getByTestId('guest-place-none')).toContainText('게스트를 초대할 비공개 채널, 그룹 대화나 프로젝트가 아직 없어요')
+  await expect(page.getByTestId('people-picker').or(page.getByRole('dialog')).first()).toBeVisible()
+  await expect(page.getByTestId('invite-guest-row')).toHaveCount(0)
 })
 
 test("the owner's welcome steps: Invite people lands on the invite step, whose line opens Invite a guest", async ({ page }) => {

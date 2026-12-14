@@ -31,7 +31,7 @@ for the whole company, with folders that only some people can open.
 | `skills/` | Everyone reads. Skill managers change it. |
 | `users/<id>/` | Only that person. Not even the owner or admins. |
 
-A folder or file you cannot open is invisible: in Files, in AI answers, in search, previews, history and trash. [Read about files and permissions](../use/files-and-permissions.md).
+A folder or file you cannot open is invisible: in Drive, in AI answers, in search, previews, history and trash. [Read about files and permissions](../use/files-and-permissions.md).
 
 ## Chats and projects
 

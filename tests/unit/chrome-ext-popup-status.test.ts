@@ -34,9 +34,11 @@ let onMessage: Listener | null = null
 }
 
 beforeAll(async () => {
-  await import('../../chrome-extension/src/worker')
-  // another test file in this process may have left a link in the worker's memory: this profile is not linked
+  // another test file in this process may have left a link in the worker's memory: this profile is not linked. Cleared
+  // before the import: the worker's start-up connect() would open a real socket to that link's address, whose late
+  // close lands in a later file (#1062)
   ;(await import('../../chrome-extension/src/state')).live.link = null
+  await import('../../chrome-extension/src/worker')
 })
 
 function status(extra: Record<string, unknown> = {}): Promise<{ denied?: true; locale?: string; linked: boolean }> {

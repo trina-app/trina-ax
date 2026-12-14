@@ -5,7 +5,14 @@
 // answer is hidden from are dropped), the mentioned person following the thread and getting the one notice marked as a
 // mention (the Inbox row "mentioned you", by who did), a people-shared chat's audience, and the push following the
 // thread setting.
-import { afterAll, beforeAll, beforeEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
+//
+// 2026-12-10: threads are read-only (docs/decisions/20261210-shared-chat-group-chat.md "Rule, replies", superseding
+// 20261118-chat-thread-mentions.md): a send, mentions or not, is 409 threads_closed and keeps nothing, and the thread
+// page carries no `people` (no reply box). What a send decided (which mentions are kept, who is told live, the box's
+// people) is one threads_closed assertion each; old replies with their mentions and notices are seeded as an older
+// build wrote them (tests/lib/thread-seed.ts), and the read side stays covered: the Inbox row "mentioned you" and its
+// fallbacks after a delete, 멘션·스레드, the push's wanted rule, quiet hours, the badge, read marks.
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { activityTabHas, API, type ApiError, type PutChatAudienceResult } from '@mycel/shared/api'
 import { startHarness, type Harness, type TestSocket } from '../lib/b-harness'
 import { oldProject } from '../lib/legacy-project'
@@ -13,7 +20,7 @@ import { chatThreadPath, chatThreadWanted, followersOf, unreadThreadMentions } f
 import { pushBadge } from '../../server/src/notifications/push-badge'
 import { savePreferences } from '../../server/src/notifications/preferences'
 import { hiddenAnswersCutover, setHiddenAnswersCutover } from '../../server/src/chat/shared-answers'
-import { roomsOf } from '../../server/src/rooms/service'
+import { seedThreadReply } from '../lib/thread-seed'
 
 setDefaultTimeout(90_000)
 const fake = (...ds: unknown[]) => ds.map((d) => '@fake ' + JSON.stringify(d)).join('\n')
@@ -30,9 +37,6 @@ beforeAll(async () => {
   await h.api('alice').call(API.updateProject, { params: { id: projectId }, body: { shareChats: true } })
 })
 afterAll(async () => { for (const s of Object.values(ws)) s.close(); await h.close() })
-// every reply takes a send token (rooms SEND_BURST, then 1 a second per person): this file's tests together send more than
-// one burst, which a fast machine does inside a second (429 on the Mac mini), so each test starts with a full budget
-beforeEach(() => (roomsOf(h.ctx) as unknown as { sendBudget: Map<string, unknown> }).sendBudget.clear())
 
 const db = () => h.ctx.db
 const errOf = async (p: Promise<unknown>) => { try { await p } catch (e) { return e as ApiError } throw new Error('expected an error') }
@@ -45,7 +49,17 @@ const reply = (user: string, chat: string, root: string, text: string, mentions?
   h.api(user).call(API.sendChatThreadReply, { params: { id: chat, messageId: root }, body: { text, clientId: cm(), ...(mentions ? { mentions } : {}) } })
 const thread = (user: string, chat: string, root: string) => h.api(user).call(API.listChatThread, { params: { id: chat, messageId: root }, query: {} })
 const notice = (user: string, root: string) => db().query('SELECT id, by_user, reply_id, mention_id, read_at FROM chat_thread_notices WHERE user_id = ? AND source_id = ? AND read_at IS NULL').get(user, root) as { id: string; by_user: string; reply_id: string; mention_id: string | null } | null
-const ids = (people: { id: string }[] | undefined) => (people ?? []).map((p) => p.id)
+// an old reply (alice asks every answer here), with the follows and notices an older build kept with it
+const seed = (user: string, chat: string, root: string, text: string, mentions?: string[]) =>
+  seedThreadReply(h.ctx, { chatId: chat, rootId: root, authorId: user, content: text, asker: 'alice', ...(mentions ? { mentions } : {}) })
+const count = (sql: string, ...args: string[]) => (db().query(sql).get(...args) as { n: number }).n
+// a send with mentions: refused, and nothing of it kept (no reply, no follow, no notice)
+async function closed(user: string, chat: string, root: string, mentions: string[]) {
+  const before = [count('SELECT COUNT(*) AS n FROM chat_thread_replies WHERE root_id = ?', root), count('SELECT COUNT(*) AS n FROM chat_thread_follows WHERE root_id = ?', root), count('SELECT COUNT(*) AS n FROM chat_thread_notices WHERE source_id = ?', root)]
+  const e = await errOf(reply(user, chat, root, '@someone look', mentions))
+  expect([e.status, e.body.params?.reason]).toEqual([409, 'threads_closed'])
+  expect([count('SELECT COUNT(*) AS n FROM chat_thread_replies WHERE root_id = ?', root), count('SELECT COUNT(*) AS n FROM chat_thread_follows WHERE root_id = ?', root), count('SELECT COUNT(*) AS n FROM chat_thread_notices WHERE source_id = ?', root)]).toEqual(before)
+}
 
 describe('a project chat', () => {
   let chatId: string
@@ -55,30 +69,28 @@ describe('a project chat', () => {
     root = await answered(chatId)
   })
 
-  test('the box offers exactly the people who see the thread now, never me', async () => {
-    expect(ids((await thread('alice', chatId, root)).people)).toEqual(['bob'])
-    expect(ids((await thread('bob', chatId, root)).people)).toEqual(['alice'])
-    // whoever does not see the chat gets the one 404, so no list either
+  test('no reply box: the page carries no people and no canReply, for anyone', async () => {
+    for (const u of ['alice', 'bob']) {
+      const t = await thread(u, chatId, root)
+      expect([t.canReply, 'people' in t]).toEqual([false, false])
+    }
+    // whoever does not see the chat gets the one 404
     for (const u of ['carol', 'erin', 'dana']) expect((await errOf(thread(u, chatId, root))).status).toBe(404)
   })
 
-  test('only mentions of people who see the thread are kept: an outsider, myself, a made-up id and duplicates go', async () => {
+  test('a send with mentions is threads_closed and keeps nothing; an old mentioning reply reads as it was kept, with its notice "mentioned you"', async () => {
     expect(followersOf(db(), root)).toEqual([])
-    const r = await reply('alice', chatId, root, '@Bob Lee @Carol @Erin can you check?', ['bob', 'carol', 'erin', 'alice', 'nobody', 'bob'])
-    expect(r.mentions).toEqual(['bob'])
-    expect(JSON.parse((db().query('SELECT mentions FROM chat_thread_replies WHERE id = ?').get(r.id) as { mentions: string }).mentions)).toEqual(['bob'])
-    // the list and the live event carry the same
+    await closed('alice', chatId, root, ['bob', 'carol', 'erin', 'alice', 'nobody', 'bob'])
+    expect(followersOf(db(), root)).toEqual([])
+    // an old reply of alice's that mentioned bob (an older build kept only people who saw the thread)
+    const r = seed('alice', chatId, root, '@Bob Lee can you check?', ['bob'])
     expect((await thread('bob', chatId, root)).replies.find((x) => x.id === r.id)?.mentions).toEqual(['bob'])
-    const ev = await ws.bob!.next('chat.thread', (f) => f.data.rootId === root && f.data.reply?.id === r.id)
-    expect(ev.data.reply?.mentions).toEqual(['bob'])
-    // bob follows from this reply on (as a room thread's mention); his unread dot follows the thread rule
+    // bob follows from it on (as a room thread's mention); his unread dot follows the thread rule
     expect(followersOf(db(), root)).toEqual(['alice', 'bob'])
     const list = await h.api('bob').call(API.listMessages, { params: { id: chatId }, query: {} })
     expect(list.items.find((m) => m.id === root)?.thread).toMatchObject({ replyCount: 1, newReplies: true })
-    // his one notice says it mentions him; nobody outside the chat got anything
     const n = notice('bob', root)
     expect(n).toMatchObject({ by_user: 'alice', reply_id: r.id, mention_id: r.id })
-    for (const u of ['carol', 'erin', 'dana']) expect(db().query('SELECT 1 FROM chat_thread_notices WHERE user_id = ? AND source_id = ?').get(u, root)).toBeNull()
     // the Inbox row: "mentioned you", by alice, with the chat's title, while he sees it
     const row = (await h.api('bob').call(API.listNotifications, { query: {} })).items.find((i) => i.id === n!.id)!
     expect(row).toMatchObject({ link: 'chat_thread', chatThread: { chatId, rootId: root, name: 'Alice Kim', mention: true } })
@@ -86,15 +98,14 @@ describe('a project chat', () => {
 
   test('a later reply without a mention keeps the notice a mention, by who mentioned him; read, the next reply is a plain one', async () => {
     const first = notice('bob', root)!
-    const r2 = await reply('alice', chatId, root, 'also the date')
-    expect(r2.mentions).toEqual([])
+    const r2 = seed('alice', chatId, root, 'also the date')
     const n = notice('bob', root)!
     expect(n).toMatchObject({ id: first.id, reply_id: r2.id, mention_id: first.mention_id })
     const row = (await h.api('bob').call(API.listNotifications, { query: {} })).items.find((i) => i.id === n.id)!
     expect(row.chatThread).toMatchObject({ name: 'Alice Kim', mention: true })
     await h.api('bob').call(API.markChatThreadRead, { params: { id: chatId, messageId: root }, body: { upTo: r2.id } })
     expect(notice('bob', root)).toBeNull()
-    await reply('alice', chatId, root, 'one more')
+    seed('alice', chatId, root, 'one more')
     const plain = notice('bob', root)!
     expect(plain.mention_id).toBeNull()
     const row2 = (await h.api('bob').call(API.listNotifications, { query: {} })).items.find((i) => i.id === plain.id)!
@@ -102,7 +113,7 @@ describe('a project chat', () => {
   })
 
   test('the mentioning reply deleted: the notice no longer says "mentioned you"', async () => {
-    const r = await reply('alice', chatId, root, '@Bob Lee look', ['bob'])
+    const r = seed('alice', chatId, root, '@Bob Lee look', ['bob'])
     const n = notice('bob', root)!
     expect(n.mention_id).toBe(r.id)
     await h.api('alice').call(API.deleteChatThreadReply, { params: { id: chatId, replyId: r.id } })
@@ -115,7 +126,7 @@ describe('a project chat', () => {
 
   test('a mention is pushed whatever "Replies in threads I\'m part of" says (on by default; off, a thread rings only on a mention)', async () => {
     savePreferences(db(), 'bob', { roomThreadReplies: false })
-    await reply('alice', chatId, root, '@Bob Lee push?', ['bob'])
+    seed('alice', chatId, root, '@Bob Lee push?', ['bob'])
     const n = notice('bob', root)!
     const row = (await h.api('bob').call(API.listNotifications, { query: {} })).items.find((i) => i.id === n.id)!
     expect(row.chatThread?.mention).toBe(true)
@@ -132,9 +143,9 @@ describe('a project chat', () => {
     const base = pushBadge(h.ctx, 'bob')!
     const mentions = unreadThreadMentions(h.ctx, 'bob')
     // alice follows her own answer: a plain reply by bob gives her a notice that is no mention
-    await reply('bob', c, r0, 'plain one')
+    seed('bob', c, r0, 'plain one')
     expect(unreadThreadMentions(h.ctx, 'alice')).toBe(0)
-    const r = await reply('alice', c, r0, '@Bob Lee badge?', ['bob'])
+    const r = seed('alice', c, r0, '@Bob Lee badge?', ['bob'])
     expect(unreadThreadMentions(h.ctx, 'bob')).toBe(mentions + 1)
     expect(pushBadge(h.ctx, 'bob')).toBe(base + 1)
     await h.api('bob').call(API.markChatThreadRead, { params: { id: c, messageId: r0 }, body: { upTo: r.id } })
@@ -144,18 +155,23 @@ describe('a project chat', () => {
     expect(unreadThreadMentions(h.ctx, 'erin')).toBe(0)
   })
 
-  test('someone the answer is hidden from is not offered and not kept', async () => {
+  test('an answer hidden from bob: a send mentioning him is threads_closed; an old mention of him there no longer counts or rings', async () => {
     const c = (await h.api('alice').call(API.createChat, { body: { projectId } })).id
     const hiddenRoot = await answered(c, 'alice', 'hidden from bob')
+    // an old mention of bob from while he saw the answer
+    seed('alice', c, hiddenRoot, '@Bob Lee?', ['bob'])
+    const n = notice('bob', hiddenRoot)!
+    const mentions = unreadThreadMentions(h.ctx, 'bob')
+    expect(chatThreadWanted(h.ctx, n.id)).toBe(true)
     const before = hiddenAnswersCutover(db())
     setHiddenAnswersCutover(db(), '9999-12-31T00:00:00.000Z')
     db().query('DELETE FROM shared_answer_reads WHERE message_id = ?').run(hiddenRoot)
     try {
-      expect(ids((await thread('alice', c, hiddenRoot)).people)).toEqual([])
-      const r = await reply('alice', c, hiddenRoot, '@Bob Lee?', ['bob'])
-      expect(r.mentions).toEqual([])
-      expect(followersOf(db(), hiddenRoot)).toEqual(['alice'])
-      expect(db().query('SELECT 1 FROM chat_thread_notices WHERE user_id = ? AND source_id = ?').get('bob', hiddenRoot)).toBeNull()
+      expect('people' in (await thread('alice', c, hiddenRoot))).toBe(false)
+      await closed('alice', c, hiddenRoot, ['bob'])
+      expect(unreadThreadMentions(h.ctx, 'bob')).toBe(mentions - 1)
+      expect(chatThreadWanted(h.ctx, n.id)).toBe(false)
+      expect(chatThreadPath(h.ctx, n.id)).toBeNull()
     } finally {
       setHiddenAnswersCutover(db(), before)
     }
@@ -180,18 +196,13 @@ describe('a chat shared with people', () => {
   // the owner's report (2026-11-22): "@test" in a 2-person shared chat's thread showed as a mention, and the person saw
   // nothing. The notice was made but listed only with the app's own notices: it is a conversation row now, as a room's
   let twoPeople = ''
-  test('a mention reaches the person: 멘션·스레드 (Mentions, Threads), counted on 대화, the live notice, the thread link', async () => {
+  test('an old mention reaches the person: 멘션·스레드 (Mentions, Threads), counted on 대화, the thread link', async () => {
     const c = twoPeople = (await h.api('alice').call(API.createChat, { body: {} })).id
     const root = await answered(c, 'alice', 'two people answer')
     await share(c, [{ subjectType: 'user', subjectId: 'bob' }])
     const before = await h.api('bob').call(API.listNotifications, { query: { limit: 1 } })
-    const r = await reply('alice', c, root, '@Bob Lee i\ndsf', ['bob'])
-    expect(r.mentions).toEqual(['bob'])
-    // the live event tells bob it gave him a notice (the desktop app tells it); the writer gets none
-    const ev = await ws.bob!.next('chat.thread', (f) => f.data.rootId === root && f.data.reply?.id === r.id)
-    expect(ev.data.notice).toBe('mention')
-    const mine = await ws.alice!.next('chat.thread', (f) => f.data.rootId === root && f.data.reply?.id === r.id)
-    expect(mine.data.notice).toBeUndefined()
+    await closed('alice', c, root, ['bob'])
+    const r = seed('alice', c, root, '@Bob Lee i\ndsf', ['bob'])
     const n = notice('bob', root)!
     // 대화's 멘션·스레드 lists it (with who, for the photo), 활동's notices do not
     const rooms = await h.api('bob').call(API.listNotifications, { query: { only: 'rooms' } })
@@ -222,35 +233,34 @@ describe('a chat shared with people', () => {
     const c = twoPeople
     savePreferences(db(), 'bob', { roomThreadReplies: false })
     const root = await answered(c, 'alice', 'plain reply answer')
-    await reply('bob', c, root, 'first from bob')
-    const r = await reply('alice', c, root, 'thanks')
-    const ev = await ws.bob!.next('chat.thread', (f) => f.data.rootId === root && f.data.reply?.id === r.id)
-    expect(ev.data.notice).toBeUndefined()
+    seed('bob', c, root, 'first from bob')
+    seed('alice', c, root, 'thanks')
     const n = notice('bob', root)!
+    expect(chatThreadWanted(h.ctx, n.id)).toBe(false)
     const row = (await h.api('bob').call(API.listNotifications, { query: { only: 'rooms' } })).items.find((i) => i.id === n.id)!
     expect(row.chatThread?.mention).toBeUndefined()
     expect(activityTabHas(row, 'threads')).toBe(true)
     expect(activityTabHas(row, 'mentions')).toBe(false)
-    // the next reply of the same unread run updates the notice: no second desktop notification; a first mention is one
-    const again = await reply('alice', c, root, 'one more')
-    expect((await ws.bob!.next('chat.thread', (f) => f.data.rootId === root && f.data.reply?.id === again.id)).data.notice).toBeUndefined()
-    const named = await reply('alice', c, root, '@Bob Lee look', ['bob'])
-    expect((await ws.bob!.next('chat.thread', (f) => f.data.rootId === root && f.data.reply?.id === named.id)).data.notice).toBe('mention')
+    // a later mention in the same unread run: the same notice, now a mention, and it rings
+    seed('alice', c, root, '@Bob Lee look', ['bob'])
     expect(notice('bob', root)?.id).toBe(n.id)
+    expect(chatThreadWanted(h.ctx, n.id)).toBe(true)
+    savePreferences(db(), 'bob', { roomThreadReplies: true })
     // Threads' "Mark all as read" reads it (Mentions' would too now) and tells bob's other windows the thread is read
     await h.api('bob').call(API.markAllNotificationsRead, { body: { tab: 'threads', only: 'rooms' } })
     expect(notice('bob', root)).toBeNull()
     expect((await ws.bob!.next('chat.thread', (f) => f.data.rootId === root && f.data.change === 'read')).data.thread?.newReplies).toBe(false)
   })
 
-  test('quiet hours: the notice is made, the desktop app is not told; All with no `only` reads it once', async () => {
+  test('quiet hours: an old mention is not pushed; All with no `only` reads it once', async () => {
     const c = twoPeople
     const root = await answered(c, 'alice', 'quiet hours answer')
+    const r = seed('alice', c, root, '@Bob Lee at night', ['bob'])
+    const n = notice('bob', root)!
+    expect(n.mention_id).toBe(r.id)
     savePreferences(db(), 'bob', { quietHours: { on: true, start: '00:00', end: '23:59', weekends: true } })
     try {
-      const r = await reply('alice', c, root, '@Bob Lee at night', ['bob'])
-      expect((await ws.bob!.next('chat.thread', (f) => f.data.rootId === root && f.data.reply?.id === r.id)).data.notice).toBeUndefined()
-      expect(notice('bob', root)?.mention_id).toBe(r.id)
+      expect(chatThreadWanted(h.ctx, n.id)).toBe(false)
     } finally { savePreferences(db(), 'bob', { quietHours: { on: false, start: '22:00', end: '08:00', weekends: false } }) }
     const read = await h.api('bob').call(API.markAllNotificationsRead, { body: { tab: 'all' } })
     expect(read.read).toBeGreaterThanOrEqual(1)
@@ -263,9 +273,9 @@ describe('a chat shared with people', () => {
     const c = (await h.api('alice').call(API.createChat, { body: {} })).id
     const root = await answered(c, 'alice', 'three people answer')
     await share(c, [{ subjectType: 'user', subjectId: 'bob' }, { subjectType: 'user', subjectId: 'erin' }])
-    const a = await reply('alice', c, root, '@Bob Lee first', ['bob'])
-    await reply('alice', c, root, 'no mention in between')
-    const cc = await reply('erin', c, root, '@Bob Lee second', ['bob'])
+    const a = seed('alice', c, root, '@Bob Lee first', ['bob'])
+    seed('alice', c, root, 'no mention in between')
+    const cc = seed('erin', c, root, '@Bob Lee second', ['bob'])
     const n = notice('bob', root)!
     // the notice keeps its first mention as where to look from
     expect(n).toMatchObject({ mention_id: a.id, reply_id: cc.id })
@@ -280,35 +290,32 @@ describe('a chat shared with people', () => {
     expect(notice('bob', root)?.id).toBe(n.id)
     expect((await rowOf()).chatThread?.mention).toBeUndefined()
     // the first deleted but a later one there: found from the first one's place on
-    const later = await reply('erin', c, root, '@Bob Lee third', ['bob'])
+    const later = seed('erin', c, root, '@Bob Lee third', ['bob'])
     expect(notice('bob', root)).toMatchObject({ id: n.id, mention_id: a.id, reply_id: later.id })
     expect((await rowOf()).chatThread).toMatchObject({ mention: true, name: 'Erin Yoo' })
   })
 
-  test('the people come only with the first page (an older page carries none)', async () => {
+  test('no page carries people (the first or an older one); old replies page back as before', async () => {
     const c = (await h.api('alice').call(API.createChat, { body: {} })).id
     const root = await answered(c, 'alice', 'paged answer')
     await share(c, [{ subjectType: 'user', subjectId: 'bob' }])
-    for (const t of ['one', 'two', 'three']) await reply('alice', c, root, t)
+    for (const t of ['one', 'two', 'three']) seed('alice', c, root, t)
     const first = await h.api('bob').call(API.listChatThread, { params: { id: c, messageId: root }, query: { limit: 1 } })
-    expect(ids(first.people)).toEqual(['alice'])
+    expect(first.people).toBeUndefined()
+    expect(first.replies.map((r) => r.content)).toEqual(['three'])
     expect(first.nextCursor).toBeTruthy()
     const older = await h.api('bob').call(API.listChatThread, { params: { id: c, messageId: root }, query: { limit: 1, cursor: first.nextCursor! } })
     expect(older.replies.map((r) => r.content)).toEqual(['two'])
     expect(older.people).toBeUndefined()
   })
 
-  test('its creator and its people are offered; someone taken out is dropped at send time', async () => {
+  test('its people: a send mentioning anyone is threads_closed; someone taken out gets the chat\'s 404', async () => {
     const c = (await h.api('alice').call(API.createChat, { body: {} })).id
     const root = await answered(c, 'alice', 'people chat answer')
     await share(c, [{ subjectType: 'user', subjectId: 'bob' }, { subjectType: 'user', subjectId: 'erin' }])
-    expect(ids((await thread('bob', c, root)).people).sort()).toEqual(['alice', 'erin'])
-    expect(ids((await thread('alice', c, root)).people).sort()).toEqual(['bob', 'erin'])
-    // the client's list is never trusted: erin taken out between the list and the send
+    await closed('bob', c, root, ['erin', 'alice'])
     await share(c, [{ subjectType: 'user', subjectId: 'bob' }])
-    const r = await reply('bob', c, root, '@Erin @Alice Kim', ['erin', 'alice'])
-    expect(r.mentions).toEqual(['alice'])
-    expect(db().query('SELECT 1 FROM chat_thread_notices WHERE user_id = ? AND source_id = ?').get('erin', root)).toBeNull()
-    expect(notice('alice', root)?.mention_id).toBe(r.id)
+    expect((await errOf(reply('erin', c, root, '@Bob Lee', ['bob']))).status).toBe(404)
+    expect(db().query('SELECT 1 FROM chat_thread_notices WHERE source_id = ?').get(root)).toBeNull()
   })
 })

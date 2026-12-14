@@ -10,6 +10,7 @@
 // (canSee; people who join a team room later too: rooms/history.ts never hides one), it counts as unread and alerts by
 // the room's level like any message (never a mention: mentions '[]'), and a reply in its thread notifies who replied
 // there. Quiet ones (app_quiet) count nowhere: no unread, no notice, not the rooms list's line, no activity bump.
+import { roomOff } from '../../admin/team-chat'
 import { NOT_HELD_SQL } from '../project-room'
 import crypto from 'node:crypto'
 import type { Database } from 'bun:sqlite'
@@ -662,9 +663,13 @@ export class RoomApps {
 
   /** Post an event (inbound.ts, after the checks): one transaction writes the delivery row (a delivery seen already
    * posts nothing: false), finds the thing's thread, writes the card (or its reply) and the root's new status, and
-   * counts it; the room hears of it after. */
+   * counts it; the room hears of it after. False also while the team's chat is off for this room. */
   post(row: AppRow, ev: AppEvent, day: string): boolean {
     const db = this.db, now = this.clock(), at = new Date(now).toISOString()
+    // the team's chat is off (admin/team-chat.ts) and this is a general room: nothing is posted (the caller counts it
+    // skipped and answers 200, so the service neither retries nor turns the hook off; email the same); a project's own
+    // room takes it as before
+    if (roomOff(db, row.room_id)) return false
     const dh = sha256(ev.delivery)
     const dh2 = ev.alsoDelivery ? sha256(ev.alsoDelivery) : null
     const keyHash = ev.key ? sha256(ev.key) : null

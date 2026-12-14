@@ -4,7 +4,8 @@
 //    the engine stopped unexpectedly, is not retried as a crash, and its turn slot is not quarantined;
 // 2. the server's own stop for an update says so too, also for an answer that did not end before the server went
 //    (the next start's recovery); queued messages and a scheduled task whose time passed meanwhile run after the
-//    restart, in order.
+//    restart, in order;
+// 3. an answer the stop cut off goes on by itself afterwards (chat/restart-resume.ts, answers-survive-updates.test.ts).
 import { afterEach, expect, spyOn, test } from 'bun:test'
 import { harness, withOwner, type Harness } from './a-lib'
 import { STOPPED_FOR_UPDATE, getChatRuntime, type ChatRuntime } from '../../server/src/chat/runtime'
@@ -57,6 +58,8 @@ function send(chatId: string) {
   return rt.createTurn({ chat: rt.store.chatRow(chatId)!, userId: 'olga', locale: 'en', windowId: null, clientKind: 'web', engine: 'api', model: null,
     user: { content: 'synthetic request', parentId: null, attachments: [], clientMessageId: crypto.randomUUID() } })
 }
+/** the continue the server sent under a cut-off answer (chat/restart-resume.ts): its turn id, or null */
+const continued = (answerId: string) => (h.ctx.db.query('SELECT t.id FROM turns t JOIN messages m ON m.id = t.user_message_id WHERE m.parent_id = ? AND m.auto_sent = 1').get(answerId) as { id: string } | null)?.id ?? null
 const turnStatus = (id: string) => (h.ctx.db.query('SELECT status FROM turns WHERE id=?').get(id) as { status: string }).status
 const message = (id: string) => {
   const r = h.ctx.db.query('SELECT status, error FROM messages WHERE id=?').get(id) as { status: string; error: string | null }
@@ -109,16 +112,19 @@ test('an update that restarts the launcher ends the answer as stopped for the up
   const queued = send(b) // waits behind it (one slot)
   expect(await waitFor(() => turnStatus(first.turnId) === 'interrupted')).toBe(true)
   await execs[0]!.done
+  // the engine of its continue ends normally (below)
+  engines.delete(a)
   const m = message(first.assistantMessage.id)
   expect(m.status).toBe('error')
   expect(m.error).toMatchObject({ code: 'unavailable', message: CHAT_ERROR_MESSAGES.updating.en, params: { reason: 'updating' } })
-  expect(m.error.message).toBe('This answer stopped because Trina was updating. Send it again.')
+  expect(m.error.message).toBe('This answer paused because Trina was updating. It can continue from where it stopped.')
   // one launch: an orderly stop is never retried as a crash
   expect(launches.n).toBe(1)
   // the end is confirmed: no quarantined slot, the queued message runs and a new question is answered
   expect(rt.queueDiagnostics().quarantined).toBe(0)
   expect(await waitFor(() => turnStatus(queued.turnId) === 'done')).toBe(true)
-  engines.delete(a)
+  // once the launcher is back the cut answer goes on by itself (chat/restart-resume.ts), under the answer it cut
+  expect(await waitFor(() => !!continued(first.assistantMessage.id) && turnStatus(continued(first.assistantMessage.id)!) === 'done')).toBe(true)
   const again = send(a)
   expect(await waitFor(() => turnStatus(again.turnId) === 'done')).toBe(true)
   expect(rt.runningCount()).toBe(0)
@@ -163,10 +169,13 @@ test('the server stopping for an update: the running answer says so; queued mess
   // the new version starts: the queued messages run in the order they were sent
   for (const x of spies.splice(0)) x.mockRestore()
   execs.length = 0
+  engines.delete(a)
   await h.close()
   await setup('server-update', { reuse: true })
   expect(await waitFor(() => turnStatus(q1.turnId) === 'done' && turnStatus(q2.turnId) === 'done')).toBe(true)
-  expect(execs.map((e) => e.id)).toEqual([q1.turnId, q2.turnId])
+  // then the answer the update cut off goes on (chat/restart-resume.ts)
+  expect(execs.map((e) => e.id).slice(0, 2)).toEqual([q1.turnId, q2.turnId])
+  expect(await waitFor(() => !!continued(running.assistantMessage.id) && turnStatus(continued(running.assistantMessage.id)!) === 'done')).toBe(true)
   expect(getSetting(h.ctx.db, STOPPED_FOR_UPDATE)).toBeUndefined()
   // a scheduled task whose time passed while the server was away runs once now
   expect(rt.schedules.runDue(new Date('2099-10-27T09:05:00Z'))).toEqual([s.id])
@@ -209,6 +218,7 @@ test('while the launcher is not back after an update stop, queued messages stay 
   const first = send(a)
   const q1 = send(b)
   expect(await waitFor(() => turnStatus(first.turnId) === 'interrupted')).toBe(true)
+  engines.delete(a)
   expect(rt.launcherHeld).toBe(true)
   const q2 = send(c) // a new question meanwhile: accepted, it waits too
   await Bun.sleep(150)
@@ -221,7 +231,9 @@ test('while the launcher is not back after an update stop, queued messages stay 
   expect(turnStatus(q1.turnId)).toBe('queued')
   rt.updateHoldMs = 0
   expect(await waitFor(() => turnStatus(q1.turnId) === 'done' && turnStatus(q2.turnId) === 'done')).toBe(true)
-  expect(execs.map((e) => e.id).slice(1)).toEqual([q1.turnId, q2.turnId])
+  // (then the continue of the answer the stop cut off: chat/restart-resume.ts)
+  expect(execs.map((e) => e.id).slice(1, 3)).toEqual([q1.turnId, q2.turnId])
+  expect(await waitFor(() => !!continued(first.assistantMessage.id) && turnStatus(continued(first.assistantMessage.id)!) === 'done')).toBe(true)
   expect(rt.launcherHeld).toBe(false)
 }, 30_000)
 

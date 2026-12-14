@@ -35,6 +35,17 @@ export function localSpecOf(row: Pick<Row, 'local_app'>): LocalAppSpec | null {
 }
 export const isLocal = (row: Pick<Row, 'local_app'>) => !!row.local_app
 
+/** The token row of a team CLI tool (devenv/team-cli/, docs/AGENTS/plan/20261211-0010-team-cli-run.md): local_app
+ * {"kind":"cli","toolId":...}. It is no connection: it stays a "computer" row here (onComputer true, so mayUse says no
+ * to everyone and it is in no turn's tools, list or relay), the team list, counts and manage actions leave it out
+ * (NOT_CLI_SQL), and only the redactor reads its token, for the people its access rule names (store.ts mayUseCliTool). */
+export function isCliTool(row: Pick<Row, 'local_app'>): boolean {
+  if (!row.local_app || !row.local_app.includes('"cli"')) return false
+  try { const v = JSON.parse(row.local_app) as { kind?: unknown }; return v?.kind === 'cli' } catch { return false }
+}
+/** SQL: not a team CLI tool's token row (for a WHERE on integrations) */
+export const NOT_CLI_SQL = "(local_app IS NULL OR json_extract(local_app, '$.kind') IS NOT 'cli')"
+
 /** A program on the team server (LocalAppSpec runsOn 'server'; docs/decisions/20261206-paste-connect.md): it runs in
  * its own sandbox there (stdio-srt.ts), for its owner's turns (personal) or, added by an owner or admin, for the people
  * its access rule names (team), from any window, in scheduled runs and sub-agents, like any MCP connection. Read from

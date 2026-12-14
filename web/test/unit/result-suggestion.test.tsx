@@ -1,13 +1,12 @@
 // One suggestion under a result (components/onboarding/ResultSuggestion.tsx; docs/DECISIONS.md "X — Lean onboarding"):
 // the lead's first result keeps the welcome invite bar and nothing else; otherwise what the server says for the newest
-// answer (tests/unit/b-result-suggestions.test.ts checks the server): schedule the same request every week at this
-// time, make a team skill of an owner's or admin's work (the skill card, docs/DECISIONS.md "W3");
+// answer (tests/unit/b-result-suggestions.test.ts checks the server): make a team skill of an owner's or admin's work (the skill card, docs/DECISIONS.md "W3");
 // a long answer no longer offers slides (docs/decisions/20261121-remove-slides-offer.md); closing one asks the server to keep it closed for this person.
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test'
 import { MemoryRouter } from 'react-router-dom'
 import { GENERAL_CARDNEWS_SKILL, type ResultSuggestion as Suggestion, type WelcomeProgress } from '@mycel/shared/api'
 import { translate, useLocaleStore } from '../../src/i18n'
-import { ResultSuggestion, weeklyAt } from '../../src/components/onboarding/ResultSuggestion'
+import { ResultSuggestion } from '../../src/components/onboarding/ResultSuggestion'
 import { forgetSkillDrafts } from '../../src/components/onboarding/SkillShareCard'
 import { useSession } from '../../src/store/session'
 import type { ViewMessage } from '../../src/store/thread'
@@ -67,33 +66,22 @@ const signIn = (role: 'owner' | 'member') => useSession.setState({ status: { kin
 const called = (key: string) => calls.filter((c) => c.key === key)
 
 describe('the suggestion under a result', () => {
-  test('the 2nd run of a skill: "every week at this time?" asks the AI to schedule the same request, then goes away', async () => {
+  test('the weekly "every week at this time?" line is gone (Phase 1b): an older server\'s is not shown', async () => {
     signIn('member')
     suggestion = { kind: 'schedule', key: `schedule:${GENERAL_CARDNEWS_SKILL}`, skill: { path: GENERAL_CARDNEWS_SKILL, name: 'card-news' } }
-    const sent: string[] = []
-    const m = await mount(<MemoryRouter><ResultSuggestion chatId={CHAT} messages={thread()} busy={false} onSend={(t) => sent.push(t)} /></MemoryRouter>)
+    const m = await mount(<MemoryRouter><ResultSuggestion chatId={CHAT} messages={thread()} busy={false} /></MemoryRouter>)
     try {
-      await m.until(() => m.find('result-suggestion'), 'the line')
-      expect(m.get('result-suggestion').getAttribute('data-kind')).toBe('schedule')
-      expect(m.get('result-suggestion').textContent).toContain('매주 이 시간에 자동으로 받을까요?')
-      expect(m.get('result-suggestion-act').textContent).toBe('예약하기')
-      expect(called('GET /api/onboarding/suggestion')[0]!.body).toBe(`chatId=${CHAT}&messageId=${ANSWER}`)
-      await m.click('result-suggestion-act')
-      expect(sent).toHaveLength(1)
-      const { day, time } = weeklyAt(new Date(), 'ko')
-      expect(sent[0]).toBe(translate('ko', 'resultTip.schedule.message', { day, time, request: REQUEST }))
-      expect(sent[0]).toContain(`매주 ${day} ${time}에`)
+      await m.until(() => called('GET /api/onboarding/suggestion').length, 'asked')
+      await m.settle(30)
       expect(m.find('result-suggestion')).toBeNull()
-      // acting on it is not closing it for good
-      expect(called('POST /api/onboarding/suggestion/dismiss')).toEqual([])
+      expect(m.html()).not.toContain('매주 이 시간에')
     } finally { await m.unmount() }
   })
 
   test('an owner\'s work with team files: "이 방식대로 팀 스킬로 만들까요?" opens the skill card, then the invite with the skill; X closes it for good', async () => {
     signIn('owner')
     suggestion = { kind: 'team-skill', key: 'team-skill' }
-    const sent: string[] = []
-    let m = await mount(<MemoryRouter><ResultSuggestion chatId={CHAT} messages={thread()} busy={false} onSend={(t) => sent.push(t)} /></MemoryRouter>)
+    let m = await mount(<MemoryRouter><ResultSuggestion chatId={CHAT} messages={thread()} busy={false} /></MemoryRouter>)
     try {
       await m.until(() => m.find('result-suggestion'), 'the line')
       expect(m.get('result-suggestion').getAttribute('data-kind')).toBe('team-skill')
@@ -108,13 +96,12 @@ describe('the suggestion under a result', () => {
       await m.click('skill-share-share')
       await m.until(() => m.find('invite-step'), 'the invite with the skill')
       expect(called(`POST /api/onboarding/skill-draft/${DRAFT}/save`)[0]!.body).toEqual({ title: '용어집 정리' })
-      // nothing was sent to the AI, nothing closed for good
-      expect(sent).toEqual([])
+      // nothing closed for good
       expect(called('POST /api/onboarding/suggestion/dismiss')).toEqual([])
       await m.click('invite-step-done')
       expect(m.find('invite-step')).toBeNull()
     } finally { await m.unmount() }
-    m = await mount(<MemoryRouter><ResultSuggestion chatId={CHAT} messages={thread()} busy={false} onSend={(t) => sent.push(t)} /></MemoryRouter>)
+    m = await mount(<MemoryRouter><ResultSuggestion chatId={CHAT} messages={thread()} busy={false} /></MemoryRouter>)
     try {
       await m.until(() => m.find('result-suggestion'), 'the line')
       await m.click('result-suggestion-close')
@@ -124,7 +111,7 @@ describe('the suggestion under a result', () => {
     } finally { await m.unmount() }
     // a later answer of the same chat starts its own draft (the card never shows the earlier answer's)
     const later = '01900000-0000-7000-8000-0000000000a3'
-    m = await mount(<MemoryRouter><ResultSuggestion chatId={CHAT} messages={[...thread(), msg(later, 'assistant', '다음 답', { parentId: ASK })]} busy={false} onSend={(t) => sent.push(t)} /></MemoryRouter>)
+    m = await mount(<MemoryRouter><ResultSuggestion chatId={CHAT} messages={[...thread(), msg(later, 'assistant', '다음 답', { parentId: ASK })]} busy={false} /></MemoryRouter>)
     try {
       await m.until(() => m.find('result-suggestion'), 'the line')
       await m.click('result-suggestion-act')
@@ -134,10 +121,10 @@ describe('the suggestion under a result', () => {
   })
 
   test('nothing while the answer runs or failed, and nothing when the server has none', async () => {
-    signIn('member')
-    suggestion = { kind: 'schedule', key: `schedule:${GENERAL_CARDNEWS_SKILL}`, skill: { path: GENERAL_CARDNEWS_SKILL, name: 'card-news' } }
+    signIn('owner')
+    suggestion = { kind: 'team-skill', key: 'team-skill' }
     for (const [busy, over] of [[true, {}], [false, { status: 'streaming' }], [false, { status: 'error' }]] as const) {
-      const m = await mount(<MemoryRouter><ResultSuggestion chatId={CHAT} messages={thread(over as Partial<ViewMessage>)} busy={busy} onSend={() => {}} /></MemoryRouter>)
+      const m = await mount(<MemoryRouter><ResultSuggestion chatId={CHAT} messages={thread(over as Partial<ViewMessage>)} busy={busy} /></MemoryRouter>)
       try {
         await m.settle(30)
         expect(m.find('result-suggestion')).toBeNull()
@@ -149,7 +136,7 @@ describe('the suggestion under a result', () => {
     for (const s of [null, { kind: 'deck-video', key: 'deck-video' }] as const) {
       suggestion = s
       calls = []
-      const m = await mount(<MemoryRouter><ResultSuggestion chatId={CHAT} messages={thread()} busy={false} onSend={() => {}} /></MemoryRouter>)
+      const m = await mount(<MemoryRouter><ResultSuggestion chatId={CHAT} messages={thread()} busy={false} /></MemoryRouter>)
       try {
         await m.until(() => called('GET /api/onboarding/suggestion').length, 'asked')
         await m.settle(30)
@@ -165,7 +152,7 @@ describe('the suggestion under a result', () => {
       startedAt: '2026-11-04T00:00:00.000Z', updatedAt: '2026-11-04T00:00:00.000Z', teamType: 'marketing', steps: { profile: 'done', result: null, skills: null, files: null, invite: null },
       resultChatId: CHAT, inviteShownAt: null, site: null, dismissedAt: null, finishedAt: null,
     }
-    const m = await mount(<MemoryRouter><ResultSuggestion chatId={CHAT} messages={thread()} busy={false} onSend={() => {}} /></MemoryRouter>)
+    const m = await mount(<MemoryRouter><ResultSuggestion chatId={CHAT} messages={thread()} busy={false} /></MemoryRouter>)
     try {
       await m.until(() => m.find('result-suggestion'), 'the line')
       expect(m.find('welcome-invite-bar')).toBeNull()

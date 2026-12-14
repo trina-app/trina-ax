@@ -147,12 +147,8 @@ async function doEvent(env: Env, e: z.infer<typeof Event>, chats: Map<string, { 
       let threadRootId: string | undefined
       if (e.threadOf) threadRootId = [...(await api.call(API.listRoomMessages, { params: { id: env.fixture.roomId }, query: {} })).items].reverse().find((m) => m.body.includes(e.threadOf!))?.id
       const body = { roomId: env.fixture.roomId, clientMessageId: crypto.randomUUID(), ...(threadRootId ? { threadRootId } : {}) }
-      let r = await api.call(API.shareAnswerToRoom, { params: { id: chatId, messageId: answer.id }, body })
-      if (r.status === 'confirm') {
-        // the dialog's warning before sending: a prompt this person sees
-        uiPrompts.push({ kind: 'share-dialog', origin: 'server', question: JSON.stringify(r).slice(0, 400), answer: 'send', options: ['send', 'cancel'], hasAlways: false })
-        r = await api.call(API.shareAnswerToRoom, { params: { id: chatId, messageId: answer.id }, body: { ...body, confirmKey: (r as { confirmKey: string }).confirmKey } })
-      }
+      // the press is the yes: it sends at once (docs/decisions/20261210-answer-share-just-sends.md)
+      const r = await api.call(API.shareAnswerToRoom, { params: { id: chatId, messageId: answer.id }, body })
       if (r.status !== 'sent') throw new Error(`share: ${r.status}`)
       return []
     }

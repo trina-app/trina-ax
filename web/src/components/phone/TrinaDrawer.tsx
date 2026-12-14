@@ -1,15 +1,15 @@
 // The phone 트리나 tab's drawer (below 768 px; ☰ in the top bar on Home, components/PhoneTopBar.tsx), as it was before
 // the navigation redesign (the owner, 2026-11-13: "the phone 트리나 tab must be identical to how it was before"; docs/
 // DECISIONS.md "Phones: Home like the AI apps, the history behind ☰"): the AI's name with the product's mark on top, then
-// 검색, 예약 작업 and 팀 스킬, then "트리나 기록" (it folds; the filter and a "⋯" with New section on its header:
-// docs/decisions/20261123-history-filter-place.md; the whole history by date: 오늘, 어제 …, nav/HistoryList.tsx), and at the bottom my status and 삭제한 기록. It closes when a page opens and
+// 검색, 예약 작업 and 팀 스킬 (back since 더보기 went: docs/decisions/20261210-remove-more-menu.md), then "트리나 기록" (it folds; my pins, then the whole history by date: 오늘, 어제 …,
+// nav/HistoryList.tsx; no filter and no sections of my own since docs/decisions/20261209-simple-member-ui.md), and at the bottom my status and 삭제한 기록. It closes when a page opens and
 // on Back (lib/backCloses.ts), on Esc, and with a tap beside it.
 import { useMe } from '../../store/session'
 import { useFreeRoam } from '../../store/demo'
 import { isGuestMe } from '../../lib/guests'
 import clsx from 'clsx'
 import { BookMarked, CalendarClock, ChevronDown, Search, Smile, Trash2 } from 'lucide-react'
-import { useEffect, useId, useMemo, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { create } from 'zustand'
 import { useT } from '../../i18n'
@@ -18,23 +18,18 @@ import { badgeText } from '../../lib/rooms'
 import { aiName } from '../../lib/tabs'
 import { useSkillsWaiting } from '../../store/skillsWaiting'
 import { useUi } from '../../store/ui'
-import { HistoryFilterLine, HistoryHeadActions, HistoryList, useHistorySections, useRecentsView } from '../nav/HistoryList'
-import { ChatItem, useChatPeek } from '../nav/ChatItem'
-import { HistorySections } from '../nav/HistorySections'
-import { leftSectionToast } from '../nav/SidebarSections'
-import { MoveToProjectDialog } from '../chat/ChatProject'
-import { useChats } from '../../store/chats'
-import type { Chat } from '@mycel/shared/api'
+import { HistoryList } from '../nav/HistoryList'
+import { useChatPeek } from '../nav/ChatItem'
 import { SetupRow } from '../onboarding/SetupRow'
 import { CountPill } from '../CountPill'
 import { ListRow } from '../list/List'
 import { openStatusDialog, useMyStatusWords } from '../StatusMessage'
+import { useKeptScroll } from '../../lib/keptScroll'
 
 /** whether the drawer is open (☰ opens it) */
 export const useTrinaDrawer = create<{ open: boolean; setOpen: (v: boolean) => void }>((set) => ({ open: false, setOpen: (open) => set({ open }) }))
 
 const OPEN_KEY = 'mycel.sidebar.recents'
-const DRAWER_VIEW = { key: 'mycel.drawer.historyView', base: { group: 'date' as const }, surface: 'drawer' as const }
 const readOpen = () => {
   try {
     return localStorage.getItem(OPEN_KEY) !== 'closed'
@@ -61,7 +56,7 @@ export function TrinaDrawer() {
   if (!open) return null
   return (
     <div className="fixed inset-0 z-40 md:hidden" role="dialog" aria-modal="true" aria-label={t('sidebar.label')} data-drawer data-testid="trina-drawer">
-      <div className="absolute inset-0 bg-black/40" onClick={() => setOpen(false)} />
+      <div className="absolute inset-0 bg-scrim" onClick={() => setOpen(false)} />
       <div className="absolute inset-y-0 left-0 w-[84vw] max-w-xs bg-subtle pt-[var(--safe-top)] pb-[var(--safe-bottom)] shadow-xl">
         <DrawerBody close={() => setOpen(false)} />
       </div>
@@ -78,13 +73,6 @@ function DrawerBody({ close }: { close: () => void }) {
   const waiting = useSkillsWaiting(!guest)
   const setSearchOpen = useUi((s) => s.setSearchOpen)
   const peek = useChatPeek()
-  // by date by default, as the drawer was before the navigation redesign (Today, Yesterday …); its own choice, apart
-  // from the computer's 트리나 panel
-  const view = useRecentsView(DRAWER_VIEW)
-  // my sections, filtered and sorted as the drawer's view says (with Group by Project the projects stand alone)
-  const sectionState = useHistorySections(view.view)
-  const sections = useMemo(() => (view.view.group === 'project' ? { ...sectionState, sections: [] } : sectionState), [sectionState, view.view.group])
-  const [moving, setMoving] = useState<Chat | null>(null)
   const listId = useId()
   const [recentsOpen, setRecentsOpen] = useState(readOpen)
   const toggle = () =>
@@ -97,9 +85,10 @@ function DrawerBody({ close }: { close: () => void }) {
       return !v
     })
   const [scrolled, setScrolled] = useState(false)
+  // opened again (after a chat opened from it), the history is where it was (lib/keptScroll.ts)
+  const keep = useKeptScroll<HTMLDivElement>('trina-history')
   const { pathname } = useLocation()
   const here = (path: string) => pathname === path || pathname.startsWith(`${path}/`)
-  const filtered = view.changed.length > 0
   return (
     <nav aria-label={t('sidebar.label')} className="flex h-full w-full flex-col bg-subtle">
       {/* the drawer is the AI's history: the AI's one name there, as on its tab, with the product's mark */}
@@ -126,6 +115,7 @@ function DrawerBody({ close }: { close: () => void }) {
         {!guest && <ListRow to="/skills" selected={here('/skills')} onClick={close} icon={<BookMarked aria-hidden />} name={t('sidebar.skills')} end={waiting > 0 ? <CountPill text={badgeText(waiting)} label={t('skills.waitingReview', { n: waiting })} testId="nav-skills-count" /> : undefined} testId="nav-skills" />}
       </ul>
       <div
+        ref={keep}
         className={clsx('scroll-thin mt-4 min-h-0 flex-1 overflow-y-auto overscroll-contain border-t px-2 pb-2', scrolled ? 'border-line' : 'border-transparent')}
         onScroll={(e) => {
           peek.hide()
@@ -134,9 +124,6 @@ function DrawerBody({ close }: { close: () => void }) {
         data-testid="sidebar-scroll"
       >
         <SetupRow onNavigate={close} />
-        {/* my sections, each a header of its own above 트리나 기록 (docs/decisions/20261122-trina-history-sections.md), in
-            the same type as 트리나 기록's header (UX review 1: a section is the same level) */}
-        <HistorySections state={sections} row={(c, tree) => <ChatItem key={c.id} chat={c} onNavigate={close} peek={peek} onMove={setMoving} {...(tree ? { tree } : {})} />} filtered={filtered} className="mt-2 [&_h3]:text-sm [&_h3]:text-ink" />
         <div className="flex items-center justify-between gap-1 pt-2 pr-1 pl-3" data-testid="recents-head">
           <h2 className="min-w-0 truncate text-sm font-semibold whitespace-nowrap text-ink">
             <button type="button" aria-expanded={recentsOpen} aria-controls={listId} onClick={toggle} className="flex min-h-11 items-center gap-1 rounded hover:text-muted" data-testid="recents-toggle">
@@ -144,16 +131,12 @@ function DrawerBody({ close }: { close: () => void }) {
               <ChevronDown size={14} className={clsx('text-faint transition-transform', !recentsOpen && '-rotate-90')} aria-hidden />
             </button>
           </h2>
-          <HistoryHeadActions state={view} folded={!recentsOpen} />
         </div>
-        {/* what is filtered stays in sight while the list is folded */}
-        {filtered && <HistoryFilterLine state={view} />}
         <div id={listId} hidden={!recentsOpen}>
-          {recentsOpen && <HistoryList onNavigate={close} peek={peek} viewState={view} sections={view.view.group === 'project' ? undefined : sections} />}
+          {recentsOpen && <HistoryList onNavigate={close} peek={peek} />}
         </div>
       </div>
       {peek.card}
-      {moving && <MoveToProjectDialog chat={moving} onClose={() => setMoving(null)} onMoved={(c) => { leftSectionToast(moving, c); useChats.getState().upsertChat(c) }} />}
       {/* my status (the computer's account menu has it) and 삭제한 기록, at the end of the history */}
       <ul className="border-t border-line p-2">
         <StatusRow onOpen={close} />

@@ -10,8 +10,10 @@
 import { PRODUCT } from '@mycel/shared'
 import { PRODUCT_NAMED_AFTER_AI } from '@mycel/shared/api'
 import type { MessageKey } from '../i18n'
+import { roomsHiddenNow } from './teamChat'
 
-/** The bar's tabs, in its order. */
+/** The bar's tabs, in its order: 트리나 · 대화방 · 프로젝트 · 드라이브 · 알림 (docs/decisions/20261210-rail-order.md; no 대화방
+ * while the team hides its rooms). */
 export const PHONE_TABS = ['ai', 'chats', 'projects', 'files', 'activity'] as const
 export type Tab = (typeof PHONE_TABS)[number]
 /** Is this one of the bar's tabs (an entry saved under a tab that is gone is not). */
@@ -29,10 +31,19 @@ const under = (path: string, base: string) => path === base || path.startsWith(`
  * chats; the team folder's Trash is `/files?view=trash`, 파일's), and an outside AI app's consent page */
 const AI_PAGES = ['/scheduled', '/skills', '/trash', '/connectors/authorize', '/browser-ask']
 
-export function tabOf(path: string): Tab | null {
+/** The bar's tabs this person has (a guest's are cut further by components/GuestView.tsx useGuestHidden): no 대화방 while
+ * the team hides its chat rooms (lib/teamChat.ts; a room or DM opens from its notice in 알림). */
+export function phoneTabs(roomsHidden: boolean): Tab[] {
+  return PHONE_TABS.filter((t) => !(roomsHidden && t === 'chats'))
+}
+
+// `roomsHidden`: the team hides its chat rooms: a room is no tab's (it opens from its notice, on top of the tab on show,
+// as 나's pages)
+export function tabOf(path: string, roomsHidden = roomsHiddenNow()): Tab | null {
   if (path === '/' || path.startsWith('/c/') || AI_PAGES.some((p) => under(path, p))) return 'ai'
-  // "Files you sent" (pages/SentFiles.tsx) is the conversations'
-  if (under(path, '/rooms') || path === '/sent-files') return 'chats'
+  if (under(path, '/rooms')) return roomsHidden ? null : 'chats'
+  // "Files you sent" (pages/SentFiles.tsx) is the person's own files
+  if (path === '/sent-files') return 'files'
   // the new chat's own page (/new)
   if (path === '/new') return 'ai'
   if (under(path, '/projects')) return 'projects'

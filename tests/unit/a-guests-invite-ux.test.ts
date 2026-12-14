@@ -5,7 +5,7 @@
 import { afterEach, expect, setDefaultTimeout, test } from 'bun:test'
 import { Plan, setPlanForTests } from '../../server/src/system/limits'
 import { addMember, harness, withOwner, type Harness } from './a-lib'
-import { addGuest, groupChat, teamProject } from './guest-lib'
+import { addGuest, groupChat, teamProject, guestInviteCall } from './guest-lib'
 
 setDefaultTimeout(60_000)
 let h: Harness
@@ -39,12 +39,12 @@ test('the invite page carries the typed name; a link names its project or room',
   const pia = await addMember(h, owner, { username: 'pia' })
   const room = await groupChat(mia.client, [nora.id, pia.id], 'Secret room')
   const p = await teamProject(owner, 'Quote prep')
-  const named = await owner.call('POST', '/api/guest-invites', { place: { kind: 'project', id: p.id }, name: 'Kim from Acme' })
+  const named = await guestInviteCall(h, owner, { place: { kind: 'project', id: p.id }, name: 'Kim from Acme' })
   const token = String(named.url).split('/invite/')[1]
   const info = await h.client().call('GET', `/api/invites/${token}`)
   expect(info.guestName).toBe('Kim from Acme')
   expect(info.guestPlace).toEqual({ kind: 'project', name: 'Quote prep' })
-  const plain = await mia.client.call('POST', '/api/guest-invites', { place: { kind: 'room', id: room } })
+  const plain = await guestInviteCall(h, mia.client, { place: { kind: 'room', id: room } })
   expect('guestName' in (await h.client().call('GET', `/api/invites/${String(plain.url).split('/invite/')[1]}`))).toBe(false)
   const items = (await owner.call('GET', '/api/admin/invites')).items as { id: string; guestPlace?: { kind: string; id: string; name?: string } }[]
   expect(items.find((i) => i.id === named.invite.id)?.guestPlace?.name).toBe('Quote prep')

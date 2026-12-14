@@ -44,7 +44,7 @@ import type { Locale, StorageBreakdown, StorageLevel, StorageStatus } from '@myc
 import { HttpError } from '../http/errors'
 import { ToolError } from '../policy/errors'
 import { getSetting, setSetting, teamTimeZone } from '../admin/settings'
-import { limitsActive, planDiskBytes, planManageUrl } from './limits'
+import { limitsActive, planManageUrl, planStorageBytes } from './limits'
 import { zonedParts } from './time-zone'
 import { cleanupAskedAt } from './storage-cleanup-asked'
 import { DISK_RESERVE_MAX, diskReserve, diskStat } from './disk-stat'
@@ -168,7 +168,7 @@ function teamDataMark(): TeamDataMark | null {
 
 /** What the plan counts: the team's data with a plan and a measurement, else statfs used. */
 export function teamUsed(real: Snapshot): number {
-  const m = planDiskBytes() !== null ? teamDataMark() : null
+  const m = planStorageBytes() !== null ? teamDataMark() : null
   return m ? teamDataFrom(m, real.usedBytes) : real.usedBytes
 }
 
@@ -180,10 +180,12 @@ export function storageSnapshot(fresh = false): Snapshot | null {
   return cached.s
 }
 
-/** The plan's bytes when the plan is smaller than the real disk, else null (no plan, or a plan the disk does not exceed). */
+/** The plan's bytes when the plan is smaller than the real disk, else null (no plan, or a plan the disk does not exceed).
+ * Also null until the first measurement of the team's data: before it `used` is statfs, the software included, and a
+ * plan well under the disk (the hosted Free plan, 5 GB on a 10 GB disk) would read as over at the first start. */
 function capOf(real: Snapshot): number | null {
-  const plan = planDiskBytes()
-  return plan !== null && plan < real.totalBytes ? plan : null
+  const plan = planStorageBytes()
+  return plan !== null && plan < real.totalBytes && teamDataMark() !== null ? plan : null
 }
 
 /** The view writes are judged by: the plan's bytes as the total when the disk is larger, `used` = what the plan counts
@@ -199,11 +201,13 @@ function viewOf(real: Snapshot, total: number): Snapshot {
   return { totalBytes: total, usedBytes: used, freeBytes: Math.min(real.freeBytes, Math.max(0, total - used)), percent: total > 0 ? Math.min(100, Math.round((used / total) * 1000) / 10) : 0 }
 }
 
-/** The view people see (the storage card, the control plane's figure): with a plan, the team's data of the plan's bytes
- * (a plan not smaller than the disk too); without a plan the real disk, as planView. */
+/** The view people see (the storage card, the control plane's figure): with a plan and a measurement of the team's
+ * data, the team's data of the plan's bytes (a plan not smaller than the disk too); without a plan, or before the first
+ * measurement (statfs then counts the software, which on a plan well under the disk read as almost full), the real disk,
+ * as planView. */
 export function shownView(real: Snapshot): Snapshot {
-  const plan = planDiskBytes()
-  return plan === null ? planView(real) : viewOf(real, plan)
+  const plan = planStorageBytes()
+  return plan === null || teamDataMark() === null ? planView(real) : viewOf(real, plan)
 }
 
 /** The worse level of the view and the real disk: a disk filled by something the plan does not count still warns. */
@@ -216,7 +220,7 @@ export function shownLevel(real: Snapshot): StorageLevel {
 /** The team's data now for the control plane (admin.js cloud-status, run by mycel-ctl): null without a plan or a
  * measurement, or when the disk cannot be read; mycel-ctl then reports statfs. */
 export function teamDataBytesNow(o: { get: (k: string) => string | null; teamRoot: string; statfs?: (p: string) => StatFs }): number | null {
-  if (planDiskBytes() === null) return null
+  if (planStorageBytes() === null) return null
   const m = parseTeamDataMark(o.get(TEAM_DATA_KEY))
   if (!m) return null
   try { return teamDataFrom(m, snapshotOf((o.statfs ?? diskStat)(o.teamRoot)).usedBytes) } catch { return null }
@@ -228,8 +232,11 @@ export function cappedSnapshot(fresh = false): Snapshot | null {
   return s && planView(s)
 }
 
-/** Over the plan's limit: a real disk of that size would refuse at this point. */
-const isOver = (used: number, cap: number) => used + reserveBytes(cap) > cap
+/** Over the plan's limit: the team's data above the plan's bytes. The plan counts the team's data, not the disk
+ * (docs/decisions/20261207-storage-counts-team-data.md), so the real disk's reserve is not taken off it: with that
+ * reserve a 2.5 GB plan was over at 2.0 GB (docs/decisions/20261213-free-storage-2-5gb.md). The real disk keeps its
+ * own reserve (refusedBy). */
+const isOver = (used: number, cap: number) => used > cap
 
 function readOverSince(): number | null {
   const v = guard!.store.get(GRACE_KEY)
@@ -245,7 +252,7 @@ function writeOverSince(t: number | null): number | null {
 /** Start or clear the grace state from what is used now. A settings write only when it changes. No plan known (no plan
  * file, or it cannot be read now): no change at all, not even a settings read, so the state outlives a bad plan file. */
 function syncOverSince(real: Snapshot): number | null {
-  if (planDiskBytes() === null) return null
+  if (planStorageBytes() === null) return null
   const cap = capOf(real)
   const since = readOverSince()
   if (cap === null) return since === null ? null : writeOverSince(null)
@@ -396,7 +403,7 @@ const ALERT = {
 }
 
 const GRACE_ALERT: Record<Locale, (date: string) => string> = {
-  ko: (d) => `저장 공간이 요금제 한도를 넘었어요. ${d}까지 사용량을 줄이지 않으면 그 뒤로 저장, 업로드, AI의 파일 쓰기가 거부돼요. 읽기, 내려받기, 삭제는 계속되고 데이터는 지워지지 않아요. 삭제한 파일은 휴지통에 남아 사용량에 계속 포함되니 휴지통도 비워 주세요.`,
+  ko: (d) => `저장 공간이 요금제 한도를 넘었어요. ${d}까지 사용량을 줄이지 않으면 그 뒤로 저장, 업로드, AI의 파일 쓰기가 거부돼요. 읽기, 다운로드, 삭제는 계속되고 데이터는 지워지지 않아요. 삭제한 파일은 휴지통에 남아 사용량에 계속 포함되니 휴지통도 비워 주세요.`,
   en: (d) => `The storage is over the plan's limit. If the use is not under the limit by ${d}, saves, uploads and the AI's file writes are refused from that time. Read, download and delete keep working, and no data is deleted. Deleted files stay in the trash and still count, so empty the trash too.`,
   id: (d) => `Penyimpanan melewati batas paket. Jika pemakaian belum di bawah batas pada ${d}, penyimpanan, unggahan, dan penulisan berkas AI ditolak setelah waktu itu. Membaca, mengunduh, dan menghapus tetap berfungsi, dan tidak ada data yang dihapus. Berkas yang dihapus tetap ada di tempat sampah dan masih dihitung, jadi kosongkan juga tempat sampah.`,
   ja: (d) => `ストレージがプランの上限を超えました。${d}までに使用量を上限より減らさないと、その後は保存、アップロード、AIによるファイル書き込みが拒否されます。読み取り、ダウンロード、削除は引き続き使え、データは削除されません。削除したファイルはゴミ箱に残って使用量に含まれるため、ゴミ箱も空にしてください。`,
@@ -406,7 +413,7 @@ const GRACE_ALERT: Record<Locale, (date: string) => string> = {
 
 /** The grace period starts when writes are refused already: the hard cap, or the real disk. */
 const REFUSED_ALERT: Record<Locale, string> = {
-  ko: '저장 공간이 요금제 한도를 넘어 저장, 업로드, AI의 파일 쓰기가 거부돼요. 읽기, 내려받기, 삭제는 계속되고 데이터는 지워지지 않아요. 삭제한 파일은 휴지통에 남아 사용량에 계속 포함되니 휴지통도 비워 주세요.',
+  ko: '저장 공간이 요금제 한도를 넘어 저장, 업로드, AI의 파일 쓰기가 거부돼요. 읽기, 다운로드, 삭제는 계속되고 데이터는 지워지지 않아요. 삭제한 파일은 휴지통에 남아 사용량에 계속 포함되니 휴지통도 비워 주세요.',
   en: 'The storage is over the plan\'s limit: saves, uploads and the AI\'s file writes are refused. Read, download and delete keep working, and no data is deleted. Deleted files stay in the trash and still count, so empty the trash too.',
   id: 'Penyimpanan melewati batas paket: penyimpanan, unggahan, dan penulisan berkas AI ditolak. Membaca, mengunduh, dan menghapus tetap berfungsi, dan tidak ada data yang dihapus. Berkas yang dihapus tetap ada di tempat sampah dan masih dihitung, jadi kosongkan juga tempat sampah.',
   ja: 'ストレージがプランの上限を超えているため、保存、アップロード、AIによるファイル書き込みは拒否されます。読み取り、ダウンロード、削除は引き続き使え、データは削除されません。削除したファイルはゴミ箱に残って使用量に含まれるため、ゴミ箱も空にしてください。',
@@ -524,7 +531,7 @@ export class StorageMonitor {
     const real = storageSnapshot()
     // with a plan: the team's data of the plan's bytes (the top of this file)
     const s = real ? shownView(real) : { totalBytes: 0, freeBytes: 0, usedBytes: 0, percent: 0 }
-    const disk = planDiskBytes()
+    const disk = planStorageBytes()
     return {
       totalBytes: s.totalBytes, usedBytes: s.usedBytes, freeBytes: s.freeBytes, percent: s.percent,
       // where the disk check uses the absolute floor, under it the card says what the check says (QA TC-209)

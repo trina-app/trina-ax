@@ -112,7 +112,7 @@ DISTRO=$(pk_distro) || die "$OS is not in the list of packages"
 PLATFORM=$(pk_platform) || die "unknown machine $(uname -m)"
 NODE_VERSION=$(pk_art node "$PLATFORM" version) || die "the list has no node for $PLATFORM"
 [[ "$NODE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "the list's node version $NODE_VERSION is not a version"
-for f in "$HERE/package.json" "$HERE/package-lock.json" "$HERE/run-wrap" "$HERE/stdio-bridge.mjs" "$HERE/put-unit-helper.sh" "$HERE/srt-full.mjs" "$HERE/devenv.rules.in" "$HERE/devenv.slice.in" "$HERE/devenv-run.service.in"; do
+for f in "$HERE/package.json" "$HERE/package-lock.json" "$HERE/run-wrap" "$HERE/stdio-bridge.mjs" "$HERE/put-unit-helper.sh" "$HERE/srt-full.mjs" "$HERE/srt-tool.mjs" "$HERE/devenv.rules.in" "$HERE/devenv.slice.in" "$HERE/devenv-run.service.in"; do
   [ -f "$f" ] || die "$f is missing"
 done
 grep -q "\"@anthropic-ai/sandbox-runtime\": \"$SRT_VERSION\"" "$HERE/package.json" || die "package.json does not pin srt $SRT_VERSION"
@@ -222,6 +222,10 @@ fi
 # Full internet of one person (srt-full.mjs): srt's CLI with an ask callback that allows every host not denied
 T=$(mktemp); cp "$HERE/srt-full.mjs" "$T"; put_changed "$T" 644 "$SRT_DIR/full.mjs" || true
 "$OPT/node/bin/node" "$SRT_DIR/full.mjs" --self-test >/dev/null || die "full.mjs does not refuse addresses and local names"
+# a team CLI tool's run (srt-tool.mjs, server/src/devenv/team-cli/run.ts): the proxy sets the team token's header only
+# for the tool's own API calls; the token comes over a one-shot socket, never the environment
+T=$(mktemp); cp "$HERE/srt-tool.mjs" "$T"; put_changed "$T" 644 "$SRT_DIR/tool.mjs" || true
+"$OPT/node/bin/node" "$SRT_DIR/tool.mjs" --self-test >/dev/null || die "tool.mjs does not refuse what a team CLI tool may not call"
 [ -x "$SRT_DIR/node_modules/@anthropic-ai/sandbox-runtime/vendor/seccomp/$ARCH/apply-seccomp" ] || die "srt has no apply-seccomp for $ARCH"
 [ "$("$OPT/node/bin/node" "$SRT_DIR/cli.js" --version)" = "$SRT_VERSION" ] || die "srt does not answer --version $SRT_VERSION"
 # an older srt folder goes only when no scope uses it

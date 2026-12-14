@@ -1,6 +1,6 @@
 // A guest's AI turn (docs/DECISIONS.md "Guests: only what they were invited to"; credentials/guest-ai.ts,
-// chat/guest-tools.ts): real runtime and launcher, fake engine. With AI 'none' the turn ends "no AI connection" before
-// anything runs, while the team-wide connection answers a member; with AI 'team' it runs on the one named connection,
+// chat/guest-tools.ts): real runtime and launcher, fake engine. With AI 'none' a send to Trina is refused before
+// anything is saved (403 guest_ai_off), while the team-wide connection answers a member; with AI 'team' it runs on the one named connection,
 // with only the guest tool list (no skills, rooms, project members, connections, web). This harness signs people in
 // with test sessions (no invite page), so the guest is marked as the invite accept marks one: users.guest = 1 and
 // its guests row (the invite and accept themselves are tested in tests/unit/a-guests-*.test.ts).
@@ -29,10 +29,14 @@ afterAll(async () => { erin?.close(); alice?.close(); await h?.close() })
 
 const newChat = (user: string) => h.api(user).call(API.createChat, { body: { engine: 'claude-code' } })
 
-test('AI none: the guest\'s turn ends "no AI connection"; the member\'s is answered by the team-wide connection', async () => {
+test('AI none: the guest\'s send to Trina is refused (403 guest_ai_off, nothing saved); the member\'s is answered by the team-wide connection', async () => {
+  // a guest asks Trina only while their AI is on (docs/decisions/20261210-shared-chat-group-chat.md "Rule, guests"); they
+  // may still write to the people of a shared chat they see (chat/people-messages.ts)
   const g = await newChat('erin')
-  const r = await ask(h, erin, 'erin', g.id, fake({ say: 'hello' }))
-  expect(r.done.error).toMatchObject({ params: { reason: 'no_credential' } })
+  const refused = await h.req('erin', `/api/chats/${g.id}/messages`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-mycel-csrf': '1' }, body: JSON.stringify({ content: fake({ say: 'hello' }), clientMessageId: 'cm-' + crypto.randomUUID(), attachmentIds: [] }) })
+  expect(refused.status).toBe(403)
+  expect(((await refused.json()) as { error: { params?: { reason?: string } } }).error.params?.reason).toBe('guest_ai_off')
+  expect(h.ctx.db.query('SELECT COUNT(*) n FROM messages WHERE chat_id = ?').get(g.id)).toEqual({ n: 0 })
   const m = await newChat('alice')
   const ok = await ask(h, alice, 'alice', m.id, fake({ say: 'hello' }))
   expect(ok.done.error ?? null).toBeNull()

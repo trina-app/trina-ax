@@ -5,6 +5,7 @@
 // tests/unit/chrome-ext-history.test.ts; history.ts calls Chrome.
 import { CHROME_HISTORY_TITLE_MAX, CHROME_HISTORY_URL_MAX, type ChromeHistoryResult } from '../../shared/src/api/chrome'
 import { accountPage, hardBlock, hostKey, office, sensitive } from './sites'
+import { stripMark } from './title-mark'
 
 /** the optional permissions a history search asks for, in one Chrome prompt */
 export const HISTORY_PERMISSIONS = { permissions: ['history', 'sessions'] }
@@ -66,7 +67,8 @@ export function shownUrl(raw: string, teamHosts: readonly string[]): string | nu
 
 /** a page title as plain one-line text */
 export function shownTitle(raw: string | undefined): string {
-  return (raw ?? '').replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, CHROME_HISTORY_TITLE_MAX)
+  // a visit made while the AI used the tab has the AI's title mark in Chrome's history (title-mark.ts): never shown
+  return stripMark(raw ?? '').replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, CHROME_HISTORY_TITLE_MAX)
 }
 
 /** every word of `text` is in the title or the address (case-insensitive); '' matches everything */

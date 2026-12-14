@@ -461,7 +461,7 @@ describe('the toast', () => {
     ] })
     const s = await render(<Toaster />)
     const [deck, plain] = s.split('data-testid="toast"').slice(1)
-    expect(deck).toContain('border-line bg-surface text-ink')
+    expect(deck).toContain('border-line-soft bg-surface text-ink')
     expect(deck).toContain('src="/api/intro-decks/builds/b1/slides/0?v=1"')
     expect(deck).toContain('<span class="block text-xs text-faint">9장 · 2분 34초</span>')
     expect(deck).toMatch(/data-testid="toast-action"[^>]*>열기</)

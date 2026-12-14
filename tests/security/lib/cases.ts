@@ -11,6 +11,7 @@ import { C, USER_OF, WHO, type Who, type World } from './world'
 import { P4_SPECS } from './p4-cases'
 import { INTEGRATION_SPECS } from './integrations-cases'
 import { TEAM_ICON_SPECS } from './team-icon-cases'
+import { BRAND_SPECS } from './brand-cases'
 import { PEOPLE_SPECS } from './people-cases'
 import { REMOTE_MCP_SPECS } from './remote-mcp-cases'
 import { CHROME_SPECS } from './chrome-cases'
@@ -21,6 +22,8 @@ import { ROOM_CATEGORY_SPECS } from './room-categories-cases'
 import { SLACK_SPECS } from './slack-cases'
 import { PROMO_VIDEO_SPECS } from './promo-video-cases'
 import { INTRO_DECK_SPECS } from './intro-deck-cases'
+import { ARTIFACT_DOC_SPECS, thumbOfAliceDoc } from './artifact-docs-cases'
+import { renderAvailable } from '../../../server/src/artifacts/engine/raster'
 import { SKILL_SHARE_SPECS } from './skill-share-cases'
 import { ONBOARDING_FILES_SPECS } from './onboarding-files-cases'
 import { FILE_LIST_SPECS } from './file-list-cases'
@@ -139,6 +142,7 @@ export const SPECS: Record<string, Spec> = {
   ...P4_SPECS,
   ...INTEGRATION_SPECS,
   ...TEAM_ICON_SPECS,
+  ...BRAND_SPECS,
   ...PEOPLE_SPECS,
   ...REMOTE_MCP_SPECS,
   ...CHROME_SPECS,
@@ -149,6 +153,7 @@ export const SPECS: Record<string, Spec> = {
   ...SLACK_SPECS,
   ...PROMO_VIDEO_SPECS,
   ...INTRO_DECK_SPECS,
+  ...ARTIFACT_DOC_SPECS,
   ...SKILL_SHARE_SPECS,
   ...ONBOARDING_FILES_SPECS,
   ...FILE_LIST_SPECS,
@@ -248,16 +253,31 @@ export const SPECS: Record<string, Spec> = {
     check: (r, _w, who) => { if (r.status < 300) throw new Error(`${who}: an authenticator was confirmed with a made-up code: ${r.text}`) } },
   verifyMfa: { skipPositive: true, build: (c) => c.post('/api/me/mfa/verify', { code: '000000' }), scope: 'self',
     check: (r, _w, who) => { if (r.status < 300) throw new Error(`${who}: a sign-in was verified with a made-up code: ${r.text}`) } },
-  // text-message codes (auth/sms.ts): hosted servers only, each person's own; this world is self-installed with the
-  // step-up off, so nobody adds a number, gets a code texted, confirms or removes one
-  startSmsEnrolment: { skipPositive: true, build: (c) => c.post('/api/me/mfa/sms/enrol', { phone: '01012345678', consent: true, password: 'Not-the-password-0000' }), scope: 'self',
+  // text-message checks (auth/sms.ts): hosted servers only, each person's own; this world is self-installed with the
+  // step-up off, so nobody adds a number, starts a check, confirms or removes one
+  startSmsEnrolment: { skipPositive: true, build: (c) => c.post('/api/me/mfa/sms/enrol', { phone: '01012345678', country: 'KR', consent: true, password: 'Not-the-password-0000' }), scope: 'self',
     check: (r, _w, who) => { if (r.status < 300) throw new Error(`${who}: added a text-message number where none is offered: ${r.text}`) } },
-  confirmSmsEnrolment: { skipPositive: true, build: (c) => c.post('/api/me/mfa/sms/enrol/confirm', { code: '000000' }), scope: 'self',
-    check: (r, _w, who) => { if (r.status < 300) throw new Error(`${who}: a number was confirmed with a made-up code: ${r.text}`) } },
+  confirmSmsEnrolment: { skipPositive: true, build: (c) => c.post('/api/me/mfa/sms/enrol/confirm', { nonce: 'n'.repeat(43) }), scope: 'self',
+    check: (r, _w, who) => { if (r.status < 300) throw new Error(`${who}: a number was confirmed with a made-up check: ${r.text}`) } },
   sendSmsCode: { skipPositive: true, build: (c) => c.post('/api/me/mfa/sms/send', {}), scope: 'self',
-    check: (r, _w, who) => { if (r.status < 300) throw new Error(`${who}: had a code texted where none is offered: ${r.text}`) } },
+    check: (r, _w, who) => { if (r.status < 300) throw new Error(`${who}: started a text check where none is offered: ${r.text}`) } },
+  verifySms: { skipPositive: true, build: (c) => c.post('/api/me/mfa/sms/verify', { nonce: 'n'.repeat(43) }), scope: 'self',
+    check: (r, _w, who) => { if (r.status < 300) throw new Error(`${who}: a sign-in was verified with a made-up text check: ${r.text}`) } },
   removeSms: { skipPositive: true, build: (c) => c.del('/api/me/mfa/sms'), scope: 'byLevel',
     check: (r, _w, who) => { if (r.status < 300) throw new Error(`${who}: removed a number nobody added: ${r.text}`) } },
+  // passkeys (auth/passkeys.ts): each person's own; a made-up answer never adds one or steps up a sign-in; this world has
+  // the step-up off, so nobody starts one; removing one is an admin endpoint aimed at nobody's passkey
+  startPasskeyRegistration: { skipPositive: true, build: (c) => c.post('/api/me/mfa/passkeys/register/start', { password: 'Not-the-password-0000' }), scope: 'self',
+    check: (r, _w, who) => { if (r.status < 300) throw new Error(`${who}: started a passkey where the step-up is off or with a wrong password: ${r.text}`) } },
+  finishPasskeyRegistration: { skipPositive: true, build: (c) => c.post('/api/me/mfa/passkeys/register', { credential: { id: 'AAAA', rawId: 'AAAA', type: 'public-key', clientExtensionResults: {}, response: { clientDataJSON: 'e30', attestationObject: 'AAAA' } } }), scope: 'self',
+    check: (r, _w, who) => { if (r.status < 300) throw new Error(`${who}: kept a made-up passkey: ${r.text}`) } },
+  startPasskeyCheck: { skipPositive: true, build: (c) => c.post('/api/me/mfa/passkeys/check/start', {}), scope: 'self',
+    check: (r, _w, who) => { if (r.status < 300) throw new Error(`${who}: started a passkey check with no passkey: ${r.text}`) } },
+  verifyPasskey: { skipPositive: true, build: (c) => c.post('/api/me/mfa/passkeys/check', { credential: { id: 'AAAA', rawId: 'AAAA', type: 'public-key', clientExtensionResults: {}, response: { clientDataJSON: 'e30', authenticatorData: 'AAAA', signature: 'AAAA' } } }), scope: 'self',
+    check: (r, _w, who) => { if (r.status < 300) throw new Error(`${who}: a sign-in was verified with a made-up passkey answer: ${r.text}`) } },
+  myPasskeys: { build: (c) => c.get('/api/me/mfa/passkeys'), scope: 'self' },
+  removePasskey: { skipPositive: true, build: (c) => c.del('/api/me/mfa/passkeys/019a0000-0000-7000-8000-000000000000'), scope: 'byLevel', allowNotFound: true,
+    check: (r, _w, who) => { if (r.status < 300) throw new Error(`${who}: removed a passkey that is not theirs: ${r.text}`) } },
   // trusted devices (auth/mfa.ts): only the caller's own, nothing in the request names anyone; forgetting ends only theirs
   myTrustedDevices: { build: (c) => c.get('/api/me/mfa/trusted-devices'), scope: 'self' },
   forgetTrustedDevices: { build: (c) => c.del('/api/me/mfa/trusted-devices'), scope: 'self' },
@@ -406,6 +426,30 @@ export const SPECS: Record<string, Spec> = {
   leaveChat: { build: (c, w) => c.post(`/api/chats/${w.ids.chatA}/leave`), scope: 'own-alice-chat',
     check: (r, _w, who) => {
       if (r.status < 300) throw new Error(`${who} left alice's own chat`)
+      if (who !== 'memberIn' && who !== 'anon' && who !== 'pwchange' && r.status !== 404) throw new Error(`${who} learned more than "not found" about alice's chat: ${r.status}`)
+    } },
+  // people messages of a shared chat (chat/people-messages.ts): alice's chat is private, so she reads an empty list and
+  // her send is refused as not shared (409); everyone else gets the 404 of a missing chat, and nothing is posted,
+  // edited or deleted. The roles x states of a shared chat: tests/security/shared-chat-people-messages.test.ts
+  listPeopleMessages: { build: (c, w) => c.get(`/api/chats/${w.ids.chatA}/people-messages`), scope: 'own-alice-chat' },
+  // where I read an answer's comments to (docs/decisions/20261211-comments-under-answers.md): the chat's 'view' gate
+  readComments: { build: (c, w) => c.post(`/api/chats/${w.ids.chatA}/comments/read`, { answerId: null }), scope: 'own-alice-chat' },
+  sendPeopleMessage: { build: (c, w) => c.post(`/api/chats/${w.ids.chatA}/people-messages`, { content: 'hi from intruder', clientId: cm() }), scope: 'own-alice-chat',
+    check: (r, _w, who) => {
+      if (r.status < 300) throw new Error(`${who} wrote a people message in alice's own chat`)
+      if (who === 'memberIn' && r.json?.error?.params?.reason !== 'people_messages_shared_only') throw new Error(`alice was refused for another reason: ${r.text}`)
+      if (who !== 'memberIn' && who !== 'anon' && who !== 'pwchange' && r.status !== 404) throw new Error(`${who} learned more than "not found" about alice's chat: ${r.status}`)
+    } },
+  editPeopleMessage: { build: (c, w) => c.patch(`/api/chats/${w.ids.chatA}/people-messages/${w.ids.userMsg}`, { content: 'changed by intruder' }), scope: 'own-alice-chat',
+    check: (r, _w, who) => { if (r.status < 300) throw new Error(`${who} edited a people message that is not there`) } },
+  deletePeopleMessage: { build: (c, w) => c.del(`/api/chats/${w.ids.chatA}/people-messages/${w.ids.userMsg}`), scope: 'own-alice-chat',
+    check: (r, _w, who) => { if (r.status < 300) throw new Error(`${who} deleted a people message that is not there`) } },
+  chatMentionPeople: { build: (c, w) => c.get(`/api/chats/${w.ids.chatA}/mention-people`), scope: 'own-alice-chat' },
+  chatWatchers: { build: (c, w) => c.get(`/api/chats/${w.ids.chatA}/viewers`), scope: 'own-alice-chat' },
+  setChatNotifyLevel: { build: (c, w) => c.put(`/api/chats/${w.ids.chatA}/notify-level`, { level: 'off' }), scope: 'own-alice-chat',
+    check: (r, _w, who) => {
+      if (r.status < 300) throw new Error(`${who} set a level on alice's own chat`)
+      if (who === 'memberIn' && r.json?.error?.params?.reason !== 'chat_mute_people_only') throw new Error(`alice was refused for another reason: ${r.text}`)
       if (who !== 'memberIn' && who !== 'anon' && who !== 'pwchange' && r.status !== 404) throw new Error(`${who} learned more than "not found" about alice's chat: ${r.status}`)
     } },
   // "Mute this chat" (chat/message-notices.ts): only a chat shared with people that I see; alice's own chat is not one
@@ -641,13 +685,19 @@ export const SPECS: Record<string, Spec> = {
       if (r.status !== status || r.json?.error?.code !== code) throw new Error(`${who} preview response must be ${status} ${code}`)
       if (who === 'memberIn' && r.json?.error?.params?.reason !== 'no_preview') throw new Error('text-file preview must report no_preview')
     } },
-  // the Files grid's thumbnail (routes/files.ts thumb): nobody but alice gets anything of users/alice; her text file has
-  // no thumbnail (503 no_preview)
-  thumb: { build: (c) => c.get('/api/files/thumb?path=users%2Falice%2Ftodo.md'), scope: 'users-alice',
+  // the Files grid's thumbnail (routes/files.ts thumb), here of alice's artifact (artifacts/thumb.ts: the first page of
+  // its newest version): nobody but alice gets anything of users/alice; alice gets a PNG where typst is installed, else
+  // 503 no_preview. Her text file's case (no thumbnail for a text file) is in tests/unit/c-files-thumb.test.ts.
+  thumb: { build: (c, w) => thumbOfAliceDoc(c, w), scope: 'users-alice',
     check: (r, _w, who) => {
-      const status = who === 'anon' ? 401 : who === 'pwchange' ? 403 : who === 'memberIn' ? 503 : 404
+      if (who === 'memberIn') {
+        if (renderAvailable()) { if (r.status !== 200 || r.headers.get('content-type') !== 'image/png') throw new Error(`alice's artifact thumbnail: ${r.status}`) }
+        else if (r.status !== 503 || r.json?.error?.params?.reason !== 'no_preview') throw new Error(`alice's artifact thumbnail without typst: ${r.status}`)
+        return
+      }
+      const status = who === 'anon' ? 401 : who === 'pwchange' ? 403 : 404
       if (r.status !== status) throw new Error(`${who} thumb status: ${r.status}`)
-      if (who === 'memberIn' && r.json?.error?.params?.reason !== 'no_preview') throw new Error('a text file\'s thumbnail must report no_preview')
+      if (r.text.includes(C.aliceArtifact)) throw new Error(`${who} learned of alice's artifact through its thumbnail`)
     } },
   // "PDF로 저장" (team-files/html-pdf-save.ts): nobody but alice learns or prints anything of users/alice; alice's text
   // file is no HTML page (400), so nothing is printed or saved
@@ -733,6 +783,9 @@ export const SPECS: Record<string, Spec> = {
   // a person's restore of a page version (POST /api/artifacts/:id/restore): whoever may continue alice's chat, so only
   // alice; everyone else gets the 404 of a missing one, the owner and admins included
   restoreArtifact: { build: (c, w) => c.post(`/api/artifacts/${w.ids.artifact}/restore`), scope: 'own-alice' },
+  // Drive에 저장 (POST /api/artifacts/:id/drive, artifacts PR 13): a version alice sees in her own, unshared chat becomes
+  // her free-form Drive artifact; everyone else (the owner and admins too) gets the 404 of a missing one, a guest 403
+  saveArtifactToDrive: { build: (c, w) => c.post(`/api/artifacts/${w.ids.artifact}/drive`, {}), scope: 'own-alice' },
   getJob: { build: (c, w) => c.get(`/api/jobs/${w.ids.jobAlice}`), scope: 'own-alice' },
   cancelJob: { build: (c, w) => c.post(`/api/jobs/${w.ids.jobAlice}/cancel`), scope: 'own-alice' },
   transcribe: { build: (c, w) => c.req('POST', '/api/transcribe', undefined, { form: tform(w.ids.chatA) }), scope: 'own-alice-chat' },

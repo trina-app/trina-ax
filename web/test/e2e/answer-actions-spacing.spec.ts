@@ -1,5 +1,5 @@
 // The icons under an answer (copy, retry, save as a skill, the model) sit as one compact group from the left on every
-// width: on a phone each button is a 44 × 44 px tap box (docs/DECISIONS.md "Phones: 44 px targets") and the boxes touch,
+// width; a phone's row is 복사 and ⋯ (the rest in the sheet ⋯ opens: docs/decisions/20261212-ux-cuts-chat.md). On a phone each button is a 44 × 44 px tap box (docs/DECISIONS.md "Phones: 44 px targets") and the boxes touch,
 // no gap, so the icons stand 44 px apart, the closest a 44 px target allows (they stood 56 px apart: 44 + a 12 px gap).
 import { expect, test, type Browser, type Page } from '@playwright/test'
 import { CSRF_HEADER } from '@mycel/shared/api'
@@ -28,7 +28,9 @@ async function answered(page: Page) {
 async function measure(page: Page) {
   const answer = page.locator('[data-testid="assistant-message"][data-status="done"]').last()
   const boxes = await answer.getByTestId('answer-actions').evaluate((row) =>
+    // (only what is in sight: a phone keeps the other actions for a screen reader, clipped out of sight)
     [...row.querySelectorAll('button')]
+      .filter((b) => b.checkVisibility() && ![...row.querySelectorAll('*')].some((a) => a.contains(b) && getComputedStyle(a).clipPath === 'inset(50%)'))
       .map((b) => b.getBoundingClientRect())
       .filter((r) => r.width > 2 && r.height > 2)
       .sort((a, b) => a.x - b.x)
@@ -39,7 +41,7 @@ async function measure(page: Page) {
   // the tap area of each button, as phone-targets.spec.ts counts it: how far from its middle a tap still lands on it
   const taps = await answer.getByTestId('answer-actions').evaluate((row) =>
     [...row.querySelectorAll('button')]
-      .filter((b) => b.getBoundingClientRect().width > 2)
+      .filter((b) => b.getBoundingClientRect().width > 2 && b.checkVisibility() && ![...row.querySelectorAll('*')].some((a) => a.contains(b) && getComputedStyle(a).clipPath === 'inset(50%)'))
       .map((b) => {
         const r = b.getBoundingClientRect()
         const [cx, cy] = [r.left + r.width / 2, r.top + r.height / 2]
@@ -79,7 +81,8 @@ test('the icons under an answer are a compact group on a phone, spaced like the 
     const desk = await at(browser, 1440, scheme)
     const phone = await at(browser, 390, scheme)
     expect(desk.boxes.length).toBeGreaterThanOrEqual(3)
-    expect(phone.boxes.length).toBe(desk.boxes.length)
+    // a phone: 복사 and ⋯ only
+    expect(phone.boxes.length).toBe(2)
     // the gap between two buttons on a phone: none past the 44 px tap boxes, never more than the desktop's
     const deskGap = Math.max(...desk.gaps)
     for (const g of phone.gaps) expect(g).toBeLessThanOrEqual(Math.min(deskGap, 1))

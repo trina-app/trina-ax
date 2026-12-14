@@ -128,7 +128,7 @@ describe('merge', () => {
     expect(await repo().ref(`refs/pending-markers/${id}`)).toBeNull()
   })
 
-  test('a team file changed with no read of chat:sync/ (an edit in Files, another chat\'s AI) is no combine: the computer\'s version becomes a conflict copy at once, with the step line', async () => {
+  test('a team file changed with no read of chat:sync/ (an edit in Drive, another chat\'s AI) is no combine: the computer\'s version becomes a conflict copy at once, with the step line', async () => {
     const rt = getChatRuntime(h.ctx)
     rt.store.insertMessage({ chatId: chat, parentId: null, role: 'assistant', authorId: null, content: 'ok', status: 'done' })
     put('edit.html', lines(3))
@@ -150,14 +150,14 @@ describe('merge', () => {
     expect(await repo().ref(`refs/pending/${id}`)).toBeNull()
   })
 
-  test('read by the chat\'s turn, then edited in Files (not that turn\'s write): a conflict copy, not the combine', async () => {
+  test('read by the chat\'s turn, then edited in Drive (not that turn\'s write): a conflict copy, not the combine', async () => {
     put('pre.html', lines(3))
     const base = await onOlder(() => put('pre.html', lines(3, { 1: 'team' })))
     const r = await send({ base }, zipOf({ 'pre.html': lines(3, { 1: 'computer' }) }))
     const id = r.body.pendingId as string
     readConflict(id, 'pre.html')
     // a person edits the team file in Files: no marker, but not the reading turn's write
-    put('pre.html', lines(3, { 1: 'edited in Files' }))
+    put('pre.html', lines(3, { 1: 'edited in Drive' }))
     const after = await sync()
     expect((h.ctx.db.query('SELECT done_at FROM sync_pending WHERE id = ?').get(id) as any).done_at).toBeTruthy()
     expect((await git(['log', '-1', '--format=%P', after])).trim().split(' ')).toHaveLength(1)

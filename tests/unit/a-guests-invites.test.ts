@@ -6,7 +6,7 @@ import { afterEach, expect, setDefaultTimeout, test } from 'bun:test'
 import { Plan, setPlanForTests } from '../../server/src/system/limits'
 import { GUEST_ONE_PLACE_MSG } from '../../server/src/auth/guests'
 import { ApiFail, addMember, harness, withOwner, type Client, type Harness } from './a-lib'
-import { addGuest, groupChat } from './guest-lib'
+import { addGuest, groupChat, guestInviteCall } from './guest-lib'
 
 setDefaultTimeout(60_000)
 let h: Harness
@@ -27,7 +27,7 @@ async function setup() {
   return { owner, ada, mia, nora, otto, room, project }
 }
 const status = async (p: Promise<unknown>) => { try { await p; return 200 } catch (e) { return (e as ApiFail).status } }
-const invite = (c: Client, place: { kind: 'room' | 'project'; id: string }, ai?: unknown) => c.call('POST', '/api/guest-invites', { place, ...(ai ? { ai } : {}) })
+const invite = (c: Client, place: { kind: 'room' | 'project'; id: string }, ai?: unknown) => guestInviteCall(h, c, { place, ...(ai ? { ai } : {}) })
 const accept = (c: Client, token: string, username: string) => c.call('POST', `/api/invites/${token}/accept`, { username, name: username, password: 'guest river lamp 77' })
 const tokenOf = (inv: { url: string }) => inv.url.split('/invite/')[1]!
 

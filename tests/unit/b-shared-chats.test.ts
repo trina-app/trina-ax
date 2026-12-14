@@ -28,6 +28,7 @@ import { PROJECT_SEARCH_NOTE } from '../../server/src/chat/search-path'
 import { buildSubagentPrompt, buildTurnContext, buildTurnPrompt, SHARED_PROMPT_SECTIONS, subagentPromptSections, turnContextSections, turnPromptSections, type PromptInput } from '../../server/src/chat/prompt'
 import { loadPrincipal } from '../../server/src/policy/access'
 import { runExport } from '../../server/src/system/export'
+import { strictSharedChats } from '../lib/strict-shared'
 
 setDefaultTimeout(60_000)
 const fake = (...ds: unknown[]) => ds.map((d) => '@fake ' + JSON.stringify(d)).join('\n')
@@ -40,6 +41,8 @@ const ws: Record<string, TestSocket> = {}
 let projectId: string
 beforeAll(async () => {
   h = await startHarness({ name: 'b-shared-chats', askUserTimeoutMs: 2500, stallTimeoutMs: 60_000 })
+  // the strict shared-chat rules are the subject here (a chat only one person wrote in: tests/unit/g-solo-chat.test.ts)
+  strictSharedChats(h.ctx.db)
   for (const u of ['alice', 'bob', 'carol', 'erin']) { ws[u] = await h.ws(u); await ws[u]!.next('hello') }
   const p = await oldProject(h, 'alice', { name: 'Falcon', folderPath: 'projects/falcon', instructions: 'Falcon project notes.' })
   projectId = p.id
@@ -455,10 +458,11 @@ describe('the read card', () => {
     const a = audits('chat.shared_read', chat.id).map((x) => JSON.parse(x.detail!))
     expect(a).toEqual([expect.objectContaining({ decision: 'shared', tool: 'read', places: 1, cannotSee: 1, audience: 2 })])
     expect(JSON.stringify(a)).not.toContain('bob')
-    // the same place again in this turn: no second card (a fresh turn asks again)
-    const again = await askWithCard('alice', chat.id, fake({ tool: 'read', args: { file_path: BRIEF } }, { tool: 'read', args: { file_path: 'groups/marketing/campaigns/instagram-plan.md' } }, { say: 'twice' }), 'share')
+    // the same place again in a later answer of this chat: no card, the yes holds for the place in the chat
+    // (docs/decisions/20261210-solo-project-chat-private-rules.md; another chat asks again)
+    const again = await ask('alice', chat.id, fake({ tool: 'read', args: { file_path: BRIEF } }, { tool: 'read', args: { file_path: 'groups/marketing/campaigns/instagram-plan.md' } }, { say: 'twice' }))
     expect(again.done.content).toBe('twice')
-    expect(audits('chat.shared_read', chat.id)).toHaveLength(2)
+    expect(audits('chat.shared_read', chat.id)).toHaveLength(1)
   })
 
   // docs/DECISIONS.md "Always allow on every card" (review of #678): the runner's own choice; another member who runs a
@@ -546,12 +550,14 @@ describe('the read card', () => {
     expect((wide.card as { question: string }).question).not.toContain('your personal folder')
     expect(wide.done.content).toContain('groups/marketing/campaign-brief.md')
     expect(wide.done.content).not.toContain('users/alice')
-    const wideGlob = await askWithCard('alice', chat.id, fake({ tool: 'glob', args: { pattern: '**/*.md', path: '/' }, sayResult: true }), 'share')
+    // (the yes holds for those places in this chat: docs/decisions/20261210-solo-project-chat-private-rules.md)
+    const wideGlob = await ask('alice', chat.id, fake({ tool: 'glob', args: { pattern: '**/*.md', path: '/' }, sayResult: true }))
     expect(wideGlob.done.content).toContain('groups/marketing/campaign-brief.md')
     expect(wideGlob.done.content).not.toContain('users/alice')
     expect(wide.done.content).not.toContain(PROJECT_SEARCH_NOTE)
-    // a no reads nothing from there
-    const no = await askWithCard('alice', chat.id, fake({ tool: 'glob', args: { pattern: '**/campaign-brief.md', path: '/' }, sayResult: true }), 'skip')
+    // a no reads nothing from there (another chat: this one's yes holds)
+    const fresh = await newShared()
+    const no = await askWithCard('alice', fresh.id, fake({ tool: 'glob', args: { pattern: '**/campaign-brief.md', path: '/' }, sayResult: true }), 'skip')
     expect(no.done.content).not.toContain('campaign-brief')
   })
 
@@ -1031,8 +1037,8 @@ describe('project skills in a shared chat', () => {
       // "/brief" by bob: the project's (everyone who sees the chat may read it: no card)
       const three = await ask('bob', chat.id, '/brief go\n' + fake({ echo: 'message' }))
       expect(three.done.content).toContain('path="projects/falcon/skills/brief/SKILL.md"')
-      // the skill tool for alice: hers too, after the card
-      const four = await askWithCard('alice', chat.id, fake({ tool: 'skill', args: { name: 'brief' }, sayResult: true }), 'share')
+      // the skill tool for alice: hers too (the card's yes for it holds in this chat)
+      const four = await ask('alice', chat.id, fake({ tool: 'skill', args: { name: 'brief' }, sayResult: true }))
       expect(four.done.content).toContain('MARKETING-BRIEF-STEPS')
       // and move_skill is offered in a shared chat, behind its card (docs/decisions/20261126-shared-chat-everything.md)
       const five = await ask('alice', chat.id, fake({ echo: 'tools' }))
@@ -1059,7 +1065,8 @@ describe('project skills in a shared chat', () => {
       // "/report" and skill("report") by alice: both hers, after the read card
       const slash = await askWithCard('alice', chat.id, '/report go\n' + fake({ echo: 'message' }), 'share')
       expect(slash.done.content).toContain('ALICE-REPORT-STEPS')
-      const tool = await askWithCard('alice', chat.id, fake({ tool: 'skill', args: { name: 'report' }, sayResult: true }), 'share')
+      // (the card's yes for it holds in this chat)
+      const tool = await ask('alice', chat.id, fake({ tool: 'skill', args: { name: 'report' }, sayResult: true }))
       expect(tool.done.content).toContain('ALICE-REPORT-STEPS')
       expect(tool.done.content).not.toContain('TEAM-REPORT-STEPS')
       // bob's skill("report"): the team's, no card (everyone who sees the chat may read it)

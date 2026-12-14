@@ -23,7 +23,8 @@ const PLACE_WORDS = new Set([
 const FILES_WORDS = new Set(Object.values(OWN_FILES_LABEL).map(norm))
 const isPlaceWord = (w: string) => PLACE_WORDS.has(norm(w)) || (ownFolderWord() === 'files' && FILES_WORDS.has(norm(w)))
 /** "<name>님의 폴더" and its other languages, as a pattern (from placeOther itself) */
-const otherFolder = new RegExp(Object.values(TEXT.placeOther).map((w) => `^${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace('\\{name\\}', '.+')}$`).join('|'))
+// (English "'s" also as a bare "'": a folder named "James' folder", as personFolderLabel writes it, en-possessive.ts)
+const otherFolder = new RegExp(Object.values(TEXT.placeOther).map((w) => `^${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace('\\{name\\}', '.+').replace("'s ", "'s? ")}$`).join('|'))
 
 export function placeWords(db: Database, path: string, L: Locale, me: string): string {
   // a chat place (chat:files/…, chat:work/…) or the work folder ($TRINA_WORK/…, which the file tools read as chat:work)

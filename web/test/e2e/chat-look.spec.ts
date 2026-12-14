@@ -89,7 +89,7 @@ test('answers have nothing beside them, and only the newest keeps its actions in
   await older.getByTestId('regenerate').focus()
   await expect(older).toHaveCSS('opacity', '1')
   // a chat that has started says "Reply"; a new chat keeps its own hint
-  await expect(page.getByTestId('composer-input')).toHaveAttribute('placeholder', '답장하기')
+  await expect(page.getByTestId('composer-input')).toHaveAttribute('placeholder', '트리나에게 물어보세요 · /로 스킬')
   await page.goto('/')
   await expect(page.getByTestId('composer-input')).toHaveAttribute('placeholder', '무엇이든 물어보세요')
 })
@@ -106,9 +106,8 @@ test("the chat's name opens its link, rename and delete, after the project it is
   await expect(page.getByRole('heading', { level: 1, name: 'Launch plan' })).toBeVisible()
   const name = page.getByTestId('chat-menu')
   await name.click()
-  // "상단에 고정" first (anyone who sees the chat may pin it, TC-419), "링크 복사" (every made chat has it), then Rename
-  await expect(page.getByTestId('chat-pin')).toBeFocused()
-  await page.keyboard.press('ArrowDown')
+  // "링크 복사" first (every made chat has it; pinning is the chat list's, docs/decisions/20261212-ux-cuts-chat.md),
+  // then Rename
   await expect(page.getByTestId('chat-copy-link')).toBeFocused()
   await page.keyboard.press('ArrowDown')
   await expect(page.getByTestId('chat-rename')).toBeFocused()

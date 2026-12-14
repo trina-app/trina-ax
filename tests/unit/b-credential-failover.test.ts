@@ -97,7 +97,8 @@ describe('switching connections inside a turn', () => {
     expect(done.status).toBe('error')
     expect(done.error?.code).toBe('rate_limited')
     expect(hits).toEqual([K(1), K(2), K(3)]) // K4 never tried in this turn
-    expect(done.steps.filter((s) => s.tool === 'engine').length).toBe(2)
+    // two switches for the same reason: one line under the answer (QA 12-10)
+    expect(done.steps.filter((s) => s.tool === 'engine').length).toBe(1)
     // the next turn starts on the one that still works
     hits.length = 0
     const next = await ask(h, alice, 'alice', (await newChat()).id, fake({ modelAny: 'hi' }), { ms: 30_000 })

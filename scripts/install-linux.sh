@@ -83,6 +83,7 @@ shopt -u patsub_replacement 2>/dev/null || true
 
 # (the release public key, spec D12, is built into mycel-ctl: verify-bundle checks with it and render-units gives it
 # to the bootstrap as --pubkey; the feed comes from the kit's product.env, see RELEASE_FEED below)
+# shellcheck disable=SC2034 # read by engines.sh (sourced below)
 ENGINE_CACHE=/var/cache/mycel-engines
 
 CMD=${1:-}
@@ -430,16 +431,15 @@ if [ "$SYSTEMD" = 1 ] && [ "$IMAGE_MODE" = 0 ] && ! have_systemd; then die "no s
 [ "$(stat -fc %T /sys/fs/cgroup 2>/dev/null)" = cgroup2fs ] || imgwarn "cgroup v2 (unified) is required; /sys/fs/cgroup is $(stat -fc %T /sys/fs/cgroup 2>/dev/null || echo missing)"
 
 # ---- 2) the kit's programs are ELF for this processor; the kit verifies (manifest + release signature) ----
-# (read from the ELF header itself: file(1) may not be installed yet) machine 0x3e = x86-64, 0xb7 = aarch64
-elf_arch() {
-  local magic cls mach
-  magic=$(od -An -tx1 -N4 "$1" 2>/dev/null | tr -d ' \n')
-  [ "$magic" = 7f454c46 ] || { echo none; return; }
-  cls=$(od -An -tx1 -j4 -N1 "$1" | tr -d ' \n')
-  mach=$(od -An -tx1 -j18 -N2 "$1" | tr -d ' \n')
-  [ "$cls" = 02 ] || { echo elf32; return; }
-  case "$mach" in 3e00) echo amd64 ;; b700) echo arm64 ;; *) echo "elf-$mach" ;; esac
-}
+# elf_arch, the engine download and its checks: scripts/linux/engines.sh, shared with `mycel-ctl update` (the kit's
+# root/engines.sh; a repair from an installed version older than it takes the copy of this installer's own kit)
+ENGINES_SH=""
+for c in "$KROOT/engines.sh" "$(dirname "$0")/linux/engines.sh" "$(dirname "$0")/app/$(tr -d '[:space:]' < "$(dirname "$0")/VERSION" 2>/dev/null || true)/root/engines.sh"; do
+  if [ -f "$c" ] && [ ! -L "$c" ]; then ENGINES_SH=$c; break; fi
+done
+[ -n "$ENGINES_SH" ] || die "$KROOT/engines.sh missing (not a Linux kit? bun scripts/build-bundle.ts --os linux)"
+# shellcheck source=linux/engines.sh
+. "$ENGINES_SH"
 KIT_ELFS=("$BUNDLE/bin/bun" "$BUNDLE/native/mycel-gate" "$BUNDLE/native/mycel-bridge" "$KROOT/mycel-bootstrap" "$KROOT/mycel-launcher" "$KROOT/mycel-sandbox" "$KROOT/mycel-ctl")
 for f in "${KIT_ELFS[@]}"; do
   a=$(elf_arch "$f")
@@ -454,7 +454,7 @@ PREFLIGHT_ARGS=(--json); [ "$HOSTED" = 1 ] && PREFLIGHT_ARGS+=(--hosted)
 
 # engines.lock.json: the pinned engine releases (read with the kit's bun as a plain JSON reader, no install folder)
 LOCK="$BUNDLE/engines.lock.json"
-lockget() {  # name field -> value for this arch (field: url sha256 size member version modelCatalog)
+lockget() {  # name field -> value for this arch (field: url sha256 size member memberSha256 memberSize version modelCatalog)
   [ -f "$LOCK" ] || return 0
   MYCEL_L="$LOCK" MYCEL_N="$1" MYCEL_F="$2" MYCEL_A="linux-$ARCH" kitbun -e '
 const e = process.env; let j; try { j = JSON.parse(require("fs").readFileSync(e.MYCEL_L, "utf8")) } catch { process.exit(0) }
@@ -527,55 +527,23 @@ for spec in ${ENGINES[@]+"${ENGINES[@]}"}; do
   fi
 done
 
-download() {  # url sha256 size out
-  local url=$1 sha=$2 size=$3 out=$4 host
-  [[ "$url" =~ ^https://[A-Za-z0-9./_+%-]+$ ]] || die "engines.lock.json: bad address $url"
-  # bounded: a host that does not answer, or a download that stalls, fails here with curl's reason (mycel-enroll tries
-  # again and reports it); a slow line still finishes
-  curl --proto =https --proto-redir =https --tlsv1.2 -fsSL --retry 3 --connect-timeout 30 --speed-limit 51200 --speed-time 120 \
-    -o "$out" "$url" || { host=${url#https://}; die "downloading $url failed: this server must reach ${host%%/*} over https (curl's reason is above)"; }
-  [ "$(sha256sum "$out" | cut -d' ' -f1)" = "$sha" ] || { rm -f "$out"; die "$url: SHA-256 does not match engines.lock.json"; }
-  if [[ "$size" =~ ^[1-9][0-9]*$ ]] && [ "$(stat -c %s "$out")" != "$size" ]; then rm -f "$out"; die "$url: size does not match engines.lock.json"; fi
-}
-from_cache() {  # name sha256 file-name out: the host's read-only engine cache (hosted tenants, spec 3.5.2)
-  local c="$ENGINE_CACHE/$1/${2:0:12}/$3"
-  [ -f "$c" ] && [ ! -L "$c" ] || return 1
-  cp "$c" "$4" && [ "$(sha256sum "$4" | cut -d' ' -f1)" = "$2" ] || { rm -f "$4"; return 1; }
-}
 # the pinned engines named without FILE: $DL_WORK/engine-<name>, a Linux program of this arch (step 8 installs it).
 # --image-mode downloads none: an image never carries an engine (install_engines records them for the first boot).
 fetch_engines() {
-  local name req src stage sha url size member
+  local name req src stage sha url size member msha msize
   [ "$IMAGE_MODE" = 0 ] || return 0
   for name in claude codex; do
     if [ "$name" = claude ]; then req=$CLAUDE_REQ src=$CLAUDE_FILE; else req=$CODEX_REQ src=$CODEX_FILE; fi
     [ -n "$req" ] && [ -z "$src" ] || continue
     stage="$DL_WORK/engine-$name"
-    sha=$(lockget "$name" sha256) url=$(lockget "$name" url) size=$(lockget "$name" size)
-    if [ "$name" = claude ]; then
-      from_cache claude "$sha" claude "$stage" || download "$url" "$sha" "$size" "$stage"
-    else
-      member=$(lockget codex member)
-      [[ "$member" =~ ^[A-Za-z0-9._-]+$ ]] || die "engines.lock.json: bad codex member name"
-      if ! from_cache codex "$sha" codex "$stage"; then
-        download "$url" "$sha" "$size" "$DL_WORK/codex.tar.gz"
-        mkdir -m 700 "$DL_WORK/codex-x"
-        tar -xzf "$DL_WORK/codex.tar.gz" -C "$DL_WORK/codex-x" --no-same-owner --no-same-permissions "$member" || die "codex: $member not in the release archive"
-        [ -f "$DL_WORK/codex-x/$member" ] && [ ! -L "$DL_WORK/codex-x/$member" ] || die "codex: $member is not a file"
-        mv "$DL_WORK/codex-x/$member" "$stage"; rm -rf "$DL_WORK/codex-x" "$DL_WORK/codex.tar.gz"
-      fi
-    fi
-    [ "$(elf_arch "$stage")" = "$ARCH" ] || die "engine $name: the download is not a Linux $ARCH program"
+    sha=$(lockget "$name" sha256) url=$(lockget "$name" url) size=$(lockget "$name" size) member="" msha="" msize=""
+    [ "$name" = claude ] || { member=$(lockget codex member) msha=$(lockget codex memberSha256) msize=$(lockget codex memberSize); }
+    # engines.sh: the host's cache or the official address, SHA-256 and size, Codex's archive member and its own
+    # SHA-256 and size, ELF of this arch
+    engine_fetch "$name" "$ARCH" "$sha" "$size" "$url" "$member" "$msha" "$msize" "$stage"
   done
 }
-# the engine's version, as the engine account inside bwrap with no network (root never runs an engine)
-engine_version() {  # path
-  runuser -u "$AGT_USER" -- /usr/bin/env -i PATH=/usr/bin:/bin bwrap --unshare-all --die-with-parent --new-session \
-    --ro-bind /usr /usr --symlink usr/lib /lib --symlink usr/lib64 /lib64 --symlink usr/bin /bin \
-    --ro-bind /etc/ld.so.cache /etc/ld.so.cache --ro-bind "$1" /engine --proc /proc --dev /dev --tmpfs /tmp \
-    --setenv HOME /tmp --setenv TMPDIR /tmp --setenv DISABLE_AUTOUPDATER 1 --chdir /tmp -- /engine --version 2>/dev/null \
-    | head -n 1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true
-}
+# (engine_version: the engine's version as the engine account inside bwrap with no network, engines.sh)
 # install_engines: the engines named (downloaded by fetch_engines, or --engine FILE) into app/engines, and CLAUDE_CMD /
 # CODEX_CMD for the config and the launcher. --image-mode installs none: it records them at their current path, and
 # `install-linux.sh engines` (mycel-enroll, first boot) puts the program there before any unit starts.
@@ -1274,6 +1242,8 @@ rootfile() {  # mode name
 for f in mycel-ctl mycel-bootstrap mycel-launcher mycel-sandbox mycel-account set-claude-token; do rootfile 755 "$f"; done
 retire_box_runner
 rootfile 644 safe-fs.sh
+# the engine download and checks `mycel-ctl update` runs (a kit from before it has none)
+[ ! -f "$KROOT/engines.sh" ] || rootfile 644 engines.sh
 # the one list of system packages, its flat copy and its reader: `mycel-ctl update` syncs this machine to them
 # (packages.sh sync) and compares root/packages.synced with the list. A kit from before the list has none.
 for f in packages.json packages.flat packages.sh; do [ ! -f "$KROOT/$f" ] || rootfile 644 "$f"; done

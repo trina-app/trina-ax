@@ -3,7 +3,7 @@
 // A link without a name and a member invite have none.
 import { afterEach, expect, setDefaultTimeout, test } from 'bun:test'
 import { addMember, harness, withOwner, type Harness } from './a-lib'
-import { groupChat } from './guest-lib'
+import { groupChat, guestInviteCall } from './guest-lib'
 
 setDefaultTimeout(60_000)
 let h: Harness
@@ -16,9 +16,9 @@ test('the invite list carries a guest link\'s name; none without one, none on a 
   const nora = await addMember(h, owner, { username: 'nora' })
   const pia = await addMember(h, owner, { username: 'pia' })
   const room = await groupChat(mia.client, [nora.id, pia.id], 'Quote prep')
-  const named = await mia.client.call('POST', '/api/guest-invites', { place: { kind: 'room', id: room }, name: 'Kim from Acme' })
+  const named = await guestInviteCall(h, mia.client, { place: { kind: 'room', id: room }, name: 'Kim from Acme' })
   expect(named.invite.guestName).toBe('Kim from Acme')
-  const plain = await mia.client.call('POST', '/api/guest-invites', { place: { kind: 'room', id: room } })
+  const plain = await guestInviteCall(h, mia.client, { place: { kind: 'room', id: room } })
   const member = await owner.call('POST', '/api/admin/invites', { role: 'member' })
   const items = (await owner.call('GET', '/api/admin/invites')).items as { id: string; guestName?: string }[]
   expect(items.find((i) => i.id === named.invite.id)?.guestName).toBe('Kim from Acme')

@@ -1,16 +1,12 @@
 // "프로젝트 멤버와 공유" (shared/src/api/chats.ts shareChat; docs/DECISIONS.md "Shared project chats", "An existing chat
-// shared"): my private chat in a team project that shares its chats becomes a shared chat. The flow starts from the
-// title menu (components/chat/ChatTitleMenu.tsx), the copy-link toast or the project page's "chats only you see" line
-// (the move dialog has no switch any more: QA TC-1075). The
-// server checks what the chat used, every branch: when nothing is narrower than the project's people, it is shared at
-// once; otherwise it answers "confirm" and one dialog asks, in the style of "대화방에 보내기"'s provenance line
-// (components/chat/ShareToRoom.tsx): first the sentence that the whole conversation shows and that sharing cannot be
-// undone, then, only when something is really at stake, the specific warning of the Share dialog (components/
-// ShareWarning.tsx: answers that may have used my memories or personal accounts, answers that used files some of the
-// project's members can't open, other places, rooms); answers nobody could check are one grey line (docs/DECISIONS.md
-// "Share in one press"). The focus starts on 취소 (QA TC-1073: sharing can't be undone); 공유하기 sends the key back;
-// something changed meanwhile: it asks again, said so on top. 취소, ✕ and Esc leave the chat as it is (moved, when
-// it was just moved, and private). Shared: a toast, and the chat everywhere gets its shared mark (store/chats.ts).
+// shared"; docs/decisions/20261210-answer-share-just-sends.md): my private chat in a team project that shares its chats
+// becomes a shared chat. The flow starts from the title menu (components/chat/ChatTitleMenu.tsx), the copy-link toast or
+// the project page's "chats only you see" line (the move dialog has no switch any more: QA TC-1075). The press is the
+// approval: nothing about what the chat used holds it back or warns. One plain question comes first, since sharing
+// cannot be undone: how many people will see it, and that the whole conversation shows. The focus starts on 취소 (QA
+// TC-1073); 공유하기 sends the key back; the project's people changed meanwhile: it asks again, said so on top. 취소, ✕
+// and Esc leave the chat as it is (moved, when it was just moved, and private). Shared: a toast, and the chat everywhere
+// gets its shared mark (store/chats.ts).
 import { AlertCircle } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { create } from 'zustand'
@@ -21,7 +17,6 @@ import { privateInTeamProject, seenOnceShared } from '../../lib/sharedChat'
 import { useChats } from '../../store/chats'
 import { toast } from '../../store/ui'
 import { Button, Modal } from '../ui'
-import { ShareWarning } from '../ShareWarning'
 
 type Ask = Extract<ShareChatResult, { status: 'confirm' }> & { seq: number }
 
@@ -98,7 +93,6 @@ export function ShareChatFlow({ chatId, ask: askFirst, onClose, onShared }: { ch
         <p className="text-sm leading-6 break-keep text-muted" data-testid="share-chat-note">
           {t('chat.shareChat.note')}
         </p>
-        <ShareWarning check={ask.check} names={t('share.who.project')} testId="share-chat-warning" />
       </div>
     </Modal>
   )

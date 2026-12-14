@@ -28,7 +28,7 @@ import { FILE_SHARE_EVERYONE, FILE_SHARE_MAX, SHARE_UNDO_MS, type Locale, type S
 import { fileSharesOf, msg, type ShareRow, type Subject } from './shares'
 import { folderSharesOf } from './folder-shares'
 
-interface UndoGrant { subjectType: 'user' | 'group'; subjectId: string; grantedBy: string; grantedAt: string; via: string }
+interface UndoGrant { subjectType: 'user' | 'group'; subjectId: string; grantedBy: string; grantedAt: string; via: string; /** an artifact grant's edit level (migration 372); absent: view */ edit?: true }
 const DAY = 24 * 3600_000
 
 /** Inside a removal's transaction, BEFORE its deletes: keep the grants it takes (`gone`, read from the table now).
@@ -36,8 +36,8 @@ const DAY = 24 * 3600_000
 export function saveUndo(db: Database, userId: string, shareId: string, gone: readonly Subject[], stepId: string | null = null): { id: string; until: string } | null {
   const grants: UndoGrant[] = []
   for (const s of gone.slice(0, FILE_SHARE_MAX)) {
-    const g = db.query('SELECT granted_by gb, granted_at at, via FROM file_share_grants WHERE share_id = ? AND subject_type = ? AND subject_id = ?').get(shareId, s.subjectType, s.subjectId) as { gb: string; at: string; via: string } | null
-    if (g) grants.push({ subjectType: s.subjectType, subjectId: s.subjectId, grantedBy: g.gb, grantedAt: g.at, via: g.via })
+    const g = db.query('SELECT granted_by gb, granted_at at, via, edit FROM file_share_grants WHERE share_id = ? AND subject_type = ? AND subject_id = ?').get(shareId, s.subjectType, s.subjectId) as { gb: string; at: string; via: string; edit: number } | null
+    if (g) grants.push({ subjectType: s.subjectType, subjectId: s.subjectId, grantedBy: g.gb, grantedAt: g.at, via: g.via, ...(g.edit ? { edit: true as const } : {}) })
   }
   if (!grants.length) return null
   const t = Date.now()
@@ -96,10 +96,12 @@ export function undoShares(ctx: AppContext, userId: string, id: string, L: Local
     // one use: a second press (or a second window) finds it used
     if (db.query('UPDATE file_share_undos SET used_at = ? WHERE id = ? AND used_at IS NULL').run(at, id).changes !== 1) throw gone()
     let have = (db.query('SELECT COUNT(*) n FROM file_share_grants WHERE share_id = ?').get(s.id) as { n: number }).n
+    // an editor comes back as an editor, while the file is still a live artifact (only its grants carry edit)
+    const artifact = !!db.query("SELECT 1 FROM artifact_docs WHERE state = 'live' AND path = ?").get(s.path)
     for (const g of grants) {
       if (have >= FILE_SHARE_MAX || !valid(g) || !['dialog', 'ai', 'request'].includes(g.via)) continue
-      const n = db.query('INSERT INTO file_share_grants (share_id, subject_type, subject_id, role, granted_by, granted_at, via) VALUES (?,?,?,?,?,?,?) ON CONFLICT DO NOTHING')
-        .run(s.id, g.subjectType, g.subjectId, 'view', g.grantedBy, at, g.via).changes
+      const n = db.query('INSERT INTO file_share_grants (share_id, subject_type, subject_id, role, granted_by, granted_at, via, edit) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING')
+        .run(s.id, g.subjectType, g.subjectId, 'view', g.grantedBy, at, g.via, artifact && g.edit ? 1 : 0).changes
       if (n) { restored++; have++ }
     }
   })()

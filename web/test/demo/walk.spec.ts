@@ -167,9 +167,6 @@ for (const { branch, byGuide } of runs) {
     await shot(page, `${branch}-6-share`)
     await dialog.getByTestId('share-room-option').filter({ hasText: name }).first().click()
     await dialog.getByTestId('share-room-send').click()
-    // (the app asks again only when someone in the room cannot open something in the answer)
-    const confirm = dialog.getByTestId('share-room-confirm-send')
-    if (await confirm.waitFor({ timeout: 2500 }).then(() => true, () => false)) await confirm.click()
     // the room: the team reacts with the app's own typing, messages and reactions
     await follow(page, step('room').text)
     await expect(page).toHaveURL(/\/rooms\//)

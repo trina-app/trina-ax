@@ -160,7 +160,7 @@ export function PushNotifications() {
     } else status = t('push.notConfigured')
   } else if (settings && !settings.configured) status = t('push.notConfiguredBrowser')
   else if (settings?.configured) {
-    if (needsInstall) status = <>{t('push.installIos')}{' '}<Link to="/settings/apps" className="text-accent-text underline">{t('push.installGuide')}</Link></>
+    if (needsInstall) status = <>{t('push.installIos')}{' '}<Link to="/settings/about" className="text-accent-text underline">{t('push.installGuide')}</Link></>
     else if (!supported) status = t(support === 'insecure' ? 'push.insecure' : 'push.unsupported')
     else {
       const on = !!(settings.enabled && settings.subscriptionId && deviceReady)

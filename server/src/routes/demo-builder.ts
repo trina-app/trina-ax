@@ -174,18 +174,16 @@ export function registerDemoBuilder(kit: RouteKit, ctx: AppContext) {
     return { turns: out }
   })
 
-  kit.handle(API.demoBuilderThreadTimes, ({ body }) => {
+  kit.handle(API.demoBuilderPeopleMessageTimes, ({ body }) => {
     if (!builderOn(ctx)) return fail('not_found')
     const db = ctx.db
     let updated = 0
     db.transaction(() => {
-      const set = db.query('UPDATE chat_thread_replies SET created_at = ? WHERE id = ? AND chat_id = ?')
-      for (const t of body.times) updated += set.run(new Date(t.at).toISOString(), t.replyId, body.chatId).changes
-      // a notice (one per person and thread, chat/threads.ts) is as old as the reply it names; read or not, it stays so
-      db.query(`UPDATE chat_thread_notices SET created_at = r.created_at, push_at = r.created_at
-        FROM chat_thread_replies r WHERE r.id = chat_thread_notices.reply_id AND chat_thread_notices.chat_id = ?`).run(body.chatId)
-      db.query(`UPDATE chat_thread_follows SET created_at = COALESCE((SELECT MIN(created_at) FROM chat_thread_replies r WHERE r.root_id = chat_thread_follows.root_id), created_at)
-        WHERE chat_id = ?`).run(body.chatId)
+      const set = db.query('UPDATE chat_people_messages SET created_at = ? WHERE id = ? AND chat_id = ?')
+      for (const t of body.times) updated += set.run(new Date(t.at).toISOString(), t.messageId, body.chatId).changes
+      // a notice (one per person and message, chat/message-notices.ts) is as old as the message it names; read or not
+      db.query(`UPDATE chat_people_notices SET created_at = m.created_at
+        FROM chat_people_messages m WHERE m.id = chat_people_notices.source_id AND chat_people_notices.chat_id = ?`).run(body.chatId)
     })()
     return { updated }
   })

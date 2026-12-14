@@ -211,12 +211,10 @@ test('Activity: an ask to open a file, its note, Share; the other notices', asyn
   // Bob now has it
   const shares = await (await page.request.get('/api/files/shares?path=users/olga/report.md')).json()
   expect(shares.people.map((p: { subjectId: string }) => p.subjectId)).toEqual(['bob'])
-  // a computer: 요청 (in the filters' "⋯") holds it, and the notice opens beside the list with what was done
+  // a computer: 알림's 전체 holds it, and the notice opens beside the list with what was done
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/files')
   await page.getByTestId('rail-activity').click()
-  await page.getByTestId('activity-chip-more').click()
-  await page.getByTestId('activity-more-requests').click()
   await page.getByTestId('activity-panel-row').filter({ hasText: 'report.md' }).click()
   await expect(page.getByTestId('file-request-done')).toHaveText(tr('fileRequest.approved', { by: 'Bob' }))
   await shots(page, 'activity-request-answered')
@@ -324,7 +322,8 @@ test('folder Share dialog: narrowing a folder with files shared by link offers "
   expect(await sent()).toBe(false)
   expect(await bobHasIt()).toBe(true)
   // (the "Saved." toast would cover the line in the phone's shots)
-  await page.getByTestId('toast').getByRole('button', { name: t['common.close'] }).click()
+  // (a plain notice has no ✕: a tap on it puts it away; one with an action keeps its ✕)
+  { const toast = page.getByTestId('toast'); const close = toast.getByTestId('toast-close'); await ((await close.count()) ? close.click() : toast.click()) }
   await expect(page.getByTestId('toast')).toHaveCount(0)
 
   // Bob removed: a new change, no confirm step (the dialog's footer says what will happen); the box shows ticked again;

@@ -53,7 +53,7 @@ function tasks(projectId: string) {
 }
 
 describe('a team project back from the trash', () => {
-  for (const via of ['the project page', 'Files › Trash'] as const) {
+  for (const via of ['the project page', 'Drive › Trash'] as const) {
     test(`restored on ${via}: its paused tasks run again, its shared chats come back into its members' lists`, async () => {
       const { p, chat } = await teamProject(`Back ${via}`)
       const t = tasks(p.id)

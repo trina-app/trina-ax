@@ -107,6 +107,18 @@ describe('Project → room', () => {
     } finally { await m.unmount() }
   })
 
+  test('the team hides its chat rooms: the project page keeps its Chat room button, and it opens the room (owner, 2026-12-09)', async () => {
+    useSession.setState({ status: { kind: 'signed-in', me: { ...meAs('member'), team: { ...meAs('member').team, teamChat: 'hidden' } } } } as never)
+    routes = { ...pageRoutes(project()), [`POST /api/projects/${PID}/room`]: () => json(projectRoom()) }
+    const m = await projectPage()
+    try {
+      await m.until(() => m.find('project-room-open'), 'the Chat room button', 3000)
+      await m.click('project-room-open')
+      await m.until(() => m.find('where'), 'the room', 3000)
+      expect(m.get('where').textContent).toBe(`/rooms/${RID}`)
+    } finally { await m.unmount() }
+  })
+
   test('a project with a room: its unread count, and the room opens without making anything', async () => {
     signIn()
     routes = pageRoutes(project({ room: { id: RID, unread: 3 } }))

@@ -8,7 +8,7 @@
 | 공유 cloud 프로토콜 | [폴더 한정 MIT](../shared/src/cloud-protocol/LICENSE) | ee/cloud 및 shared의 다른 폴더까지 확대하지 않음 |
 | 역사적 Trina 웹사이트 | [Apache-2.0](../editions/trina/branding/LICENSE.website-upstream.txt), [원 저작권 출처](../editions/trina/branding/NOTICE.website-upstream.md) | 새 서버판 전체가 Apache라는 뜻이 아님 |
 | 외부 서비스 로고 | `web/public/icons/connectors`의 40개(MCP 서버 39개와 앱 커넥터의 Google Drive)와 그 뒤에 더한 파일(Claude, Codex, Slack, 2026-11-19의 Aside·ego lite, 2026-11-24의 Playwright·Chrome DevTools). 파일별 출처는 아래 [외부 서비스 로고](#외부-서비스-로고-webpubliciconsconnectors) 표 | 각 로고는 그 소유자의 상표이고 서비스를 가리키는 데만 쓴다. 이 저장소의 라이선스가 로고에 권리를 주지 않는다. 파일별 출처와 이용 조건은 아직 확인되지 않았다 |
-| 대화방 앱 표시 | `web/public/icons/room-apps`의 `sentry.svg`, `github.svg`, `notion.svg`, `zendesk.svg`, `stripe.svg`: Simple Icons 16.37.0(npm `simple-icons`, CC0-1.0)의 같은 이름 파일을 바꾸지 않고 복사(2026-11-14). 아래 [대화방 앱 표시](#대화방-앱-표시-webpubliciconsroom-apps) | 각 표시는 그 소유자의 상표(Sentry: Functional Software, Inc., GitHub: GitHub, Inc.)이고 서비스를 가리키는 데만 쓴다. CC0는 상표권을 주지 않는다 |
+| 대화 앱 표시 | `web/public/icons/room-apps`의 `sentry.svg`, `github.svg`, `notion.svg`, `zendesk.svg`, `stripe.svg`: Simple Icons 16.37.0(npm `simple-icons`, CC0-1.0)의 같은 이름 파일을 바꾸지 않고 복사(2026-11-14). 아래 [대화 앱 표시](#대화-앱-표시-webpubliciconsroom-apps) | 각 표시는 그 소유자의 상표(Sentry: Functional Software, Inc., GitHub: GitHub, Inc.)이고 서비스를 가리키는 데만 쓴다. CC0는 상표권을 주지 않는다 |
 | 사이트 글꼴 | 사이트(ax.trina.app)와 함께 비공개 `trina-ax-core`로 옮김. OFL 원문·Trina UI 변경 기록도 그쪽에 있다 | 사이트 배포물에 함께 넣는다 |
 | 사이트 정적 출력 | 비공개 `trina-ax-core`의 `editions/trina/website/public/licenses/` | 실제 dist의 바이트 확인 필요; 대응 소스 제공과 별개 |
 | 자연스러운 글 스킬(영어) | `resources/skill-packs/work/en/humanizer/`: 오픈소스 "humanizer" 스킬(MIT, Copyright (c) 2025 Siqi Chen)을 고쳐 쓴 것. MIT 고지는 [LICENSE](../resources/skill-packs/work/en/humanizer/LICENSE)와 팀이 받는 SKILL.md 끝에 둔다 | 한국어판은 회사가 쓴 것이라 해당 없음 |
@@ -16,7 +16,7 @@
 
 Saram/chat-proto 12개 명시 파일과 ee/cloud는 [PUBLICATION](PUBLICATION.md)의 권리 근거를 따른다. PowerPoint 미리보기는 2026-10-28부터 `@aiden0z/pptx-renderer@1.4.0`(Apache-2.0)을 쓴다. 패키지 `LICENSE`·`THIRD_PARTY_NOTICES.md`와 설치된 `mtx-decompressor`(MPL-2.0)의 `LICENSE`는 웹 빌드의 `web/dist/licenses/`에 복사된다. 남은 항목: 패키지 `licenses/ECMA-text-copyright-notice.txt`는 자동 복사되지 않는다. 앱 번들은 패키지 ESM이 가져오는 설치본 `mtx-decompressor@1.8.0`을 묶으며, 패키지 고지의 1.4.2는 패키지 자체 standalone 번들 기준이다. 이전 `pptx-preview@1.0.7`(저자 LICENSE가 소스 게시를 제한)은 의존성에서 뺐다.
 
-서버의 `postal-mime@4.2.0`(MIT-0, 2026-10-29, 전이 의존성 없음)은 대화방 이메일(email into rooms, 2026-11-23)에서 전달된 메일(MIME)을 읽는다. 패키지의 `LICENSE.txt`는 서버 묶음 고지에 자동 복사된다.
+서버의 `postal-mime@4.2.0`(MIT-0, 2026-10-29, 전이 의존성 없음)은 대화 이메일(email into rooms, 2026-11-23)에서 전달된 메일(MIME)을 읽는다. 패키지의 `LICENSE.txt`는 서버 묶음 고지에 자동 복사된다.
 
 서버의 `tldts@7.0.30`·`tldts-core@7.0.30`(MIT, 2026-10-30)은 Public Suffix List(MPL-2.0, https://publicsuffix.org/list/) 데이터를 코드에 담고 있다. 패키지 `LICENSE`(MIT)는 서버 묶음 고지에 자동 복사된다. PSL의 MPL-2.0 고지와 원본 위치는 패키지에 없어서 저장소의 `resources/notices/public-suffix-list/`(고지와 MPL-2.0 원문)에 두고, 고지 수집기(`scripts/release-notices.ts` `EMBEDDED_DATA`)가 tldts가 든 모든 서버·사무실 묶음의 `licenses/public-suffix-list/`에 자동으로 넣는다(2026-10-31). 파일이 없거나 고지에 원본 위치·라이선스가 없으면 빌드가 멈추고, `tests/unit/release-notices.test.ts`가 이 저장소로 확인한다.
 
@@ -33,6 +33,10 @@ Saram/chat-proto 12개 명시 파일과 ee/cloud는 [PUBLICATION](PUBLICATION.md
 리눅스 서버 묶음의 `fonts/`에는 Noto Sans CJK 2.004 Regular·Bold(OFL-1.1, https://github.com/notofonts/noto-cjk 태그 Sans2.004의 `Sans/OTC/*.ttc`, 바꾸지 않음)가 들어간다(2026-11-01, AI가 만드는 PDF의 한글·일본어·중국어). 같은 파일이 Debian 13의 `fonts-noto-cjk`에도 있다(SHA-256 같음). 고지와 OFL 원문은 `resources/notices/noto-sans-cjk/`에 두고, 고지 수집기(`BUNDLED_FONTS`)가 글꼴이 든 묶음의 `licenses/noto-sans-cjk/`에 넣는다. 고지가 없으면 빌드가 멈춘다. HWP 미리보기 플러그인의 Noto Sans KR(한글만 든 부분 글꼴)은 그와 별개로 플러그인 꾸러미에만 들어간다.
 
 AI가 만드는 한글 문서(.hwpx, make_file, 2026-11-03)는 이 저장소의 코드(`server/src/files/hwpx-write.ts`, `hwpx-template.ts`, `hwpx-check.ts`, `zip-write.ts`)가 쓴다. 제3자 코드·서식 파일·문서를 넣지 않았고 새 의존성도 없다(XML 검사는 기존 `saxes`, zip 읽기는 기존 SheetJS). 한컴의 공개 OWPML(KS X 6101)·HWP 문서와 한글이 저장한 파일의 구조를 참고했고, python-hwpx(Apache-2.0)와 pypandoc-hwpx(MIT)는 파일 구조의 선례로 읽기만 했다. 한컴 공개 문서 참고 문구와 상표 안내는 [NOTICE](../NOTICE)에 있다. 기본 서식이 이름으로 가리키는 글꼴(함초롬바탕·함초롬돋움)은 파일에 넣지 않는다: 문서를 여는 한글이 가진 글꼴을 쓴다. 이미 있는 .hwpx를 채우는 편집기(edit_hwp, 2026-11-03)도 이 저장소의 코드(`server/src/files/hwpx-edit.ts`, `zip-write.ts`의 읽기)이고 새 의존성이 없다. .hwp(HWP 5.x)를 채우는 편집기(같은 도구, 2026-11-03)도 이 저장소의 코드(`server/src/files/hwp-edit.ts`, `hwp-changes.ts`, 복합 파일을 읽고 쓰는 `cfb.ts`)다. 새 의존성이 없다(압축은 Node의 zlib, 읽기 대조는 기존 SheetJS). 한컴의 공개 HWP 5.0 문서와 한글이 저장한 파일의 구조를 참고했다. 시험에 쓴 한글 저장 견본(hwplib의 sample_hwp, Apache-2.0, 법령정보센터의 법령 별지 서식)은 저장소에 넣지 않았고, `MYCEL_HWP_SAMPLES`로 폴더를 줄 때만 읽는다. hwplib의 코드는 읽지도 가져오지도 않았다. 고친 문단의 줄 배치 캐시(`hp:linesegarray`)를 지우는 이유는 python-hwpx(Apache-2.0)의 문서에서 읽었고, 코드는 가져오지 않았다. 테스트 문서는 테스트 코드가 만든 가상의 문서다.
+
+아티팩트의 보고서 템플릿(D1, 2026-12-09, `server/src/artifacts/templates/d1-docx.ts`)은 Word 파일을 서버 의존성 `docx@9.16.2`(MIT, Copyright (c) 2016 Dolan Miu, https://github.com/dolanmiu/docx)로 쓴다. 실행 때 함께 쓰는 전이 의존성은 `fflate@0.8.4`(MIT, Copyright (c) 2026 Arjun Barrett)와 `nanoid@6.0.2`(MIT, Copyright 2017 Andrey Sitnik)다(postcss는 자기 `nanoid@3.3.20`을 따로 둔다). 패키지가 이름만 적은 `@types/node`(MIT, 타입 정의)는 실행되지 않는다. 각 패키지의 `LICENSE`는 서버 묶음 고지에 자동으로 복사된다. 보고서와 대시보드의 PDF는 이미 있는 typst로 만든다(새 의존성 없음).
+
+관리자 2단계 인증의 패스키(2026-12-13, `server/src/auth/passkeys.ts`)는 서버 의존성 `@simplewebauthn/server@14.2.0`(MIT, Copyright (c) 2020 Matthew Miller, https://github.com/MasterKale/SimpleWebAuthn)으로 검증한다. 실행 때 함께 쓰는 전이 의존성은 `@hexagon/base64@1.1.28`(MIT), `@levischuck/tiny-cbor@0.2.13`(MIT), `@peculiar/asn1-android`·`asn1-asym-key`·`asn1-cms`·`asn1-csr`·`asn1-ecc`·`asn1-pfx`·`asn1-pkcs8`·`asn1-pkcs9`·`asn1-rsa`·`asn1-schema`·`asn1-x509`·`asn1-x509-attr`·`asn1-x509-post-quantum`@2.11.1, `@peculiar/x509@2.2.0`, `@peculiar/json-schema`, `@peculiar/utils`, `@peculiar/webcrypto`, `asn1js`, `pvtsutils`, `pvutils`(모두 MIT, PeculiarVentures), `tsyringe@4.10.0`(MIT, Microsoft), `reflect-metadata@0.2.2`(Apache-2.0, Microsoft, NOTICE 파일 없음), `tslib`(0BSD)이다. 각 패키지의 `LICENSE`/`LICENSE.md`/`LICENSE.txt`는 서버 묶음 고지에 자동으로 복사된다. 증명서(attestation)는 `none`만 받으므로 FIDO 메타데이터나 루트 인증서를 내려받지 않는다. 웹 앱은 브라우저의 `navigator.credentials`만 쓰고 새 의존성이 없다.
 
 이미 있는 PDF에 도장·서명·로고 그림을 찍는 도구(stamp_pdf, 2026-11-16, `server/src/files/pdf-stamp.ts`)는 서버 의존성 `pdf-lib@1.17.1`(MIT, Copyright (c) 2019 Andrew Dillon, https://github.com/Hopding/pdf-lib)을 쓴다. 함께 들어오는 전이 의존성은 `@pdf-lib/standard-fonts@1.0.0`(MIT, 표준 14 글꼴의 글자 폭 자료), `@pdf-lib/upng@1.0.1`(MIT, UPNG.js에서 온 PNG 해독), `pako@1.0.11`(MIT AND Zlib, 이미 다른 패키지로 들어와 있던 것), `tslib@1.14.1`(0BSD)이다. 각 패키지의 `LICENSE`/`LICENSE.md`/`LICENSE.txt`는 서버 묶음 고지에 자동으로 복사된다. pdf-lib는 믿을 수 없는 PDF와 PNG를 메모리에서 풀기 때문에 서버 프로세스가 아니라 사무실 작업자(office worker, 격리·메모리·시간 제한 안)에서만 돈다. 코드는 고치지 않았다. 같은 날 더한 PDF 페이지 도구(edit_pdf·merge_pdfs·split_pdf, `server/src/files/pdf-pages.ts`)도 같은 pdf-lib를 쓰고, 라틴 문자가 아닌 글자(한글 등)를 PDF에 쓸 때 `@pdf-lib/fontkit@1.1.1`(MIT, Andrew Dillon이 Devon Govett의 fontkit을 고친 것, https://github.com/Hopding/fontkit)로 서버가 가진 Pretendard 글꼴을 문서에 통째로 넣는다(문서에 글꼴 넣기는 OFL FAQ가 허용; Pretendard 고지는 위와 같다). 이 패키지에는 라이선스 파일이 없어서(package.json에만 MIT) fontkit의 MIT 원문과 고지를 `resources/notices/pdf-lib-fontkit/`에 두고, 고지 수집기(`scripts/release-notices.ts` `EMBEDDED_DATA`)가 이 패키지가 든 묶음의 `licenses/pdf-lib-fontkit/`에 넣는다.
 앱 웹 번들의 React/KaTeX/pdf.js/Office/viewer/vendor/폰트, 서버의 web-push, desktop의 Electron/Chromium 등은 최종 artifact에서 실제 포함 버전·전이 구성요소를 확정해야 한다. lockfile/단일 SPDX metadata만으로 모든 저작권 문구·복합 라이선스를 대체하지 않는다. JSZip의 선택형 허락, pako의 복합 허락, libvips의 별도 LGPL 및 linked library 고지도 구분한다.
@@ -112,9 +116,9 @@ AI가 만드는 한글 문서(.hwpx, make_file, 2026-11-03)는 이 저장소의 
 | `wix.svg` | 미확인 | 미확인 | viewBox `0 0 24 24`; `<title>Wix</title>`; Simple Icons 배포 형식과 같음(추정) |
 | `wordpress.svg` | 미확인 | 미확인 | viewBox `0 0 24 24`; `<title>WordPress</title>`; Simple Icons 배포 형식과 같음(추정) |
 
-## 대화방 앱 표시 (`web/public/icons/room-apps`)
+## 대화 앱 표시 (`web/public/icons/room-apps`)
 
-2026-11-14, QA TC-1633. 대화방에 글을 올리는 앱(`web/src/components/rooms/apps/AppParts.tsx` `AppTile`)의 표시.
+2026-11-14, QA TC-1633. 대화에 글을 올리는 앱(`web/src/components/rooms/apps/AppParts.tsx` `AppTile`)의 표시.
 
 | 파일 | 출처 | 이용 조건 | 쓰는 법 |
 |---|---|---|---|

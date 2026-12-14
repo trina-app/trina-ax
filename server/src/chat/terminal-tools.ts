@@ -203,7 +203,7 @@ export function terminalTool(exec: TurnExec, name: TerminalToolName): Tool {
       const prepare = plan ? (id: string, deadline: number) => { callId = id; return plan.prepare(id, deadline, win) } : undefined
       let r: BrowserResult
       try {
-        r = await rt.relay.call({ userId: spec.userId, windowId: win, turnId: spec.turnId, chatId: spec.chatId, tool: name, args, signal: exec.abort.signal, terminal: { user: spec.userId, ...(alwaysOff ? { alwaysOff: true as const } : {}), ...(verdict ? { auto: verdict } : {}) }, ...(othersSee(exec) ? { shared: { chat: chatTitle(exec) } } : {}), ...(prepare ? { prepare } : {}) })
+        r = await rt.relay.call({ userId: spec.userId, windowId: win, turnId: spec.turnId, chatId: spec.chatId, tool: name, args, signal: exec.abort.signal, terminal: { user: spec.userId, ...(alwaysOff ? { alwaysOff: true as const } : {}), ...(verdict ? { auto: verdict } : {}) }, ...(othersSee(exec) ? { shared: { chat: chatTitle(exec), ...(exec.solo ? { solo: true as const } : {}) } } : {}), ...(prepare ? { prepare } : {}) })
       } catch (e) {
         if (plan?.dir === 'out') await saveTerminalOut(exec, callId, plan.folder(), { callId: '', ok: false, content: [] }).catch(() => {})
         throw e

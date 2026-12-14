@@ -7,6 +7,7 @@
 // (lib/fileDrop.ts) keeps a file dropped where nothing took it from replacing the app, and a picture dragged from the
 // page itself (which Chromium carries as a file) is not taken as one.
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test'
+import { readFileSync } from 'node:fs'
 import { act } from 'react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { ROOM_FILES_MAX, uuidv7, type Attachment, type Me, type RoomFile } from '@mycel/shared/api'
@@ -20,7 +21,7 @@ import RoomPage from '../../src/pages/Room'
 import { useChats } from '../../src/store/chats'
 import { useRooms } from '../../src/store/rooms'
 import { dropRoomUploads, forgetRoomUploads, setPlaceUploads, SIGN_OUT_WAIT_MS, uploadingIn, useRoomUploads } from '../../src/store/roomUploads'
-import { fingerprint, unreadableFile } from '../../src/lib/upload'
+import { fingerprint, unreadableFile, uploadErrorText } from '../../src/lib/upload'
 import { UPLOADS_KEY } from '../../src/lib/localData'
 import type { UploadProgress } from '../../src/lib/upload'
 import { isBusy } from '../../src/lib/busy'
@@ -734,6 +735,19 @@ describe('folders are never attachments', () => {
     expect(unreadableFile(new DOMException('x', 'NotReadableError'))).toBe(true)
     expect(unreadableFile(new DOMException('x', 'AbortError'))).toBe(false)
     expect(unreadableFile(new TypeError('Failed to fetch'))).toBe(false)
+  })
+
+  test('uploadErrorText: an unreadable file is named as such on every screen, a lost connection stays a lost connection', () => {
+    expect(uploadErrorText(new DOMException('x', 'NotFoundError'), 'ko')).toBe(translate('ko', 'composer.unreadable'))
+    expect(uploadErrorText(new DOMException('x', 'NotReadableError'), 'en')).toBe(translate('en', 'composer.unreadable'))
+    expect(uploadErrorText(new TypeError('Failed to fetch'), 'ko')).toBe(translate('ko', 'error.network'))
+  })
+
+  test('every upload screen words its failures with uploadErrorText (QA 12-11: the file screen said "could not reach the team server" for an unreadable file)', () => {
+    const src = (p: string) => readFileSync(new URL(`../../src/${p}`, import.meta.url), 'utf8')
+    for (const p of ['pages/Files.tsx', 'pages/Welcome.tsx', 'components/FolderUploads.tsx', 'components/chat/ComposerFiles.tsx', 'components/rooms/RoomComposer.tsx', 'lib/sendUploads.ts']) {
+      expect(src(p), p).toContain('uploadErrorText(')
+    }
   })
 })
 

@@ -210,11 +210,13 @@ test.describe("the guest's invite page", () => {
     await g.getByTestId('auth-locale').selectOption('ko')
     await expect(g.getByTestId('invite-guest-place')).toContainText("'견적 준비' 비공개 채널에만 들어가요")
     await ctx.close()
-    // a member invite stays in the team's language (with its offer line)
+    // a member invite follows the browser language too (join pages start in the language the person reads, #1227), so
+    // an English browser reads English and has no "show this in English" offer line to tap
     const member = await post(page, '/api/admin/invites', { role: 'member', groupIds: [] })
     const m = await signedOutPage(browser, { locale: 'en-US' })
     await m.page.goto(`/invite/${member.token}`)
-    await expect(m.page.getByTestId('invite-browser-language')).toBeVisible()
+    await expect(m.page.getByRole('heading', { level: 1 })).toHaveText('Join Acme')
+    await expect(m.page.getByTestId('invite-browser-language')).toHaveCount(0)
     await m.ctx.close()
   })
 })

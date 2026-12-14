@@ -225,7 +225,7 @@ describe('team paths written as text become links with the name Files shows', ()
     expect(r.push('경로는 `groups/마케팅팀/브랜드/`예요.\n')).toBe(`경로는 [브랜드](${link('groups/마케팅팀/브랜드')}) (\`groups/마케팅팀/브랜드/\`)예요.\n`)
   })
 
-  test('in a chat turn: the folder the answer names opens in Files, under its own name', async () => {
+  test('in a chat turn: the folder the answer names opens in Drive, under its own name', async () => {
     put('shared/마케팅/브랜드/banner.png')
     const c = (await h.api('alice').call(API.createChat, { body: {} })).id
     const r = await ask(h, socks.alice!, 'alice', c, fake({ tool: 'list', args: { path: 'shared/마케팅/브랜드' } }, { tool: 'read', args: { path: 'shared/영업/단가표-2026.xlsx' } }, { say: '배너를 `shared/마케팅/' }, { say: '브랜드/`에 저장했어요. 원본은 `shared/영업/단가표-2026.xlsx` 기준이에요.' }))

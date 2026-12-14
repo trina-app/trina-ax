@@ -40,6 +40,7 @@ const DECIDED: Record<string, RailItem | null> = {
   'c/:chatId': 'ai',
   'c/:chatId/t/:messageId': 'ai',
   'c/:chatId/m/:target': 'ai',
+  'c/:chatId/p/:people': 'ai',
   rooms: 'chats',
   'rooms/:roomId': 'chats',
   'rooms/:roomId/t/:messageId': 'chats',
@@ -59,8 +60,11 @@ const DECIDED: Record<string, RailItem | null> = {
   'admin/:section/:sub': null,
   'admin/:section/:sub/:item': null,
   trash: 'ai',
-  // "Files you sent" (pages/SentFiles.tsx): the conversations'
-  'sent-files': 'chats',
+  // "Files you sent" (pages/SentFiles.tsx): the person's own files
+  'sent-files': 'files',
+  // 더보기 is gone (docs/decisions/20261210-remove-more-menu.md): its old address opens Home; scheduled tasks (the
+  // account menu) and skills (Settings) are 트리나's, as before it
+  more: null,
   skills: 'ai',
   'skills/share/:id': 'ai',
   scheduled: 'ai',

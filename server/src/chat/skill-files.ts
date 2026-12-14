@@ -37,7 +37,7 @@ import type { TurnExec } from './turn'
 
 export const SKILL_FILES_TOOL = 'skill_files'
 
-export const SKILL_FILES_DESCRIPTION = 'Move, copy or rename one file or folder that touches a skill folder (skills/, a group\'s or a project\'s skills: what people\'s AI follows), when the user asks: rename a group\'s or a project\'s folder that holds skills (e.g. projects/quotes to "quotes-2026"; only when nobody gains or loses anything) or a skill\'s own folder (its SKILL.md name line changes with it); take files, skills or rules out of a skill folder (move, a file copied out, or the skills folder renamed; the card says who stops getting them); or put a whole SKILL.md folder of text files into one (the card shows its SKILL.md, lists every file, each opened on request, and says who gets it; no size limit for the card). Never a picture, media or any other file that is not text into a skill folder: the user uploads those on the Files screen. One item per call; for several (three skills into the team\'s skills), make all the calls together in the same reply, so the user answers them on one card. For a team\'s or a group\'s skills nothing changes until the user says yes on the server\'s card; the user\'s own and a project\'s go at once. You do not need to ask first. A whole skill to another level goes with move_skill, a text file or rule in a skill folder with write / edit. Everything else is refused with the reason: tell the user that in their words, with the next step it gives.'
+export const SKILL_FILES_DESCRIPTION = 'Move, copy or rename one file or folder that touches a skill folder (skills/, a group\'s or a project\'s skills: what people\'s AI follows), when the user asks: rename a group\'s or a project\'s folder that holds skills (e.g. projects/quotes to "quotes-2026"; only when nobody gains or loses anything) or a skill\'s own folder (its SKILL.md name line changes with it); take files, skills or rules out of a skill folder (move, a file copied out, or the skills folder renamed; the card says who stops getting them); or put a whole SKILL.md folder of text files into one (the card shows its SKILL.md, lists every file, each opened on request, and says who gets it; no size limit for the card). Never a picture, media or any other file that is not text into a skill folder: the user uploads those in Drive. One item per call; for several (three skills into the team\'s skills), make all the calls together in the same reply, so the user answers them on one card. For a team\'s or a group\'s skills nothing changes until the user says yes on the server\'s card; the user\'s own and a project\'s go at once. You do not need to ask first. A whole skill to another level goes with move_skill, a text file or rule in a skill folder with write / edit. Everything else is refused with the reason: tell the user that in their words, with the next step it gives.'
 
 const schema = (s: z.ZodType) => { const j = z.toJSONSchema(s, { target: 'draft-7' }) as Record<string, unknown>; delete j.$schema; return j }
 const text = (t: string, isError = false) => ({ content: [{ type: 'text' as const, text: t }] as McpContent[], ...(isError ? { isError: true } : {}) })
@@ -51,7 +51,7 @@ const roomReadWhy = (exec: TurnExec) => `this chat ${grantOnly(exec) ? `read ${S
  * sub-agent's, or a call whose agent is not known, is not the main AI's). */
 export function skillFilesRefusal(exec: TurnExec, args: unknown, files?: TurnFiles): { text: string; summary: string } | null {
   const r = (why: string, next: string, summary: string) => ({ text: nothing(why, next), summary: `${SKILL_FILES_TOOL} -> refused: ${summary}` })
-  const own = 'the user can ask for it in one of their own chats, or do it on the Files screen'
+  const own = 'the user can ask for it in one of their own chats, or do it in Drive'
   if (files && files !== exec.files) return r('only the main AI may change skill folders, where the user answers its card; a helper (sub-agent) cannot ask the user', 'put it in your report; the main AI calls skill_files itself', 'sub-agent')
   // the person's own Always for skill-folder changes holds in their scheduled run and after other people's words (Rule A,
   // decision 1 of docs/decisions/20261123-ask-registry-findings.md); a shared chat has the card as their own chat does
@@ -60,15 +60,15 @@ export function skillFilesRefusal(exec: TurnExec, args: unknown, files?: TurnFil
   if (exec.spec.clientKind === 'schedule' && !always) return r('this is a scheduled run with nobody watching, so no card can be answered and nobody was asked. The user did not refuse anything', own, 'scheduled run')
   if (exec.templateRun) return r('this run is limited to its scheduled task', own, 'template run')
   if (exec.restricted) return r('this is a draft with no tools for team files', own, 'draft')
-  if (confidentialChat(exec.rt.db, exec.spec.chatId)) return r('this is a confidential chat, which keeps to local tools', 'the user can ask in another chat, or do it on the Files screen', 'confidential chat')
+  if (confidentialChat(exec.rt.db, exec.spec.chatId)) return r('this is a confidential chat, which keeps to local tools', 'the user can ask in another chat, or do it in Drive', 'confidential chat')
   // a chat of a Slack thread: its answers may be posted to a channel, whose people may not see who gets a skill
-  if (exec.spec.clientKind === 'slack' || exec.rt.db.query('SELECT 1 FROM slack_threads WHERE chat_id = ? LIMIT 1').get(exec.spec.chatId)) return r('this chat answers in Slack, where a channel may read the answer', 'the user can ask in the app, or do it on the Files screen', 'slack')
+  if (exec.spec.clientKind === 'slack' || exec.rt.db.query('SELECT 1 FROM slack_threads WHERE chat_id = ? LIMIT 1').get(exec.spec.chatId)) return r('this chat answers in Slack, where a channel may read the answer', 'the user can ask in the app, or do it in Drive', 'slack')
   // someone else wrote in this chat (it is or was shared): their words are in it, so nothing goes into a skill folder
   // from it, as after a room read (S7); a move out of one or a rename asks on the card
-  if (!always && intoSkills(args) && exec.rt.db.query("SELECT 1 FROM messages WHERE chat_id = ? AND role = 'user' AND author_id IS NOT NULL AND author_id <> ? LIMIT 1").get(exec.spec.chatId, exec.spec.userId)) return r('other people wrote in this chat, so nothing is put into a skill folder from it', 'the user can ask in a new chat of their own, or do it on the Files screen', 'into skills, others wrote here')
+  if (!always && intoSkills(args) && exec.rt.db.query("SELECT 1 FROM messages WHERE chat_id = ? AND role = 'user' AND author_id IS NOT NULL AND author_id <> ? LIMIT 1").get(exec.spec.chatId, exec.spec.userId)) return r('other people wrote in this chat, so nothing is put into a skill folder from it', 'the user can ask in a new chat of their own, or do it in Drive', 'into skills, others wrote here')
   // a chat that has read rooms (a room read, a side chat, a quoted message): nothing goes into a skill folder (S7)
   // (not under the person's own Always for skill-folder changes: final after a room read too, Rule A)
-  if (!always && intoSkills(args) && readRooms(exec)) return r(roomReadWhy(exec), 'the user can ask in a new chat, or do it on the Files screen', 'into skills after a room read')
+  if (!always && intoSkills(args) && readRooms(exec)) return r(roomReadWhy(exec), 'the user can ask in a new chat, or do it in Drive', 'into skills after a room read')
   return null
 }
 
@@ -101,7 +101,7 @@ export function skillFilesTool(exec: TurnExec) {
       // a next step the user hears in their own language: given to the AI as it is to be said
       if ('refused' in plan && plan.refused.stepUp) return bad(STEP_UP_TOOL_TEXT, `refused: ${STEP_UP_REASON}`)
       if ('refused' in plan) return bad(`Not ${verb}. Why: ${neutralizeTags(plan.refused.why)}. Next step: ${neutralizeTags(plan.refused.next)}.${plan.refused.say ? ` Say it as: "${st(plan.refused.say, spec.locale)}"` : ''}`, `refused: ${clip(plan.refused.why, 80)}`)
-      if (plan.kind === 'in' && readRooms(exec)) return bad(nothing(roomReadWhy(exec), 'the user can ask in a new chat, or do it on the Files screen'), 'refused: into skills after a room read')
+      if (plan.kind === 'in' && readRooms(exec)) return bad(nothing(roomReadWhy(exec), 'the user can ask in a new chat, or do it in Drive'), 'refused: into skills after a room read')
       const L = spec.locale
       // names only now, after every check passed (S3), and only where the person may see who is there (seesWho)
       const names = (ids: readonly string[], l: Level | null) => (l && seesWho(ctx, user, l) ? peopleText(peopleNames(ctx, ids, L, 5), L) : null)

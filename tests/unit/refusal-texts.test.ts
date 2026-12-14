@@ -67,7 +67,7 @@ describe('refusal()', () => {
 
   test('screens by the names the app shows, in every app language', () => {
     expect(Locale.options).toEqual(['ko', 'en', 'id', 'ja', 'es', 'zh'])
-    const trash = { ko: '파일 › 휴지통', en: 'Files › Trash', id: 'File › Sampah', ja: 'ファイル › ゴミ箱', es: 'Archivos › Papelera', zh: '文件 › 回收站' }
+    const trash = { ko: '드라이브 › 휴지통', en: 'Drive › Trash', id: 'Drive › Sampah', ja: 'ドライブ › ゴミ箱', es: 'Drive › Papelera', zh: '云盘 › 回收站' }
     for (const L of Locale.options) {
       expect(SCREEN.trash(L)).toContain(`"${trash[L]}"`)
       for (const s of Object.values(SCREEN)) expect(s(L).length).toBeGreaterThan(5)
@@ -212,7 +212,7 @@ describe('the instructions say what each kind of chat cannot do, and where to do
   test('deleting: the AI cannot, and says where the person can (bug 4)', () => {
     expect(deleteRule('ko')).toContain('You cannot delete files or folders in this chat.')
     expect(deleteRule('ko')).not.toContain('delete_files')
-    expect(deleteRule('ko')).toContain('the Files screen\'s trash ("파일 › 휴지통")')
+    expect(deleteRule('ko')).toContain('Drive\'s trash ("드라이브 › 휴지통")')
     // only where delete_files is not offered (a room, a shared chat, a sub-agent…); with it, its own rule (DELETE_RULE)
     expect(buildTurnPrompt(h.ctx.files, input())).toContain(deleteRule('ko'))
     expect(buildTurnContext(h.ctx.files, input({ locale: 'en' }))).toContain(deleteRule('en'))

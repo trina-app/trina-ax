@@ -32,7 +32,7 @@ import { createGroup, deleteGroup, listGroups, updateGroup } from '../admin/grou
 import { explainEdit, explainFolder, explainNewPerson, explainPerson, explainTree } from '../admin/access-explain'
 import { oftenAskedSwitched } from '../chat/often-asked'
 import { isGuestUser } from '../credentials/guest-ai'
-import { AUTO_MODE_CHANGED, BROWSER_POLICY_CHANGED, GUEST_FILE_LIMIT_CHANGED, enginesEnabled, getSetting, getTeamSettings, setSetting, LOCALE_CHANGED, setEnginesEnabled, SPEECH_CHANGED, updateTeamSettings, WEB_ACCESS_CHANGED } from '../admin/settings'
+import { AUTO_MODE_CHANGED, BROWSER_POLICY_CHANGED, GUEST_FILE_LIMIT_CHANGED, enginesEnabled, getSetting, getTeamSettings, setSetting, LOCALE_CHANGED, setEnginesEnabled, SPEECH_CHANGED, TEAM_CHAT_CHANGED, updateTeamSettings, WEB_ACCESS_CHANGED } from '../admin/settings'
 import { teamPolicyOff } from '../tools/web-allow-all'
 import { devEnvFullPolicyOff } from '../devenv/sites'
 import { ROOM_ALERTS_CHANGED } from '../rooms/alerts'
@@ -61,12 +61,13 @@ import { apiVisionOf } from '../engine/api-vision'
 import { getChatRuntime } from '../chat/runtime'
 import { registerCredentialRoutes } from './credentials'
 import { registerTeamLinkRoutes } from './team-links'
+import { registerBrandRoutes } from './brand'
 import { assertConcurrencyAllowed, concurrencyMax } from '../system/limits'
 import { checkApiEngineUrl, checkApiEngineUrlForAdmin } from '../system/egress'
 import { feature } from '../system/deployment'
 import { readTeamIcon, removeTeamIcon, saveTeamIcon, TEAM_ICON_CHANGED, teamIconInfo } from '../admin/team-icon'
 import { siteRunOf, teamIconFromSite } from '../admin/team-icon-site'
-import { canManage, requireGoogleDataStepUp } from '../auth/mfa'
+import { canManage } from '../auth/mfa'
 import { welcomeSetupOpen, welcomeTeamGroupId } from '../onboarding/welcome-open'
 
 const hostOf = (u: string) => { try { return new URL(u).host } catch { return '' } }
@@ -135,15 +136,7 @@ export const adminRoutes: RouteModule = {
     })
     // Sign in with Google (admin/users.ts disconnectUserGoogle): the people rules of the other actions here
     kit.handle(API.disconnectUserGoogle, ({ c, params }) => disconnectUserGoogle(c, ctx, params.id))
-    // ending a Drive shared with the team or the team's shared Gmail, Calendar, Docs or Sheets (team Google data
-    // connections) needs the step-up (auth/mfa.ts); the rest of a
-    // handover does not. (The new owner's retry of what was asked here, endPendingConnections, carries out a decision made
-    // with it, and the server retries it at its start too.)
-    kit.handle(API.transferOwnership, ({ c, auth, body }) => {
-      const googleTeamApp = (id: string) => !!ctx.db.query("SELECT 1 FROM integrations WHERE id = ? AND scope = 'team' AND google_app IS NOT NULL").get(id)
-      if (body.end.some((r) => r.kind === 'drive_share' || (r.kind === 'team_connection' && googleTeamApp(r.id)))) requireGoogleDataStepUp(auth)
-      return transferOwnership(c, ctx, body)
-    })
+    kit.handle(API.transferOwnership, ({ c, body }) => transferOwnership(c, ctx, body))
     // 팀장 넘기기 (admin/handover.ts): the owner's state and the card's ✕; a wrong password that locks the owner's
     // re-check (any of them: the transfer's, updates, restore, the current password) tells the owner
     kit.handle(API.handoverState, ({ auth }) => handoverState(ctx, auth.user.id))
@@ -420,6 +413,8 @@ export const adminRoutes: RouteModule = {
     // ---------------- AI connections (server/src/credentials, routes/credentials.ts) ----------------
     registerCredentialRoutes(kit, ctx)
     registerTeamLinkRoutes(kit, ctx)
+    // the team's brand kit: Admin › Brand and what members draw with (admin/brand.ts)
+    registerBrandRoutes(kit, ctx)
 
     // ---------------- budgets, settings, usage, audit ----------------
     kit.handle(API.listBudgets, () => ({ items: listBudgets(ctx.db) }))
@@ -505,6 +500,10 @@ export const adminRoutes: RouteModule = {
       // the team's "Always allow" switch turns auto mode off too
       if ('autoMode' in changed) audit(ctx.db, { actor: auth.user.id, action: 'admin.auto_mode', target: null, detail: { from: cur.autoMode ?? 'off', to: next.autoMode ?? 'off' } })
       if ('autoMode' in changed || 'roomAlwaysAllow' in changed) ctx.services.realtime.publishEach(() => AUTO_MODE_CHANGED)
+      // the rail, the tabs and every room entry point follow (Me.team.teamChat, admin/team-chat.ts)
+      if ('teamChat' in changed) ctx.services.realtime.publishEach(() => TEAM_CHAT_CHANGED)
+      // who turned the team's chat on or off, and from what (docs/decisions/20261213-team-chat-switch.md)
+      if ('teamChat' in changed) audit(ctx.db, { actor: auth.user.id, action: 'admin.team_chat', target: null, detail: { from: cur.teamChat ?? 'shown', to: next.teamChat ?? 'shown' } })
       // composers show or hide the mic (Me.team.voiceInput)
       if ('speechProvider' in changed) ctx.services.realtime.publishEach(() => SPEECH_CHANGED)
       // guests' room boxes read their file limit again (Me.team.uploadMaxBytes); nobody else is told

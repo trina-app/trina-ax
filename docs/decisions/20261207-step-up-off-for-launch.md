@@ -1,7 +1,7 @@
 # The admin step-up is off by default until after launch
 
 - Date: 2026-12-07
-- Status: accepted
+- Status: superseded by [20261213-admin-mfa-passkey-sms](20261213-admin-mfa-passkey-sms.md)
 - Supersedes: for now, the rule of [20261207-step-up-google-data-only](20261207-step-up-google-data-only.md) that the
   team's Google data connections ask an owner's or admin's sign-in for a step-up. That rule and all its code stay, and
   come back with one switch.

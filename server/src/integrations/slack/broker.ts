@@ -4,9 +4,10 @@
 // server only the envelopes of the workspace it installed, through a long poll this server makes (no public address
 // needed), and that workspace's bot token, sealed to a one-time key of the request. Answers go to Slack from here.
 //
-// When it is used (slackBrokerFor): ONLY when the operator set MYCEL_SLACK_BROKER_URL (or MYCEL_GOOGLE_DRIVE_BROKER_URL:
-// both brokers are on the hosting service's console), and only once `status` answers that it serves this server. A
-// server with its own Slack app saved keeps it; a server without the variable never calls the hosting service.
+// When it is used (slackBrokerFor): when the operator set MYCEL_SLACK_BROKER_URL (or MYCEL_GOOGLE_DRIVE_BROKER_URL:
+// both brokers are on the hosting service's console), or on a HOSTED server that names neither (the edition's console,
+// as google-drive/broker.ts hostedDefault), and only once `status` answers that it serves this server. A server with
+// its own Slack app saved keeps it; a self-installed server without the variable never calls the hosting service.
 //
 // Trust boundaries:
 //  - Every call is signed with this server's relay team key (<data>/relay/team-key.pem), like the Drive broker's, with
@@ -24,6 +25,8 @@ import {
 import type { AppContext } from '../../context'
 import type { Logger } from '../../log'
 import { loadOrCreateKey } from '../../relay-client/registration'
+import { isHosted } from '../../system/deployment'
+import { hostedDefault } from '../google-drive/broker'
 
 export type BrokerFetch = (input: string, init: RequestInit) => Promise<Response>
 export interface SlackBrokerIdentity { key: KeyObject; publicKey: string }
@@ -34,11 +37,13 @@ export class SlackBrokerError extends Error {
   constructor(readonly code: string, readonly status = 0) { super(`slack_broker_${code}`) }
 }
 
-/** The hosting service's console origin: MYCEL_SLACK_BROKER_URL, else MYCEL_GOOGLE_DRIVE_BROKER_URL (the same console).
+/** The hosting service's console origin: MYCEL_SLACK_BROKER_URL, else MYCEL_GOOGLE_DRIVE_BROKER_URL (the same console),
+ * else, on a hosted server that names neither, the edition's console (hostedDefault, as Drive and Sign in with Google).
  * https, or http to this machine; an origin only. null: not set or not usable (also MYCEL_SLACK_BROKER_URL=off). */
-export function slackBrokerOrigin(env: Record<string, string | undefined> = process.env): string | null {
+export function slackBrokerOrigin(env: Record<string, string | undefined> = process.env, hosted = false): string | null {
   const own = env.MYCEL_SLACK_BROKER_URL?.trim()
   if (own === 'off') return null
+  if (!own && env.MYCEL_SLACK_BROKER_URL === undefined && env.MYCEL_GOOGLE_DRIVE_BROKER_URL === undefined) return hostedDefault(env, hosted)
   const raw = own || env.MYCEL_GOOGLE_DRIVE_BROKER_URL?.trim()
   if (!raw) return null
   let u: URL
@@ -49,9 +54,9 @@ export function slackBrokerOrigin(env: Record<string, string | undefined> = proc
   return u.origin
 }
 
-/** The broker of this server, or null without the variable. */
+/** The broker of this server, or null: no variable on a self-installed server, or turned off. */
 export function slackBrokerFor(ctx: AppContext, env: Record<string, string | undefined> = process.env): SlackBrokerOptions | null {
-  const origin = slackBrokerOrigin(env)
+  const origin = slackBrokerOrigin(env, isHosted(ctx.config))
   if (!origin) return null
   return { origin, identity: () => { const { key, publicKey } = loadOrCreateKey(ctx.config.dataDir); return { key, publicKey } } }
 }

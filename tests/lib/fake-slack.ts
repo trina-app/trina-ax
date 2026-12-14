@@ -165,7 +165,7 @@ export function startFakeSlack(): FakeSlack {
         const who = args.user
         const list = Object.entries(fake.channels).filter(([, c]) => !c.is_im && !c.is_mpim)
           .filter(([, c]) => who ? c.members.includes(who) && (!c.is_private || c.members.includes(fake.botUserId)) : c.members.includes(fake.botUserId))
-        return json({ ok: true, channels: list.map(([id, c]) => ({ id, name: c.name, is_private: !!c.is_private })), response_metadata: { next_cursor: '' } })
+        return json({ ok: true, channels: list.map(([id, c]) => ({ id, name: c.name, is_private: !!c.is_private, ...(fake.unknownChannels.has(id) ? {} : { is_ext_shared: fake.sharedChannels.has(id) }) })), response_metadata: { next_cursor: '' } })
       }
       switch (method) {
         case 'auth.test':
@@ -219,6 +219,12 @@ export function startFakeSlack(): FakeSlack {
           return json({ ok: true, access_token: `xoxp-user-${c.user}`, token_type: 'Bearer', id_token: c.badIdToken ? 'not-a-jwt' : `${b64({ alg: 'RS256', typ: 'JWT' })}.${b64(claims)}.c2ln` })
         }
         case 'auth.revoke': return json({ ok: true, revoked: true })
+        // the people of a channel ("Send to Slack" counts who cannot open what it used)
+        case 'conversations.members': {
+          if (!bot) return json({ ok: false, error: 'invalid_auth' })
+          const c = fake.channels[args.channel ?? '']
+          return c ? json({ ok: true, members: c.members, response_metadata: { next_cursor: '' } }) : json({ ok: false, error: 'channel_not_found' })
+        }
         case 'conversations.open': return bot && /^U[A-Z0-9]+$/.test(args.users ?? '') ? json({ ok: true, channel: { id: 'D' + args.users!.slice(1) } }) : json({ ok: false, error: 'invalid_arguments' })
         case 'chat.postMessage': return bot ? json({ ok: true, channel: args.channel, ts: nextTs() }) : json({ ok: false, error: 'invalid_auth' })
         case 'chat.postEphemeral': return bot ? json({ ok: true, message_ts: nextTs() }) : json({ ok: false, error: 'invalid_auth' })

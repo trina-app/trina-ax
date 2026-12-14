@@ -39,7 +39,10 @@ test('who and where, the line and the "@" mark, for every reason and kind', () =
   // the AI's answer: its name and one plain line of its Markdown; a person who is gone; a message with only files
   expect(roomRowText(row({ ai: true, from: null, fromId: null, preview: '**요약**: 두 가지' }).room, ko)).toMatchObject({ who: '트리나', line: '요약: 두 가지' })
   expect(roomRowText(row({ from: null, fromId: null }).room, ko).who).toBe(ko('rooms.goneUser'))
-  expect(roomRowText(row({ preview: '', files: 2 }).room, ko).line).toBe('파일 2개')
+  // (what was sent, in the push's words: QA 12-10)
+  expect(roomRowText(row({ preview: '', files: 2 }).room, ko).line).toBe('파일 2개를 보냈어요')
+  expect(roomRowText(row({ preview: '', files: 1, fileName: 'a.png', photos: true }).room, ko).line).toBe('사진을 보냈어요')
+  expect(roomRowText(row({ preview: '', files: 3, photos: true }).room, ko).line).toBe('사진 3장을 보냈어요')
   // a message with text and a file (QA TC-7049): the text, then the file's name ("+1" for one more) on its own line;
   // with only files, the name is the line
   expect(roomRowText(row({ preview: '추가 메모입니다.', files: 1, fileName: 'note.md' }).room, ko)).toMatchObject({ line: '추가 메모입니다.', file: 'note.md' })
@@ -116,7 +119,8 @@ test('the Inbox: a thread row with its count, an unnamed group chat named from t
     expect(links[0]!.getAttribute('href')).toBe(`/rooms/${ROOM}/t/${ROOT}?m=${MSG}`)
     expect(links[0]!.querySelector('[data-testid="notification-room-who"]')!.textContent).toBe('서연 외 2명')
     expect(links[0]!.querySelector('[data-testid="notification-room-where"]')!.textContent).toContain('#마케팅 › 스레드')
-    expect(links[0]!.querySelector('[data-testid="notification-room-line"]')!.textContent).toBe('@멘션: 금요일까지 공유할게요')
+    // no orange "@" in front of a mention line (phone review follow-up); "멘션" is read out
+    expect(links[0]!.querySelector('[data-testid="notification-room-line"]')!.textContent).toBe('멘션: 금요일까지 공유할게요')
     expect(links[0]!.querySelector('[data-testid="notification-room-count"]')!.textContent).toBe(`3${ko('rooms.unread', { n: 3 })}`)
     expect(links[0]!.getAttribute('data-unread')).toBe('')
     expect(links[0]!.innerHTML).toContain('<bdi')
@@ -150,7 +154,8 @@ test('Activity\'s tabs never move the page: the scroll bar\'s room is kept, a ta
     // the tab list scrolls sideways and cuts what is drawn outside it: the ring is inside the tab, keyboard focus only
     // (index.css draws it for :focus-visible, never on a mouse click)
     const tabs = [...body.querySelectorAll('[role="tab"]')]
-    expect(tabs).toHaveLength(4)
+    // 전체 · 나를 부른 것 (docs/decisions/20261209-simple-member-ui-2.md)
+    expect(tabs).toHaveLength(2)
     for (const tab of tabs) {
       expect(tab.className).toContain('focus-visible:-outline-offset-2')
       expect(tab.className).not.toMatch(/(^|\s)(focus:|outline-offset-2)/)
@@ -163,6 +168,6 @@ test('Activity\'s tabs never move the page: the scroll bar\'s room is kept, a ta
       expect(cell.children[0]!.textContent).toBe(cell.children[1]!.textContent)
     }
     // the copy is hidden from screen readers: each label is heard once
-    expect([...tabs[2]!.querySelectorAll('[aria-hidden="true"]')].map((x) => x.textContent)).toContain(ko('feed.tab.mentions'))
+    expect([...tabs[1]!.querySelectorAll('[aria-hidden="true"]')].map((x) => x.textContent)).toContain(ko('feed.tab.calls'))
   } finally { await m.unmount() }
 })

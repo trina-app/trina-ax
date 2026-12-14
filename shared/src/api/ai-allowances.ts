@@ -26,7 +26,7 @@ export type RoomFilesAllowance = z.infer<typeof RoomFilesAllowance>
  * they watch, until they take it back here. */
 // (remember, big_download and bulk_files went with their cards on 2026-12-01: docs/decisions/20261201-undo-not-cards.md;
 // an older row of theirs is ignored, chat/always-allow.ts isKind)
-export const CARD_ALWAYS_KINDS = ['room_change', 'save_wider', 'post_to_room', 'shared_read', 'shared_save', 'move_files', 'skill_files', 'skill_save', 'delete_files', 'project_members', 'video', 'share_files', 'post_files', 'share_folder', 'folder_access', 'dev_login', 'schedule_create'] as const
+export const CARD_ALWAYS_KINDS = ['room_change', 'save_wider', 'post_to_room', 'shared_read', 'shared_save', 'move_files', 'skill_files', 'skill_save', 'delete_files', 'project_members', 'video', 'share_files', 'post_files', 'share_folder', 'folder_access', 'dev_login', 'schedule_create', 'team_cli'] as const
 export const CardAlwaysKind = z.enum(CARD_ALWAYS_KINDS)
 export type CardAlwaysKind = z.infer<typeof CardAlwaysKind>
 
@@ -35,13 +35,22 @@ export type CardAlwaysKind = z.infer<typeof CardAlwaysKind>
  * the chat read nothing of other people or from outside; `ask`: the card always shows. The `auto` column of the "Kinds"
  * table in docs/ASKS.md must say the same (tests/unit/ask-registry.test.ts). */
 export type AutoRule = 'auto' | 'auto-if' | 'ask'
-export const AUTO_KINDS: Readonly<Record<CardAlwaysKind, AutoRule>> = {
-  save_wider: 'auto-if', move_files: 'auto-if', skill_files: 'auto-if',
+/** Cards auto mode decides that have no "Always allow" kind of their own (docs/decisions/
+ * 20261210-solo-project-chat-private-rules.md): `connector_change`, a change at a connected service that reaches nobody
+ * else and deletes nothing (server integrations/connections/tools.ts autoConnectorChange). Its own Always is per tool. */
+export const AUTO_ONLY_KINDS = ['connector_change'] as const
+export type AutoKind = CardAlwaysKind | (typeof AUTO_ONLY_KINDS)[number]
+export const AutoKindSchema = z.enum([...CARD_ALWAYS_KINDS, ...AUTO_ONLY_KINDS])
+export const AUTO_KINDS: Readonly<Record<AutoKind, AutoRule>> = {
+  save_wider: 'auto-if', move_files: 'auto-if', skill_files: 'auto-if', connector_change: 'auto-if',
   // the floor (plan section 3): rooms and other people's words, memory after outside content, everything that sends,
   // shares, costs, deletes, signs in or changes other people's AI
   room_change: 'ask', post_to_room: 'ask', shared_read: 'ask', shared_save: 'ask', skill_save: 'ask',
   delete_files: 'ask', project_members: 'ask', video: 'ask', share_files: 'ask', post_files: 'ask', share_folder: 'ask',
   folder_access: 'ask', dev_login: 'ask', schedule_create: 'ask',
+  // a team CLI tool's run (server/src/devenv/team-cli/tool.ts): it runs as the team's token, and a later write or deploy
+  // can cost money or be irreversible
+  team_cli: 'ask',
 }
 
 /** The team's auto mode (Admin › Team AI settings): `off` nobody can turn it on; `allowed` each person can, it starts
@@ -52,7 +61,7 @@ export type AutoModeTeam = z.infer<typeof AutoModeTeam>
 
 /** One card auto mode approved (audit action `ai.auto_allow`), for Settings › 트리나에게 허용한 것 "최근 자동 승인". */
 export const AutoApproval = z.object({
-  kind: CardAlwaysKind,
+  kind: AutoKindSchema,
   chatId: z.string().nullable(),
   /** the chat's title as the person sees it now; null when it has none or is gone */
   chatTitle: z.string().nullable(),
@@ -148,6 +157,10 @@ export const PictureAllowance = z.object({
 export type PictureAllowance = z.infer<typeof PictureAllowance>
 /** The stored key of one approved picture. */
 export type PictureAlwaysKey = `picture:${'t' | 'c'}:${string}`
+/** "Always allow" on a team CLI tool's run card (server/src/devenv/team-cli/tool.ts): per person, tool and subcommand,
+ * kept in card_always_allow as `cli:<tool> <subcommand>` ("cli:gh pr list"), never the whole tool. Settings lists each as
+ * a ConnectorToolAllowance (id `cli:<tool>.<subcommand words>`). */
+export type CliAlwaysKey = `cli:${string}`
 
 export const AiAllowance = z.discriminatedUnion('kind', [RoomFilesAllowance, CardAllowance, ConnectorToolAllowance, SiteAllowance, ConnectorSendAllowance, PersonAliasAllowance, PictureAllowance])
 export type AiAllowance = z.infer<typeof AiAllowance>

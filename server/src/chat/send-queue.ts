@@ -11,7 +11,7 @@
 // - An answer of theirs that stopped or failed pauses their messages ("Send now"), unless they pressed Stop with
 //   queued/stop-sends first (Claude Code's Esc: what waits goes at once). Someone else's answer never pauses them.
 import type { Database } from 'bun:sqlite'
-import { MESSAGE_ATTACHMENTS_MAX, MESSAGE_TEXT_MAX, QUEUE_ITEMS_MAX, QUEUE_UPLOAD_MAX, type Attachment, type Locale, type ChatQueue, type MessageStatus, type QueuedMessage, type QueuedProvenance, type QueuePause } from '@mycel/shared/api'
+import { MESSAGE_ATTACHMENTS_MAX, MESSAGE_TEXT_MAX, QUEUE_ITEMS_MAX, ROOM_MENTIONS_MAX, QUEUE_UPLOAD_MAX, type Attachment, type Locale, type ChatQueue, type MessageStatus, type QueuedMessage, type QueuedProvenance, type QueuePause } from '@mycel/shared/api'
 import { HttpError } from '../http/errors'
 import { tr } from './i18n'
 
@@ -28,7 +28,7 @@ export interface QueueSend {
   sessionId: string | null
   clientKind: string | null
   windowId: string | null
-  body: { content: string; attachmentIds: string[]; clientMessageId: string; after?: string; timeZone?: string; prefill?: string }
+  body: { content: string; attachmentIds: string[]; clientMessageId: string; after?: string; timeZone?: string; prefill?: string; replyTo?: { kind: 'message' | 'people'; id: string }; mentions?: string[] }
 }
 export type QueueSender = (s: QueueSend) => Promise<unknown>
 
@@ -48,7 +48,7 @@ export interface QueueHost {
   log: { warn(msg: string, o?: Record<string, unknown>): void; info(msg: string, o?: Record<string, unknown>): void }
 }
 
-interface ItemRow { id: string; user_id: string; content: string; attachments: string; lead: string | null; provenance: string | null; after_id: string | null; time_zone: string | null; seq: number; held: number; created_at: string }
+interface ItemRow { id: string; user_id: string; content: string; attachments: string; lead: string | null; provenance: string | null; after_id: string | null; time_zone: string | null; seq: number; held: number; created_at: string; reply_kind?: string | null; reply_id?: string | null; mentions?: string | null }
 interface StateRow { chat_id: string; user_id: string; since: string; paused: string | null; error: string | null; stop_turn: string | null; session_id: string | null; client_kind: string | null; window_id: string | null; editing_until: number | null; sending_id: string | null; sending_ids: string | null }
 
 const parseJson = <T>(s: string | null, fallback: T): T => { if (!s) return fallback; try { return JSON.parse(s) as T } catch { return fallback } }
@@ -71,9 +71,11 @@ export function combine(items: readonly QueuedMessage[]): { take: QueuedMessage[
   const take: QueuedMessage[] = []
   const attachments: Attachment[] = []
   const lead = items[0]?.lead
+  // one quote per message: a message that quotes another goes in a send of its own kind (as a lead does)
+  const reply = replyKey(items[0])
   let length = lead ? lead.length : 0
   for (const it of items) {
-    if (it.lead !== lead) break
+    if (it.lead !== lead || replyKey(it) !== reply) break
     const have = new Set(attachments.map((a) => a.id))
     const add = it.attachments.filter((a) => !have.has(a.id))
     const extra = it.content.trim() ? it.content.length + (length ? 2 : 0) : 0
@@ -84,6 +86,14 @@ export function combine(items: readonly QueuedMessage[]): { take: QueuedMessage[
   }
   const text = take.map((i) => i.content).filter((c) => c.trim()).join('\n\n')
   return { take, content: lead ? `${lead}\n\n${text}` : text, attachments }
+}
+
+const replyKey = (it: QueuedMessage | undefined) => (it?.replyTo ? `${it.replyTo.kind}:${it.replyTo.id}` : '')
+/** What a combined send quotes and mentions: the first message's quote (they share it: combine), everyone mentioned. */
+export function combinedReply(take: readonly QueuedMessage[]): { replyTo?: { kind: 'message' | 'people'; id: string }; mentions?: string[] } {
+  // (at most a send's own limit: several messages' mentions together may pass it, and the send would be refused)
+  const mentions = [...new Set(take.flatMap((i) => i.mentions ?? []))].slice(0, ROOM_MENTIONS_MAX)
+  return { ...(take[0]?.replyTo ? { replyTo: take[0].replyTo } : {}), ...(mentions.length ? { mentions } : {}) }
 }
 
 /** The clientMessageId of a combined send: the same messages give the same id, so a send tried twice (a restart in
@@ -104,6 +114,8 @@ export interface AddInput {
   timeZone?: string
   upload?: boolean
   createdAt?: string
+  replyTo?: { kind: 'message' | 'people'; id: string }
+  mentions?: string[]
 }
 export interface From { sessionId: string | null; clientKind: string | null; windowId: string | null }
 
@@ -183,9 +195,10 @@ export class SendQueue {
       if (full) throw new HttpError('conflict', undefined, { params: { reason: 'queue_full' } })
       const n = this.count(chatId, userId, { unheld: true })
       const seq = ((this.db.query('SELECT MAX(seq) s FROM chat_queued_messages WHERE chat_id = ? AND user_id = ?').get(chatId, userId) as { s: number | null }).s ?? 0) + 1
-      this.db.query(`INSERT INTO chat_queued_messages (chat_id, user_id, id, content, attachments, lead, provenance, after_id, time_zone, seq, held, created_at, updated_at)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(chatId, userId, m.id, m.content, JSON.stringify(m.attachments ?? []), m.lead ?? null,
-        m.provenance && m.provenance.kind !== 'typed' ? JSON.stringify(m.provenance) : null, m.after ?? null, m.timeZone ?? null, seq, m.upload ? 1 : 0, m.upload && m.createdAt ? m.createdAt : t, t)
+      this.db.query(`INSERT INTO chat_queued_messages (chat_id, user_id, id, content, attachments, lead, provenance, after_id, time_zone, seq, held, created_at, updated_at, reply_kind, reply_id, mentions)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(chatId, userId, m.id, m.content, JSON.stringify(m.attachments ?? []), m.lead ?? null,
+        m.provenance && m.provenance.kind !== 'typed' ? JSON.stringify(m.provenance) : null, m.after ?? null, m.timeZone ?? null, seq, m.upload ? 1 : 0, m.upload && m.createdAt ? m.createdAt : t, t,
+        m.replyTo?.kind ?? null, m.replyTo?.id ?? null, m.mentions?.length ? JSON.stringify(m.mentions) : null)
       const st = this.state(chatId, userId)
       if (!st) {
         this.db.query('INSERT INTO chat_queued_state (chat_id, user_id, since, session_id, client_kind, window_id) VALUES (?,?,?,?,?,?)')
@@ -338,7 +351,7 @@ export class SendQueue {
     const last = byId.get(take.at(-1)!.id)
     const send: QueueSend = {
       userId: next.user_id, chatId, sessionId: next.session_id, clientKind: next.client_kind, windowId: next.window_id,
-      body: { content, attachmentIds: attachments.map((a) => a.id), clientMessageId, ...(first?.after_id ? { after: first.after_id } : {}), ...(last?.time_zone ? { timeZone: last.time_zone } : {}), ...combinedTyped(take) },
+      body: { content, attachmentIds: attachments.map((a) => a.id), clientMessageId, ...(first?.after_id ? { after: first.after_id } : {}), ...(last?.time_zone ? { timeZone: last.time_zone } : {}), ...combinedTyped(take), ...combinedReply(take) },
     }
     this.sending.add(chatId)
     let p: Promise<unknown>
@@ -393,5 +406,7 @@ export class SendQueue {
 
 function toItem(r: ItemRow): QueuedMessage {
   const provenance = parseJson<QueuedProvenance | null>(r.provenance, null)
-  return { id: r.id, content: r.content, attachments: parseJson<Attachment[]>(r.attachments, []), createdAt: r.created_at, ...(r.lead ? { lead: r.lead } : {}), ...(provenance ? { provenance } : {}) }
+  const mentions = parseJson<string[]>(r.mentions ?? null, [])
+  return { id: r.id, content: r.content, attachments: parseJson<Attachment[]>(r.attachments, []), createdAt: r.created_at, ...(r.lead ? { lead: r.lead } : {}), ...(provenance ? { provenance } : {}),
+    ...(r.reply_id && (r.reply_kind === 'message' || r.reply_kind === 'people') ? { replyTo: { kind: r.reply_kind, id: r.reply_id } } : {}), ...(mentions.length ? { mentions } : {}) }
 }

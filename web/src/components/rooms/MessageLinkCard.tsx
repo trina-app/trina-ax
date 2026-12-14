@@ -19,6 +19,7 @@ import { Avatar } from '../Avatar'
 import { Markdown, PersonMarkdown } from '../LazyMarkdown'
 import { Tooltip } from '../Tooltip'
 import { AiFace } from './AiFace'
+import { SENDER_NAME } from '../messages/senderName'
 import { AppTile } from './apps/AppParts'
 import { MessageLinkPreviews, usePlaceLabel } from './MessageLinkChip'
 
@@ -83,7 +84,7 @@ export function MessageLinkCard({ p, nested, onRemove, still = false, roomForX =
       />}
       <p className={clsx('flex min-w-0 items-center gap-2 text-xs text-faint', (roomForX || onRemove) && 'pr-6')}>
         <CardFace p={p} />
-        <span className="truncate text-sm font-medium text-ink">{name}</span>
+        <span className={clsx('truncate text-sm text-ink', SENDER_NAME)}>{name}</span>
         <time dateTime={p.createdAt} className="shrink-0">{time}</time>
         <span className="min-w-0 truncate max-md:hidden" data-testid="message-link-card-place">{place}</span>
       </p>

@@ -75,7 +75,15 @@ export const connectorLogo = (c: Connector) => `/icons/connectors/${c.logo}`
 export const connectorTeamApp = (c: Connector): TeamApp | null => teamAppOf(c)
 /** A listed service that signs in through an app the server holds (GitHub, Microsoft 365) on a server that holds none
  * (the list says `ready: false`; an older server says nothing: as before): it cannot be connected yet. */
-export function serverAppMissing(c: Pick<Connector, 'id'>, list: { github?: { ready: boolean }; microsoft?: { ready: boolean } } | null | undefined): boolean {
+/** GitHub and Microsoft 365 on a server without its app: the kind of app a company makes for itself instead, and the
+ * service's own page on how to make it (checked 2026-12-11) */
+export function serverAppOwn(c: Pick<Connector, 'id'>): { app: string; guide: string } | null {
+  if (c.id === 'github') return { app: 'GitHub App', guide: 'https://docs.github.com/apps/creating-github-apps/registering-a-github-app/registering-a-github-app' }
+  if (c.id === 'microsoft365') return { app: 'Microsoft Entra app', guide: 'https://learn.microsoft.com/entra/identity-platform/quickstart-register-app' }
+  return null
+}
+export type ServerAppsReady = { github?: { ready: boolean }; microsoft?: { ready: boolean } }
+export function serverAppMissing(c: Pick<Connector, 'id'>, list: ServerAppsReady | null | undefined): boolean {
   if (c.id === 'github') return list?.github?.ready === false
   if (c.id === 'microsoft365') return list?.microsoft?.ready === false
   return false

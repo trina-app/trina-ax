@@ -106,7 +106,7 @@ function TapTip({ label, emoji, className }: { label: string; emoji: string; cla
       </Tooltip>
       {open && typeof document !== 'undefined' &&
         createPortal(
-          <div ref={tip} role="status" className={clsx('pointer-events-none fixed z-[200] max-w-64 rounded-md bg-ink px-2 py-1 text-xs leading-snug font-medium break-words break-keep text-surface shadow-md', !pos && 'opacity-0')} style={pos ?? { top: 0, left: 0 }} data-testid="status-tip">
+          <div ref={tip} role="status" className={clsx('pointer-events-none fixed z-[200] max-w-64 rounded-md border border-line-soft bg-surface px-2 py-1 text-nano leading-snug font-medium break-words break-keep text-ink shadow-pop', !pos && 'opacity-0')} style={pos ?? { top: 0, left: 0 }} data-testid="status-tip">
             {label}
           </div>,
           document.body,
@@ -125,7 +125,7 @@ export function StatusDmLine({ userId, name }: { userId: string | null; name: st
   const when = untilWords(s, locale, t, tz)
   const words = s.text ? t('status.dmLine', { name, text: s.text }) : t('status.dmLineName', { name })
   return (
-    <p className="mx-auto flex max-w-[780px] min-w-0 items-baseline gap-1.5 px-1 pb-1.5 text-xs text-muted max-sm:px-3 max-sm:pt-1 max-sm:pb-0.5" data-testid="room-status-line">
+    <p className="mx-auto flex max-w-(--chat-col) min-w-0 items-baseline gap-1.5 px-1 pb-1.5 text-xs text-muted max-sm:px-3 max-sm:pt-1 max-sm:pb-0.5" data-testid="room-status-line">
       <span aria-hidden className="shrink-0">{s.emoji}</span>
       <span className="truncate">{when ? `${words} · ${t('status.until', { when })}` : words}</span>
     </p>
