@@ -969,23 +969,26 @@ function useDirectEdit(id: string, refresh: () => Promise<void>) {
   }, [close, stash])
 
   const save = useCallback(async () => {
+    // every answer of a save is one toast (a group): a save that works takes the place of the last one's "couldn't
+    // save", never beside it (QA 12-14)
+    const group = `artifact-direct-save:${id}`
     const cur = ref.current
     if (!cur || cur.saving || cur.aiRunning || cur.stale !== null) return
     const fields = changedFields(cur.read, cur.draft)
-    if (!fields.length) { toast({ level: 'info', text: t('artifactDoc.direct.noChange') }); close(); return }
+    if (!fields.length) { toast({ level: 'info', text: t('artifactDoc.direct.noChange'), group }); close(); return }
     setState({ ...cur, saving: true })
     try {
       const r = await api.call(API.saveArtifactDocText, { params: { id }, body: { base: cur.base, fields } })
       if (r.saved) {
         setState(null)
-        toast({ level: 'success', text: t('artifactDoc.direct.saved', { v: r.version }) })
+        toast({ level: 'success', text: t('artifactDoc.direct.saved', { v: r.version }), group })
         await refresh()
         return
       }
       const problems = Object.fromEntries(r.problems.filter((p) => p.path in cur.read).map((p) => [p.path, p]))
       const docProblem = r.problems.some((p) => !(p.path in cur.read))
       setState((s) => (s ? { ...s, saving: false, problems, docProblem, focus: s.focus + 1 } : s))
-      toast({ level: 'error', text: Object.keys(problems).length ? t('artifactDoc.direct.problems') : t('artifactDoc.direct.problemsDoc') })
+      toast({ level: 'error', text: Object.keys(problems).length ? t('artifactDoc.direct.problems') : t('artifactDoc.direct.problemsDoc'), group })
     } catch (e) {
       const p = isApiError(e) ? e.body.params : undefined
       if (isApiError(e, 'conflict') && p?.reason === 'stale') {
@@ -997,7 +1000,7 @@ function useDirectEdit(id: string, refresh: () => Promise<void>) {
         : p?.reason === 'busy' ? t('artifactDoc.direct.busy')
         : p?.reason === 'outside' ? t('artifactDoc.outside')
         : errorText(e, locale, t('error.network'))
-      toast({ level: 'error', text })
+      toast({ level: 'error', text, group })
     }
   }, [close, id, locale, refresh, t])
 
