@@ -3,13 +3,13 @@
 // server once per changed set of links which of them some reader of this room (or thread) cannot see
 // (POST …/message-links/audience, after a short pause). Nothing shows while typing. At Send, for such links, one
 // question for all of them, "Show this message to everyone here?", with the cards as they will be stored and
-// **Show to everyone** (primary, focused), **Send link only** and **Cancel** (nothing is sent, the text stays). A link
+// **Show to everyone** (primary: Enter on the question), **Send link only** and **Cancel** (nothing is sent, the text stays). A link
 // that cannot be shown (an AI answer, an app's card, a shared answer, past the first five) says so and goes as a link.
 // Never skipped: the check still on its way is awaited, an old answer is asked again, a failure (429 included) is tried
 // once more, and a second failure asks with Try again. The server refuses a send that skipped the question
 // (rooms/service.ts gateLinks; `linkOnly` says it was answered). No names, no count.
 import { X } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { API, ApiError, MESSAGE_LINK_CHECK_MAX, MESSAGE_LINK_PREVIEWS_MAX, parseMessageLinks, type MessageLinkAudience } from '@mycel/shared/api'
 import { api } from '../../lib/api'
 import { useT } from '../../i18n'
@@ -121,23 +121,34 @@ export function MessageLinkPrompt({ plan, items, onShare, onLinkOnly, onRetry, o
   const shownAt = useRef(0)
   useEffect(() => { shownAt.current = Date.now() }, [plan])
   const armed = (f: () => void) => () => { if (Date.now() - shownAt.current >= PROMPT_ARM_MS) f() }
-  const title = plan.kind === 'ask' ? t(many ? 'rooms.link.shareQuestionMany' : 'rooms.link.shareQuestion') : plan.kind === 'failed' ? t('rooms.link.failedTitle') : t('rooms.link.cannotShowTitle')
+  const title = plan.kind === 'ask' ? t(many ? 'rooms.link.shareQuestionMany' : 'rooms.link.shareQuestion') : plan.kind === 'failed' ? t('rooms.link.failedTitle') : plan.note === 'tooMany' ? t('rooms.link.tooManyTitle') : t('rooms.link.cannotShowTitle')
   const why = plan.kind === 'ask' ? t(many ? 'rooms.link.shareWhyMany' : 'rooms.link.shareWhy') : plan.kind === 'failed' ? t('rooms.link.failedWhy') : null
   const note = plan.kind === 'ask' || plan.kind === 'linkOnly' ? plan.note : undefined
   const noteText = note === 'many' ? t('rooms.link.noteMany', { n: MESSAGE_LINK_PREVIEWS_MAX }) : note === 'tooMany' ? t('rooms.link.noteTooMany', { n: MESSAGE_LINK_CHECK_MAX }) : note === 'kind' ? t('rooms.link.noteKind') : null
-  const noRepeat = (e: KeyboardEvent<HTMLButtonElement>) => { if (e.repeat && e.key === 'Enter') e.preventDefault() }
+  // the focus is on the question itself, not on a button: Enter there gives the picked answer (not a held Enter, not
+  // within PROMPT_ARM_MS); Space or the next words typed answer nothing
+  const box = useRef<HTMLDivElement>(null)
+  useEffect(() => { box.current?.focus() }, [plan.kind])
+  const primary = plan.kind === 'ask' ? onShare : plan.kind === 'failed' ? onRetry : onLinkOnly
   return (
     <div
+      ref={box}
+      tabIndex={-1}
       role="alertdialog"
       aria-labelledby="message-link-prompt-q"
       aria-describedby="message-link-prompt-why"
       onKeyDown={(e) => {
+        if (e.key === 'Enter' && e.target === e.currentTarget) {
+          e.preventDefault()
+          if (!e.repeat) armed(primary)()
+          return
+        }
         if (e.key !== 'Escape') return
         e.preventDefault()
         e.stopPropagation()
         onCancel()
       }}
-      className="relative mx-3 mt-2.5 rounded-xl border border-accent/40 bg-accent-soft/40 p-3 max-md:mx-2"
+      className="relative mx-3 mt-2.5 rounded-xl border border-accent/40 bg-accent-soft/40 p-3 outline-none focus-visible:ring-2 focus-visible:ring-accent/40 max-md:mx-2"
       data-testid="message-link-prompt"
       data-kind={plan.kind}
     >
@@ -159,12 +170,12 @@ export function MessageLinkPrompt({ plan, items, onShare, onLinkOnly, onRetry, o
       <div className="mt-2.5 flex flex-wrap items-center justify-end gap-1.5 max-md:flex-col-reverse max-md:items-stretch">
         <Button size="sm" variant="ghost" onClick={onCancel} data-testid="message-link-cancel">{t('common.cancel')}</Button>
         {plan.kind === 'linkOnly' ? (
-          <Button size="sm" variant="primary" onClick={armed(onLinkOnly)} onKeyDown={noRepeat} autoFocus data-testid="message-link-only">{t('rooms.link.linkOnly')}</Button>
+          <Button size="sm" variant="primary" onClick={armed(onLinkOnly)} data-testid="message-link-only">{t('rooms.link.linkOnly')}</Button>
         ) : (
           <Button size="sm" variant="secondary" onClick={armed(onLinkOnly)} data-testid="message-link-only">{t('rooms.link.linkOnly')}</Button>
         )}
-        {plan.kind === 'ask' && <Button size="sm" variant="primary" onClick={armed(onShare)} onKeyDown={noRepeat} autoFocus data-testid="message-link-show">{t('rooms.link.shareAll')}</Button>}
-        {plan.kind === 'failed' && <Button size="sm" variant="primary" onClick={onRetry} onKeyDown={noRepeat} autoFocus data-testid="message-link-retry">{t('common.retry')}</Button>}
+        {plan.kind === 'ask' && <Button size="sm" variant="primary" onClick={armed(onShare)} data-testid="message-link-show">{t('rooms.link.shareAll')}</Button>}
+        {plan.kind === 'failed' && <Button size="sm" variant="primary" onClick={onRetry} data-testid="message-link-retry">{t('common.retry')}</Button>}
       </div>
     </div>
   )

@@ -18,9 +18,9 @@ default and the others saw a bare link. Now a clear question at Send, Show to ev
 
 In:
 - At Send, for links some readers here cannot see: a prompt in the box (the place and pattern of the "@전체" question):
-  "Show this message to everyone here?" with **Show to everyone** (primary, focused), **Send link only** and
-  **Cancel** (nothing is sent, the text stays). Esc and ✕ cancel. The cards are drawn under the question. A press within
-  400 ms of it showing (the sending Enter twice) is ignored.
+  "Show this message to everyone here?" with **Show to everyone** (primary: Enter on the question), **Send link only**
+  and **Cancel** (nothing is sent, the text stays). Esc and ✕ cancel. The cards are drawn under the question. The focus
+  is on the question, not a button; Enter within 400 ms of it showing, a held Enter or Space answers nothing.
 - Never skipped: the check is made again at Send unless under a minute old and after every send; a check on its way is
   awaited; a failure (network, 429) is retried once, then asks with Try again. More than five links of any kind no
   longer skips it: snapshots show as cards there too (live previews stay chips, Slack's rule).

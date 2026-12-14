@@ -1153,8 +1153,8 @@ export class Rooms {
     const links = o.only ? all.filter((l) => o.only!.has(l.messageId)) : all
     if (!links.length) return
     const refuse = () => fail('conflict', tr(o.edit ? 'roomLinkEditNotShared' : 'roomLinkNotShared', locale), { params: { reason: 'link_not_shared' } })
-    // (more than can be checked: the question is answered with links only)
-    if (all.length > MESSAGE_LINK_CHECK_MAX) refuse()
+    // (more than can be checked: the question is answered with links only; an edit counts the links it adds)
+    if (links.length > MESSAGE_LINK_CHECK_MAX) refuse()
     for (const { m } of this.unseenLinks(userId, roomId, links, root)) if (!shown.has(m.id)) refuse()
   }
 

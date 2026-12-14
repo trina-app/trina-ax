@@ -325,6 +325,15 @@ test('a person\'s send never skips the question: a link someone here cannot see 
   expect(((await seen(otto.client, all.id, only.id)).linkPreviews ?? []).map((p: any) => p.messageId)).toEqual([ai])
   const sixOnly = await send(mia.client, all.id, six, { showMessages: five.map((x: any) => x.id), linkOnly: true })
   expect((await seen(otto.client, all.id, sixOnly.id)).linkPreviews.map((p: any) => p.messageId)).toEqual(five.map((x: any) => x.id))
+  // an edit cannot ask or make a snapshot: adding a link someone here cannot see is refused; a link everyone here sees, a
+  // deleted original, or a link the message had already, are fine
+  const plain = await send(mia.client, all.id, 'plain words')
+  const addHidden = await mia.client.try('PATCH', `/api/rooms/${all.id}/messages/${plain.id}`, { body: `plain words ${link(dm.id, d.id)}` })
+  expect(reason(addHidden)).toEqual([409, 'link_not_shared'])
+  await mia.client.call('PATCH', `/api/rooms/${all.id}/messages/${plain.id}`, { body: `plain words ${link(dm.id, gone.id)}` })
+  const allSee = await send(nora.client, all.id, 'everyone sees this')
+  await mia.client.call('PATCH', `/api/rooms/${all.id}/messages/${plain.id}`, { body: `plain words ${link(all.id, allSee.id)}` })
+  await mia.client.call('PATCH', `/api/rooms/${all.id}/messages/${only.id}`, { body: `fixed ${link(dm.id, d.id)} ${link(chat.id, ai)}` })
   // the AI connector's send (not the person's route) is not gated: a bare link, no trace for otto
   const viaAi = await old(mia.client, all.id, link(dm.id, d.id))
   expect('linkPreviews' in (await seen(otto.client, all.id, viaAi.id))).toBe(false)

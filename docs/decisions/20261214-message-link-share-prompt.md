@@ -15,11 +15,14 @@
 - **Rule, the question at Send:** while typing, the box asks the server ahead (POST …/message-links/audience, as
   before; nothing shows). At Send, for links some readers here cannot see, one question for all of them in the box:
   **Show this message to everyone here?** ("이 메시지를 여기 있는 모두에게 보여줄까요?"; "these messages" for more than
-  one), with why, the cards as they will be stored, and **Show to everyone** ("모두에게 보여주기", primary, focused),
+  one), with why, the cards as they will be stored, and **Show to everyone** ("모두에게 보여주기", primary),
   **Send link only** ("링크만 보내기") and **Cancel** ("취소"). Show to everyone sends with the snapshots; Send link only
   sends the text as it is; Cancel, Esc or ✕ send nothing and the text stays. Changing the text closes the question.
-  A press of the focused answer within 400 ms of the question showing, or a held Enter, is ignored: the Enter that sent
-  must not show a private message by itself.
+  The focus goes to the question itself, not to a button: Enter there gives the primary answer, but not a held Enter
+  and not within 400 ms of the question showing (the Enter that sent must not show a private message by itself); Space
+  or the next words typed answer nothing. Show to everyone shares only the set of messages shown in the question: if a
+  fresh check at that moment finds another set, the question shows again. Anything changed in the box during the check
+  (text, files, "also to the room") stops that Send.
 - **Rule, never skipped:** the check is made again at every Send unless its answer is under a minute old (and after
   every send, so a send the server refused asks again); a check still on its way is awaited; a failure (network, 429) is
   tried once more (after Retry-After, at most 3 s) and a second failure asks with **Try again** (primary), Send link
@@ -27,7 +30,7 @@
 - **Rule, what cannot be shown:** a link whose message may not be snapshotted (`snapshotAllowed`: an AI answer, an
   app's card, a shared answer) or past the first five linked messages gets a short note ("an AI answer or an app's
   message can't be shown here; they'll see only its link"); alone, the question becomes that reason with Send link only
-  (primary) and Cancel. More than 20 message links (more than the server checks): the same, with its note.
+  (primary) and Cancel. More than 20 message links (more than the server checks): "Too many message links to check", with its note.
 - **Rule, the server:** a person's own send (`linkGate`, POST /api/rooms/:id/messages) with a link to a message the
   sender can see and some reader of this message cannot (the room's other members; in a thread, who sees the thread; a
   reply also sent to the room, the whole room) is refused (409 `link_not_shared`, "choose Show to everyone or Send link

@@ -5898,6 +5898,7 @@ export const id: Record<MessageKey, string> = {
   "rooms.link.shareAll": "Tampilkan ke semua",
   "rooms.link.linkOnly": "Kirim tautan saja",
   "rooms.link.cannotShowTitle": "Beberapa orang di sini tidak bisa melihat pesan yang Anda tautkan",
+  "rooms.link.tooManyTitle": "Terlalu banyak tautan pesan untuk diperiksa",
   "rooms.link.noteKind": "Jawaban AI atau pesan aplikasi tidak bisa ditampilkan di sini. Mereka hanya melihat tautannya.",
   "rooms.link.noteMany": "Hanya {n} pesan tertaut pertama yang bisa ditampilkan. Sisanya hanya terlihat sebagai tautan.",
   "rooms.link.noteTooMany": "Tautan pesan terlalu banyak untuk diperiksa (lebih dari {n}). Beberapa orang mungkin hanya melihat tautannya.",

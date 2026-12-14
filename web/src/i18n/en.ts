@@ -5900,6 +5900,7 @@ export const en: Record<MessageKey, string> = {
   "rooms.link.shareAll": "Show to everyone",
   "rooms.link.linkOnly": "Send link only",
   "rooms.link.cannotShowTitle": "Some people here can't see a message you linked",
+  "rooms.link.tooManyTitle": "Too many message links to check",
   "rooms.link.noteKind": "An AI answer or an app's message can't be shown here. They'll see only its link.",
   "rooms.link.noteMany": "Only the first {n} linked messages can be shown. They'll see only the links of the rest.",
   "rooms.link.noteTooMany": "There are too many message links to check (more than {n}). Some people may see only the links.",

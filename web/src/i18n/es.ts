@@ -5854,6 +5854,7 @@ export const es: Record<MessageKey, string> = {
   "rooms.link.shareAll": "Mostrar a todos",
   "rooms.link.linkOnly": "Enviar solo el enlace",
   "rooms.link.cannotShowTitle": "Algunas personas de aquí no pueden ver un mensaje que enlazó",
+  "rooms.link.tooManyTitle": "Demasiados enlaces a mensajes para comprobarlos",
   "rooms.link.noteKind": "Una respuesta de la IA o un mensaje de una app no se puede mostrar aquí. Solo verán el enlace.",
   "rooms.link.noteMany": "Solo se pueden mostrar los primeros {n} mensajes enlazados. Del resto solo verán los enlaces.",
   "rooms.link.noteTooMany": "Hay demasiados enlaces a mensajes para comprobarlos (más de {n}). Algunas personas quizá solo vean los enlaces.",

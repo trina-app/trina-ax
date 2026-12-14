@@ -5898,6 +5898,7 @@ export const ko = {
   "rooms.link.shareAll": "모두에게 보여주기",
   "rooms.link.linkOnly": "링크만 보내기",
   "rooms.link.cannotShowTitle": "여기 있는 사람 중 일부는 링크한 메시지를 볼 수 없어요",
+  "rooms.link.tooManyTitle": "메시지 링크가 너무 많아서 확인하지 못했어요",
   "rooms.link.noteKind": "AI 답변이나 앱 메시지는 여기에 보여줄 수 없어요. 그분들께는 링크만 보여요.",
   "rooms.link.noteMany": "보여줄 수 있는 메시지는 처음 {n}개까지예요. 나머지는 링크만 보여요.",
   "rooms.link.noteTooMany": "메시지 링크가 너무 많아서({n}개 넘음) 누가 볼 수 있는지 확인하지 못했어요. 일부 사람에게는 링크만 보일 수 있어요.",

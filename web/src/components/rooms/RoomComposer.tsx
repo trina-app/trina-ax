@@ -411,9 +411,13 @@ export function RoomComposer({ roomId, threadRootId = null, members, meId, onSen
   const [linkAsk, setLinkAsk] = useState<{ text: string; plan: Exclude<LinkPlan, { kind: 'send' }> } | null>(null)
   // the text changed: the question goes (the next Send asks about the text as it is)
   const linkPlan = linkAsk && linkAsk.text === text ? linkAsk.plan : null
-  const typed = useRef(text)
-  typed.current = text
+  // what Send started with: anything changed during the check (text, files, "also to the room"), and the next Send asks
+  // about the box as it is then
+  const typed = useRef({ text, files, alsoInRoom })
+  typed.current = { text, files, alsoInRoom }
+  // a link send in progress (from Send until the box is emptied): a second press is no second send
   const checking = useRef(false)
+  useEffect(() => { checking.current = false }, [text, files])
   const all = mention.mentionsAll()
   // the question shows while the message still has "@전체" (taken out, there is nothing to ask, and a later one asks anew)
   const ask = asking && all
@@ -432,18 +436,23 @@ export function RoomComposer({ roomId, threadRootId = null, members, meId, onSen
     let showMessages: string[] = []
     let linkOnly = false
     if (linkChoice.links.length) {
-      const now = text
+      const now = typed.current
+      const asked = linkPlan
       if (checking.current) return
       checking.current = true
       let items: Awaited<ReturnType<typeof linkChoice.check>>
-      try { items = await linkChoice.check() } finally { checking.current = false }
-      // typed on meanwhile: the next Send asks about the new text
-      if (typed.current !== now) return
+      try { items = await linkChoice.check() } catch { items = null }
+      // the box changed meanwhile: the next Send asks about it as it is
+      const was = typed.current
+      if (was.text !== now.text || was.files !== now.files || was.alsoInRoom !== now.alsoInRoom) { checking.current = false; return }
       const plan = linkSendPlan(linkChoice.links, items)
       if (plan.kind !== 'send') {
-        if (!answer || (answer === 'share' && plan.kind !== 'ask')) {
+        // asked again when the answer is not the one shown (a fresh check found other messages to show)
+        const same = asked?.kind === 'ask' && plan.kind === 'ask' && asked.share.length === plan.share.length && plan.share.every((id) => asked.share.includes(id))
+        if (!answer || (answer === 'share' && !same)) {
+          checking.current = false
           setAsking(false)
-          setLinkAsk({ text: now, plan })
+          setLinkAsk({ text: now.text, plan })
           return
         }
         showMessages = answer === 'share' && plan.kind === 'ask' ? plan.share : []

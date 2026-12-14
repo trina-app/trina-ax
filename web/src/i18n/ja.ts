@@ -5854,6 +5854,7 @@ export const ja: Record<MessageKey, string> = {
   "rooms.link.shareAll": "全員に表示",
   "rooms.link.linkOnly": "リンクだけ送信",
   "rooms.link.cannotShowTitle": "ここにいる一部の人は、リンクしたメッセージを見られません",
+  "rooms.link.tooManyTitle": "メッセージのリンクが多すぎて確認できませんでした",
   "rooms.link.noteKind": "AIの回答やアプリのメッセージはここに表示できません。その人たちにはリンクだけが見えます。",
   "rooms.link.noteMany": "表示できるのは最初の{n}件までです。残りはリンクだけが見えます。",
   "rooms.link.noteTooMany": "メッセージのリンクが多すぎて（{n}件超）確認できませんでした。一部の人にはリンクだけが見えるかもしれません。",

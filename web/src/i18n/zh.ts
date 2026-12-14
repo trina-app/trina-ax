@@ -5840,6 +5840,7 @@ export const zh: Record<MessageKey, string> = {
   "rooms.link.shareAll": "显示给所有人",
   "rooms.link.linkOnly": "只发送链接",
   "rooms.link.cannotShowTitle": "这里有些人看不到你链接的消息",
+  "rooms.link.tooManyTitle": "消息链接太多，无法确认",
   "rooms.link.noteKind": "AI 回答或应用消息无法在这里显示。他们只能看到链接。",
   "rooms.link.noteMany": "最多只能显示前{n}条链接的消息。其余的只显示链接。",
   "rooms.link.noteTooMany": "消息链接太多（超过{n}条），无法确认谁能看到。有些人可能只能看到链接。",
