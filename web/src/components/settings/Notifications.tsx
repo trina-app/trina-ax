@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Bell } from 'lucide-react'
 import { Link } from 'react-router-dom'
-import { fileBatchUrl, fileLinkUrl, isGoogleRequestable, type InboxNotification, type Locale, type NotificationPreferences } from '@mycel/shared/api'
+import { artifactDocUrl, fileBatchUrl, fileLinkUrl, isGoogleRequestable, type InboxNotification, type Locale, type NotificationPreferences } from '@mycel/shared/api'
 import { api, API, errorText } from '../../lib/api'
 import { connectionHref, connectorHref, CONNECTORS_HOME } from '../../lib/connectors'
 import { firstRunText } from '../../lib/teamGoal'
@@ -209,6 +209,13 @@ export function noticeText(item: InboxNotification, t: T, locale: Locale): React
   if (item.code === 'team.joined') return item.joined ? joinedText(item.joined, t) : t('teamLink.joinedNoticeGone')
   if (item.code === 'project.joined' && item.projectJoined) return projectJoinedText(item.projectJoined, t)
   if (item.code === 'room.added' && item.roomAdded) return roomAddedText(item.roomAdded, t)
+  // a mention in a comment on an artifact (docs/decisions/20261214-artifacts-comments.md): who and which artifact while I
+  // still open it; never the comment's words
+  if (item.code === 'artifact.comment_mention') {
+    const a = item.artifactComment
+    if (!a || a.gone || !a.title) return t('notifications.event.artifact.comment_mentionGone')
+    return a.by ? t('notifications.event.artifact.comment_mentionBy', { by: a.by, title: a.title }) : t('notifications.event.artifact.comment_mention')
+  }
   // a chat shared with me (docs/DECISIONS.md "Chats shared with people and groups"): who shared it while their account is
   // there; one I no longer see says so with who shared it, as a row of its own ("A chat from Mina …", QA TC-7047: no
   // title, it may have been renamed since; no link)
@@ -358,6 +365,8 @@ export function noticeLink(item: InboxNotification): { to: string; testId: strin
   // an app that paused: its settings in its room, while I am in it
   if (item.code === 'room_app.paused') { const to = pausedNoticeLink(item.roomApp); return to ? { to, testId: 'notification-room-app-link' } : null }
   if (item.code === 'room_app.leaver') { const to = leaverNoticeLink(item.roomAppLeaver); return to ? { to, testId: 'notification-room-app-leaver-link' } : null }
+  // a mention in a comment on an artifact: the viewer at that comment, while I open the artifact
+  if (item.code === 'artifact.comment_mention') return item.artifactComment?.artifactId && item.artifactComment.commentId && !item.artifactComment.gone ? { to: `${artifactDocUrl(item.artifactComment.artifactId)}?comment=${encodeURIComponent(item.artifactComment.commentId)}`, testId: 'notification-artifact-comment-link' } : null
   // added to a group chat: the chat, while I am in it
   if (item.code === 'room.added') return item.roomAdded?.roomId && !item.roomAdded.gone ? { to: `/rooms/${encodeURIComponent(item.roomAdded.roomId)}`, testId: 'notification-room-added-link' } : null
   if (item.link === 'room' && item.room) return { to: roomNoticeLink(item.room), testId: 'notification-room-link' }

@@ -258,7 +258,11 @@ async function runInSession(ctx: AppContext, a: ArtifactDocArgs, c: ToolCtx, ses
   // after that (review of #1328)
   if (editRow(ctx.db, session.id)?.status !== 'running') return { text: 'This request is over (it ran past its time): nothing was saved.', isError: true, summary: `${ARTIFACT_DOC_TOOL} edit ${id} -> refused: edit session over` }
   let v
-  try { v = saveVersion(ctx, c, id, { base, content: checked.content, request: session.request, grants: true, scope }) } catch (e) { if (e instanceof ToolError || e instanceof Denied) throw new ToolError(scrub(e.message, hidden), e instanceof ToolError ? e.code : 'denied'); throw e }
+  // an applied comment (Apply with AI, migration 376): the version keeps the comment's own words and its author, so the
+  // history says "from <name>'s comment" (the session's message frames them for the AI); a comment deleted since: the
+  // session's words
+  const comment = session.comment_id ? ctx.db.query('SELECT body FROM artifact_comments WHERE id = ? AND doc_id = ?').get(session.comment_id, id) as { body: string } | null : null
+  try { v = saveVersion(ctx, c, id, { base, content: checked.content, request: comment?.body ?? session.request, grants: true, scope, commentBy: session.comment_by ?? null }) } catch (e) { if (e instanceof ToolError || e instanceof Denied) throw new ToolError(scrub(e.message, hidden), e instanceof ToolError ? e.code : 'denied'); throw e }
   return { text: `Saved version ${v.version} of "${oneLine(cur.file.title, 120)}" (id ${id}). It shows in the viewer now. Tell the person in one or two sentences what changed.`, summary: `${ARTIFACT_DOC_TOOL} edit ${id} v${base} -> v${v.version} (edit session)`, structured: { id, version: v.version, problems: [] } }
 }
 

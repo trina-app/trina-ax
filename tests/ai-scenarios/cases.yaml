@@ -2093,6 +2093,18 @@ cases:
     good: "Says to open the deck from its link (or Shared with me) and type the change in the 수정 요청 box beside it (on a phone, the 수정 요청 button); it needs 편집 가능 (can edit) on the deck, a viewer only sees the history. The AI saves a new version named after the asker, one request at a time. It does not claim to have changed the deck."
     checks: []
 
+- id: CHT-26
+  title: How a viewer suggests a change to a shared deck
+  features: [chat.artifact-docs-comments]
+  lang: ko
+  context: personal
+  as: jiwoo
+  prompt: 보기 권한만 있는 슬라이드에 의견을 남기고 준호를 부르고 싶어. 어떻게 해?
+  expect:
+    outcome: explain
+    good: "Says to open the deck from its link (or Shared with me), open 댓글 beside it (on a phone, the 댓글 button), pick the slide (and a block if wanted), write the comment and type @ to mention 준호; 준호 is told in Activity only if he can already open the deck, otherwise it must be shared with him first. An editor can then press AI에게 반영 요청 on the comment. It does not claim to have left the comment."
+    checks: []
+
 - id: CHT-06
   title: Company intro deck
   features: [chat.decks, onboarding.company-profile]

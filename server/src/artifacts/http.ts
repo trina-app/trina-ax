@@ -46,7 +46,7 @@ const ctxOf = (ctx: AppContext, userId: string): ToolCtx => ({ user: ctx.files.p
 
 /** openDoc as an HTTP answer: not readable (or no such artifact) is 404, a version no longer kept is 404 version_gone,
  * a file no longer readable as an artifact is 409 bad_file. */
-function open(ctx: AppContext, userId: string, id: string, version?: number): { c: ToolCtx; o: Opened } {
+export function open(ctx: AppContext, userId: string, id: string, version?: number): { c: ToolCtx; o: Opened } {
   let c: ToolCtx
   try { c = ctxOf(ctx, userId) } catch { throw new HttpError('not_found') }
   try { return { c, o: openDoc(ctx, c, id, version, { grants: true }) } } catch (e) { throw trashedOr(ctx, userId, id, httpOf(e)) }
@@ -73,7 +73,7 @@ function httpOf(e: unknown): unknown {
   return e
 }
 
-const canWrite = (ctx: AppContext, c: ToolCtx, rel: string) => {
+export const canWrite = (ctx: AppContext, c: ToolCtx, rel: string) => {
   if (c.user.role === 'guest') return false
   try { const r = authorize(ctx.files.fx, ctx.files.rules(), c.user, rel, 'write'); return !!r.exists } catch { return false }
 }
@@ -114,6 +114,8 @@ export function artifactDocVersions(ctx: AppContext, userId: string, id: string)
     askedBy: nameOf(v.asked_by),
     request: requestVisible(o.doc, v, userId) ? v.request : null,
     restoredFrom: v.restored_from,
+    // an applied comment's author (migration 376): "from <name>'s comment"
+    fromComment: nameOf(v.comment_by ?? null),
     kept: versionKept(ctx.db, o.doc, v, o.latest),
     createdAt: v.created_at,
   }))
@@ -343,7 +345,7 @@ export function artifactDocEdits(ctx: AppContext, userId: string, id: string): A
 /** POST /api/artifact-docs/:id/edits: ask the AI to change the artifact (§7). Who: edit on it (403 read_only for a
  * reader or view grant, 403 guest; 404 for someone who cannot open it); 409 artifact_confidential, outside,
  * no_template, queue_full or no_ai; 429 by the limits (§7.4). Queued, and started at once when nothing runs. */
-export function startArtifactDocEdit(ctx: AppContext, userId: string, id: string, request: string, locale: Locale): { edit: ArtifactDocEdit } {
+export function startArtifactDocEdit(ctx: AppContext, userId: string, id: string, request: string, locale: Locale, comment?: { id: string; by: string }): { edit: ArtifactDocEdit } {
   const e = editorOf(ctx, userId, id)
   if (e === 'guest') throw new HttpError('forbidden', undefined, { params: { reason: 'guest' } })
   if (e === 'read_only') throw new HttpError('forbidden', undefined, { params: { reason: 'read_only' } })
@@ -363,7 +365,7 @@ export function startArtifactDocEdit(ctx: AppContext, userId: string, id: string
   if (running && waiting >= ARTIFACT_EDIT.queueMax) throw new HttpError('conflict', undefined, { params: { reason: 'queue_full' } })
   const rt = getChatRuntime(ctx)
   if (!aiAnswersFor(ctx, rt, ctx.files.principal(userId), locale)) throw new HttpError('conflict', undefined, { params: { reason: 'no_ai' } })
-  const row = queueEdit(ctx, id, userId, words)
+  const row = queueEdit(ctx, id, userId, words, comment)
   const after = activeEdits(ctx.db, id)
   const pos = row.status === 'queued' ? after.filter((r) => r.status === 'queued').findIndex((r) => r.id === row.id) + 1 : null
   const now = after.find((r) => r.id === row.id) ?? row

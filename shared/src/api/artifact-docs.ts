@@ -54,6 +54,9 @@ export const ArtifactDocVersion = z.object({
   /** what they asked, only where the history rule lets the caller see it (artifacts/store.ts requestVisible) */
   request: z.string().nullable(),
   restoredFrom: z.number().int().nullable(),
+  /** made from a comment an editor applied with the AI: the comment's author (null: none, or no longer on the team;
+   * docs/decisions/20261214-artifacts-comments.md). Older servers omit it */
+  fromComment: z.object({ id: z.string(), name: z.string() }).nullable().optional(),
   /** its bytes are still kept (older file versions are removed by the team's version rules) */
   kept: z.boolean(),
   createdAt: IsoTime,

@@ -29,11 +29,14 @@ export function artifactDocsRestored(db: Database, trashId: string, from: string
 }
 const drop = (db: Database, ids: string[]) => {
   for (const id of ids) {
+    // its comments and their mention notices (artifacts/comments.ts, migration 376): never shown once the artifact is gone
+    db.query('DELETE FROM artifact_comment_notices WHERE doc_id = ?').run(id)
+    db.query('DELETE FROM artifact_comments WHERE doc_id = ?').run(id)
     db.query('DELETE FROM artifact_doc_versions WHERE doc_id = ?').run(id)
     db.query('DELETE FROM artifact_docs WHERE id = ?').run(id)
   }
 }
-/** The trash item is purged: its rows go, with their versions (who asked for what). */
+/** The trash item is purged: its rows go, with their versions (who asked for what) and comments. */
 export function artifactDocsPurged(db: Database, trashId: string): void {
   drop(db, (db.query('SELECT id FROM artifact_docs WHERE trash_id = ?').all(trashId) as { id: string }[]).map((r) => r.id))
 }
