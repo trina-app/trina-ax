@@ -11,7 +11,7 @@ let seq = 100
 
 export interface MockRoom {
   /** the bodies of POST /api/rooms/:id/messages, in order */
-  sent: { body: string; mentions: string[]; mentionsAll?: boolean; threadRootId?: string | null; alsoInRoom?: boolean; showMessages?: string[] }[]
+  sent: { body: string; mentions: string[]; mentionsAll?: boolean; threadRootId?: string | null; alsoInRoom?: boolean; showMessages?: string[]; linkOnly?: boolean }[]
   /** the bodies of POST …/message-links/audience, in order (message links: the box's question) */
   asked: { links: { roomId: string; messageId: string }[]; threadRootId?: string }[]
   /** POST …/messages/:id/hide-preview, in order */

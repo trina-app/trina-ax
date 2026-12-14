@@ -64,6 +64,12 @@ export function cardLinks(text: string): MessageLinkRef[] {
   if (!text || linkCount(text) > MESSAGE_LINK_PREVIEWS_MAX) return []
   return parseMessageLinks(text).slice(0, MESSAGE_LINK_PREVIEWS_MAX)
 }
+/** The message links of a message that may carry a snapshot ("Show message", the sender's explicit share): the first
+ * MESSAGE_LINK_PREVIEWS_MAX different messages, also in a message with more links than that (the owner, 2026-12-14:
+ * a shared message is seen by everyone; only live previews follow Slack's chips-only rule there). */
+export function shareLinks(text: string): MessageLinkRef[] {
+  return text ? parseMessageLinks(text).slice(0, MESSAGE_LINK_PREVIEWS_MAX) : []
+}
 
 /** What one read shares between its viewers (a live event goes to every member): the linked rows, their rooms, files,
  * people and apps, read once. Only what each viewer may see differs (per viewer: their member rows, canSee). */
@@ -173,8 +179,9 @@ export function linkPreviewsFor(db: Database, prep: LinkPrep | null, rows: reado
       const room = m ? prep.rooms.get(m.room_id) : undefined
       const sees = !!m && seesLinked(db, link, m, room, mine.get(m.room_id), prep.dmOk)
       // the sender removed its card, or the message has too many links for cards: a chip still for who sees the
-      // original (its place only), nothing for anyone else
-      if (chipsOnly || hidden.has(link.messageId)) {
+      // original (its place only), nothing for anyone else; in a message with too many links, a snapshot the sender
+      // chose to show still shows to who cannot see the original (below)
+      if (hidden.has(link.messageId) || (chipsOnly && sees)) {
         if (!sees) continue
         const n = nameOf(room!)
         list.push({ roomId: m!.room_id, messageId: m!.id, rootId: m!.thread_root_id, place: { kind: room!.kind, name: n.name, peers: n.peers }, author: null, authorKind: m!.author_kind, mentions: [], createdAt: m!.created_at, editedAt: null, deleted: !!m!.deleted_at, body: '', files: { count: 0 }, removed: true })
@@ -222,7 +229,7 @@ export const snapshotAllowed = (m: MessageRow): boolean =>
 export function snapshotsAtSend(db: Database, body: string, show: readonly string[] | undefined, senderId: string): StoredSnapshot[] {
   if (!show?.length) return []
   const want = new Set(show.map((x) => x.toLowerCase()))
-  const links = cardLinks(body).filter((l) => want.has(l.messageId))
+  const links = shareLinks(body).filter((l) => want.has(l.messageId))
   return links.map((l) => snapshotOf(db, l, senderId)).filter((x): x is StoredSnapshot => !!x)
 }
 
@@ -261,7 +268,7 @@ export function snapshotOut(s: StoredSnapshot, people: ReadonlyMap<string, UserR
 /** After an edit: what is kept of a message's stored previews (only the links its new text still has). */
 export function keptAfterEdit(stored: string | null | undefined, body: string): string | null {
   const s = readStored(stored)
-  const now = new Set(cardLinks(body).map((l) => l.messageId))
+  const now = new Set(shareLinks(body).map((l) => l.messageId))
   return writeStored({ hidden: (s.hidden ?? []).filter((id) => now.has(id)), snapshots: (s.snapshots ?? []).filter((x) => now.has(x.messageId)) })
 }
 

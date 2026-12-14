@@ -37,7 +37,7 @@ func TestSignInAfterAppUpdateUsesTheNewBridge(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(engine), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(engine, []byte("engine"), 0o755); err != nil {
+	if err := os.WriteFile(engine, testELF(t, ""), 0o755); err != nil {
 		t.Fatal(err)
 	}
 
@@ -45,11 +45,10 @@ func TestSignInAfterAppUpdateUsesTheNewBridge(t *testing.T) {
 		bridge, bwrap, helper, etc, ca, sock, landlock string
 		lxBwrap                                        bool
 		lxBridge                                       string
-		ldso                                           map[string]string
-	}{*bridgePath, *bwrapBin, *sandboxHelper, *sandboxEtc, *caBundle, *toolsSock, *landlockMode, lx.bwrap, lx.bridgeReal, lx.ldso}
+	}{*bridgePath, *bwrapBin, *sandboxHelper, *sandboxEtc, *caBundle, *toolsSock, *landlockMode, lx.bwrap, lx.bridgeReal}
 	t.Cleanup(func() {
 		*bridgePath, *bwrapBin, *sandboxHelper, *sandboxEtc, *caBundle, *toolsSock, *landlockMode = saved.bridge, saved.bwrap, saved.helper, saved.etc, saved.ca, saved.sock, saved.landlock
-		lx.bwrap, lx.bridgeReal, lx.ldso = saved.lxBwrap, saved.lxBridge, saved.ldso
+		lx.bwrap, lx.bridgeReal = saved.lxBwrap, saved.lxBridge
 	})
 
 	// the launcher starts on 0.5.3 (setupBwrap resolves --bridge once)
@@ -58,7 +57,7 @@ func TestSignInAfterAppUpdateUsesTheNewBridge(t *testing.T) {
 	*bridgePath = filepath.Join(app, "current", "native", "mycel-bridge")
 	*bwrapBin, *sandboxHelper, *sandboxEtc = "/usr/bin/bwrap", filepath.Join(base, "root", "mycel-sandbox"), filepath.Join(base, "root", "sandbox-etc")
 	*caBundle, *toolsSock, *landlockMode = "/etc/ssl/certs/ca-certificates.crt", filepath.Join(base, "run", "tools", "tools.sock"), "required"
-	lx.bwrap, lx.ldso = true, map[string]string{engine: ""}
+	lx.bwrap = true
 	var err error
 	if lx.bridgeReal, err = filepath.EvalSymlinks(*bridgePath); err != nil {
 		t.Fatal(err)

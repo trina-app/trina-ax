@@ -411,6 +411,9 @@ export interface MessageLinkRef { roomId: string; messageId: string; rootId: str
 /** At most this many message links of one message get a card; a message with more links than this (of any kind) gets
  * none, its message links only chips (Slack's rule). */
 export const MESSAGE_LINK_PREVIEWS_MAX = 5
+/** A person's message may link to at most this many messages (each is checked at the send: someone here who cannot see
+ * one must be shown it, docs/decisions/20261214-message-link-share-prompt.md); the box asks about this many at once. */
+export const MESSAGE_LINK_CHECK_MAX = 20
 /** A snapshot's (and a card's) text, at most this many characters. */
 export const MESSAGE_LINK_TEXT_MAX = 4000
 const U7 = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}'
@@ -874,6 +877,10 @@ export const SendRoomMessageBody = z.object({
    * them (docs/DECISIONS.md "Message links and their previews"). The server builds each from the original with my own
    * access now; one I cannot see, or that is not a person's message, is dropped without a word */
   showMessages: z.array(Uuid7).max(MESSAGE_LINK_PREVIEWS_MAX).optional(),
+  /** the person answered the box's question (docs/decisions/20261214-message-link-share-prompt.md): the linked messages
+   * some reader cannot see that are not in showMessages go as links only ("Send link only", or one that cannot be
+   * shown). Without it, a send with such a link is refused (409 link_not_shared): nothing skips the question */
+  linkOnly: z.literal(true).optional(),
 }).strict().refine((b) => b.body.trim().length > 0 || b.fileIds.length > 0, { message: 'empty message', path: ['body'] })
 export const EditRoomMessageBody = z.object({
   body: z.string().min(1).max(ROOM_MESSAGE_MAX),
@@ -884,7 +891,7 @@ export const EditRoomMessageBody = z.object({
 /** The composer's question before a send with message links: for which of them must I choose "Only show link" or "Show
  * message"? `threadRootId`: the box is a reply in that thread (who sees the thread reads it). */
 export const MessageLinkAudienceBody = z.object({
-  links: z.array(z.object({ roomId: Uuid7, messageId: Uuid7 }).strict()).min(1).max(MESSAGE_LINK_PREVIEWS_MAX),
+  links: z.array(z.object({ roomId: Uuid7, messageId: Uuid7, rootId: Uuid7.nullable().optional() }).strict()).min(1).max(MESSAGE_LINK_CHECK_MAX),
   threadRootId: Uuid7.optional(),
 }).strict()
 /** Only the links I can see that someone who would read my message cannot (no names, no counts); `snapshotAllowed`: a
@@ -894,6 +901,9 @@ export const MessageLinkAudience = z.object({ items: z.array(z.object({
   messageId: Uuid7, someoneCannotSee: z.literal(true), snapshotAllowed: z.boolean(),
   /** with snapshotAllowed: the card exactly as "Show message" would store it (what the box shows before I send) */
   preview: RoomLinkPreview.optional(),
+  /** without snapshotAllowed, why it cannot be shown: 'kind', an AI answer, an app's card or a shared answer; 'many',
+   * past the first MESSAGE_LINK_PREVIEWS_MAX linked messages of the text. Absent: older servers ('kind') */
+  why: z.enum(['kind', 'many']).optional(),
 })) })
 export type MessageLinkAudience = z.infer<typeof MessageLinkAudience>
 export const HideLinkPreviewBody = z.object({ linkedMessageId: Uuid7 }).strict()

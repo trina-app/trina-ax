@@ -30,7 +30,7 @@ import { authorize } from '../policy/authorize'
 import { TEAM_THUMB_INPUT_MAX, TeamThumbs, type ThumbPlace } from '../rooms/team-thumbs'
 import { embedNarrowerFor } from '../team-files/embed'
 import type { ThumbExt } from '../uploads/image'
-import { artifactTemplate } from './catalogue'
+import { resolveTemplate } from './team-templates'
 import type { Item, Page } from './engine/display'
 import { extOf } from './engine/pptx'
 import { renderAvailable, renderSlidePngs } from './engine/raster'
@@ -174,7 +174,7 @@ export async function artifactThumb(ctx: AppContext, thumbs: TeamThumbs, userId:
   let opened
   try { opened = openDoc(ctx, c, doc.id) } catch { return 'none' }
   if (opened.outside) return 'none'
-  const t = artifactTemplate(opened.doc.template_id)
+  const t = resolveTemplate(ctx.db, opened.doc.template_id, opened.doc.template_version)
   if (!t?.engine) return 'none'
   const latest = ctx.db.query('SELECT sha256 FROM artifact_doc_versions WHERE doc_id = ? AND version = ?').get(doc.id, opened.latest) as { sha256: string } | null
   if (!latest) return 'none'

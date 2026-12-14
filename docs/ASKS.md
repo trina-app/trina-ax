@@ -70,10 +70,10 @@ switch); "ask every time" counts the rest (most are one-off confirms of the pers
 | Rooms (대화방) | 5 | 4 | 1 | 0 | 0 |
 | AI questions (AI의 질문) | 2 | 0 | 2 | 0 | 0 |
 | When guests are there (게스트가 있을 때) | 4 | 0 | 4 | 0 | 0 |
-| Screen confirm dialogs (화면 확인창) | 107 | 4 | 103 | 0 | 0 |
+| Screen confirm dialogs (화면 확인창) | 108 | 4 | 104 | 0 | 0 |
 | Sign-in, setup and updates (로그인·설정·업데이트) | 17 | 8 | 9 | 0 | 0 |
 | System permissions (시스템 권한) | 22 | 19 | 3 | 0 | 0 |
-| **all** | 223 | 75 | 148 | 0 | 0 |
+| **all** | 224 | 75 | 149 | 0 | 0 |
 
 ## Registry
 
@@ -191,7 +191,7 @@ open, `share.read` come first; the hard blocks (read permission, the safety chec
 | `room.read` | `server/src/chat/turn.ts:4291` | The same card for a read from a connected service, after a room read in a shared chat. | …so reading from other services is asked first too… / …다른 서비스에서 읽어 오기 전에도 먼저 물어봐요… (`roomsSeenConfirmRead`) | Allow once / Always allow / Don't allow | `card:room_change` (no 12 h approval for a read) | Settings › 고급 › 트리나에게 허용한 것 | as `room.change` | as `room.change` | security | OK |
 | `room.change.widen` | `server/src/chat/turn.ts:4271` | A change after a room read that also saves where more people see; one card for both while `room_change` Always is off. | Save {file} to {area}, where {n} people can see it? / {area}에 {file} 저장할까요? {n}명이 볼 수 있는 곳이에요. (`widenConfirm` + `roomsSeenWhy`) | Save / Always allow / Don't save | keeps `card:room_change` and `card:save_wider` together | Settings › 고급 › 트리나에게 허용한 것 | Always or cover, else refused | Always holds with a guest too (one Always, decision 20261123-one-always-allow) | security, shows-private-to-others | OK |
 | `room.mentionAll` | `web/src/components/rooms/RoomComposer.tsx:669` | Sending a room message with @everyone (@전체) to more than a few people. | This notifies # people. Send it? / {n}명에게 알림이 가요. 보낼까요? (`rooms.mentionAllConfirm`) | Send / Don't ask again / Cancel | per person, every room and device (`prefs.mentionAllAsk`) | Settings › Notifications (turn the question back on) | n/a (the AI's @everyone post is `post.room`) | same | sends-to-others | OK |
-| `room.messageLink` | `web/src/components/rooms/MessageLinkChoice.tsx:79` | Sending a link to a message some people in this room cannot see. | Some people here can't see that message. / … (`rooms.link.*`) | Only show link / Show message | none | n/a | n/a | same | shows-private-to-others | OK |
+| `room.messageLink` | `web/src/components/rooms/MessageLinkChoice.tsx:137` | Send with a link to a message some people in this room cannot see ([decisions/20261214-message-link-share-prompt.md](decisions/20261214-message-link-share-prompt.md)). | Show this message to everyone here? / … (`rooms.link.*`) | Show to everyone (primary) / Send link only / Cancel (nothing is sent) | none | n/a | n/a | same | shows-private-to-others | OK |
 
 ### AI questions (AI의 질문)
 
@@ -222,6 +222,7 @@ step the person starts; scheduled runs never reach them. "hidden for guests" mea
 | `ui.chat.delete` | `web/src/components/chat/chatActions.ts` (through `web/src/lib/destructive.ts`) | Delete a chat. | Delete this chat? / 채팅을 삭제할까요? (`chat.deleteTitle`) | Cancel / Delete | none | n/a | n/a | own chats only | irreversible | OK |
 | `ui.chat.leave` | `web/src/components/chat/chatActions.ts` (through `web/src/lib/destructive.ts`) | Leave a chat shared with me. | Leave "{title}"? / "{title}"에서 나갈까요? (`chat.leaveTitle`) | Cancel / Leave | none | n/a | n/a | same | irreversible | OK |
 | `ui.chat.shareDiscard` | `web/src/components/chat/ChatShareDialog.tsx:154` | Closing the chat Share dialog with unsaved picks. | Discard changes? / 변경 사항을 버릴까요? (`chat.share.discardTitle`) | Keep editing / Discard | none | n/a | n/a | n/a | other:unsaved | OK |
+| `ui.artifact.directEdit.leave` | `web/src/pages/ArtifactView.tsx` (useDirectEdit: the browser's leave warning) | A document artifact's edit mode (직접 수정) with typed text not saved, and the tab is closed or reloaded: the browser's own "leave this page?" (beforeunload). Cancel, the page's Back and any in-app navigation never ask: they leave at once with Undo in the toast, which brings the text back (decision 20261123-do-then-undo). Skipped when nothing is typed. | the browser's own words (no app text) | Leave / Stay (the browser's) | none | n/a | n/a | n/a (guests never edit an artifact) | other:unsaved | OK |
 | `ui.chat.threadDelete` | `web/src/components/chat/ChatThreadPanel.tsx:300` | Delete my reply in a chat thread. | Delete this reply? / 이 답글을 삭제할까요? (`chat.thread.deleteTitle`) | Cancel / Delete | none | n/a | n/a | same | irreversible | OK |
 | `ui.auto_mode.intro` | `web/src/components/chat/AutoModePill.tsx:13` | The first tap on the composer's auto mode pill that turns it on, once per browser (docs/decisions/20261125-auto-mode.md). Later taps change it at once; turning it off never asks. | Turn on auto mode? / 자동 모드를 켤까요? (`autoMode.intro.title`) | Turn on auto mode / Cancel | none (a one-off notice; the browser keeps that it was shown) | the pill or Settings › 고급 › 트리나에게 허용한 것 turns auto mode off | n/a | hidden for guests (no auto mode) | other:mode-switch | OK |
 | `ui.file.discardEdit` | `web/src/components/FilePanel.tsx:309` | Closing the file panel with unsaved edits. | Discard your changes? / 고친 내용을 버릴까요? (`preview.discardTitle`) | Cancel / Discard | none | n/a | n/a | n/a | other:unsaved | OK |
@@ -300,6 +301,7 @@ step the person starts; scheduled runs never reach them. "hidden for guests" mea
 | `ui.admin.folderSharing.save` | `web/src/pages/admin/FolderSharing.tsx:300` | A save that widens, narrows or cuts people off. | Let # more people open it? / Take access away? (`folderAccess.confirm*`) | Give access / Cancel | none | n/a | n/a | admin only | shows-private-to-others, security | OK |
 | `ui.admin.folderSharing.removeLinks` | `web/src/pages/admin/FolderSharing.tsx:769` | An opt-in box to remove link holders too. | Remove those links too / 그 링크도 없애기 | checkbox | none | n/a | n/a | admin only | other:access | OK |
 | `ui.admin.groups.delete` | `web/src/pages/admin/Groups.tsx:50` | Delete a group. | Delete the group "{name}"? / "{name}" 부서를 삭제할까요? | Delete / Cancel | none | n/a | n/a | admin only | irreversible | OK |
+| `ui.admin.brandTemplates.delete` | `web/src/pages/admin/BrandTemplates.tsx:49` | Delete a team template (Admin › Brand › Templates). Artifacts made from it keep working. | Delete "{name}"? / "{name}" 템플릿을 삭제할까요? (`teamTemplates.admin.deleteTitle`) | Delete / Cancel | none | n/a | n/a | admin only | irreversible | OK |
 | `ui.admin.originKept` | `web/src/pages/admin/originKept.tsx:32` | A group change where people keep folder access by name: the save goes with a notice; its Show opens this list (view, with Remove now). | Some people keep access by name / 이름으로 추가된 사람은 계속 열 수 있습니다 | Save / Cancel | none | n/a | n/a | admin only | other:info | OK |
 | `ui.admin.members.revokeTeamLink` | `web/src/pages/admin/Members.tsx:153` | Turn off the team invite link. | Turn off the invite link? / 초대 링크를 끌까요? | Turn link off / Cancel | none | n/a | n/a | admin only | irreversible | OK |
 | `ui.admin.members.resetLink` | `web/src/pages/admin/Members.tsx:183` | Create a password reset link for a member. | Create a password reset link for {name}? | Create link / Cancel | none | n/a | n/a | admin only | security | OK |
@@ -595,6 +597,7 @@ lines than the row fails the test; fewer passes.
 | `web/src/lib/sendUploads.ts` | 1 | `ui.leave.uploads` |
 | `web/src/lib/useVoiceInput.ts` | 1 | `ui.leave.recording` |
 | `web/src/pages/AiApps.tsx` | 1 | `ui.settings.aiApps.disconnect` |
+| `web/src/pages/ArtifactView.tsx` | 1 | `ui.artifact.directEdit.leave` |
 | `web/src/pages/BrowserSettings.tsx` | 3 | `ui.settings.browser.allowAll`, `ui.settings.browser.clearSites` |
 | `web/src/pages/Files.tsx` | 14 | `ui.files.bulkMove.narrow`, `ui.files.bulkMove.widen`, `ui.files.bulkShare`, `ui.files.uploadClash`, `ui.files.move.widen`, `ui.files.move.narrow`, `ui.files.share`, `ui.files.trashUndo.widen`, `ui.files.restoreVersion`, `ui.files.restoreVersion.widen`, `ui.files.trash.restore.widen` |
 | `web/src/pages/Projects.tsx` | 1 | `not-an-ask` |
@@ -603,6 +606,7 @@ lines than the row fails the test; fewer passes.
 | `web/src/pages/SlackLink.tsx` | 1 | `slack.link` |
 | `web/src/pages/admin/Credentials.tsx` | 2 | `ui.admin.credentials.delete`, `ui.settings.providers.deleteMine` |
 | `web/src/pages/admin/FolderSharing.tsx` | 4 | `ui.admin.folderSharing.discard`, `ui.admin.folderSharing.save` |
+| `web/src/pages/admin/BrandTemplates.tsx` | 1 | `ui.admin.brandTemplates.delete` |
 | `web/src/pages/admin/Groups.tsx` | 1 | `ui.admin.groups.delete` |
 | `web/src/pages/admin/Guests.tsx` | 1 | `ui.admin.guests.remove` |
 | `web/src/pages/admin/Members.tsx` | 7 | `ui.admin.members.revokeTeamLink`, `ui.admin.members.resetLink`, `ui.admin.members.googleDisconnect`, `ui.admin.members.disable`, `ui.admin.members.remove`, `ui.admin.members.removeReauth`, `ui.admin.members.mfaReset` |

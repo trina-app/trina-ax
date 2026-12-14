@@ -26,6 +26,8 @@ const SAME: Record<string, string> = {
   'web:templatePicker.layout.status': 'id',
   // a download's line: "editable" is the Spanish word too
   'web:artifactDoc.export.editable': 'es',
+  // a comment's place: "Slide" is the Indonesian word too
+  'web:artifactDoc.comments.slide': 'id',
   'web:brand.group.footer': 'id',
   'web:brand.font.notoSerif': 'id es',
   // the stores' own names (the step-up's authenticator setup)

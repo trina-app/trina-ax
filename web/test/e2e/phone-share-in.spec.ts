@@ -1,7 +1,7 @@
 // Sharing into the phone app from another app's share sheet (share-in-v1, docs/decisions/20261130-share-into-trina.md):
 // the app keeps what came and the signed-in page shows the share sheet (components/ShareInSheet.tsx): "Ask Trina" puts
-// the files and the text in the new-chat box (nothing is sent by itself); a conversation gets the files and the message
-// with Send, then a toast with Open. Playwright cannot drive the phone's share sheet, so a fake app answers the bridge
+// the files and the text in the new-chat box (nothing is sent by itself); one tap on a conversation sends it the files
+// and the shared text (no note to add first), then a toast with Open. Playwright cannot drive the phone's share sheet, so a fake app answers the bridge
 // the way mobile/src/share-in.ts does. The app's own half is in tests/unit/mobile-share-in.test.ts.
 import fs from 'node:fs'
 import path from 'node:path'
@@ -66,8 +66,8 @@ test('Ask Trina: the shared photo and file land in the new-chat box with the tex
   await expect(sheet).toBeVisible()
   await expect(sheet.getByTestId('share-in-what').getByRole('img')).toHaveCount(1)
   await expect(sheet.getByTestId('share-in-what')).toContainText('Quote.pdf')
-  // the conversations under "Ask", recent first; until one is picked no message field and no Send (QA TC-9546): the
-  // shared text shows with what came, and the search does not take the focus (no keyboard over the list)
+  // the conversations under "Ask", recent first; no note field and no Send button (a tap on one sends): the shared text
+  // shows with what came, and the search does not take the focus (no keyboard over the list)
   await expect(sheet.getByTestId('share-in-room')).toHaveCount(2)
   await expect(sheet.getByTestId('share-in-text')).toHaveText('https://example.com/offer')
   await expect(sheet.getByTestId('share-in-note')).toHaveCount(0)
@@ -91,7 +91,7 @@ test('Ask Trina: the shared photo and file land in the new-chat box with the tex
   await expect(page.getByRole('dialog', { name: translate('ko', 'shareIn.title') })).toHaveCount(0)
 })
 
-test('to a conversation: Send uploads the file as the room file and posts the message; the toast offers Open', async ({ page }) => {
+test('to a conversation: one tap uploads the file as the room file and posts it with the shared text; the toast offers Open', async ({ page }) => {
   await reset(page)
   await app(page, { files: [{ name: 'IMG_0001.png', mime: 'image/png', bytes: PNG }], text: '이거 보세요' })
   await rooms(page)
@@ -114,12 +114,9 @@ test('to a conversation: Send uploads the file as the room file and posts the me
   await expect(sheet.getByTestId('share-in-room')).toHaveCount(2)
   await expect(sheet.getByTestId('share-in-ask')).toHaveCount(0)
   await sheet.getByTestId('share-in-search').fill('')
+  await expect(sheet.getByTestId('share-in-text')).toHaveText('이거 보세요')
+  await expect(sheet.getByTestId('share-in-note')).toHaveCount(0)
   await sheet.locator(`[data-room-id="${DESIGN}"]`).click()
-  await expect(sheet.locator(`[data-room-id="${DESIGN}"]`)).toHaveAttribute('aria-selected', 'true')
-  // picked: the message field with the shared text, and Send; the text is no longer twice on the sheet
-  await expect(sheet.getByTestId('share-in-note')).toHaveValue('이거 보세요')
-  await expect(sheet.getByTestId('share-in-text')).toHaveCount(0)
-  await sheet.getByTestId('share-in-send').click()
   await expect(sheet).toHaveCount(0)
   const toast = page.getByTestId('toast').filter({ hasText: translate('ko', 'shareRoom.sentFiles', { room: '디자인 리뷰', n: 1 }) })
   await expect(toast).toBeVisible()
@@ -131,6 +128,44 @@ test('to a conversation: Send uploads the file as the room file and posts the me
   expect(uploads).toHaveLength(1)
   expect(uploads[0]).toContain('filename="IMG_0001.png"')
   expect((await heard(page)).at(-1)).toMatchObject({ type: 'share-done', shareId: 'share-1-test' })
+})
+
+test('many conversations and several pictures: what came stays in sight on a phone; one tap sends every picture, no text, and a failed upload keeps the sheet', async ({ page }) => {
+  await reset(page)
+  await app(page, { files: [{ name: 'IMG_0001.png', mime: 'image/png', bytes: PNG }, { name: 'IMG_0002.png', mime: 'image/png', bytes: PNG }, { name: 'Quote.pdf', mime: 'application/pdf', bytes: PDF }] })
+  await routeRooms(page, Array.from({ length: 24 }, (_, i) => ({ id: `019a5f00-0000-7000-8000-00000000c${String(i).padStart(3, '0')}`, kind: 'group' as const, name: `방 ${i + 1}`, peers: [{ id: 'ben', name: '벤' }], ago: i + 1, last: '...' })))
+  const target = '019a5f00-0000-7000-8000-00000000c000'
+  let n = 0, fail = true
+  const posted: { body: string; fileIds: string[] }[] = []
+  await page.route(`**/api/rooms/${target}/files`, (r) => {
+    // the first try fails on the second file: the sheet stays, and the next tap does not upload the first again
+    if (fail && n === 1) { fail = false; return r.fulfill({ status: 422, contentType: 'application/json', body: JSON.stringify({ error: { code: 'validation', message: 'refused' } }) }) }
+    const id = `019a5f00-0000-7000-8000-00000000070${++n}`
+    return r.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify({ id, name: `f${n}`, size: 10, mime: 'image/png', kind: 'image', thumb: false }) })
+  })
+  await page.route(`**/api/rooms/${target}/messages`, (r) => {
+    if (r.request().method() !== 'POST') return r.fallback()
+    const b = r.request().postDataJSON() as { body: string; fileIds: string[]; clientMessageId: string }
+    posted.push(b)
+    return r.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify({ id: '019a5f00-0000-7000-8000-000000000802', roomId: target, seq: 4, authorKind: 'user', author: { id: 'olga', name: 'Olga' }, askedBy: null, visibility: 'room', body: b.body, replyTo: null, mentions: [], files: [], createdAt: new Date().toISOString(), editedAt: null, deletedAt: null, clientMessageId: b.clientMessageId }) })
+  })
+  await signIn(page)
+  const sheet = page.getByRole('dialog', { name: translate('ko', 'shareIn.title') })
+  await expect(sheet.getByTestId('share-in-room')).toHaveCount(24)
+  // the focus starts on what came, so the list is not scrolled over the pictures (they were out of sight on a phone)
+  await expect(sheet.getByTestId('share-in-head')).toBeFocused()
+  await expect(sheet.getByTestId('share-in-what').getByRole('img').first()).toBeInViewport()
+  await expect(sheet.getByTestId('share-in-what')).toContainText('Quote.pdf')
+  await sheet.locator(`[data-room-id="${target}"]`).click()
+  await expect(page.getByTestId('toast').first()).toBeVisible()
+  await expect(sheet).toBeVisible()
+  expect(posted).toHaveLength(0)
+  await sheet.locator(`[data-room-id="${target}"]`).click()
+  await expect(sheet).toHaveCount(0)
+  await expect.poll(() => posted.length).toBe(1)
+  expect(posted[0]!.body).toBe('')
+  expect(posted[0]!.fileIds).toHaveLength(3)
+  expect(n).toBe(3)
 })
 
 test('signed out: the sign-in page shows nothing; after signing in the share is there', async ({ page }) => {
@@ -195,11 +230,8 @@ for (const locale of ['ko', 'en'] as const) {
       const sheet = page.getByRole('dialog', { name: translate(locale, 'shareIn.title') })
       await expect(sheet).toBeVisible()
       await expect(sheet.getByTestId('share-in-room')).toHaveCount(2)
+      await page.waitForTimeout(400)
       await page.screenshot({ path: `${SHOTS}/share-in-390-${locale}-${scheme}.png` })
-      await sheet.locator(`[data-room-id="${DESIGN}"]`).click()
-      await expect(sheet.getByTestId('share-in-send')).toBeEnabled()
-      await page.waitForTimeout(300)
-      await page.screenshot({ path: `${SHOTS}/share-in-390-${locale}-${scheme}-picked.png` })
     })
   }
 }

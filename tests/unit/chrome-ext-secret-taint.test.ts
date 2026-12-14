@@ -3,7 +3,7 @@
 // (chrome-extension/src/taint.ts), and the request check of guard.ts (secretVerdict). A fooled agent's paths of the
 // 2026-12-06 injection probe: a URL, script code, typed text, a form body, a frame's request, encoded or split values.
 import { beforeEach, describe, expect, test } from 'bun:test'
-import { carries, findSecrets, maskSecret, payloadViews } from '../../chrome-extension/src/secrets'
+import { carries, coreOf, entropy, findSecrets, maskSecret, payloadViews, PREFIXED_FLOOR } from '../../chrome-extension/src/secrets'
 import { allowPair, blockSentence, findLeak, hasSecrets, noteBlock, recordSecrets, resetTaint, secretNotices, siteLeak, siteOfUrl } from '../../chrome-extension/src/taint'
 import { bodyOf, secretVerdict, unreadableBody } from '../../chrome-extension/src/guard'
 
@@ -39,6 +39,16 @@ describe('findSecrets', () => {
       if (!values(`- generic "${k}" [ref_12]`).includes(k)) missed++
     }
     expect(missed).toBe(0)
+  })
+
+  test('an unlucky random key (entropy under 2.8, as 3.5 in a million draws are) is still found; a near-constant one is not', () => {
+    // 32 hex characters with only six symbols in it: about 2.5 bits per character
+    const low = 'nmb_live_a1a1b2b2a1c3a1b2a1a1c3b2a1a1d4a1b2a1a1c3a1b2'
+    expect(entropy(coreOf(low))).toBeLessThan(2.8)
+    expect(entropy(coreOf(low))).toBeGreaterThanOrEqual(PREFIXED_FLOOR)
+    expect(values(`- generic "${low}" [ref_12]`)).toContain(low)
+    const flat = 'nmb_live_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1'
+    expect(values(`- generic "${flat}" [ref_12]`)).toEqual([])
   })
 
   test('a build hash in a file name is no key; a mixed-case token after a word is', () => {
