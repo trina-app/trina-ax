@@ -505,6 +505,15 @@ export function markSessionVerified(db: Database, sessionId: string, now: number
   else db.query('UPDATE sessions SET mfa_at = ?, mfa_checked_at = ?, mfa_recheck = 0, step_up_locked_until = NULL, mfa_failures = 0 WHERE id = ?').run(at, at, sessionId)
 }
 
+/** Who has a step-up method the owner can reset (Admin › Members "Reset two-step verification", resetMfa below): Google's
+ * vouching, an authenticator app, any passkey (145_a, blocked ones too) or a verified text number (141_a). */
+export function usersWithStepUpMethod(db: Database): string[] {
+  return (db.query(`SELECT id FROM users WHERE google_mfa_seen_at IS NOT NULL
+    OR id IN (SELECT user_id FROM user_mfa WHERE enabled_at IS NOT NULL)
+    OR id IN (SELECT user_id FROM user_webauthn)
+    OR id IN (SELECT user_id FROM mfa_sms WHERE verified_at IS NOT NULL) ORDER BY id`).all() as { id: string }[]).map((r) => r.id)
+}
+
 /** Remove every step-up method of the person (their authenticator, passkeys, text-message number, recovery codes, Google's vouching), their trusted
  * devices and the step-up of their sign-ins (an owner's reset, the server CLI after a lost phone). */
 export function resetMfa(db: Database, userId: string): boolean {

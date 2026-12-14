@@ -28,7 +28,8 @@ const chevronIcon = <ChevronRight size={16} className="shrink-0 text-faint" aria
 
 /** One row. `to`: opens a page (a push) with a chevron; `onClick`: an action in place (no chevron unless `chevron`);
  * neither: a plain row. `value`: a short word on the right (a count, an engine's name); `badge`: in its place when
- * something needs a look ("2 to fix"). `wrap`: the name may take two lines (a "needs attention" sentence). `below`:
+ * something needs a look ("2 to fix"). `wrap`: the name may take two lines (a "needs attention" sentence); `wrap="all"`: every
+ * line, never cut (a name with its description under it: Settings › Two-step verification). `below`:
  * buttons under the name (an attention row that can be acted on here). `end`: a control in place of the chevron.
  * `menu`: a row that opens a page and has a menu of its own (components/rooms/RoomMenu.tsx useRowMenu): `row` on the
  * row (a long press or a right-click opens the menu too, a sheet on a phone), `guard` on its link (the finger lifting
@@ -44,7 +45,7 @@ export function PhoneListRow({ icon, title, value, badge, to, state, onClick, ch
   state?: unknown
   onClick?: () => void
   chevron?: boolean
-  wrap?: boolean
+  wrap?: boolean | 'all'
   below?: ReactNode
   end?: ReactNode
   testId?: string
@@ -58,7 +59,7 @@ export function PhoneListRow({ icon, title, value, badge, to, state, onClick, ch
   // the hairline sits on the part after the icon, so it starts where the name does; none above the first row
   const content = (
     <span className="flex min-h-12 min-w-0 flex-1 items-center gap-3 border-t border-line py-2.5 pr-4 group-first/row:border-t-0">
-      <span className={clsx('min-w-0 flex-1', wrap ? 'line-clamp-2' : 'truncate', rowName())}>{title}</span>
+      <span className={clsx('min-w-0 flex-1', wrap === 'all' ? '' : wrap ? 'line-clamp-2' : 'truncate', rowName())}>{title}</span>
       {shown}
       {/* the room of the row's "···" (`menu`: it sits over this, outside the link) */}
       {menu && <span className="w-11 shrink-0" aria-hidden />}
