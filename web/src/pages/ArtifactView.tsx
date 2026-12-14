@@ -664,13 +664,17 @@ function Pages({ id, meta, version, at, setAt, marks, onMarks }: { id: string; m
   return (
     <div className="flex h-full flex-col">
       <div className={clsx('relative min-h-0 flex-1', pages.layout === 'fit' ? 'p-3 md:p-6' : '')}>
-        <PageFrame html={page.html} title={`${meta.title} · ${page.label}`} confidential={meta.confidential} fit={pages.layout === 'fit'} />
-        {pages.layout === 'fit' && count > 1 && <TapLayer at={at} count={count} go={go} />}
-        {mark > 0 && (
-          <button type="button" onClick={onMarks} aria-label={t('artifactDoc.comments.marker', { n: mark })} className={clsx('absolute z-10 flex items-center gap-1 rounded-full border border-line-soft bg-surface px-2 py-1 text-xs font-medium text-ink shadow-pop hover:bg-hover max-md:min-h-11', pages.layout === 'fit' ? 'top-5 right-5 md:top-8 md:right-8' : 'top-3 right-5')} data-testid="artifact-comment-marker">
-            <MessageSquare size={13} className="text-accent-text" aria-hidden /><span className="tabular-nums">{mark}</span>
-          </button>
-        )}
+        {/* the open comments of this page: a marker on the slide's corner (over the tap layer), a press opens them */}
+        <PageFrame html={page.html} title={`${meta.title} · ${page.label}`} confidential={meta.confidential} fit={pages.layout === 'fit'} over={
+          <>
+            {pages.layout === 'fit' && count > 1 && <TapLayer at={at} count={count} go={go} />}
+            {mark > 0 && (
+              <button type="button" onClick={onMarks} aria-label={t('artifactDoc.comments.marker', { n: mark })} className="absolute top-2 right-2 z-10 flex items-center gap-1 rounded-full border border-line-soft bg-surface px-2 py-1 text-xs font-medium text-ink shadow-pop hover:bg-hover max-md:min-h-11 md:top-3 md:right-3" data-testid="artifact-comment-marker">
+                <MessageSquare size={13} className="text-accent-text" aria-hidden /><span className="tabular-nums">{mark}</span>
+              </button>
+            )}
+          </>
+        } />
       </div>
       {count > 1 && (
         <div className="flex h-12 shrink-0 items-center justify-center gap-3 border-t border-line-soft bg-surface" data-testid="artifact-pager">
@@ -689,7 +693,7 @@ function Pages({ id, meta, version, at, setAt, marks, onMarks }: { id: string; m
 }
 
 /** The page in the sandbox frame; its team pictures inlined as data: addresses with the viewer's own rights. */
-function PageFrame({ html, title, confidential, fit }: { html: string; title: string; confidential: boolean; fit: boolean }) {
+function PageFrame({ html, title, confidential, fit, over }: { html: string; title: string; confidential: boolean; fit: boolean; /** laid over the page (the tap layer, the comment marker) */ over?: ReactNode }) {
   const t = useT()
   const scripts = frameRunsScripts({ confidential, desktop: isDesktop() })
   const files = useFrameFiles(html, { folder: '', scripts: false })
@@ -702,11 +706,11 @@ function PageFrame({ html, title, confidential, fit }: { html: string; title: st
   if (fit) {
     return (
       <div className="grid h-full w-full place-items-center [container-type:size]" data-testid="artifact-page-frame">
-        <div className="overflow-hidden rounded-lg bg-white shadow-pop" style={{ width: 'min(100cqw, calc(100cqh * 16 / 9))', aspectRatio: '16 / 9' }}>{frame}</div>
+        <div className="relative overflow-hidden rounded-lg bg-white shadow-pop" style={{ width: 'min(100cqw, calc(100cqh * 16 / 9))', aspectRatio: '16 / 9' }}>{frame}{over}</div>
       </div>
     )
   }
-  return <div className="h-full w-full" data-testid="artifact-page-frame">{frame}</div>
+  return <div className="relative h-full w-full" data-testid="artifact-page-frame">{frame}{over}</div>
 }
 
 /** Over a slide: a swipe of 40px or more, or a click on the left or right third, turns the page. */
