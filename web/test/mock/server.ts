@@ -74,6 +74,7 @@ import { z } from 'zod'
 import type { DriveShare as MockDriveShare, DriveShareFolder as MockDriveFolder } from '@mycel/shared/api'
 import type { LocalSpeechTool } from '@mycel/shared/api'
 import type { Effort } from '@mycel/shared/api'
+import type { AdminTeamTemplate } from '@mycel/shared/api'
 import type { ReplyQuote } from '@mycel/shared/api'
 import { cleanRecommended } from '@mycel/shared/api'
 import type { FileListStatus } from '@mycel/shared/api'
@@ -541,6 +542,9 @@ export class MockServer {
   /** artifacts made from templates (Drive files; server/src/artifacts/): "/tdeck <title>" makes one, the viewer /a/<id>
    * reads them (GET /api/artifact-docs/:id …), Restore adds a version */
   artifactDocs: MockArtifactDoc[] = []
+  /** team templates (server/src/artifacts/team-templates.ts): saved from an artifact's 템플릿으로 저장; a member's is a
+   * draft until an owner or admin publishes it (Admin › Brand › Templates); the published, shown ones join "/tpick" */
+  teamTemplates: AdminTeamTemplate[] = []
   /** intro decks built in round 2 (newest last) and the time per build step (POST /__test/deck-pace) */
   deckBuilds: DeckBuild[] = []
   deckPaceMs = 40
@@ -929,6 +933,7 @@ export class MockServer {
     this.messages = []
     this.artifacts = []
     this.artifactDocs = []
+    this.teamTemplates = []
     this.deckBuilds = []
     this.deckPaceMs = 40
     this.artifactEditMs = 1500
@@ -3022,12 +3027,18 @@ export class MockServer {
           { id: 'S3', kind: 'slides', name: '주간 보고', layouts: ['cover', 'update', 'status', 'timeline', 'closing'] },
         ],
       }
+      // the team's published, shown templates (team-templates.ts usableTemplate): their cards say `team`
+      const team = this.teamTemplates.filter((t) => t.status === 'published' && !t.hidden && t.kind === 'slides').slice(0, 4)
+      if (team.length && request.kind === 'ask_user') {
+        request.options = [...team.map((t) => ({ label: t.name, value: t.id })), ...request.options!]
+        request.templates = [...team.map((t) => ({ id: t.id, kind: t.kind, name: t.name, layouts: t.layouts, team: true })), ...request.templates!]
+      }
       this.openAsks.set(turnId, { turnId, chatId, messageId: assistant.id, request })
       pub({ type: 'turn.request', data: { turnId, chatId, messageId: assistant.id, request } })
       const answer = await new Promise((r) => this.pendingAsk.set(turnId, r))
       this.openAsks.delete(turnId)
       pub({ type: 'turn.request.closed', data: { turnId, requestId, reason: 'answered' } })
-      if (answer === 'S1' || answer === 'S3') prompt = `/tdeck ${title}`
+      if (answer === 'S1' || answer === 'S3' || (typeof answer === 'string' && answer.startsWith('team:'))) prompt = `/tdeck ${title}`
       else {
         const said = answer === 'free' ? '템플릿 없이 자유 형식으로 만들게요.' : '알겠어요.'
         assistant.content += said
@@ -5035,7 +5046,7 @@ export class MockServer {
       const latest = d.versions.length
       const own = d.userId === c.user.id
       const page = d.kind === 'page'
-      return { id: d.id, title: d.title, kind: d.kind ?? 'slides', template: page ? { id: 'page', version: 1, name: '템플릿 없이' } : { id: 'S3', version: 1, name: '주간 보고' }, latest, path: own ? d.path : null, canEdit: own || this.editGrant(d.path, c.user), via: own ? 'rules' as const : 'grant' as const, canShare: own, confidential: !!d.confidential, outside: false, sourceChatId: own ? d.chatId : null, exports: page ? [] : ['pptx', 'pdf'] as ('pptx' | 'pdf')[], createdAt: d.createdAt, updatedAt: d.versions[latest - 1]!.createdAt }
+      return { id: d.id, title: d.title, kind: d.kind ?? 'slides', template: page ? { id: 'page', version: 1, name: '템플릿 없이' } : { id: 'S3', version: 1, name: '주간 보고' }, latest, path: own ? d.path : null, canEdit: own || this.editGrant(d.path, c.user), via: own ? 'rules' as const : 'grant' as const, canShare: own, confidential: !!d.confidential, outside: false, sourceChatId: own ? d.chatId : null, exports: page ? [] : ['pptx', 'pdf'] as ('pptx' | 'pdf')[], saveAsTemplate: own && !page && !d.confidential ? (c.user.role === 'owner' || c.user.role === 'admin' ? 'publish' as const : 'propose' as const) : null, createdAt: d.createdAt, updatedAt: d.versions[latest - 1]!.createdAt }
     },
     listArtifactDocVersions: (c) => {
       const d = this.mockDoc(c)
@@ -5073,6 +5084,59 @@ export class MockServer {
       const id = uuidv7().replace(/-/g, '').slice(0, 22)
       this.artifactDocs.push({ id, chatId: '', userId: me.id, title: d.title, path: docPath, createdAt: now(), versions: [{ version: 1, messageId: null, askedBy: { id: me.id, name: me.name }, request: null, restoredFrom: null, createdAt: now(), slides: v.slides }] })
       return { id, version: 1 as const }
+    },
+    // 템플릿으로 저장 (server/src/artifacts/http.ts saveArtifactDocTemplate, team-templates.ts): the artifact's maker may
+    // save it; a member proposes a draft, an owner or admin publishes (or replaces one: a new version)
+    saveArtifactDocTemplate: (c) => {
+      const d = this.mockDoc(c)
+      if (c.user.role === 'guest') fail('forbidden', 403, undefined, undefined, { reason: 'guest' })
+      if (d.userId !== c.user.id) fail('forbidden', 403, undefined, undefined, { reason: 'read_only' })
+      if (d.kind === 'page') fail('conflict', 409, undefined, undefined, { reason: 'page' })
+      const manager = c.user.role === 'owner' || c.user.role === 'admin'
+      const body = c.body as { name: string; description?: string; replace?: string }
+      const at = now()
+      if (body.replace) {
+        if (!manager) fail('forbidden', 403, undefined, undefined, { reason: 'replace' })
+        const x = this.teamTemplates.find((t) => t.id === body.replace) ?? fail('not_found', 404)
+        x.version += 1; x.name = body.name.trim(); x.description = (body.description ?? x.description).trim(); x.updatedAt = at
+        return { template: { id: x.id, status: x.status, version: x.version, placeholders: 0 } }
+      }
+      const me = this.users.find((u) => u.id === c.user.id)!
+      const kind = (d.kind ?? 'slides') as 'slides' | 'document' | 'dashboard'
+      const x: AdminTeamTemplate = { id: `team:${uuidv7()}`, name: body.name.trim(), description: (body.description ?? '').trim(), kind, base: { id: 'S3', name: '주간 보고' }, version: 1, layouts: ['cover', 'update', 'status', 'closing'], status: manager ? 'published' : 'draft', hidden: false, createdBy: { id: me.id, name: me.name }, placeholders: 0, createdAt: at, updatedAt: at, publishedAt: manager ? at : null }
+      this.teamTemplates.push(x)
+      return { template: { id: x.id, status: x.status, version: 1, placeholders: 0 } }
+    },
+    listTeamTemplates: (c) => {
+      if (c.user.role === 'guest') fail('forbidden', 403)
+      return { items: this.teamTemplates.filter((t) => t.status === 'published' && !t.hidden).map(({ status: _s, hidden: _h, createdBy: _c, placeholders: _p, createdAt: _a, updatedAt: _u, publishedAt: _pa, ...t }) => t) }
+    },
+    listAdminTeamTemplates: (c) => {
+      if (c.user.role !== 'owner' && c.user.role !== 'admin') fail('forbidden', 403)
+      return { items: [...this.teamTemplates].sort((a, b) => Number(a.status === 'published') - Number(b.status === 'published') || a.name.localeCompare(b.name)) }
+    },
+    patchAdminTeamTemplate: (c) => {
+      if (c.user.role !== 'owner' && c.user.role !== 'admin') fail('forbidden', 403)
+      const x = this.teamTemplates.find((t) => t.id === c.params.id) ?? fail('not_found', 404)
+      const b = c.body as { name?: string; description?: string; hidden?: boolean }
+      if (b.name !== undefined) x.name = b.name.trim()
+      if (b.description !== undefined) x.description = b.description.trim()
+      if (b.hidden !== undefined) x.hidden = b.hidden
+      x.updatedAt = now()
+      return x
+    },
+    publishAdminTeamTemplate: (c) => {
+      if (c.user.role !== 'owner' && c.user.role !== 'admin') fail('forbidden', 403)
+      const x = this.teamTemplates.find((t) => t.id === c.params.id) ?? fail('not_found', 404)
+      if (x.status === 'published') fail('conflict', 409, undefined, undefined, { reason: 'already_published' })
+      x.status = 'published'; x.publishedAt = now(); x.updatedAt = x.publishedAt
+      return x
+    },
+    deleteAdminTeamTemplate: (c) => {
+      if (c.user.role !== 'owner' && c.user.role !== 'admin') fail('forbidden', 403)
+      const i = this.teamTemplates.findIndex((t) => t.id === c.params.id)
+      if (i < 0) fail('not_found', 404)
+      this.teamTemplates.splice(i, 1)
     },
     // the request box (artifacts/http.ts startArtifactDocEdit / artifactDocEdits): editors only, one at a time, 3 waiting
     listArtifactDocEdits: (c) => {

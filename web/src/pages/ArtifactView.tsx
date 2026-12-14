@@ -23,11 +23,13 @@
 // - A free-form artifact (kind page, PR 13; docs/decisions/20261209-artifacts-freeform.md): /pages gives its source,
 //   which components/FreeFormFrame.tsx runs in the sandbox frame as the chat panel runs a page, with the brand's base
 //   colours and font; Download gives the version shown as an HTML file. History, restore, Share and copy as above.
+// - 템플릿으로 저장 (phase 2, decision docs/decisions/20261214-artifacts-team-templates.md): for someone the server offers it
+//   (meta.saveAsTemplate: edit on it, not a page, not confidential), components/artifacts/SaveTemplateDialog.tsx.
 // Someone who cannot open it, and an unknown id, get one "not found" card (the server's 404 says nothing more), with
 // Request access: the server answers it the same for both, and the request names only the link. One in the trash says
 // so, with the way to Files › Trash, only to someone the server says may see it there.
 import clsx from 'clsx'
-import { ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, CodeXml, Copy, Download, FileText, History, LayoutDashboard, Link2, Presentation, RotateCcw, Share2, Sparkles, Trash2, X } from 'lucide-react'
+import { ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, CodeXml, Copy, Download, FileText, History, LayoutDashboard, LayoutTemplate, Link2, Presentation, RotateCcw, Share2, Sparkles, Trash2, X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { artifactDocUrl, type ArtifactDocEdit, type ArtifactDocExport, type ArtifactDocKind, type ArtifactDocMeta, type ArtifactDocPages, type ArtifactDocVersion } from '@mycel/shared/api'
@@ -48,6 +50,7 @@ import { openFileShare } from '../components/FileShareDialog'
 import { useCopyLink, useTeamOrigin } from '../components/ShareCopyLink'
 import { ArtifactEditBox } from '../components/ArtifactEditBox'
 import { MenuButton, type MenuItem } from '../components/rooms/MenuButton'
+import { SaveTemplateDialog } from '../components/artifacts/SaveTemplateDialog'
 import { Button, buttonClass, EmptyState, IconButton, PreviewLoading, useFocusTrap, useMediaQuery, WaitLine } from '../components/ui'
 
 const KIND_ICON: Record<ArtifactDocKind, typeof Presentation> = { slides: Presentation, document: FileText, dashboard: LayoutDashboard, page: CodeXml }
@@ -68,6 +71,7 @@ export default function ArtifactView() {
   const [historyOpen, setHistoryOpen] = useState<boolean | null>(null)
   const [restoring, setRestoring] = useState<number | null>(null)
   const [copying, setCopying] = useState(false)
+  const [savingTemplate, setSavingTemplate] = useState(false)
   // Request access on the 404 card: null not asked, else when (the server's answer is the same for any id)
   const [asked, setAsked] = useState<string | null>(null)
   const [asking, setAsking] = useState(false)
@@ -278,6 +282,7 @@ export default function ArtifactView() {
         ? exportItems(meta.exports).map((f) => ({ label: t('artifactDoc.downloadFormat', { format: t(EXPORT_LABEL[f]) }), hint: `v${shown ?? meta.latest}`, icon: <Download size={16} aria-hidden />, onSelect: () => void exporter.get(f, meta.title, shown ?? meta.latest), disabled: exporter.busy !== null, testId: `artifact-download-${f}` }))
         : [{ label: t('artifactDoc.download'), hint: t('artifactDoc.downloadNone'), icon: <Download size={16} aria-hidden />, onSelect: () => {}, disabled: true, testId: 'artifact-download' }]),
     { label: t('artifactDoc.copy'), icon: <Copy size={16} aria-hidden />, onSelect: () => void makeCopy(), disabled: copying, testId: 'artifact-copy' },
+    ...(meta.saveAsTemplate ? [{ label: t('teamTemplates.save.title'), icon: <LayoutTemplate size={16} aria-hidden />, onSelect: () => setSavingTemplate(true), testId: 'artifact-save-template' }] : []),
     meta.canShare && meta.path
       ? { label: t('artifactDoc.share'), icon: <Share2 size={16} aria-hidden />, onSelect: () => openFileShare(meta.path!), testId: 'artifact-share' }
       : { label: t('rooms.menu.copyLink'), icon: <Link2 size={16} aria-hidden />, onSelect: () => void copyLink(), testId: 'artifact-copy-link' },
@@ -314,6 +319,12 @@ export default function ArtifactView() {
         {wide && meta && (
           <Tooltip label={t('artifactDoc.copyTip')} description>
             <Button size="sm" busy={copying} onClick={() => void makeCopy()} aria-label={t('artifactDoc.copy')} data-testid="artifact-copy"><Copy size={15} aria-hidden /><span className="max-lg:sr-only">{t('artifactDoc.copy')}</span></Button>
+          </Tooltip>
+        )}
+        {/* 템플릿으로 저장 (team templates: components/artifacts/SaveTemplateDialog.tsx) */}
+        {wide && meta?.saveAsTemplate && (
+          <Tooltip label={t('teamTemplates.save.tip')} description>
+            <Button size="sm" onClick={() => setSavingTemplate(true)} aria-label={t('teamTemplates.save.title')} data-testid="artifact-save-template"><LayoutTemplate size={15} aria-hidden /><span className="max-xl:sr-only">{t('teamTemplates.save.title')}</span></Button>
           </Tooltip>
         )}
         {wide && meta && (meta.canShare && meta.path
@@ -375,6 +386,7 @@ export default function ArtifactView() {
         </nav>
       )}
       {!wide && showHistory && <HistorySheet onClose={() => setHistoryOpen(false)} returnTo={document.querySelector<HTMLElement>('[data-testid="artifact-history-toggle"]')}>{history}</HistorySheet>}
+      {savingTemplate && meta && <SaveTemplateDialog meta={meta} onClose={() => setSavingTemplate(false)} returnTo={document.querySelector<HTMLElement>('[data-testid="artifact-save-template"]')} />}
       {!wide && editOpen && editBox && <HistorySheet title={t('artifactDoc.edit.title')} testId="artifact-edit-sheet" onClose={() => setEditOpen(false)} returnTo={document.querySelector<HTMLElement>('[data-testid="artifact-edit-open"]')}><div className="px-2">{editBox}</div></HistorySheet>}
     </div>
   )
