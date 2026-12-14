@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-14 02:02
 - Branch: `feat/artifacts-comments`
-- Status: in progress
+- Status: done
 - Where: Team AX core, `server/src/artifacts/`, `web/src/pages/ArtifactView.tsx`. Why: artifacts are core Drive files
   and their viewer is core (see docs/REPOSITORY-RULES.md)
 - Version impact: minor (a new feature, five endpoints, an additive migration readable by older builds)
@@ -69,4 +69,10 @@ tests/security, `web/test/e2e/artifact-comments.spec.ts`, screenshots in /tmp/ar
 
 ## Result
 
-(at the end)
+Built as planned: migration 376, `server/src/artifacts/comments.ts` and `comment-notices.ts`, six routes
+(`routes/artifact-comments.ts`), the viewer's Comments tab / sheet, slide markers, header count and the Activity row, in
+6 languages. Differences from the plan: delete is the author's only (editors resolve); block anchoring is a list of the
+slide's blocks in the box, not a click inside the slide (the frame has no script); markers count a page's open comments
+whatever version they were made on (the list says "older version"). Tests: `tests/unit/c-artifact-comments.test.ts`
+(15), the permission matrix cases, all of tests/security, `web/test/e2e/artifact-comments.spec.ts`. PR: see the
+branch's pull request into dev.
