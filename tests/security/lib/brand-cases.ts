@@ -84,10 +84,24 @@ export const BRAND_SPECS: Record<string, Spec> = {
     scope: 'own-alice',
   },
   deleteProjectBrandLogo: { build: (c, w) => c.del(`/api/projects/${w.ids.projTeam}/brand/logo`), scope: 'own-alice' },
-  // the kit's own logo, or 404 when it has none: an allowed member may meet 404 too; outside it 404 always
+  // the kit's own logo: alice (its creator) first uploads one and saves the kit with it, so a member meets the bytes
+  // (200, an image, its image-only headers) and anyone outside the project the 404 of a missing project
   getProjectBrandLogo: {
-    build: (c, w) => c.get(`/api/projects/${w.ids.projTeam}/brand/logo?source=team-icon`),
+    build: async (c, w) => {
+      const alice = w.as.memberIn
+      const base = `/api/projects/${w.ids.projTeam}/brand`
+      const up = await alice.req('PUT', `${base}/logo?type=image%2Fpng`, undefined, { raw: LOGO, headers: { 'content-type': 'application/octet-stream', [CSRF_HEADER]: '1' } })
+      if (up.status !== 200) throw new Error(`alice could not upload the project logo (${up.status})`)
+      const cur = await alice.get(base)
+      const saved = await alice.put(base, { ...KIT, logo: 'upload', own: true, version: cur.status === 200 ? cur.json.kit.version : 0 })
+      if (saved.status !== 200 || saved.json?.kit?.logo !== 'upload') throw new Error(`alice could not save the project kit with its logo (${saved.status})`)
+      return c.get(`${base}/logo`)
+    },
     scope: 'alice-project-members',
-    allowNotFound: true,
+    check: async (r, _w, who) => {
+      if (who === 'memberIn' || who === 'other') {
+        if (r.status !== 200 || !r.headers.get('content-type')?.startsWith('image/') || r.headers.get('x-content-type-options') !== 'nosniff') throw new Error(`${who}: a member of the project does not get its logo as an image (${r.status} ${r.headers.get('content-type')})`)
+      } else if (who !== 'anon' && who !== 'pwchange' && r.status !== 404) throw new Error(`${who}: outside the project, not the 404 of a missing one (${r.status})`)
+    },
   },
 }

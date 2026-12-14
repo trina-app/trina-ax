@@ -66,3 +66,11 @@ column) rather than a section of the edit dialog, so Admin › Brand's form and 
 \`web/src/components/brand/BrandForm.tsx\` and is shared). The picker cannot redraw its static preview pictures, so it
 shows the brand as a line with its two colours and a band on each card. Admin › Brand › Templates' preview uses the
 team kit. Screenshots: project Brand (team, own) and an artifact before and after, at 1280 px and phone width.
+
+Review follow-up (security review of #1502, no blockers): the kit's font now reaches the viewer's slide pages
+(`pageHtml` font) and the slide thumbnails (`renderSlidePngs` → `buildTypst` font), with tests on the page HTML and the
+thumbnail's typst source. A serif kit is measured with a width factor (`engine/text.ts measuredIn`, 1.13 for Noto
+Serif KR) and one more size step; S1 and S3 tests with Hangul as long as Pretendard fits keep every line in its box (and
+fail without the factor). The security matrix's project logo row now saves a kit with an uploaded logo and checks 200
+and an image for members, 404 for everyone else. A project deleted for good removes its logo folder at once. No
+`brand.changed` is sent for a project's kit. `bun.lock` is dev's.

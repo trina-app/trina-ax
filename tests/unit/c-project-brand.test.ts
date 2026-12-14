@@ -9,7 +9,11 @@ import { createDoc, docRow } from '../../server/src/artifacts/store'
 import { registerArtifactTemplate, unregisterArtifactTemplate, artifactTemplate } from '../../server/src/artifacts/catalogue'
 import type { ArtifactTemplate } from '../../server/src/artifacts/model'
 import type { BrandTokens } from '../../server/src/artifacts/engine/template'
-import { pickerBrand, projectOfPath, resolveBrand, tokensOf } from '../../server/src/artifacts/project-brand'
+import fs from 'node:fs'
+import path from 'node:path'
+import { pickerBrand, projectLogoFiles, projectOfPath, resolveBrand, saveProjectKit, tokensOf } from '../../server/src/artifacts/project-brand'
+import { thumbDraw } from '../../server/src/artifacts/thumb'
+import { renderAvailable, slidesTypst } from '../../server/src/artifacts/engine/raster'
 import { resetArtifactExportCounts } from '../../server/src/artifacts/export'
 import { makeCApp, jsonBody, type CApp, type Person } from '../lib/c-app'
 import { deck, dropTestTemplates, TEST_SLIDES, useTestTemplates } from '../lib/artifact-test-template'
@@ -19,7 +23,8 @@ import { makePng } from '../lib/images'
 const seen: (BrandTokens | undefined)[] = []
 const REC: ArtifactTemplate = {
   ...TEST_SLIDES, id: 'TPB',
-  engine: { ...TEST_SLIDES.engine!, id: 'TPB', layout: (c, o) => { seen.push(o?.tokens); return TEST_SLIDES.engine!.layout(c) } },
+  // and, as the built-in decks do (s1.ts: Rendered.font), names the kit's face as the deck's font
+  engine: { ...TEST_SLIDES.engine!, id: 'TPB', layout: (c, o) => { seen.push(o?.tokens); const out = TEST_SLIDES.engine!.layout(c); return o?.tokens?.font ? { ...out, font: o.tokens.font } : out } },
 }
 /** a document whose Word writer records the brand it was given */
 const words: (BrandTokens | undefined)[] = []
@@ -147,6 +152,27 @@ describe('which kit an artifact is drawn with', () => {
     await get(`/api/artifact-docs/${mineDeck}/pages`, 'bob')
     expect(seen.at(-1)).toBeUndefined()
   })
+  test('the viewer\'s slide pages are set in the kit\'s face (Noto Serif KR), not only given its tokens', async () => {
+    const r = await get(`/api/artifact-docs/${atlasDeck}/pages`, 'dana')
+    expect(r.status).toBe(200)
+    expect(r.body.pages.length).toBeGreaterThan(0)
+    for (const p of r.body.pages) expect(p.html).toMatch(/\{font-family:"Noto Serif KR"/)
+    // bob's own deck (no kit): Pretendard, no face of a kit
+    const mine = await get(`/api/artifact-docs/${mineDeck}/pages`, 'bob')
+    for (const p of mine.body.pages) expect(p.html).not.toContain('Noto Serif KR')
+  })
+  test.skipIf(!renderAvailable())('the slide thumbnail is drawn in the kit\'s face: its typst source names Noto Serif KR first', async () => {
+    const sources: string[] = []
+    const real = thumbDraw.render
+    thumbDraw.render = async (pages, o) => { sources.push(slidesTypst(pages, o).source); return real(pages, o) }
+    try {
+      const res = await A.req('/api/files/thumb?' + new URLSearchParams({ path: docRow(A.ctx.db, atlasDeck)!.path }), { as: 'dana' })
+      expect(res.status).toBe(200)
+      expect(res.headers.get('content-type')).toBe('image/png')
+    } finally { thumbDraw.render = real }
+    expect(sources.length).toBe(1)
+    expect(sources[0]).toMatch(/#set text\(font: \("Noto Serif KR", "Noto Serif CJK KR", "Pretendard"/)
+  })
   test('a moved artifact follows its new folder: moved out of the project, it is drawn with the team kit', async () => {
     const chat = projectChat('bob', 'p-atlas')
     const id = (await createDoc(A.ctx, A.toolCtx('bob', A.turn('bob', chat)), { template: REC, title: 'Moving deck', content: deck('en'), chatId: chat })).doc.id
@@ -195,6 +221,19 @@ describe('back to the team kit', () => {
     expect(A.ctx.db.query("SELECT 1 FROM project_brand_kits WHERE project_id = 'p-atlas'").get()).toBeNull()
     expect((await get('/api/projects/p-atlas/brand/logo?source=upload', 'bob')).status).toBe(404)
     expect(resolveBrand(A.ctx, docRow(A.ctx.db, atlasDeck)!.path).source).toBe('none')
+  })
+  test('a project deleted for good takes its logo folder with it (DELETE /api/projects/:id, not only at the next start)', async () => {
+    // a project whose folder is not on disk: deleted for good at once (chat/project-delete.ts deleteProjectForGood)
+    A.ctx.db.query("INSERT INTO projects (id, name, folder_path, created_by) VALUES ('p-gone', 'Gone', 'projects/gone', 'alice')").run()
+    expect(saveProjectKit(A.ctx, 'p-gone', { ...KIT, logo: null } as never, 0, 'alice')).not.toBe('stale')
+    const files = projectLogoFiles(A.data, 'p-gone')
+    fs.mkdirSync(path.dirname(files.live), { recursive: true })
+    fs.writeFileSync(files.live, makePng(8, 8))
+    const r = await A.req('/api/projects/p-gone', { as: 'dana', method: 'DELETE', headers: { 'sec-fetch-site': 'same-origin', 'x-mycel-csrf': '1' } })
+    expect(r.status).toBeLessThan(300)
+    expect(A.ctx.db.query("SELECT 1 FROM projects WHERE id = 'p-gone'").get()).toBeNull()
+    expect(A.ctx.db.query("SELECT 1 FROM project_brand_kits WHERE project_id = 'p-gone'").get()).toBeNull()
+    expect(fs.existsSync(path.dirname(files.live))).toBe(false)
   })
   test('a project deleted for good takes its kit with it', async () => {
     expect((await put('/api/projects/p-falcon/brand', 'alice', { ...KIT, own: true, version: 0 })).status).toBe(200)

@@ -10,7 +10,7 @@ import { BOTTOM, CW, Deck, R, TOP, WORDS, X0, X1, footer, head, langOf, logoItem
 import { bulletList } from './s1'
 import { layoutTable, statusOf } from './table'
 import { alpha, paletteOf } from './theme'
-import { width as textW } from '../engine/text'
+import { measuredIn, width as textW } from '../engine/text'
 
 const STATUS: StatusValue[] = ['on-track', 'at-risk', 'late', 'done']
 
@@ -186,10 +186,14 @@ export interface S3Out extends Rendered { issues: { path: string; reason: string
 export const S3_ENGINE: Template<SlidesContent, S3Out> = {
   id: 'S3', version: 1, kind: 'slides',
   layout(c: SlidesContent, o?: LayoutOptions): S3Out {
-    const d = new Deck(paletteOf(o?.tokens), langOf(c), c.slides.length)
-    const week = str((c.slides.find((s) => s.layout === 'cover')?.slots as S | undefined)?.week)
-    const slides = c.slides.map((sl, i) => slide(d, sl, i, week))
-    return { slides, font: d.pal.font, issues: d.issues }
+    const pal = paletteOf(o?.tokens)
+    // measured for the deck's face (text.ts measuredIn): a wider brand font steps down or wraps, never out of its box
+    return measuredIn(pal.font, () => {
+      const d = new Deck(pal, langOf(c), c.slides.length)
+      const week = str((c.slides.find((s) => s.layout === 'cover')?.slots as S | undefined)?.week)
+      const slides = c.slides.map((sl, i) => slide(d, sl, i, week))
+      return { slides, font: d.pal.font, issues: d.issues }
+    })
   },
   problems: (out) => out.issues,
 }

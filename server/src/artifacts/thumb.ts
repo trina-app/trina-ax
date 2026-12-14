@@ -162,6 +162,9 @@ function writeWhole(abs: string, data: string | Uint8Array) {
   } catch (e) { fs.rmSync(tmp, { force: true }); throw e }
 }
 
+/** The slide drawer (raster.ts renderSlidePngs); a test may watch what it is given (the deck's font). */
+export const thumbDraw = { render: renderSlidePngs }
+
 export type ArtifactThumb = { abs: string; ext: ThumbExt } | 'none'
 
 /**
@@ -193,11 +196,12 @@ export async function artifactThumb(ctx: AppContext, thumbs: TeamThumbs, userId:
   }
   if (!renderAvailable()) return 'none'
   const made = await thumbs.makeWith(doc.id, key, async (dest, signal) => {
-    const first = t.engine!.layout(opened.file.content as SlidesContent, tokens ? { tokens } : undefined).slides[0]
+    const drawn = t.engine!.layout(opened.file.content as SlidesContent, tokens ? { tokens } : undefined)
+    const first = drawn.slides[0]
     if (!first) return null
     const reader = pictureReader(ctx, c, docSegs)
     const { page, pics } = framePictures(first, reader.read)
-    const out = await renderSlidePngs([page], { title: opened.file.title, lang: o.lang, read: (src) => pics.get(src) ?? null, ppi: THUMB_PPI, timeoutMs: THUMB_DRAW_MS, background: false, maxRssMiB: THUMB_RSS_MIB, signal, log: ctx.log })
+    const out = await thumbDraw.render([page], { title: opened.file.title, lang: o.lang, read: (src) => pics.get(src) ?? null, ppi: THUMB_PPI, timeoutMs: THUMB_DRAW_MS, background: false, maxRssMiB: THUMB_RSS_MIB, signal, log: ctx.log, ...(drawn.font ? { font: drawn.font } : {}) })
     const png = out?.full[0]
     if (!png || extOf(png) !== 'png') return null
     // the note first: a thumbnail without one is never shown

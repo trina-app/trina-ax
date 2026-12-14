@@ -17,7 +17,7 @@ import { fail, HttpError } from '../http/errors'
 import { audit } from '../admin/audit'
 import { canManage } from '../auth/mfa'
 import { readTeamIcon } from '../admin/team-icon'
-import { BRAND_CHANGED, brandLogoInfo, brandResponse, brandState, discardPendingLogo, noUploadedLogo, saveBrandLogo, staleBrand, type SvgDrawer } from '../admin/brand'
+import { brandLogoInfo, brandResponse, brandState, discardPendingLogo, noUploadedLogo, saveBrandLogo, staleBrand, type SvgDrawer } from '../admin/brand'
 import { canSeeProject, canWrite } from '../chat/projects'
 import type { Principal } from '../policy/access'
 import { ICON_CSP } from './web-static'
@@ -89,7 +89,6 @@ export function registerProjectBrandRoutes(kit: RouteKit, ctx: AppContext, o: { 
       discardPendingLogo(dataDir, files)
       if (d) {
         audit(ctx.db, { actor: auth.user.id, action: 'project.brand', target: `project:${r.id}`, detail: { own: false, version: body.version } })
-        ctx.services.realtime.publishEach(() => BRAND_CHANGED)
       }
       return view(ctx, auth, r, editor)
     }
@@ -99,7 +98,6 @@ export function registerProjectBrandRoutes(kit: RouteKit, ctx: AppContext, o: { 
     if (saved === 'stale') return staleBrand(locale)
     if (Object.keys(saved.changed).length || version === 0 || saved.logo.set || saved.logo.removed) {
       audit(ctx.db, { actor: auth.user.id, action: 'project.brand', target: `project:${r.id}`, detail: { own: true, version: saved.version, ...saved.changed, ...(saved.logo.set ? { logoSet: saved.logo.set } : saved.logo.removed ? { logoRemoved: true } : {}) } })
-      ctx.services.realtime.publishEach(() => BRAND_CHANGED)
     }
     return view(ctx, auth, r, editor)
   })

@@ -24,6 +24,7 @@ import { niceAxis } from '../../server/src/artifacts/templates/chart'
 import { LOGO_PATH, logoPng, s1Charts, s1Deck, s3Deck, tokensOf } from '../lib/artifact-s1s3-fixtures'
 import { sha, shaZipEntries } from '../lib/intro-deck-golden'
 import { makeCApp, type CApp } from '../lib/c-app'
+import { charWidth } from '../../server/src/promo-video/metrics'
 
 setDefaultTimeout(60_000)
 registerBuiltInTemplates()
@@ -108,6 +109,62 @@ describe('S1 and S3: every layout, golden', () => {
     expect(niceAxis(-12, 47)).toEqual({ min: -20, max: 60, step: 20 })
     expect(niceAxis(0, 0.9)).toEqual({ min: 0, max: 1, step: 0.25 })
   })
+})
+
+// A brand kit in Noto Serif KR (decision docs/decisions/20261214-artifacts-project-brand.md): its Hangul is 966/1000 em
+// against Pretendard's 864, more than the fitter's 10 % room (engine/text.ts SLACK). A text the AI wrote to just fit in
+// Pretendard must still stay inside its box when the deck is drawn in the serif face (text.ts measuredIn, FONT_WIDTH).
+describe('a wider brand font keeps every line inside its box', () => {
+  const serif = tokensOf({ font: 'noto-serif-kr' })
+  /** a line's width in Noto Serif KR: its Hangul syllables at their advance (NotoSerifKR, 966/1000 em), the rest at
+   * Pretendard's times 1.13 */
+  const serifWidth = (text: string, size: number, weight: 400 | 700 | 800, tracking: number) => {
+    let sum = 0
+    for (const ch of [...text]) { const cp = ch.codePointAt(0)!; sum += cp >= 0xac00 && cp <= 0xd7a3 ? 966 : charWidth(ch, weight) * 1.13 }
+    return (sum / 1000) * size + [...text].length * tracking * size
+  }
+  const escaping = (out: Rendered) => out.slides.flatMap((s, si) => flat(s.items).flatMap((it) => it.t !== 'text' ? [] : it.lines.flatMap((l) => {
+    const text = l.map((r) => r.text).join('')
+    const w = serifWidth(text, it.size, it.weight as 400 | 700 | 800, it.tracking)
+    return w > it.w + 0.5 ? [`slide ${si + 1} ${it.role}: "${text}" ${Math.round(w)} px in a ${Math.round(it.w)} px box`] : []
+  })))
+  const WORDS = ['이번', '분기', '핵심', '성과와', '다음', '분기에', '이어서', '해야', '할', '일을', '함께', '정리한', '내용입니다']
+  /** the longest text of WORDS that `set` still fits in Pretendard (no problem at `at`), as the AI would write it */
+  const longest = (id: 'S1' | 'S3', set: (text: string) => SlidesContent, at: string) => {
+    let best = ''
+    for (let n = 1; n < 80; n++) {
+      const text = Array.from({ length: n }, (_, i) => WORDS[i % WORDS.length]).join(' ')
+      if (layout(id, set(text)).issues.some((i) => i.path.startsWith(at))) break
+      best = text
+    }
+    expect(best.length).toBeGreaterThan(4)
+    return set(best)
+  }
+  const cases: { name: string; id: 'S1' | 'S3'; make: () => SlidesContent }[] = [
+    { name: 'S1: titles as long as Pretendard fits (cover, section, bullets), and bullets as long', id: 'S1', make: () => {
+      let c = s1Deck('ko')
+      for (const i of [0, 2, 3]) { const from = c; c = longest('S1', (t) => { const x = structuredClone(from); x.slides[i]!.slots.title = t; return x }, `slides[${i}].slots.title`) }
+      const from = c
+      return longest('S1', (t) => { const x = structuredClone(from); x.slides[3]!.slots.points = [t, t, t]; return x }, 'slides[3].slots.points')
+    } },
+    { name: 'S3: a cover title, a done item and a risk as long as Pretendard fits', id: 'S3', make: () => {
+      const a = longest('S3', (t) => { const c = s3Deck('ko'); c.slides[0]!.slots.title = t; return c }, 'slides[0].slots.title')
+      const b = longest('S3', (t) => { const c = structuredClone(a); (c.slides[1]!.slots.done as string[])[0] = t; return c }, 'slides[1].slots.done')
+      return longest('S3', (t) => { const c = structuredClone(b); (c.slides[1]!.slots.risks as string[])[0] = t; return c }, 'slides[1].slots.risks')
+    } },
+  ]
+  for (const c of cases) {
+    test(c.name, () => {
+      const content = c.make()
+      // in Pretendard it fits (that is what the AI was told); drawn in the serif face no line leaves its box and the
+      // fitter reports nothing (it steps the size down or wraps within the slot's lines)
+      expect(layout(c.id, content).issues).toEqual([])
+      const out = layout(c.id, content, serif)
+      expect(out.font).toBe('noto-serif-kr')
+      expect(escaping(out)).toEqual([])
+      expect(out.issues).toEqual([])
+    })
+  }
 })
 
 describe('overflow is a problem with a path and a reason', () => {

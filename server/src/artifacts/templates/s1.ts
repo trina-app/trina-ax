@@ -12,6 +12,7 @@ import { drawChart } from './chart'
 import { BOTTOM, CW, Deck, R, TOP, WORDS, X0, X1, footer, head, langOf, logoItem, page, place, rings, two } from './kit'
 import { layoutTable } from './table'
 import { alpha, paletteOf } from './theme'
+import { measuredIn } from '../engine/text'
 
 export const S1_LAYOUTS: Record<string, Layout> = {
   cover: { slots: {
@@ -194,10 +195,14 @@ export interface S1Out extends Rendered { issues: { path: string; reason: string
 export const S1_ENGINE: Template<SlidesContent, S1Out> = {
   id: 'S1', version: 1, kind: 'slides',
   layout(c: SlidesContent, o?: LayoutOptions): S1Out {
-    const d = new Deck(paletteOf(o?.tokens), langOf(c), c.slides.length)
-    let section = 0
-    const slides = c.slides.map((sl, i) => slide(d, sl, i, sl.layout === 'section' ? ++section : section))
-    return { slides, font: d.pal.font, issues: d.issues }
+    const pal = paletteOf(o?.tokens)
+    // measured for the deck's face (text.ts measuredIn): a wider brand font steps down or wraps, never out of its box
+    return measuredIn(pal.font, () => {
+      const d = new Deck(pal, langOf(c), c.slides.length)
+      let section = 0
+      const slides = c.slides.map((sl, i) => slide(d, sl, i, sl.layout === 'section' ? ++section : section))
+      return { slides, font: d.pal.font, issues: d.issues }
+    })
   },
   problems: (out) => out.issues,
 }

@@ -2,11 +2,11 @@
 
 exports[`S1 and S3: every layout, golden S1 ko ink serif 1`] = `
 {
-  "deck": "7cdbecd0e9367d5ec70721e69080c8dae1b45e4e5af5a211b281db706ad82528",
+  "deck": "5bdf44718ecea7fa96df08111d8e9c1000c5bb49eac477addab66d4bb6462506",
   "pages": {
     "1 cover": {
-      "html": "bd43f4318f21ad6f8e5ff47acb03d5b971f9c2aa7bbe858f7b179150ba4a462e",
-      "list": "7533c4d38a9ede57b91ecb822dc84891b7ab17573f402016b8677cc0ade6dd71",
+      "html": "fd20d3d78f8d58183e6fb0127a8d551b1efb5061fcc43fde88a86f3064516c2f",
+      "list": "aad398d84ef0d2168159a7ba5256605d0bbec4048b06a35e02deea745ee7b502",
     },
     "2 agenda": {
       "html": "97a9be9cf0580cac98818f1da2ff4c39ca34e0518f4cb15208d1a7fa56d91f50",
@@ -25,20 +25,20 @@ exports[`S1 and S3: every layout, golden S1 ko ink serif 1`] = `
       "list": "0b789a51bb6d8d130e1708f804c35ac63e515471fb09345238f5e0a893d9bca4",
     },
     "6 chart": {
-      "html": "761b7d060c205ba71c676caf5b97a5c667fa5c9219c19dd8935f0f24bad2f480",
-      "list": "04028b6437af4b89ad59af39ff63c73e55952b952a2ecb30ad20181690ae4f79",
+      "html": "3ceb974337f313286c4c4364870dae03881c2175123ed53aeffe8c6baa4775ae",
+      "list": "7266e1a1a41f879e675e0a3a20077605513089c0da3b57e0a3ae6af76f32e5c3",
     },
     "7 table": {
-      "html": "0dffd30058cb974878cb289248a6b614c3af132b4426e63b93ea1bb58203513e",
-      "list": "330031b0867651f5e4f3859a6de1c4838133944cc8aaebe76a3cf905d7cdb90b",
+      "html": "6413e7d6d8fc8c8e762740d2af8b14d40de07196316ca85d5295cc85e807b711",
+      "list": "405dae69d05b325a5e06dde5bde6414d84f8d0468be971323564f75e766e1a1d",
     },
     "8 closing": {
       "html": "9083c4bf5ef8988fa78b5d896cfa4371e109b0c5cb4a71c2b9cdaa7aec39368e",
       "list": "6075e6ff4500105caefe792827f0ff891bdae7e4e6c13d32fff8a9e19fb4221e",
     },
   },
-  "pptx": "c74c6d3cf31abe6ea51c9464aea776388762544d333d6789083e4b87cc6b78dc",
-  "typst": "fe0d91bf9bd7b5b801ab1712a3386dc2b66c8a77c291bd02373a89770e001cdc",
+  "pptx": "4876fe4e521a2548d0a4ce2df3273c901e708bfa0bc10f8f2686a0759c2d2d9a",
+  "typst": "13c260348f9ce291ffbee6fba9ab59ec47ab7a0714f53180885987aa0aa2f5a2",
 }
 `;
 

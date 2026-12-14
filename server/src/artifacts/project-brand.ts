@@ -60,6 +60,12 @@ export function dropProjectKit(ctx: AppContext, projectId: string, expected: num
 /** The project's saved and pending logos. */
 export const readProjectLogo = (dataDir: string, projectId: string, which: 'live' | 'pending') => readLogoAt(projectLogoFiles(dataDir, projectId)[which])
 
+/** A project deleted for good: its logo folder goes with it (its kit row went by ON DELETE CASCADE). */
+export function dropProjectLogoFolder(dataDir: string, projectId: string): void {
+  if (!PROJECT_ID.test(projectId)) return
+  try { fs.rmSync(path.join(dataDir, 'project-brand', projectId), { recursive: true, force: true }) } catch { /* the prune at the next start */ }
+}
+
 /** Logo folders of projects that are gone (the row goes with its project: ON DELETE CASCADE; its files here). */
 export function pruneProjectLogos(ctx: AppContext): number {
   const root = path.join(ctx.config.dataDir, 'project-brand')

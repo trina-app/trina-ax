@@ -143,7 +143,7 @@ export function artifactDocPages(ctx: AppContext, userId: string, id: string, ve
   const tokens = tokensOf(brand)
   if (t?.engine && o.file.kind === 'slides') {
     const out = t.engine.layout(content as SlidesContent, tokens ? { tokens } : undefined)
-    return { version: o.version, layout: 'fit', pages: out.slides.map((s) => ({ label: s.label, html: pageHtml(s, { fontCss: DECK_FONT_CSS, lang, title: o.file.title }) })) }
+    return { version: o.version, layout: 'fit', pages: out.slides.map((s) => ({ label: s.label, html: pageHtml(s, { fontCss: DECK_FONT_CSS, lang, title: o.file.title, ...(out.font ? { font: out.font } : {}) }) })) }
   }
   // a free-form page: its source for the sandbox frame (the web builds the frame's document, as the chat panel does);
   // through a grant too, since this route is the viewer (raw download through the share stays refused)
@@ -514,7 +514,7 @@ export function previewTeamTemplate(ctx: AppContext, userId: string, id: string,
   const tokens = tokensOf(resolveProjectBrand(ctx, null))
   if (t.engine && t.kind === 'slides') {
     const out = t.engine.layout(content as SlidesContent, tokens ? { tokens } : undefined)
-    return { version: row.version, layout: 'fit', pages: out.slides.map((s) => ({ label: s.label, html: pageHtml(s, { fontCss: DECK_FONT_CSS, lang, title }) })), sourceDocId }
+    return { version: row.version, layout: 'fit', pages: out.slides.map((s) => ({ label: s.label, html: pageHtml(s, { fontCss: DECK_FONT_CSS, lang, title, ...(out.font ? { font: out.font } : {}) }) })), sourceDocId }
   }
   if (t.print) return { version: row.version, layout: 'scroll', pages: [{ label: title, html: t.print.html(content, { ...(tokens ? { tokens } : {}), lang, title, fontCss: DECK_FONT_CSS }) }], sourceDocId }
   return { version: row.version, layout: t.kind === 'slides' ? 'fit' : 'scroll', pages: [], sourceDocId }
