@@ -9009,7 +9009,7 @@ export const es: Record<MessageKey, string> = {
   "artifactDoc.comments.noAccessAsk": "{names} no puede abrir este artefacto. Pida a quien pueda compartirlo que lo comparta primero.",
   "artifactDoc.comments.limited": "Está comentando demasiado rápido. Inténtelo de nuevo en un momento.",
   "artifactDoc.comments.full": "Este artefacto no admite más comentarios.",
-  "artifactDoc.comments.marker": "{n} comentarios en esta diapositiva",
+  "artifactDoc.comments.marker": "{n, plural, one {# comentario} other {# comentarios}} en esta diapositiva",
   "notifications.event.artifact.comment_mention": "Alguien le mencionó en un comentario de un artefacto.",
   "notifications.event.artifact.comment_mentionBy": "{by} le mencionó en un comentario de {title}.",
   "notifications.event.artifact.comment_mentionGone": "Le mencionaron en un comentario que ya no puede ver.",

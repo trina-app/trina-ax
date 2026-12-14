@@ -8981,7 +8981,7 @@ export const zh: Record<MessageKey, string> = {
   "artifactDoc.comments.noAccessAsk": "{names} 无法打开这个作品。请先请能共享的人共享给对方。",
   "artifactDoc.comments.limited": "评论太快了。请稍后再试。",
   "artifactDoc.comments.full": "这个作品不能再添加评论了。",
-  "artifactDoc.comments.marker": "这张幻灯片上有 {n} 条评论",
+  "artifactDoc.comments.marker": "这张幻灯片上有 {n, plural, one {# 条评论} other {# 条评论}}",
   "notifications.event.artifact.comment_mention": "有人在作品的评论中提及了你。",
   "notifications.event.artifact.comment_mentionBy": "{by} 在 {title} 的评论中提及了你。",
   "notifications.event.artifact.comment_mentionGone": "你在一条已无法查看的评论中被提及。",

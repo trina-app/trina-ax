@@ -9009,7 +9009,7 @@ export const ja: Record<MessageKey, string> = {
   "artifactDoc.comments.noAccessAsk": "{names} さんはこのアーティファクトを開けません。共有できる人に先に共有を頼んでください。",
   "artifactDoc.comments.limited": "コメントが速すぎます。少し待ってからもう一度お試しください。",
   "artifactDoc.comments.full": "このアーティファクトにはこれ以上コメントできません。",
-  "artifactDoc.comments.marker": "このスライドのコメント {n} 件",
+  "artifactDoc.comments.marker": "このスライドのコメント {n, plural, one {# 件} other {# 件}}",
   "notifications.event.artifact.comment_mention": "アーティファクトのコメントであなたがメンションされました。",
   "notifications.event.artifact.comment_mentionBy": "{by} さんが {title} のコメントであなたをメンションしました。",
   "notifications.event.artifact.comment_mentionGone": "見られなくなったコメントでメンションされました。",

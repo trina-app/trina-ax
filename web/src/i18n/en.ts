@@ -9058,7 +9058,7 @@ export const en: Record<MessageKey, string> = {
   "artifactDoc.comments.noAccessAsk": "{names} can't open this artifact. Ask someone who can share it to share it first.",
   "artifactDoc.comments.limited": "You're commenting too fast. Try again in a moment.",
   "artifactDoc.comments.full": "This artifact can't take more comments.",
-  "artifactDoc.comments.marker": "{n} comments on this slide",
+  "artifactDoc.comments.marker": "{n, plural, one {# comment} other {# comments}} on this slide",
   "notifications.event.artifact.comment_mention": "Someone mentioned you in a comment on an artifact.",
   "notifications.event.artifact.comment_mentionBy": "{by} mentioned you in a comment on {title}.",
   "notifications.event.artifact.comment_mentionGone": "You were mentioned in a comment you can no longer see.",
