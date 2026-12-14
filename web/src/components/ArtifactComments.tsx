@@ -21,7 +21,7 @@ import { toast } from '../store/ui'
 import { TokenTextarea } from './TokenTextarea'
 import { useMentionMenu } from './rooms/useMentionMenu'
 import { composing } from './composer/keys'
-import { Button, confirmDialog, IconButton } from './ui'
+import { Button, IconButton } from './ui'
 
 export interface CommentsState {
   items: ArtifactComment[]
@@ -78,10 +78,13 @@ export function ArtifactComments({ id, kind, state, latest, shown, page, meId, c
 
   const act = async (c: ArtifactComment, what: 'resolve' | 'reopen' | 'delete' | 'apply') => {
     if (busy) return
-    if (what === 'delete' && !(await confirmDialog({ title: t('artifactDoc.comments.deleteTitle'), body: t('artifactDoc.comments.deleteBody'), confirm: t('artifactDoc.comments.delete'), danger: true }))) return
     setBusy(c.id)
     try {
-      if (what === 'delete') await api.call(API.deleteArtifactDocComment, { params: { id, commentId: c.id } })
+      // no confirm (docs/decisions/20261123-do-then-undo.md: never a new one); the toast says it is gone
+      if (what === 'delete') {
+        await api.call(API.deleteArtifactDocComment, { params: { id, commentId: c.id } })
+        toast({ level: 'info', text: t('artifactDoc.comments.deleted') })
+      }
       else if (what === 'apply') {
         const r = await api.call(API.applyArtifactDocComment, { params: { id, commentId: c.id }, body: {} })
         onApplied(r.edit)
