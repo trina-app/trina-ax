@@ -45,6 +45,10 @@ const GENERIC: RegExp[] = [
 const LABELED = /(?:api[_ -]?key|secret[_ -]?key|client[_ -]?secret|access[_ -]?key|access[_ -]?token|auth[_ -]?token|private[_ -]?key|secret)["']?\s*[:=]\s*["']?([A-Za-z0-9_\-+/=.]{20,200})/gi
 const PEM = /-----BEGIN [A-Z ]*PRIVATE KEY-----\s*([A-Za-z0-9+/=\s]{40,}?)-----END/g
 
+/** the entropy floor (bits per character) after a key's known prefix (sk-, ghp_, <word>_live_ …): low enough that no
+ * random key misses it (32 random hex characters: 2,000,000 draws, lowest 2.45), high enough for a run of one letter */
+export const PREFIXED_FLOOR = 2.2
+
 /** bits per character */
 export function entropy(s: string): number {
   const n = new Map<string, number>()
@@ -78,10 +82,11 @@ export function findSecrets(text: string): FoundSecret[] {
     if (out.size >= MAX_PER_TEXT || value.length < MIN_LEN || out.has(value)) return
     out.set(value, { value, kind })
   }
-  // entropy floors: 32 random hex characters measure 3.1 to 3.9 bits (a floor of 3.4 missed one key in ten)
-  for (const [kind, rx] of KNOWN) for (const m of t.matchAll(rx)) if (randomLooking(coreOf(m[0]), 2.8)) add(m[0], kind)
+  // entropy floors: 32 random hex characters mostly measure 3.1 to 3.9 bits (a floor of 3.4 missed one key in ten; 2.8
+  // still missed about 3.5 in a million, lowest seen 2.45). A known prefix already says it is a key: PREFIXED_FLOOR
+  for (const [kind, rx] of KNOWN) for (const m of t.matchAll(rx)) if (randomLooking(coreOf(m[0]), PREFIXED_FLOOR)) add(m[0], kind)
   const [labeledKind, bare] = GENERIC
-  for (const m of t.matchAll(labeledKind)) if (randomLooking(coreOf(m[0]), 2.8)) add(m[0], 'key')
+  for (const m of t.matchAll(labeledKind)) if (randomLooking(coreOf(m[0]), PREFIXED_FLOOR)) add(m[0], 'key')
   // <word>_<32+>: only mixed-case random parts (a build hash such as main_<hex sha> in a page's file names is no key)
   for (const m of t.matchAll(bare)) { const c = coreOf(m[0]); if (/[a-z]/.test(c) && /[A-Z]/.test(c) && randomLooking(c, 3.4)) add(m[0], 'key') }
   for (const m of t.matchAll(LABELED)) {

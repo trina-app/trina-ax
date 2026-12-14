@@ -2,13 +2,15 @@
 // kit, one per team: the logo, the main and second colour, the font, the theme and the footer. Every slide, document
 // and dashboard the AI makes, and the files people download, are drawn with it. Before the first save the server fills
 // it from the company profile and the team logo, and the page says so; the admin checks it and presses Save.
+// The second tab, Templates, lists the team's own templates saved from artifacts (BrandTemplates.tsx).
 //
 // Grouped setting cards (the calmer chrome's rhythm: 14px rows, 13px muted lines, the control on the right) beside a
 // live preview of a cover slide, a numbers slide and a document's first page, drawn from the same tokens the outputs use
 // (shared/src/brand-tokens.ts brandTokens), recomputed as the admin edits. On a phone the preview follows the cards.
 import clsx from 'clsx'
 import { AlertTriangle, Check, Upload } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import {
   BRAND_FONTS, BRAND_LOGO_MAX_BYTES, BRAND_LOGO_TYPES, BRAND_THEMES, brandTokens, brandWarnings, contrast, HEX_RE,
   type BrandFont, type BrandKitFields, type BrandLook, type BrandTheme, type BrandWarning,
@@ -18,10 +20,12 @@ import { api, API, errorText } from '../../lib/api'
 import { checkIconFile } from '../../lib/team-icon'
 import { useLocale, useT, type MessageKey } from '../../i18n'
 import { toast } from '../../store/ui'
-import { Badge, Button, inputCls, Switch, useMediaQuery } from '../../components/ui'
+import { Badge, Button, inputCls, Spinner, Switch, TabPanel, Tabs, useMediaQuery } from '../../components/ui'
 import { PhonePickSheet, useDevicePick } from '../../components/DevicePick'
 import { AdminPageHeader, Card, Loadable, SettingRow, useLoad } from './common'
 import { BrandPreview } from '../../components/brand/BrandPreview'
+
+const BrandTemplates = lazy(() => import('./BrandTemplates'))
 
 const FONT_LABEL: Record<BrandFont, MessageKey> = { 'pretendard': 'brand.font.pretendard', 'noto-serif-kr': 'brand.font.notoSerif', 'malgun-gothic': 'brand.font.malgun' }
 const THEME_LABEL: Record<BrandTheme, MessageKey> = { auto: 'brand.theme.auto', paper: 'brand.theme.paper', ink: 'brand.theme.ink', brand: 'brand.theme.brand' }
@@ -32,16 +36,42 @@ const fieldsOf = (k: AdminBrandResponse['kit']): BrandKitFields => ({
 })
 const same = (a: BrandKitFields, b: BrandKitFields) => JSON.stringify(a) === JSON.stringify(b)
 
+/** Two tabs (`?tab=templates`): the brand kit, and the team's own templates (BrandTemplates.tsx, artifacts phase 2) */
 export default function Brand() {
   const t = useT()
-  const state = useLoad(() => api.call(API.adminBrand), [])
+  const [params, setParams] = useSearchParams()
+  const panels = useId()
+  const tab = params.get('tab') === 'templates' ? 'templates' : 'kit'
   return (
     <div data-testid="admin-brand">
-      <AdminPageHeader title={t('admin.brand')} desc={t('brand.intro')} testId="brand-header" />
-      <Loadable state={state} lines={8}>
-        {(d) => <BrandForm data={d} onSaved={(next) => state.setData(next)} reload={state.reload} />}
-      </Loadable>
+      <AdminPageHeader
+        title={t('admin.brand')}
+        desc={tab === 'templates' ? t('teamTemplates.admin.desc') : t('brand.intro')}
+        testId="brand-header"
+        controls={
+          <Tabs
+            segmented
+            value={tab}
+            onChange={(v) => setParams(v === 'templates' ? { tab: 'templates' } : {}, { replace: true })}
+            panels={panels}
+            items={[{ id: 'kit', label: t('brand.tab.kit') }, { id: 'templates', label: t('brand.tab.templates') }]}
+            label={t('admin.brand')}
+          />
+        }
+      />
+      <TabPanel base={panels} value={tab}>
+        {tab === 'templates' ? <Suspense fallback={<Spinner />}><BrandTemplates /></Suspense> : <BrandKitTab />}
+      </TabPanel>
     </div>
+  )
+}
+
+function BrandKitTab() {
+  const state = useLoad(() => api.call(API.adminBrand), [])
+  return (
+    <Loadable state={state} lines={8}>
+      {(d) => <BrandForm data={d} onSaved={(next) => state.setData(next)} reload={state.reload} />}
+    </Loadable>
   )
 }
 

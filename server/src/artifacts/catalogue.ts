@@ -1,9 +1,10 @@
 // The templates the artifact_doc tool offers (docs/design/artifacts.md §3.3, §4.1 `templates`). Built-in templates are
 // code: each one registers here once at start (templates/index.ts: S1 and S3 since PR 4, then D1 and B1). While the
 // catalogue is empty the tool is not offered (tool.ts `available`). Tests also register a minimal test-only template
-// (tests/lib/artifact-test-template.ts). Phase 2 adds team templates from a table.
+// (tests/lib/artifact-test-template.ts). Phase 2's team templates (`team:<uuid>`, a table) are not registered here:
+// team-templates.ts builds them from their built-in base and adds them to the text and the picker.
 import type { z } from 'zod'
-import { ASK_TEMPLATE_FREE, type AskUserRequest, type Locale } from '@mycel/shared/api'
+import { ASK_TEMPLATE_FREE, TEAM_TEMPLATE_PREFIX, type AskUserRequest, type Locale } from '@mycel/shared/api'
 import { BASE_BLOCKS, type ArtifactKind, type ArtifactTemplate, type DocBlockType, type Layout, type Slot } from './model'
 
 const templates = new Map<string, ArtifactTemplate>()
@@ -54,17 +55,22 @@ function blocksLine(t: ArtifactTemplate): string {
 }
 const layoutLine = (name: string, l: Layout) => `  - ${name}: ${Object.entries(l.slots).map(([k, s]) => slotLine(k, s)).join('; ')}`
 
-/** The `templates` action's text: short, so it fits in a turn. */
+/** One template's lines: its head, its order rules and its layouts (documents: its blocks). `team`: a team template's
+ * head (team-templates.ts: its name quoted and cleaned, and the built-in template it is drawn by). */
+export function catalogueEntryText(t: ArtifactTemplate, team?: { name: string; use: string; base: string }): string {
+  const head = team ? `${t.id}@${t.version} (${t.kind}) ${team.name}, on ${team.base}: ${team.use}` : `${t.id}@${t.version} (${t.kind}) ${t.name.en} / ${t.name.ko}: ${t.use}`
+  if (t.kind === 'page') return head
+  if (t.kind === 'document') return `${head}\n${blocksLine(t)}`
+  const order = t.order ? `\n  order: ${[t.order.first?.length ? `first ${t.order.first.join('/')}` : '', t.order.last?.length ? `last ${t.order.last.join('/')}` : '', t.order.max ? `at most ${t.order.max}` : ''].filter(Boolean).join(', ')}` : ''
+  return `${head}${order}\n${Object.entries(t.layouts).map(([n, l]) => layoutLine(n, l)).join('\n')}`
+}
+
+/** The `templates` action's text: short, so it fits in a turn. The built-in templates; the team's are added by
+ * team-templates.ts fullCatalogueText. */
 export function catalogueText(kind?: ArtifactKind): string {
   const list = artifactTemplates(kind)
   if (!list.length) return kind ? `No ${kind} templates on this server yet.` : 'No templates on this server yet.'
-  return list.map((t) => {
-    const head = `${t.id}@${t.version} (${t.kind}) ${t.name.en} / ${t.name.ko}: ${t.use}`
-    if (t.kind === 'page') return head
-    if (t.kind === 'document') return `${head}\n${blocksLine(t)}`
-    const order = t.order ? `\n  order: ${[t.order.first?.length ? `first ${t.order.first.join('/')}` : '', t.order.last?.length ? `last ${t.order.last.join('/')}` : '', t.order.max ? `at most ${t.order.max}` : ''].filter(Boolean).join(', ')}` : ''
-    return `${head}${order}\n${Object.entries(t.layouts).map(([n, l]) => layoutLine(n, l)).join('\n')}`
-  }).join('\n')
+  return list.map((t) => catalogueEntryText(t)).join('\n')
 }
 
 /** The template picker (docs/decisions/20261209-artifacts-template-picker.md; design §10.2): the AI's own ask_user card
@@ -77,6 +83,9 @@ export function templatePicker(
   options: readonly { label: string; value: string }[] | undefined,
   locale: Locale,
   freeLabel: string,
+  /** how an option's template is found: the built-ins, or (chat/tools.ts) also the team's that `create` may use
+   * (team-templates.ts usableTemplate), whose cards say `team` */
+  lookup: (id: string) => ArtifactTemplate | null = artifactTemplate,
 ): { options: { label: string; value: string }[]; templates: AskTemplateCard[] } | null {
   if (!options || options.length < 2 || options.length > 13) return null
   const seen = new Set<string>()
@@ -85,7 +94,7 @@ export function templatePicker(
     if (seen.has(o.value)) return null
     seen.add(o.value)
     if (o.value === ASK_TEMPLATE_FREE) continue
-    const t = artifactTemplate(o.value)
+    const t = lookup(o.value)
     if (!t) return null
     // a free-form page is the picker's own "without a template" choice, never a card of its own
     if (t.kind === 'page') continue
@@ -95,7 +104,7 @@ export function templatePicker(
   const nameOf = (t: ArtifactTemplate) => t.name[locale] ?? t.name.en
   return {
     options: [...picked.map((t) => ({ label: nameOf(t), value: t.id })), { label: freeLabel, value: ASK_TEMPLATE_FREE }],
-    templates: picked.map((t) => ({ id: t.id, kind: t.kind as Exclude<ArtifactKind, 'page'>, name: nameOf(t), layouts: t.kind === 'document' ? [] : Object.keys(t.layouts).slice(0, 40) })),
+    templates: picked.map((t) => ({ id: t.id, kind: t.kind as Exclude<ArtifactKind, 'page'>, name: nameOf(t).slice(0, 120), layouts: t.kind === 'document' ? [] : Object.keys(t.layouts).slice(0, 40), ...(t.id.startsWith(TEAM_TEMPLATE_PREFIX) ? { team: true } : {}) })),
   }
 }
 export type AskTemplateCard = NonNullable<z.infer<typeof AskUserRequest>['templates']>[number]

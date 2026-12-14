@@ -41,6 +41,28 @@ test('the picker shows a card per template with its preview, kind and layouts', 
   }
 })
 
+test('every layout shows a word, never its key; a layout the app has no word for is left out (QA 12-14)', async () => {
+  const req = picker({
+    options: [{ label: 'KPI · data', value: 'S2' }, { label: 'Ours', value: 'team:1' }, { label: 'Without a template (free-form)', value: 'free' }],
+    templates: [
+      { id: 'S2', kind: 'slides', name: 'KPI · data', layouts: ['cover', 'big-number', 'chart', 'table', 'comparison', 'closing'] },
+      { id: 'team:1', kind: 'dashboard', name: 'Ours', layouts: ['kpi', 'burndown', 'tasks', 'milestones', 'some-new-layout'], team: true },
+    ],
+  })
+  const m = await mount(<AskCard req={{ request: req }} onAnswer={async () => {}} />)
+  try {
+    const s2 = m.container.querySelector('[data-value="S2"]')!
+    expect(s2.textContent).toContain('Slides · Cover · Big number · Chart · Table +2')
+    expect(s2.getAttribute('title')).toBe('Cover · Big number · Chart · Table · Comparison · Closing')
+    const team = m.container.querySelector('[data-value="team:1"]')!
+    expect(team.getAttribute('title')).toBe('KPI · Work left · Tasks · Milestones')
+    expect(m.container.textContent).not.toContain('big-number')
+    expect(m.container.textContent).not.toContain('some-new-layout')
+  } finally {
+    await m.unmount()
+  }
+})
+
 test('a press on a template answers with its id', async () => {
   const answers: unknown[] = []
   const m = await mount(<AskCard req={{ request: picker() }} onAnswer={async (_id, body) => void answers.push(body)} />)
@@ -87,5 +109,31 @@ test('templates of several kinds are grouped under the kind; a plain question ke
     expect(n.container.querySelectorAll('[data-testid="ask-option"]').length).toBe(3)
   } finally {
     await n.unmount()
+  }
+})
+
+// team templates (decision 20261214-artifacts-team-templates): their cards come first under "Our team", with the kind's
+// icon (no preview file is asked for a team id), then the built-ins under their kind; a press answers with the team id
+test('team templates come first under "Our team"; a press answers with the team id', async () => {
+  const id = 'team:0193b7a2-0000-7000-8000-000000000001'
+  const answers: unknown[] = []
+  const req = picker({
+    options: [{ label: 'Our weekly', value: id }, ...picker().options!],
+    templates: [{ id, kind: 'slides', name: 'Our weekly', layouts: ['cover', 'update', 'closing'], team: true }, ...picker().templates!],
+  })
+  const m = await mount(<AskCard req={{ request: req }} onAnswer={async (_id, body) => void answers.push(body)} />)
+  try {
+    const group = m.find('template-group-team')!
+    expect(group.textContent).toContain('Our team')
+    const inGroup = group.querySelectorAll('[data-testid="template-option"]')
+    expect([...inGroup].map((c) => c.getAttribute('data-value'))).toEqual([id])
+    expect(inGroup[0]!.querySelector('img')).toBeNull()
+    expect([...m.container.querySelectorAll('[data-testid="template-option"]')].map((c) => c.getAttribute('data-value'))).toEqual([id, 'S1', 'S3'])
+    // the built-ins say their kind once the team's group is above them
+    expect(m.container.textContent).toContain('Slides')
+    await m.click(inGroup[0]!)
+    expect(answers).toEqual([{ kind: 'ask_user', provenance: { kind: 'typed' }, answer: id }])
+  } finally {
+    await m.unmount()
   }
 })

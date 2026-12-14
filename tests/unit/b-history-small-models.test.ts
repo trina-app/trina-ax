@@ -334,8 +334,10 @@ describe('a turn on a small local model (fake OpenAI-compatible server)', () => 
     ctx = 32_768
     // messages of about 1,600 tokens: when the tool list fills its whole share (35%, as on Linux CI, where tools were
     // left out), a 32k model has room for the newest one and not for all three (2,000-token messages stopped fitting once
-    // the instructions grew in batch 20261122-j)
-    const chat = await chatWithHistory(1_300)
+    // the instructions grew in batch 20261122-j). 1,600 words (about 2,000 tokens): a rule added to the instructions can
+    // leave one more tool out, and its rules with it, so the history's room grew from about 4,500 to 5,100 tokens on Linux
+    // CI (#1495), where three 1,300-word messages all fitted
+    const chat = await chatWithHistory(1_600)
     requests.length = 0
     const { done } = await ask(h, alice, 'alice', chat.id, 'what was the first word?')
     const r = requests.at(-1)!

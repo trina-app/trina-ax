@@ -3,12 +3,14 @@
 // card per template, grouped by kind: a small static preview (web/public/artifact-templates/<id>.png, drawn once by
 // scripts/artifacts/template-previews.ts; the kind's icon when there is none), its name and its layouts. One press
 // answers with the template id, as the AI's other single-choice questions do; the last row is "템플릿 없이"
-// (free-form). Skip leaves it to the AI.
+// (free-form). Skip leaves it to the AI. The team's own templates (`team: true`, saved from artifacts) come first, under
+// "우리 팀", with their kind's icon (no preview file is drawn for them).
 import clsx from 'clsx'
-import { ArrowRight, CodeXml, FileText, LayoutDashboard, LayoutTemplate, Presentation } from 'lucide-react'
+import { ArrowRight, CodeXml, FileText, LayoutDashboard, LayoutTemplate, Presentation, Users } from 'lucide-react'
 import { useState } from 'react'
 import { ASK_TEMPLATE_FREE, type ArtifactDocKind, type TurnRequest } from '@mycel/shared/api'
 import { KIND_LABEL } from '../../lib/artifactDocs'
+import { LAYOUT_WORDS } from '../../lib/templateLayouts'
 import { useT, type MessageKey } from '../../i18n'
 import { Button } from '../ui'
 
@@ -16,8 +18,6 @@ type AskUser = Extract<TurnRequest, { kind: 'ask_user' }>
 type Card = NonNullable<AskUser['templates']>[number]
 const ICON: Record<ArtifactDocKind, typeof Presentation> = { slides: Presentation, document: FileText, dashboard: LayoutDashboard, page: CodeXml }
 const KINDS: ArtifactDocKind[] = ['slides', 'document', 'dashboard']
-/** layout names the app has words for (the built-in templates'); any other shows as written */
-const LAYOUT_WORDS = new Set(['cover', 'agenda', 'section', 'bullets', 'two-column', 'chart', 'table', 'closing', 'update', 'status', 'timeline', 'kpi', 'list', 'trend', 'breakdown'])
 /** how many layout names a card lists before "+n" */
 const LAYOUTS_SHOWN = 4
 
@@ -49,7 +49,41 @@ export function TemplatePicker({ r, busy, picked, error, onPick, onSkip, titleId
   const t = useT()
   const cards = r.templates ?? []
   const free = (r.options ?? []).find((o) => o.value === ASK_TEMPLATE_FREE)
-  const layoutWord = (l: string) => (LAYOUT_WORDS.has(l) ? t(`templatePicker.layout.${l}` as MessageKey) : l)
+  const layoutWords = (ls: readonly string[]) => ls.filter((l) => LAYOUT_WORDS.has(l)).map((l) => t(`templatePicker.layout.${l}` as MessageKey))
+  const team = cards.filter((c) => c.team)
+  const builtIn = cards.filter((c) => !c.team)
+  const card = (c: Card) => {
+    const words = layoutWords(c.layouts)
+    const shown = words.slice(0, LAYOUTS_SHOWN)
+    const more = words.length - shown.length
+    const on = busy && picked === c.id
+    return (
+      <button
+        key={c.id}
+        type="button"
+        disabled={busy}
+        aria-busy={on ? true : undefined}
+        onClick={() => onPick(c.id)}
+        title={words.join(' · ')}
+        className={clsx(
+          'group flex min-w-0 flex-col gap-1.5 rounded-xl border p-1.5 text-left transition-[background-color,border-color,translate] duration-150 ease-[var(--ease-out-soft)] disabled:cursor-not-allowed disabled:opacity-60',
+          on ? 'border-accent bg-accent-soft' : 'border-line hover:-translate-y-px hover:border-line-strong hover:bg-hover',
+        )}
+        data-testid="template-option"
+        data-value={c.id}
+        data-team={c.team ? '' : undefined}
+      >
+        <Preview card={c} />
+        <span className="min-w-0 px-0.5 pb-0.5">
+          <span className="block truncate text-sm font-medium">{c.name}</span>
+          <span className="block truncate text-xs text-muted">
+            {t(KIND_LABEL[c.kind])}
+            {shown.length ? ` · ${shown.join(' · ')}${more > 0 ? ` +${more}` : ''}` : ''}
+          </span>
+        </span>
+      </button>
+    )
+  }
   return (
     <div className="my-3 overflow-hidden rounded-2xl border border-line bg-surface shadow-pop animate-pop-in" role="group" aria-labelledby={titleId} data-testid="ask-card" data-origin="ai" data-kind="templates">
       {/* a short label, not a second question: the AI's own question follows it */}
@@ -58,45 +92,22 @@ export function TemplatePicker({ r, busy, picked, error, onPick, onSkip, titleId
       </div>
       <div className="space-y-3 px-4 pt-3 pb-3">
         <p id={titleId} className="whitespace-pre-wrap text-sm font-medium [overflow-wrap:anywhere]">{r.question}</p>
+        {/* the team's own templates first (saved from artifacts: decision 20261214-artifacts-team-templates), then the
+            built-in ones by kind */}
+        {team.length > 0 && (
+          <div className="space-y-1.5" data-testid="template-group-team">
+            <p className="flex items-center gap-1 text-xs font-medium text-muted"><Users size={12} aria-hidden />{t('templatePicker.team')}</p>
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">{team.map(card)}</div>
+          </div>
+        )}
         {KINDS.map((kind) => {
-          const list = cards.filter((c) => c.kind === kind)
+          const list = builtIn.filter((c) => c.kind === kind)
           if (!list.length) return null
           return (
             <div key={kind} className="space-y-1.5">
-              {/* one kind only: its name is in each card already */}
-              {new Set(cards.map((c) => c.kind)).size > 1 && <p className="text-xs font-medium text-muted">{t(KIND_LABEL[kind])}</p>}
-              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-                {list.map((c) => {
-                  const shown = c.layouts.slice(0, LAYOUTS_SHOWN).map(layoutWord)
-                  const more = c.layouts.length - shown.length
-                  const on = busy && picked === c.id
-                  return (
-                    <button
-                      key={c.id}
-                      type="button"
-                      disabled={busy}
-                      aria-busy={on ? true : undefined}
-                      onClick={() => onPick(c.id)}
-                      title={c.layouts.map(layoutWord).join(' · ')}
-                      className={clsx(
-                        'group flex min-w-0 flex-col gap-1.5 rounded-xl border p-1.5 text-left transition-[background-color,border-color,translate] duration-150 ease-[var(--ease-out-soft)] disabled:cursor-not-allowed disabled:opacity-60',
-                        on ? 'border-accent bg-accent-soft' : 'border-line hover:-translate-y-px hover:border-line-strong hover:bg-hover',
-                      )}
-                      data-testid="template-option"
-                      data-value={c.id}
-                    >
-                      <Preview card={c} />
-                      <span className="min-w-0 px-0.5 pb-0.5">
-                        <span className="block truncate text-sm font-medium">{c.name}</span>
-                        <span className="block truncate text-xs text-muted">
-                          {t(KIND_LABEL[c.kind])}
-                          {shown.length ? ` · ${shown.join(' · ')}${more > 0 ? ` +${more}` : ''}` : ''}
-                        </span>
-                      </span>
-                    </button>
-                  )
-                })}
-              </div>
+              {/* one kind only: its name is in each card already (unless the team's group is above it) */}
+              {(team.length > 0 || new Set(builtIn.map((c) => c.kind)).size > 1) && <p className="text-xs font-medium text-muted">{t(KIND_LABEL[kind])}</p>}
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">{list.map(card)}</div>
             </div>
           )
         })}

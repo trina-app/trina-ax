@@ -5,7 +5,9 @@
 import { expect, test } from 'bun:test'
 import { MobileReceiver, FileTransfers, shareEventScript, type TransferIO } from '../../mobile/src/bridge'
 import { base64Bytes } from '../../mobile/src/photos'
-import { ShareInbox, sharedName, sharedType, splitShare, type ShareIO, type SharedItem } from '../../mobile/src/share-in'
+import fs from 'node:fs'
+import path from 'node:path'
+import { filePath, inFolders, ShareInbox, sharedName, sharedType, splitShare, type ShareIO, type SharedItem } from '../../mobile/src/share-in'
 import { MAX_FILE_BYTES, MAX_PICK_BYTES, MAX_PICK_FILES, MAX_SHARE_TEXT, MOBILE_CAPABILITIES, parseMessage, PICK_CHUNK_BYTES, SHARE_IN_CAPABILITY, SHARE_KEEP_MS, validShare, type MobileConfig } from '../../mobile/src/protocol'
 
 const owner = { id: 'share-request-1', generation: 1, nonce: 'a'.repeat(64) }
@@ -85,6 +87,49 @@ test('texts and links become one text (bounded); files keep their order', () => 
   expect(s.files).toEqual([{ uri: 'content://x', mime: 'image/png' }])
   expect(splitShare([{ value: 'x'.repeat(MAX_SHARE_TEXT + 50), shareType: 'text' }]).text).toHaveLength(MAX_SHARE_TEXT)
   expect(splitShare([]).text).toBeNull()
+})
+
+test('the iPhone App Group: the extension\'s /private/var address is inside the container expo-file-system names /var (2026-12-14: every picture was left out)', () => {
+  // FileManager in the share extension: file:///private/var/…; Paths.appleSharedContainers (standardizedFileURL): /var/…
+  const group = 'file:///var/mobile/Containers/Shared/AppGroup/0A1B2C3D-0000-4000-8000-000000000001/'
+  const shared = 'file:///private/var/mobile/Containers/Shared/AppGroup/0A1B2C3D-0000-4000-8000-000000000001/IMG_0012.jpeg'
+  expect(inFolders(shared, [group])).toBe(true)
+  expect(inFolders(shared.replace('/private', ''), ['/private/var/mobile/Containers/Shared/AppGroup/0A1B2C3D-0000-4000-8000-000000000001'])).toBe(true)
+  // the name as the extension writes it (percent-encoded), the simulator's paths (no "/private")
+  expect(inFolders(`${group}%ED%9A%8C%EC%9D%98%20%EC%82%AC%EC%A7%84.png`, [group])).toBe(true)
+  expect(inFolders('file:///Users/a/Library/Developer/CoreSimulator/Devices/X/data/Containers/Shared/AppGroup/Y/p.png', ['file:///Users/a/Library/Developer/CoreSimulator/Devices/X/data/Containers/Shared/AppGroup/Y/'])).toBe(true)
+  expect(filePath(`${group}a%20b.png`)).toBe('/var/mobile/Containers/Shared/AppGroup/0A1B2C3D-0000-4000-8000-000000000001/a b.png')
+  // never: another container that starts the same, the container itself, a way out, another scheme, the app's own files
+  expect(inFolders('file:///var/mobile/Containers/Shared/AppGroup/0A1B2C3D-0000-4000-8000-0000000000012/x.png', [group])).toBe(false)
+  expect(inFolders(group, [group])).toBe(false)
+  expect(inFolders(`${group}../x.png`, [group])).toBe(false)
+  expect(inFolders(`${group}%2E%2E/x.png`, [group])).toBe(false)
+  // an encoded "/" or "\\" would become a folder step only when the file is opened; another host; a "." step
+  for (const way of ['..%2F..%2FData%2Fcookies', '..%2f..%2fx', '..%5C..%5Cx', 'a%00.png', './x.png']) expect(inFolders(`${group}${way}`, [group])).toBe(false)
+  expect(inFolders(shared.replace('file:///', 'file://elsewhere/'), [group])).toBe(false)
+  expect(inFolders(shared.replace('file:///', 'file://localhost/'), [group])).toBe(true)
+  expect(inFolders('content://media/external/images/media/1', [group])).toBe(false)
+  expect(inFolders('file:///private/var/mobile/Containers/Data/Application/Z/Library/Cookies/Cookies.binarycookies', [group])).toBe(false)
+  expect(inFolders(shared, [])).toBe(false)
+  expect(filePath('file:///var/%E0%A4%A.png')).toBeNull()
+  expect(filePath('relative/x.png')).toBeNull()
+})
+
+test('the phone\'s copies: the iPhone checks the App Group by path (inFolders), Android streams the copy in its own module (a pipe reads as 0 bytes through a file handle)', () => {
+  const io = fs.readFileSync(path.resolve(import.meta.dir, '../../mobile/src/share-in-io.ts'), 'utf8')
+  expect(io).toContain('inFolders(uri, ')
+  expect(io).not.toMatch(/uri\.startsWith\(dir\.uri\)/)
+  expect(io).toContain('shareName.copy(uri, to.uri, max)')
+  const kt = fs.readFileSync(path.resolve(import.meta.dir, '../../mobile/modules/share-name/android/src/main/java/app/trina/sharename/ShareNameModule.kt'), 'utf8')
+  // the copy refuses what look refuses (another app\'s content:// file only) and writes only under cache/share-in
+  expect(kt).toMatch(/AsyncFunction\("copy"\) Coroutine[\s\S]*withContext\(Dispatchers\.IO\) \{ copyShared\(/)
+  expect(kt).toMatch(/fun copyShared[\s\S]*shared\(context, uri\) \?: throw ShareNotSharedException\(\)/)
+  // the size comes from the provider's columns, never a read (a pipe would be downloaded whole before the capped copy)
+  expect(kt).toContain('OpenableColumns.SIZE')
+  expect(io).toMatch(/look\.size/)
+  expect(kt).toContain('File(context.cacheDir, "share-in")')
+  expect(kt).toContain('openInputStream(u)')
+  expect(kt).toMatch(/if \(total > limit\) throw ShareTooBigException\(\)/)
 })
 
 test('a share is copied into the app, the phone forgets it, and the page reads it whole, in order, exactly as long as each file', async () => {
