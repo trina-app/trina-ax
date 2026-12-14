@@ -1,8 +1,8 @@
-// The phone check's window messages (components/stepup/Sms.tsx phoneCheckAction, sendTicket): only the frame's own
+// The phone check's window messages (components/stepup/phone-check-frame.ts phoneCheckAction, sendTicket): only the frame's own
 // window at the page's origin is heard, only about this check, and the ticket goes to that window at that origin only.
 import { describe, expect, test } from 'bun:test'
 import { PHONE_CHECK_MESSAGE } from '@mycel/shared/cloud-protocol/sms'
-import { phoneCheckAction, sendTicket } from '../../src/components/stepup/Sms'
+import { phoneCheckAction, sendTicket } from '../../src/components/stepup/phone-check-frame'
 
 const ORIGIN = 'https://account.trina.app'
 const NONCE = 'n'.repeat(43)
