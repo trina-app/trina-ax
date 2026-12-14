@@ -98,3 +98,19 @@
   is only a per-person AI connector (docs/GOOGLE-APPS.md), with the person's own token, not a team file with folder
   rules. Binding to it would need its own reader with each viewer's Google sign-in; a follow-up if asked.
 - **No migration.** The binding lives in the artifact's content; the pin is an existing `file_shares` row.
+
+Final review (before merge): fixed. Blocker: a binding whose pin row is not live was checked against the path of the
+last save, so a sheet saved in a wide folder, moved into a private one and then trashed (or its pin dead, or its row
+purged) showed its saved values to a reader who cannot open it. Now (sheet-bind.ts sheetWhere, bindNarrower) a
+trashed row is checked where it last was and where it was saved, the narrowest of both, by the folder rules alone (a
+trashed file opens through no share); no row (purged, no link) or a dead pin: nobody is known to read it, stand-ins.
+Security test 10 (trashed, dead, purged; pages, refresh, older version, copy, the AI read; each fails without the fix).
+L1: the AI read and an edit session name a sheet where it is now (and only to a reader of that path), never the path of
+the last save; security test 11. L2: once an open's or save's 10 s are over, no further file is read or counted
+against the person's reads. L3: the sheet's own share's people and a folder share's count as its readers only while
+its row is live and still its file by identity (FileShares.pinCheck: a regular, singly linked file, pinState `same`;
+it hashes nothing and changes no row, since every viewer's page asks it) and the folder share would open that very file
+(FolderShares.openChild as its owner, the same inode and device); a pin that needs its hash checked counts the folder
+rules alone until someone who opens the sheet re-checks it; a missing, replaced or hard-linked file: stand-ins. Nit: a
+binding kept as it was that cannot be read now keeps the newest version's values (the tile's own words as sent), never
+what an edit put in the slot; a restore keeps its version's own values. Unit tests for L2, L3 and the nit.

@@ -104,3 +104,13 @@ by the sheet's number); the raw file after the sheet becomes narrower is stated 
 binding keeps a stand-in (dropBind). Nits: an older version's placeholders carry no index (an edit refuses them); the
 shared read has its own 10 s limit and one viewer's abort stops only that viewer; security tests 2b and 5 have 60 s
 timeouts. Unit tests for each.
+
+## Final review fixes (2026-12-15)
+
+- Blocker: a trashed, dead or purged sheet pin is never checked against the path of the last save (trashed: its last
+  path and the saved one, rules only; dead or purged: stand-ins). Security test 10.
+- L1: maskBindings names the sheet's current path. Security test 11.
+- L2: readAll stops reading once its time limit has passed. Unit test.
+- L3: share-based sheet readers count only while the pin is intact (read-only pinCheck) and a folder share would open
+  that very file. Unit test (a hard-linked sheet).
+- Nit: a kept binding that cannot be read keeps the newest version's values. Unit test.
