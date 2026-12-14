@@ -428,6 +428,27 @@ describe('6. reading: checks first, one read at a time, limits', () => {
     } finally { setSheetReaderForTests(null); resetSheetCache() }
   })
 
+  test('one shared read: a viewer whose time ran out stops waiting, the others still get it', async () => {
+    let n = 0
+    let release!: () => void
+    const gate = new Promise<void>((r) => (release = r))
+    setSheetReaderForTests(async (_e, _b, asks) => { n++; await gate; return asks.map(() => ({ ok: true as const, sheet: 'Data', cells: [[1]] })) })
+    try {
+      resetSheetCache()
+      const link = (openDoc(A.ctx, A.toolCtx('alice'), board).file.content as DashboardContent).tiles[0]!.bind!.link!
+      const alice = A.ctx.files.principal('alice')
+      const first = new AbortController(), second = new AbortController()
+      const a = readLinked(A.ctx, alice, link, [{ range: 'B6:B7' }], { signal: first.signal })
+      const b = readLinked(A.ctx, alice, link, [{ range: 'B6:B7' }], { signal: second.signal })
+      await new Promise((r) => setTimeout(r, 30))
+      first.abort()
+      expect(await a).toMatchObject({ kind: 'failed', error: expect.stringContaining('longer than') })
+      release()
+      expect((await b).kind).toBe('open')
+      expect(n).toBe(1)
+    } finally { setSheetReaderForTests(null); resetSheetCache() }
+  })
+
   test('saves have their own budget of cache-missing reads, and use the cache too', async () => {
     let n = 0
     setSheetReaderForTests(async (_e, _b, asks) => { n++; return asks.map(() => ({ ok: true as const, sheet: 'Data', cells: [[1]] })) })

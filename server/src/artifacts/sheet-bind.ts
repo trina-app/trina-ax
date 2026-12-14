@@ -160,6 +160,17 @@ function replacedFor(ctx: AppContext, user: Principal, path: string): FileRead {
   return { kind: 'no_access' }
 }
 
+const ABORTED = new Error('aborted')
+/** `p`, or ABORTED as soon as `signal` ends (this caller stops waiting; `p` goes on for the others) */
+function untilAborted<T>(p: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(ABORTED)
+  return new Promise<T>((resolve, reject) => {
+    const stop = () => reject(ABORTED)
+    signal.addEventListener('abort', stop, { once: true })
+    p.then((v) => { signal.removeEventListener('abort', stop); resolve(v) }, (e) => { signal.removeEventListener('abort', stop); reject(e) })
+  })
+}
+
 /** The ranges `asks` of the file behind `link`, read as `user` (their own rights, the pin checked). `limit`: whose
  * budget a cache-missing read takes (an open's, BIND_READS_PER_MINUTE, or a save's, BIND_SAVE_READS_PER_MINUTE). */
 export async function readLinked(ctx: AppContext, user: Principal, link: string, asks: RangeAsk[], o: { fresh?: boolean; signal: AbortSignal; limit?: 'open' | 'save' }): Promise<FileRead> {
@@ -191,7 +202,12 @@ export async function readLinked(ctx: AppContext, user: Principal, link: string,
   if (!running) {
     if (o.limit && !takeRead(user.id, o.limit)) return { kind: 'failed', name, error: 'read too often just now: try again in a minute' }
     running = (async () => {
-      const results = await readCells(ext, op.abs, op.st, asks, o.signal)
+      // the shared read's own time limit: one viewer's request ending (their open's BIND_READ_MS) never stops it for the
+      // others waiting on it
+      const ctl = new AbortController()
+      const timer = setTimeout(() => ctl.abort(), BIND_READ_MS)
+      let results: RangeResult[]
+      try { results = await readCells(ext, op.abs, op.st, asks, ctl.signal) } finally { clearTimeout(timer) }
       const got: Cached = { at: new Date().toISOString(), results: new Map(asks.map((a, i) => [askKey(a), results[i] ?? { ok: false as const, error: 'not read' }])) }
       // drop older entries of this link (a changed file) and the least recent past the cap
       for (const k of cache.keys()) if (k.startsWith(`${link}:`)) cache.delete(k)
@@ -204,10 +220,10 @@ export async function readLinked(ctx: AppContext, user: Principal, link: string,
     void mine.catch(() => {}).finally(() => { if (inflight.get(key) === mine) inflight.delete(key) })
   }
   try {
-    const got = await running
+    const got = await untilAborted(running, o.signal)
     return { kind: 'open', name, at: got.at, results: got.results }
   } catch (e) {
-    if (o.signal.aborted) return { kind: 'failed', name, error: `it took longer than ${BIND_READ_MS / 1000} s` }
+    if (o.signal.aborted || e === ABORTED) return { kind: 'failed', name, error: `it took longer than ${BIND_READ_MS / 1000} s` }
     return { kind: 'failed', name, error: e instanceof Error ? e.message.slice(0, 200) : 'could not be read' }
   }
 }
