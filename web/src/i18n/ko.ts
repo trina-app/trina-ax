@@ -9107,7 +9107,7 @@ export const ko = {
   "teamTemplates.preview.source": "원본 아티팩트 열기",
   "teamTemplates.admin.delete": "삭제",
   "teamTemplates.admin.deleteTitle": "\"{name}\" 템플릿을 삭제할까요?",
-  "teamTemplates.admin.deleteBody": "AI와 템플릿 선택에서 사라져요. 이미 만든 아티팩트는 그대로 열고, 내려받고, 고칠 수 있어요.",
+  "teamTemplates.admin.deleteBody": "AI와 템플릿 선택에서 사라져요. 이미 만든 아티팩트는 그대로 열고, 다운로드하고, 고칠 수 있어요.",
   "audit.act.artifact.template.save": "아티팩트를 팀 템플릿으로 저장",
   "audit.act.artifact.template.publish": "팀 템플릿 게시",
   "audit.act.artifact.template.update": "팀 템플릿 이름 바꾸기·숨기기",
