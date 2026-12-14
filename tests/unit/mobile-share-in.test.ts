@@ -109,6 +109,11 @@ test('Android: the text or link that came with a picture (EXTRA_TEXT, which expo
   // expo-sharing comes prebuilt (an AAR): its singleton by name, getIntent on INSTANCE
   expect(kt).toContain('Class.forName("expo.modules.sharing.SharingSingleton")')
   expect(kt).toContain('getMethod("getIntent").invoke(singleton.getField("INSTANCE").get(null))')
+  // the release build minifies (R8): a consumer rule keeps the singleton, INSTANCE and getIntent under their names
+  const gradle = fs.readFileSync(path.resolve(import.meta.dir, '../../mobile/modules/share-name/android/build.gradle'), 'utf8')
+  expect(gradle).toContain("consumerProguardFiles 'consumer-rules.pro'")
+  const keep = fs.readFileSync(path.resolve(import.meta.dir, '../../mobile/modules/share-name/android/consumer-rules.pro'), 'utf8')
+  expect(keep).toMatch(/-keep class expo\.modules\.sharing\.SharingSingleton \{[\s\S]*INSTANCE;[\s\S]*getIntent\(\);/)
   expect(kt).toMatch(/ACTION_SEND_MULTIPLE/)
   expect(kt).toMatch(/intent\.action == Intent\.ACTION_SEND && intent\.type == "text\/plain"\) return@Function null/)
   expect(kt).toContain('getCharSequenceExtra(Intent.EXTRA_TEXT)')
