@@ -3,6 +3,10 @@
 // saved kit and its tokens and the logo (they draw slides and documents with it), never the admin's warnings or the
 // upload state. Validation (colours, fonts, the footer, the logo's checks, the stale version) is
 // tests/unit/a-brand-kit.test.ts.
+// A project's own kit (routes/project-brand.ts; decision docs/decisions/20261214-artifacts-project-brand.md) on alice's
+// team project "Team plan" (alice made it, erin is in it): its members read it, alice (its creator) saves it and its
+// logo, erin is refused (403); anyone outside it, the owner and admins too, gets the 404 of a missing project, so the
+// kit never reaches them. tests/unit/c-project-brand.test.ts has the rest.
 import { CSRF_HEADER } from '@mycel/shared/api'
 import { makePng } from '../../lib/images'
 import type { Spec } from './cases'
@@ -48,5 +52,42 @@ export const BRAND_SPECS: Record<string, Spec> = {
     check: async (r) => {
       if (r.status === 200 && (r.headers.get('x-content-type-options') !== 'nosniff' || !r.headers.get('content-type')?.startsWith('image/'))) throw new Error('the logo is served without its image-only headers')
     },
+  },
+  getProjectBrand: {
+    build: (c, w) => c.get(`/api/projects/${w.ids.projTeam}/brand`),
+    scope: 'alice-project-members',
+    check: async (r, _w, who) => {
+      if (r.status < 300) {
+        if (typeof r.json?.own !== 'boolean' || !r.json?.tokens) throw new Error(`${who}: no project brand in the answer`)
+        if (who === 'other' && (r.json.canEdit !== false || r.json.logos?.pending !== null)) throw new Error('erin, a member who may not edit it, may edit it or sees the pending upload')
+      } else if (who !== 'anon' && who !== 'pwchange' && r.status !== 404) throw new Error(`${who}: outside the project, not the 404 of a missing one (${r.status})`)
+    },
+  },
+  putProjectBrand: {
+    build: async (c, w) => {
+      const cur = await c.get(`/api/projects/${w.ids.projTeam}/brand`)
+      return c.put(`/api/projects/${w.ids.projTeam}/brand`, { ...KIT, primary: '#7a1fa2', own: true, version: cur.status === 200 ? cur.json.kit.version : 0 })
+    },
+    scope: 'own-alice',
+    check: async (r, w, who) => {
+      if (r.status < 300) {
+        if (r.json?.own !== true || r.json?.kit?.primary !== '#7a1fa2') throw new Error(`${who}: the saved project kit is not what was sent`)
+        return
+      }
+      if (who === 'owner' || who === 'admin' || who === 'memberOut') { if (r.status !== 404) throw new Error(`${who}: outside the project, not 404 (${r.status})`) }
+      const row = w.inst.ctx.db.query('SELECT updated_by FROM project_brand_kits WHERE project_id = ?').get(w.ids.projTeam) as { updated_by: string } | null
+      if (row && row.updated_by !== 'alice') throw new Error(`${who}: changed alice's project brand`)
+    },
+  },
+  putProjectBrandLogo: {
+    build: (c, w) => c.req('PUT', `/api/projects/${w.ids.projTeam}/brand/logo?type=image%2Fpng`, undefined, { raw: LOGO, headers: { 'content-type': 'application/octet-stream', [CSRF_HEADER]: '1' } }),
+    scope: 'own-alice',
+  },
+  deleteProjectBrandLogo: { build: (c, w) => c.del(`/api/projects/${w.ids.projTeam}/brand/logo`), scope: 'own-alice' },
+  // the kit's own logo, or 404 when it has none: an allowed member may meet 404 too; outside it 404 always
+  getProjectBrandLogo: {
+    build: (c, w) => c.get(`/api/projects/${w.ids.projTeam}/brand/logo?source=team-icon`),
+    scope: 'alice-project-members',
+    allowNotFound: true,
   },
 }

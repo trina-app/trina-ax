@@ -22,6 +22,7 @@
 //     version (a newer version's replaces it), pruned with the Files grid's thumbnails 30 days after the last draw; the queue is
 //     the Files grid's (rooms/team-thumbs.ts ThumbQueue: 2 at once, 20 waiting).
 import fs from 'node:fs'
+import crypto from 'node:crypto'
 import type { Locale } from '@mycel/shared/api'
 import type { AppContext } from '../context'
 import { TurnFiles, type ToolCtx } from '../files/service'
@@ -37,6 +38,7 @@ import { renderAvailable, renderSlidePngs } from './engine/raster'
 import { kindOfPath, type SlidesContent } from './model'
 import { rowKind } from './page'
 import { asDocRow, openDoc, type DocRow } from './store'
+import { resolveBrand, tokensOf } from './project-brand'
 
 /** the cache: one folder per artifact (its link id) */
 export const ARTIFACT_THUMBS: ThumbPlace = { dir: 'artifact-thumbs', id: /^[A-Za-z0-9_-]{16,32}$/ }
@@ -178,7 +180,10 @@ export async function artifactThumb(ctx: AppContext, thumbs: TeamThumbs, userId:
   if (!t?.engine) return 'none'
   const latest = ctx.db.query('SELECT sha256 FROM artifact_doc_versions WHERE doc_id = ? AND version = ?').get(doc.id, opened.latest) as { sha256: string } | null
   if (!latest) return 'none'
-  const key = `v${opened.latest}-${latest.sha256.slice(0, 16)}`
+  // the brand of where the file is now (project-brand.ts): a changed kit, or a move into another project, draws it again
+  const brand = resolveBrand(ctx, opened.doc.path)
+  const tokens = tokensOf(brand)
+  const key = `v${opened.latest}-${latest.sha256.slice(0, 16)}${brand.source === 'none' ? '' : `-${crypto.createHash('sha256').update(brand.key).digest('hex').slice(0, 12)}`}`
   const docSegs = authorize(ctx.files.fx, ctx.files.rules(), c.user, opened.doc.path, 'read').segs
   const have = thumbs.cached(doc.id, key)
   if (have) {
@@ -188,7 +193,7 @@ export async function artifactThumb(ctx: AppContext, thumbs: TeamThumbs, userId:
   }
   if (!renderAvailable()) return 'none'
   const made = await thumbs.makeWith(doc.id, key, async (dest, signal) => {
-    const first = t.engine!.layout(opened.file.content as SlidesContent).slides[0]
+    const first = t.engine!.layout(opened.file.content as SlidesContent, tokens ? { tokens } : undefined).slides[0]
     if (!first) return null
     const reader = pictureReader(ctx, c, docSegs)
     const { page, pics } = framePictures(first, reader.read)

@@ -45,6 +45,7 @@ import { buildTypst, type TypstDoc } from './engine/typst'
 import type { BrandTokens } from './engine/template'
 import type { ArtifactKind, ArtifactTemplate, SlidesContent } from './model'
 import { fileTitle, versionKept, versionsOf, docRow, type Opened } from './store'
+import { resolveBrand, tokensOf } from './project-brand'
 
 /** Bumped when an exporter draws differently: every kept file is built again. */
 export const EXPORT_REV = 1
@@ -173,8 +174,10 @@ export function framePictures(out: Rendered, read: (src: string) => Uint8Array |
  * may use it (pictureView). Its file under the cache, and the views to build with. */
 function planOf(ctx: AppContext, user: Principal, t: ArtifactTemplate, op: Opened, format: ArtifactDocExport, lang: Locale) {
   const views = new Map(contentPictures(op.file.content).map((s) => [s, pictureView(ctx, user, s)] as const))
-  const key = sha(JSON.stringify([EXPORT_REV, format, sha(op.raw), `${t.id}@${t.version}`, lang, [...views].map(([s, v]) => [s, v?.id ?? null])])).slice(0, 40)
-  return { file: path.join(exportsRoot(ctx), op.doc.id, `${op.version}-${key}.${EXT[format]}`), views }
+  // the brand of where the file is now (project-brand.ts): a changed kit, or a move to another project, builds again
+  const brand = resolveBrand(ctx, op.doc.path)
+  const key = sha(JSON.stringify([EXPORT_REV, format, sha(op.raw), `${t.id}@${t.version}`, lang, [...views].map(([s, v]) => [s, v?.id ?? null]), brand.key])).slice(0, 40)
+  return { file: path.join(exportsRoot(ctx), op.doc.id, `${op.version}-${key}.${EXT[format]}`), views, tokens: tokensOf(brand) }
 }
 
 // ── limits ─────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -221,8 +224,8 @@ function queueError(e: unknown): unknown {
 }
 
 // ── builders ───────────────────────────────────────────────────────────────────────────────────────────────────
-/** What every renderer is given. `tokens`: the brand to draw with, the same seam the viewer's pages use (none until the
- * team's brand kit is wired in: each template's own colours); `read`: the pictures as the requester may use them;
+/** What every renderer is given. `tokens`: the brand to draw with, the same seam the viewer's pages use (project-brand.ts
+ * resolveBrand: the project's kit, else the team's; none saved: each template's own colours); `read`: the pictures as the requester may use them;
  * `created`: the version's date, so the same version gives the same file. */
 interface BuildInput { ctx: AppContext; opened: Opened; template: ArtifactTemplate; tokens?: BrandTokens; read: (src: string) => Uint8Array | null; lang: Locale; created: string; signal?: AbortSignal }
 
@@ -329,7 +332,7 @@ export async function exportArtifactDoc(ctx: AppContext, user: Principal, opened
     // the renderers see the content without the paths of pictures the requester may not use (maskContentPictures)
     const shown: Opened = { ...again, file: { ...again.file, content: maskContentPictures(again.file.content, plan.views) } }
     let bytes: Uint8Array
-    try { bytes = await builder(t, format)({ ctx, opened: shown, template: t, read, lang: o.lang, created, signal: o.signal }) } catch (e) { throw queueError(e) }
+    try { bytes = await builder(t, format)({ ctx, opened: shown, template: t, ...(plan.tokens ? { tokens: plan.tokens } : {}), read, lang: o.lang, created, signal: o.signal }) } catch (e) { throw queueError(e) }
     fs.mkdirSync(path.dirname(plan.file), { recursive: true, mode: 0o700 })
     const part = `${plan.file}.${crypto.randomBytes(6).toString('hex')}.part`
     fs.writeFileSync(part, bytes, { flag: 'wx', mode: 0o600 })

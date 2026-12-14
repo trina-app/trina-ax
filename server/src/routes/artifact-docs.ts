@@ -1,8 +1,9 @@
 // Route module "artifact-docs" — owner: component C (docs/WORKPLAN.md).
 // Implements: ARTIFACT_DOCS (the full-screen viewer /a/<id> of an artifact made from a template: its meta, versions,
 // pages, its downloads and a person's restore; the chat's answer cards; a person's copy and the link page's access
-// request; the request box's AI edits) and ARTIFACT_TEMPLATES (team templates: "템플릿으로 저장" from the viewer, the
-// members' list, and Admin › Brand › Templates for owners and admins). Contracts: shared/src/api/artifact-docs.ts,
+// request; the request box's AI edits), ARTIFACT_TEMPLATES (team templates: "템플릿으로 저장" from the viewer, the
+// members' list, and Admin › Brand › Templates for owners and admins) and PROJECT_BRAND (a project's own brand kit,
+// routes/project-brand.ts). Contracts: shared/src/api/artifact-docs.ts,
 // shared/src/api/artifact-templates.ts. Logic:
 // server/src/artifacts/http.ts, which opens every artifact with the caller's own read check (artifacts/store.ts
 // openDoc). A request another site starts is refused (Fetch Metadata: only this app's own fetch; a client that sends
@@ -18,6 +19,7 @@ import { canManage } from '../auth/mfa'
 import { deleteTeamTemplate, listAdminTeamTemplates, listTeamTemplates, patchTeamTemplate, publishTeamTemplate } from '../artifacts/team-templates'
 import { streamFile } from '../team-files/download'
 import type { RouteModule } from './module'
+import { registerProjectBrandRoutes } from './project-brand'
 
 const sameSite = (site: string | undefined) => {
   if (site !== undefined && site !== 'same-origin') throw new HttpError('forbidden', undefined, { params: { reason: 'cross_site' } })
@@ -78,5 +80,7 @@ export const artifactDocsRoutes: RouteModule = {
     kit.handle(API.publishAdminTeamTemplate, ({ c, params, auth }) => publishTeamTemplate(ctx, auth.user.id, params.id, c.get('locale')))
     kit.handle(API.previewAdminTeamTemplate, ({ c, params, auth }) => { sameSite(c.req.header('sec-fetch-site')); return previewTeamTemplate(ctx, auth.user.id, params.id, c.get('locale')) })
     kit.handle(API.deleteAdminTeamTemplate, ({ params, auth }) => { deleteTeamTemplate(ctx, auth.user.id, params.id) })
+    // a project's own brand kit (routes/project-brand.ts; decision docs/decisions/20261214-artifacts-project-brand.md)
+    registerProjectBrandRoutes(kit, ctx)
   },
 }

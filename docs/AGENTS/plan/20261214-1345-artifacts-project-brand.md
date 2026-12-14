@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-14 13:45
 - Branch: `feat/artifacts-project-brand`
-- Status: in progress
+- Status: done
 - Where: server/src/artifacts (C), shared/src/api (contract), web/src/pages (project page). Why: the per-project brand
   is artifacts phase 2 (docs/design/artifacts.md §5, Q6), owner C (docs/WORKPLAN.md: artifacts)
 - Version impact: minor, a new feature (a project's own brand, new routes and a migration), nothing removed
@@ -61,4 +61,8 @@ unit tests, tests/security for the new routes.
 
 ## Result
 
-(at the end)
+Built as planned. Differences: the project's brand is its own page (\`/projects/:id/brand\`, a row in the project's side
+column) rather than a section of the edit dialog, so Admin › Brand's form and live preview fit (the form moved to
+\`web/src/components/brand/BrandForm.tsx\` and is shared). The picker cannot redraw its static preview pictures, so it
+shows the brand as a line with its two colours and a band on each card. Admin › Brand › Templates' preview uses the
+team kit. Screenshots: project Brand (team, own) and an artifact before and after, at 1280 px and phone width.

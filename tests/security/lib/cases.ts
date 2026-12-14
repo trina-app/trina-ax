@@ -54,6 +54,7 @@ type Scope =
   | 'falcon-read'     // projects/falcon: alice(write) + bob(finance read); the owner and admins only as members (none here)
   | 'alice-project'   // who manages the participants of alice's team project: alice (its creator) + owner + admin (they manage it without being members)
   | 'alice-project-people' // who is in alice's team project: its members alice and erin, and the owner and admins who manage it
+  | 'alice-project-members' // alice's team project's contents: its members alice and erin only (the owner and admins outside it: 404)
   | 'shared'          // shared/: every signed-in person
   | 'suggestion-alice' // a skill alice suggested into skills/: alice + the managers of skills/ (owner, admin)
   | 'skills-manager'  // acting on a suggestion for skills/: only its managers (owner, admin), not even alice
@@ -108,6 +109,7 @@ function scopeAllows(scope: Scope, who: Who): boolean {
     case 'falcon-read': return who === 'memberIn' || who === 'memberOut'
     case 'suggestion-alice': case 'alice-project': return who === 'memberIn' || who === 'owner' || who === 'admin'
     case 'alice-project-people': return who === 'memberIn' || who === 'other' || who === 'owner' || who === 'admin'
+    case 'alice-project-members': return who === 'memberIn' || who === 'other'
     case 'skills-manager': case 'admins': return who === 'owner' || who === 'admin'
     case 'own-owner': return who === 'owner'
     case 'members': return who === 'memberIn' || who === 'memberOut' || who === 'other'

@@ -667,6 +667,9 @@ export class MockServer {
   brandLogo: TeamIconFile | null = null
   /** an upload waiting for Save (server/src/admin/brand.ts brand-logo.pending): only Admin › Brand's preview sees it */
   brandPending: TeamIconFile | null = null
+  /** a project's own brand kit (server/src/artifacts/project-brand.ts, migration 379), by project id; its logos */
+  projectBrands = new Map<string, BrandKitFields & { version: number; updatedAt: string }>()
+  projectBrandLogos = new Map<string, { live: TeamIconFile | null; pending: TeamIconFile | null }>()
   speechKey: { set: boolean; hint: string | null; updatedAt: string | null } = { set: false, hint: null, updatedAt: null }
   /** an admin chose the speech provider (stored); false: like server/src/admin/settings.ts, it reads OpenRouter while the
    * team's key is set and off without it (speechNow) */
@@ -863,6 +866,27 @@ export class MockServer {
     const name = (this.companyProfile?.name?.trim() || this.settings.teamName).slice(0, 60)
     return { name, logo: this.teamIcon ? 'team-icon' : null, primary: colors[0] ?? BRAND_NEUTRAL, secondary: colors[1] ?? null, font: 'pretendard', footer: name.slice(0, 80), pageNumbers: true, confidential: false, theme: 'auto' }
   }
+  /** GET /api/projects/:id/brand (routes/project-brand.ts): its members only, else 404 as for a missing project */
+  projectBrandOf(id: string, u: User) {
+    const p = this.projects.find((x) => x.id === id)
+    if (!p || p.inTrash || !this.projectSees(p, u) || u.role === 'guest') return fail('not_found', 404)
+    const editor = p.createdBy?.id === u.id || u.role === 'owner' || u.role === 'admin'
+    const own = this.projectBrands.get(id) ?? null
+    const logos = this.projectBrandLogos.get(id) ?? { live: null, pending: null }
+    const team = this.brandKit ? this.brandAdmin() : null
+    const teamFields = this.brandFields()
+    const fields: BrandKitFields = own ? (({ version: _v, updatedAt: _u, ...f }) => f)(own) : { ...teamFields, logo: teamFields.logo === 'upload' ? (this.teamIcon ? 'team-icon' : null) : teamFields.logo }
+    const lv = fields.logo === 'team-icon' ? this.teamIcon?.version : fields.logo === 'upload' ? logos.live?.version : null
+    return {
+      kit: { ...fields, version: own?.version ?? 0, updatedAt: own?.updatedAt ?? null, logoUrl: own && lv ? `/api/projects/${id}/brand/logo?v=${lv}` : null },
+      saved: !!own, prefill: null,
+      logos: { teamIcon: this.teamIcon?.version ?? null, upload: logos.live?.version ?? null, pending: editor ? logos.pending?.version ?? null : null },
+      profileColors: (this.companyProfile?.colors ?? []).filter((c) => /^#[0-9a-f]{6}$/.test(c)),
+      warnings: brandWarnings(fields), tokens: brandTokens(fields),
+      own: !!own, canEdit: editor,
+      team: team ? { kit: team.kit, tokens: team.tokens } : null,
+    }
+  }
   brandAdmin() {
     const f = this.brandFields()
     const logo = f.logo === 'team-icon' ? this.teamIcon : f.logo === 'upload' ? this.brandLogo : null
@@ -1039,6 +1063,8 @@ export class MockServer {
     this.brandKit = null
     this.brandLogo = null
     this.brandPending = null
+    this.projectBrands.clear()
+    this.projectBrandLogos.clear()
     this.speechKey = { set: false, hint: null, updatedAt: null }
     this.speechChosen = true
     this.pushGateway = { choice: 'default', url: null, defaultHost: 'push.trina.app', lockedBy: null }
@@ -6400,6 +6426,53 @@ export class MockServer {
     },
     deleteAdminBrandLogo: () => { this.brandPending = null; return undefined },
     brand: () => { const { kit, saved, tokens } = this.brandAdmin(); return { kit, saved, tokens } },
+    // ---- a project's own brand kit, like server/src/routes/project-brand.ts ----
+    getProjectBrand: (c) => this.projectBrandOf(c.params.id!, c.user),
+    putProjectBrand: (c) => {
+      const id = c.params.id!
+      const cur = this.projectBrandOf(id, c.user)
+      if (!cur.canEdit) fail('forbidden', 403, undefined, undefined, { reason: 'project_brand_read_only' })
+      const body = c.body as (BrandKitFields & { own: true; version: number }) | { own: false; version: number }
+      const had = this.projectBrands.get(id)
+      if ((had?.version ?? 0) !== body.version) fail('conflict', 409, BRAND_TEXT.stale.ko, undefined, { reason: 'stale' })
+      const logos = this.projectBrandLogos.get(id) ?? { live: null, pending: null }
+      if (!body.own) { this.projectBrands.delete(id); this.projectBrandLogos.delete(id); return this.projectBrandOf(id, c.user) }
+      const { own: _o, version, ...input } = body
+      if (input.logo === 'upload' && !logos.live && !logos.pending) throw new Fail('validation', 400, BRAND_TEXT.noUpload.ko, { 'body.logo': 'no_upload' }, { reason: 'no_upload' })
+      this.projectBrands.set(id, { ...input, version: version + 1, updatedAt: now() })
+      this.projectBrandLogos.set(id, input.logo === 'upload' ? { live: logos.pending ?? logos.live, pending: null } : { live: null, pending: null })
+      return this.projectBrandOf(id, c.user)
+    },
+    putProjectBrandLogo: async (c) => {
+      const id = c.params.id!
+      if (!this.projectBrandOf(id, c.user).canEdit) fail('forbidden', 403)
+      const bytes = new Uint8Array(await c.req.arrayBuffer())
+      const r = bytes.byteLength > TEAM_ICON_MAX_BYTES ? ({ ok: false, problem: 'too_big' } as const) : checkTeamIcon(bytes, c.query.type!)
+      if (!r.ok) {
+        if (r.problem === 'too_big') fail('payload_too_large', 413, TEAM_ICON_TEXT.too_big.ko)
+        throw new Fail('validation', 400, TEAM_ICON_TEXT[r.problem].ko, { body: r.problem }, { reason: r.problem })
+      }
+      const pending = { bytes, type: r.type, width: r.width, height: r.height, version: sha256Hex(bytes).slice(0, 16) }
+      this.projectBrandLogos.set(id, { live: this.projectBrandLogos.get(id)?.live ?? null, pending })
+      return { version: pending.version, width: r.width, height: r.height, size: bytes.byteLength }
+    },
+    deleteProjectBrandLogo: (c) => {
+      const id = c.params.id!
+      if (!this.projectBrandOf(id, c.user).canEdit) fail('forbidden', 403)
+      const l = this.projectBrandLogos.get(id)
+      if (l) l.pending = null
+      return undefined
+    },
+    getProjectBrandLogo: (c) => {
+      const id = c.params.id!
+      const cur = this.projectBrandOf(id, c.user)
+      const src = c.query.source ?? (cur.own ? cur.kit.logo : null)
+      if (src === 'pending' && !cur.canEdit) fail('forbidden', 403)
+      const l = this.projectBrandLogos.get(id)
+      const logo = src === 'team-icon' ? this.teamIcon : src === 'upload' ? l?.live ?? null : src === 'pending' ? l?.pending ?? null : null
+      if (!logo) return fail('not_found', 404)
+      return new Response(logo.bytes as unknown as BodyInit, { headers: { 'content-type': logo.type, 'cache-control': 'private, no-cache', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; sandbox" } })
+    },
     brandLogo: (c) => {
       const site = c.req.headers.get('sec-fetch-site')
       if (site !== null && site !== 'same-origin') fail('forbidden', 403, undefined, undefined, { reason: 'cross_site' })

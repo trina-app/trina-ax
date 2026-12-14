@@ -89,6 +89,7 @@ const ArtifactView = lazy(() => import('./pages/ArtifactView'))
 const FileBatch = lazy(() => import('./pages/FileBatch'))
 const ProjectList = lazy(() => import('./pages/Projects').then((m) => ({ default: m.ProjectList })))
 const ProjectHome = lazy(() => import('./pages/Projects').then((m) => ({ default: m.ProjectHome })))
+const ProjectBrand = lazy(() => import('./pages/ProjectBrand'))
 const ProjectFiles = lazy(() => import('./pages/Projects').then((m) => ({ default: m.ProjectFiles })))
 const AdminLayout = lazy(() => import('./pages/admin/AdminLayout'))
 const Trash = lazy(() => import('./pages/Trash'))
@@ -478,6 +479,8 @@ function Gate() {
           <Route path="projects" element={<NotForRoomGuests><ProjectList /></NotForRoomGuests>} />
           <Route path="projects/:projectId" element={<ProjectHome />} />
           <Route path="projects/:projectId/files" element={<ProjectFiles />} />
+          {/* a project's own brand kit (pages/ProjectBrand.tsx): its members read it; a guest has no artifacts brand */}
+          <Route path="projects/:projectId/brand" element={<NotForGuests><ProjectBrand /></NotForGuests>} />
           <Route path="admin" element={<NotForGuests><NotInFreeRoam><AdminLayout /></NotInFreeRoam></NotForGuests>} />
           <Route path="admin/:section" element={<NotForGuests><NotInFreeRoam><AdminLayout /></NotInFreeRoam></NotForGuests>} />
           {/* a group of Team settings, its own page on a phone (pages/admin/teamSettingsGroups.ts) */}
