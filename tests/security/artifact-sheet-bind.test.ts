@@ -5,7 +5,7 @@
 //  1. alice (she reads the sheet) sees the fresh canary and her file's name.
 //  2. bob (the dashboard's share, not the sheet's) sees the values saved with the version: never the fresh canary,
 //     never the sheet's name or path, also with refresh=1 and through Make a copy.
-//  3. Everyone else (carl, the admin, a guest) gets the 404 of a missing artifact and nothing of either.
+//  3. Everyone else (carl, the admin, a guest) gets the answer of a missing artifact and nothing of either.
 //  4. A link written into the content by hand never reaches a file the saver cannot read.
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import fs from 'node:fs'
@@ -99,11 +99,15 @@ describe('a dashboard bound to alice\'s sheet', () => {
     expect(JSON.stringify(pg.body)).not.toContain(FRESH)
   })
 
-  test('3. everyone else: the 404 of a missing artifact, nothing of either', async () => {
+  test('3. everyone else: the answer of a missing artifact, nothing of either', async () => {
     for (const c of [carl, admin, gina]) {
       for (const q of ['', '?refresh=1']) {
         const r = await c.try('GET', `/api/artifact-docs/${board}/pages${q}`)
-        expect(r.status).toBe(404)
+        const missing = await c.try('GET', `/api/artifact-docs/AAAAAAAAAAAAAAAAAAAAAA/pages${q}`)
+        // the answer of a missing artifact (404; a guest is refused before the lookup: 403 for both)
+        expect(r.status).toBe(c === gina ? 403 : 404)
+        expect(r.status).toBe(missing.status)
+        expect(r.body?.error?.code).toBe(missing.body?.error?.code)
         const s = JSON.stringify(r.body)
         expect(s).not.toContain(FRESH)
         expect(s).not.toContain(SAVED)

@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-14 13:48
 - Branch: `feat/artifacts-sheet-dashboards`
-- Status: in progress
+- Status: done
 - Where: server/src/artifacts (C), server/src/files (the office worker's new mode), shared/src/api/artifact-docs.ts,
   web/src/pages/ArtifactView.tsx, web/src/i18n. Why: phase 2 of docs/design/artifacts.md (§11 phase 2 table, "Dashboard
   data from a Drive sheet (read with the viewer's rights, refresh on open)").
@@ -71,4 +71,10 @@ the new security test, the matrix route coverage.
 
 ## Result
 
-(at the end)
+Built as planned: `bind` on dashboard tiles (model.ts, validate.ts), the office worker's `sheet-range` mode
+(files/sheet-range.ts, files/a1.ts), artifacts/sheet-bind.ts (fill at save, fresh at open, cache, masking), the pages
+route's `data` and `refresh=1`, the viewer's line (ArtifactView.tsx, six languages), the tool description, CHT-32 and
+CHT-33, unit, security and e2e tests. No migration. Differences: no new route (the pages route takes `refresh`), so the
+matrix keeps its getArtifactDocPages case and the new security test covers the bound sheet; the AI cases map to the
+existing feature `chat.artifact-docs`. A guest never gets fresh values (a link never opens for a guest). PR: see the
+branch's pull request.
