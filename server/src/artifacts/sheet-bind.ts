@@ -39,7 +39,9 @@
 import type { AppContext } from '../context'
 import type fs from 'node:fs'
 import { officeWorkerWrite } from '../files/extract'
-import { fileSharesOf, REACHES, type ShareRow } from '../files/shares'
+import { artifactOfFile, COLS, fileSharesOf, REACHES, type ShareRow } from '../files/shares'
+import { neverShared, personalProjectFolders, receiverSees } from '../files/share-places'
+import { checkRegular } from '../team-files/place'
 import { shareAbove, shareGrantees, shareReaders } from '../files/share-readers'
 import { folderSharesOf } from '../files/folder-shares'
 import { readRegularAsync, readRegularPieces } from '../files/store'
@@ -145,7 +147,7 @@ function mayOpen(ctx: AppContext, user: Principal, row: { id: string; path: stri
 
 /** The people a grant of the sheet's own live file share `row` (the binding's link row) lets in, while its owner (when
  * known) still edits the sheet (as FileShares.open counts them): readers of the sheet besides its folder rules and
- * folder shares. Asked only once the pin was checked (FileShares.pinIntact): the row is still that file. */
+ * folder shares. Asked only once the pin was checked (FileShares.pinCheck): the row is still that file. */
 function sheetGrantees(ctx: AppContext, row: { id: string; path: string; owner_id: string | null }): ReadonlySet<string> {
   if (row.owner_id) {
     const o = loadPrincipal(ctx.db, row.owner_id)
@@ -342,11 +344,11 @@ function sheetWhere(ctx: AppContext, b: SheetBind): { now: string; check: string
   return { now: row.path, check: row.path === b.file ? [row.path] : [row.path, b.file], row }
 }
 
-/** Read the bindings grouped by file, one file after another, all within BIND_READ_MS. */
 /** Tests only: one open's or save's time limit (null: BIND_READ_MS) */
 let readMsForTests: number | null = null
 export const setBindReadMsForTests = (ms: number | null) => { readMsForTests = ms }
 
+/** Read the bindings grouped by file, one file after another, all within BIND_READ_MS. */
 async function readAll(ctx: AppContext, user: Principal, byLink: Map<string, RangeAsk[]>, o: { fresh: boolean; limit: 'open' | 'save' }): Promise<Map<string, FileRead>> {
   const ctl = new AbortController()
   const timer = setTimeout(() => ctl.abort(), readMsForTests ?? BIND_READ_MS)
@@ -403,28 +405,58 @@ function audienceNarrower(ctx: AppContext, docPath: string): (sheetSegs: readonl
   return (segs, grantees, o) => { now = grantees; try { return narrower(segs, o) } finally { now = new Set() } }
 }
 
-/** Would the nearest live, unpaused folder share above the live sheet row `row` open that very file now
- * (FolderShares.openChild, as its owner: the owner, the folder's pin, the place, a regular singly linked child, the
- * same inode and device as the row's pin)? Only then do its people count as the sheet's readers (as openPinned lets
- * them read it); else the folder rules alone. No folder share above: nothing to check. */
-function folderOpensSheet(ctx: AppContext, rowId: string): boolean {
-  const shares = fileSharesOf(ctx)
-  const row = shares.row(rowId)
-  if (!row || row.state !== 'live') return false
-  const segs = row.path.split('/')
-  const above = shareAbove(ctx.db, segs)
-  if (!above) return true
-  const folder = shares.row(above)
-  if (!folder?.owner_id) return false
-  const f = folderSharesOf(ctx).openChild(folder.owner_id, above, segs.slice(folder.path.split('/').length).join('/'))
-  return f.kind === 'open' && f.child.rel === row.path && f.st.isFile() && f.st.ino === row.ino && f.st.dev === row.dev
+/** The people the live, unpaused folder shares above the live sheet row `row` let open that very file now, as
+ * FileShares.openPinned would (FolderShares.openChild through the nearest one, grantFor for the rows above): only while
+ * the nearest one would open it (its owner, a place a receiver sees, a regular singly linked file of the row's inode
+ * and device), and of each row only while its own folder is still the one shared (FolderShares.pinHolds). A swapped
+ * folder above counts nobody. Only looks: it runs on every viewer's page, export, AI read and save, so it never
+ * pauses, ends, audits or tells anyone (openChild does, as its owner), and any error counts nobody (the folder rules
+ * alone: fewer readers of the sheet, the safe side). */
+function folderReaders(ctx: AppContext, row: ShareRow): ReadonlySet<string> {
+  const none = new Set<string>()
+  try {
+    const segs = row.path.split('/')
+    const above = shareAbove(ctx.db, segs)
+    if (!above) return none
+    const shares = fileSharesOf(ctx)
+    const owner = segs[1]!
+    const ownerP = shares.principal(owner)
+    if (!ownerP || ownerP.role === 'guest') return none
+    const projects = personalProjectFolders(ctx.db, owner)
+    if (!receiverSees(ctx.db, segs, projects)) return none
+    const rules = ctx.files.rules()
+    const file = authorize(ctx.files.fx, rules, ownerP, row.path, 'read')
+    if (file.rel !== row.path) return none
+    const st = checkRegular(file.abs)
+    if (st.ino !== row.ino || st.dev !== row.dev || artifactOfFile(ctx.db, file.rel, st)?.confidential) return none
+    const paths: string[] = []
+    for (let n = segs.length - 1; n >= 3; n--) paths.push(segs.slice(0, n).join('/'))
+    const rows = (ctx.db.query(`SELECT ${COLS} FROM file_shares WHERE kind = 'folder' AND state = 'live' AND paused_at IS NULL AND owner_id = ?
+        AND path IN (${paths.map(() => '?').join(',')})`).all(owner, ...paths) as ShareRow[]).sort((a, b) => b.path.length - a.path.length)
+    const folders = folderSharesOf(ctx)
+    const ids: string[] = []
+    for (const a of rows) {
+      const aSegs = a.path.split('/')
+      let holds = !neverShared(ctx.db, aSegs, projects)
+      if (holds) {
+        const root = authorize(ctx.files.fx, rules, ownerP, a.path, 'read')
+        holds = root.rel === a.path && !!root.st?.isDirectory() && folders.pinHolds(a, root.segs)
+      }
+      if (holds) ids.push(a.id)
+      else if (a.id === above) return none
+    }
+    const out = new Set<string>()
+    for (const id of ids) for (const u of shareGrantees(ctx.db, id)) out.add(u)
+    out.delete(owner)
+    return out
+  } catch { return none }
 }
 
 /** Can someone who reads the dashboard not read the binding's sheet (see sheetWhere)? The sheet's own share's people and
  * a folder share's count only while its row is live and still its file by identity (FileShares.pinCheck 'same', and
- * folderOpensSheet); a row whose pin would need its hash checked: the folder rules alone (nothing is read here); a
- * trashed sheet opens through no share. A live row whose file is gone, replaced, a link or hard-linked: nobody is known
- * to read it. */
+ * folderReaders: only the folder shares above it that would open it now); a row whose pin would need its hash checked:
+ * the folder rules alone (nothing is read here); a trashed sheet opens through no share. A live row whose file is gone,
+ * replaced, a link or hard-linked: nobody is known to read it. */
 function bindNarrower(ctx: AppContext, narrower: ReturnType<typeof audienceNarrower>, b: SheetBind): boolean {
   const w = sheetWhere(ctx, b)
   if (!w.check || !w.row) return true
@@ -433,9 +465,10 @@ function bindNarrower(ctx: AppContext, narrower: ReturnType<typeof audienceNarro
     const pin = fileSharesOf(ctx).pinCheck(w.row.id)
     if (pin === 'no') return true
     if (pin === 'unsure') return w.check.some((p) => narrower(p.split('/'), grantees, { noFolderShares: true }))
-    grantees = sheetGrantees(ctx, w.row)
-    const noFolderShares = !folderOpensSheet(ctx, w.row.id)
-    return w.check.some((p) => narrower(p.split('/'), grantees, { noFolderShares }))
+    // the folder shares' people come from folderReaders (each row checked), never from readerCheck (which counts every
+    // unpaused row above, a swapped one too)
+    grantees = new Set([...sheetGrantees(ctx, w.row), ...folderReaders(ctx, w.row)])
+    return w.check.some((p) => narrower(p.split('/'), grantees, { noFolderShares: true }))
   }
   // a trashed sheet opens through no share: the folder rules alone
   return w.check.some((p) => narrower(p.split('/'), grantees, { noFolderShares: true }))

@@ -65,9 +65,14 @@
   check passed. A row with no grants counts nowhere (the "people with a link" counts, the folder save's and the move's
   confirms, the folder-share lists all count grants). That row follows the file's moves and every in-app update
   (upload, an edit, a restore of a file version), and goes dead when a different file takes the path outside the app
-  (inode, size, times, then the content hash). A dead pin shows the saved values; someone who can read what is at the
-  path now is told the file was replaced; binding it again (an edit that writes the binding again, rather than leaving
-  it as it was) pins the new one. The link is the server's: one written into the content (by the AI or by hand) is
+  (inode, size, times, then the content hash). A dead pin shows stand-ins (nobody is known to read it; see the final
+  review below), and the next save of a binding kept as it was with a dead pin writes stand-ins into the version;
+  someone who can read what is at the path now is told the file was replaced; binding it again (an edit that writes the binding again, rather than leaving
+  it as it was) pins the new one. After an in-app rename or move of the sheet, or its restore from the trash, the row
+  needs its hash checked again (pinCheck `unsure`), so until someone who opens the sheet opens the newest version
+  (which re-checks and re-pins it) the sheet's readers count by the folder rules alone: a folder share's people see
+  stand-ins on the surfaces that show saved values (an older version, a save, an export). It heals itself at that open.
+  The link is the server's: one written into the content (by the AI or by hand) is
   never taken, and no reader or AI is ever shown one.
 - **Rule, opening:** only the newest version is drawn fresh; older versions show their saved values (or stand-ins). Each
   binding is read as the viewer: first whether they may open the sheet themselves (the folder rules, a grant on the
@@ -114,3 +119,13 @@ it hashes nothing and changes no row, since every viewer's page asks it) and the
 rules alone until someone who opens the sheet re-checks it; a missing, replaced or hard-linked file: stand-ins. Nit: a
 binding kept as it was that cannot be read now keeps the newest version's values (the tile's own words as sent), never
 what an edit put in the slot; a restore keeps its version's own values. Unit tests for L2, L3 and the nit.
+
+Follow-up review: the folder share check above ran FolderShares.openChild as the folder's owner on every viewer's page,
+export, AI read and save, and openChild pauses a share whose folder pin differs (audit, a notice to the owner; a
+project folder ends it), while a transient error (EMFILE, EIO) reads as "differs": a busy page could pause someone's
+share. Now (sheet-bind.ts folderReaders) the check only looks: no update, no pause, no audit, no notice, and any error
+counts nobody (FolderShares.pinHolds). It also checks every live, unpaused folder share row above the sheet, not only
+the nearest: a row counts its own people only while its folder is still the one shared (an outer folder swapped counts
+nobody), and none counts unless the nearest one would open that very file (its owner, a place a receiver sees, a
+regular singly linked file of the pin's inode and device, not a confidential artifact). Unit tests: a transient error
+never pauses a share; a swapped outer folder does not count its people.

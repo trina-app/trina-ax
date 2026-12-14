@@ -23,6 +23,7 @@ import { docRow, openDoc } from '../../server/src/artifacts/store'
 import { registerBuiltInTemplates } from '../../server/src/artifacts/templates'
 import { B1 } from '../../server/src/artifacts/templates/b1'
 import { layoutSchema, type DashboardContent } from '../../server/src/artifacts/model'
+import { folderStat } from '../../server/src/files/folder-id'
 import { makeCApp, jsonBody, type CApp, type Person } from '../lib/c-app'
 
 setDefaultTimeout(60_000)
@@ -568,6 +569,54 @@ describe('7. who reads the sheet: its own share, a folder share (paused: nobody)
       await touch(id, 'T3')
       expect(rawOf(id)).not.toContain(CANARY2)
     } finally { A.ctx.db.query('UPDATE file_shares SET paused_at = NULL WHERE id = ?').run(row.id) }
+  })
+
+  const folderRow = (p: string) => A.ctx.db.query("SELECT id, paused_at, folder_id FROM file_shares WHERE kind = 'folder' AND path = ? AND state = 'live'").get(p) as { id: string; paused_at: string | null; folder_id: string }
+  const auditsOf = (id: string) => (A.ctx.db.query('SELECT COUNT(*) n FROM audit_log WHERE target = ?').get(`file-share:${id}`) as { n: number }).n
+
+  test('review of #1501 L4: a transient error checking the folder never pauses the share (no audit, no notice); the values are stand-ins meanwhile', async () => {
+    resetSheetCache()
+    const dir = 'users/alice/Busy folder'
+    const id = await boardAt(dir, `${dir}/b.csv`, 'Busy board')
+    expect((await share('alice', dir, { add: [{ subjectType: 'user', subjectId: 'bob' }] })).status).toBe(200)
+    const row = folderRow(dir)
+    const audits = auditsOf(row.id)
+    const notes = (A.ctx.db.query('SELECT COUNT(*) n FROM notification_inbox').get() as { n: number }).n
+    const doc = openDoc(A.ctx, A.toolCtx('alice'), id)
+    expect([...hideNarrower(A.ctx, B1, doc.file.content, doc.doc.path).hidden]).toEqual([])
+    const was = folderStat.lstat
+    folderStat.lstat = () => { throw Object.assign(new Error('too many open files'), { code: 'EMFILE' }) }
+    try {
+      const h = hideNarrower(A.ctx, B1, doc.file.content, doc.doc.path)
+      expect([...h.hidden]).toEqual([0])
+      expect(JSON.stringify(h.content)).not.toContain(CANARY2)
+    } finally { folderStat.lstat = was }
+    expect(folderRow(dir).paused_at).toBeNull()
+    expect(auditsOf(row.id)).toBe(audits)
+    expect((A.ctx.db.query('SELECT COUNT(*) n FROM notification_inbox').get() as { n: number }).n).toBe(notes)
+    expect([...hideNarrower(A.ctx, B1, doc.file.content, doc.doc.path).hidden]).toEqual([])
+  })
+
+  test('review of #1501 L2: an outer folder share whose folder was swapped counts nobody as the sheet\'s readers (and is not paused by the check)', async () => {
+    resetSheetCache()
+    const outer = 'users/alice/Outer swap'
+    const inner = `${outer}/Inner`
+    const id = await boardAt(outer, `${inner}/s.csv`, 'Outer board')
+    expect((await share('alice', outer, { add: [{ subjectType: 'user', subjectId: 'carol' }] })).status).toBe(200)
+    expect((await share('alice', inner, { add: [{ subjectType: 'user', subjectId: 'bob' }] })).status).toBe(200)
+    const doc = openDoc(A.ctx, A.toolCtx('alice'), id)
+    // carol reads the board and, through the outer share, the sheet
+    expect([...hideNarrower(A.ctx, B1, doc.file.content, doc.doc.path).hidden]).toEqual([])
+    const o = folderRow(outer)
+    // the outer folder is not the one shared any more (its pin differs): its people never count for the sheet
+    A.ctx.db.query('UPDATE file_shares SET folder_id = ? WHERE id = ?').run('1:2:3', o.id)
+    try {
+      const h = hideNarrower(A.ctx, B1, doc.file.content, doc.doc.path)
+      expect([...h.hidden]).toEqual([0])
+      expect(JSON.stringify(h.content)).not.toContain(CANARY2)
+      expect(folderRow(outer).paused_at).toBeNull()
+    } finally { A.ctx.db.query('UPDATE file_shares SET folder_id = ? WHERE id = ?').run(o.folder_id, o.id) }
+    expect([...hideNarrower(A.ctx, B1, doc.file.content, doc.doc.path).hidden]).toEqual([])
   })
 })
 
