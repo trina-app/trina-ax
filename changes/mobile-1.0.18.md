@@ -1,0 +1,1 @@
+- Phone app 1.0.18 for iPhone and Android: sharing to Trina AX from another app sends in one tap, and shared pictures arrive.
