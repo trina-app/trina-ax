@@ -25,13 +25,17 @@
 //   colours and font; Download gives the version shown as an HTML file. History, restore, Share and copy as above.
 // - 템플릿으로 저장 (phase 2, decision docs/decisions/20261214-artifacts-team-templates.md): for someone the server offers it
 //   (meta.saveAsTemplate: edit on it, not a page, not confidential), components/artifacts/SaveTemplateDialog.tsx.
+// - Comments (docs/decisions/20261214-artifacts-comments.md; components/ArtifactComments.tsx): a Comments button with the
+//   open comments' count in the header; on a computer a tab beside History in the side column, on a phone a bottom
+//   sheet. A slide with open comments shows a marker with their count (a press opens them). /a/<id>?comment=<cid> (an
+//   Activity mention) opens the comments at that one, on its version and slide.
 // Someone who cannot open it, and an unknown id, get one "not found" card (the server's 404 says nothing more), with
 // Request access: the server answers it the same for both, and the request names only the link. One in the trash says
 // so, with the way to Files › Trash, only to someone the server says may see it there.
 import clsx from 'clsx'
-import { ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, CodeXml, Copy, Download, FileText, History, LayoutDashboard, LayoutTemplate, Link2, Presentation, RotateCcw, Share2, Sparkles, Trash2, X } from 'lucide-react'
+import { ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, CodeXml, Copy, Download, FileText, History, LayoutDashboard, LayoutTemplate, Link2, MessageSquare, Presentation, RotateCcw, Share2, Sparkles, Trash2, X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { artifactDocUrl, type ArtifactDocEdit, type ArtifactDocExport, type ArtifactDocKind, type ArtifactDocMeta, type ArtifactDocPages, type ArtifactDocVersion } from '@mycel/shared/api'
 import { api, API, errorText, isApiError, saveBlob } from '../lib/api'
 import { DownloadNotice, readWithProgress } from '../lib/downloadNotice'
@@ -49,6 +53,8 @@ import { Tooltip } from '../components/Tooltip'
 import { openFileShare } from '../components/FileShareDialog'
 import { useCopyLink, useTeamOrigin } from '../components/ShareCopyLink'
 import { ArtifactEditBox } from '../components/ArtifactEditBox'
+import { ArtifactComments, marksOf, type CommentsState } from '../components/ArtifactComments'
+import { useMe } from '../store/session'
 import { MenuButton, type MenuItem } from '../components/rooms/MenuButton'
 import { SaveTemplateDialog } from '../components/artifacts/SaveTemplateDialog'
 import { Button, buttonClass, EmptyState, IconButton, PreviewLoading, useFocusTrap, useMediaQuery, WaitLine } from '../components/ui'
@@ -83,6 +89,15 @@ export default function ArtifactView() {
   const copyHref = useCopyLink()
   const origin = useTeamOrigin()
   const exporter = useArtifactExport(id)
+  // comments: the side column's tab (computer) or the sheet (phone), the page shown (lifted from Pages: a comment is
+  // anchored to it), and a comment an Activity link asks for
+  const meId = useMe()?.user.id ?? ''
+  const [search, setSearch] = useSearchParams()
+  const focusComment = search.get('comment')
+  const [side, setSide] = useState<'history' | 'comments'>(focusComment ? 'comments' : 'history')
+  const [commentsOpen, setCommentsOpen] = useState(!!focusComment)
+  const [comments, setComments] = useState<CommentsState | null>(null)
+  const [pageAt, setPageAt] = useState(0)
 
   // the artifact the page shows now: a late answer for another id (/a/x, then quickly /a/y) is dropped
   const current = useRef(id)
@@ -107,7 +122,7 @@ export default function ArtifactView() {
       return null
     }
   }, [id, locale, t])
-  useEffect(() => { setMeta(null); setVersions(null); setMissing(false); setFailed(null); setPicked(null); setAsked(null); setEdits([]); setEditOpen(false); void load() }, [load])
+  useEffect(() => { setMeta(null); setVersions(null); setMissing(false); setFailed(null); setPicked(null); setAsked(null); setEdits([]); setEditOpen(false); setComments(null); setPageAt(0); void load() }, [load])
 
   // while a request runs or waits: ask again every 1.5 s; one that ended brings the newest version (and my own says so)
   const active = edits.filter((e) => e.status === 'running' || e.status === 'queued')
@@ -166,6 +181,45 @@ export default function ArtifactView() {
 
   const shown = picked ?? meta?.latest ?? null
   const showHistory = historyOpen ?? wide
+
+  /** the comments, with the blocks of the version shown (a new comment anchors to one of them) */
+  const loadComments = useCallback(async () => {
+    if (shown === null) return
+    try {
+      const r = await api.call(API.listArtifactDocComments, { params: { id }, query: { version: shown } })
+      if (current.current === id) setComments(r)
+    } catch { /* the page's own load says what is wrong */ }
+  }, [id, shown])
+  useEffect(() => { if (meta) void loadComments() }, [meta, loadComments])
+  const commentsShown = wide ? showHistory && side === 'comments' : commentsOpen
+  // while they are in sight: again every 15 s (someone else's comment, an applied one's outcome)
+  useEffect(() => {
+    if (!commentsShown) return
+    // not while the tab is hidden (a background tab asks for nothing)
+    const timer = window.setInterval(() => { if (!document.hidden) void loadComments() }, 15_000)
+    return () => window.clearInterval(timer)
+  }, [commentsShown, loadComments])
+  // an Activity link to one comment: its version and slide once the comments are here (then the link is spent)
+  const focused = useRef<string | null>(null)
+  useEffect(() => {
+    if (!focusComment || !comments || focused.current === focusComment || !meta) return
+    focused.current = focusComment
+    const c = comments.items.find((x) => x.id === focusComment)
+    if (c) { setPicked(c.version === meta.latest ? null : c.version); if (c.page !== null) setPageAt(c.page) }
+  }, [focusComment, comments, meta])
+  const openComments = () => {
+    if (wide) { setSide('comments'); setHistoryOpen(true) } else setCommentsOpen(true)
+  }
+  const jumpTo = (v: number, page: number | null) => {
+    if (!meta) return
+    setPicked(v >= meta.latest ? null : v)
+    if (page !== null) setPageAt(page)
+    if (!wide) setCommentsOpen(false)
+  }
+  const onApplied = (e: ArtifactDocEdit) => setEdits((list) => [e, ...list.filter((x) => x.id !== e.id)].sort((a, b) => rank(a) - rank(b)))
+  const openCount = comments?.items.filter((c) => !c.resolved).length ?? 0
+  // open comments by page, whatever version they were made on (an older one says so in the list)
+  const marks = useMemo(() => marksOf(comments?.items ?? []), [comments])
 
   // an earlier version back as the newest; Undo brings back the one that was newest
   const restore = async (v: number, undo = false) => {
@@ -274,6 +328,28 @@ export default function ArtifactView() {
   const canAsk = !!meta && meta.canEdit && !meta.outside && !meta.confidential
   const editBox = meta && canAsk ? <ArtifactEditBox edits={edits} latest={meta.latest} sending={sending} onSend={sendEdit} autoFocus={!wide} titled={wide} /> : null
   const runningEdit = active.find((e) => e.status === 'running') ?? null
+  const commentsPanel = meta && shown !== null ? (
+    <ArtifactComments
+      id={id}
+      kind={meta.kind}
+      state={comments}
+      latest={meta.latest}
+      shown={shown}
+      page={pageAt}
+      meId={meId}
+      canShare={meta.canShare && !!meta.path}
+      focus={focusComment}
+      onReload={loadComments}
+      onJump={jumpTo}
+      onApplied={onApplied}
+      onShare={() => { if (meta.path) openFileShare(meta.path) }}
+      autoFocus={!wide && !focusComment}
+    />
+  ) : null
+  const closeCommentsSheet = () => {
+    setCommentsOpen(false)
+    if (focusComment) { search.delete('comment'); setSearch(search, { replace: true }) }
+  }
   // the phone's ⋯: the downloads (the formats offered, or a free-form page's HTML), 사본 만들기, then Share or Copy link
   const phoneItems: MenuItem[] = !meta ? [] : [
     ...(meta.kind === 'page'
@@ -344,9 +420,16 @@ export default function ArtifactView() {
             <span className="sr-only" role="status" aria-live="polite" data-testid="artifact-download-status">{exporter.busy ? t('artifactDoc.preparing', { format: t(EXPORT_LABEL[exporter.busy]) }) : ''}</span>
           </>
         )}
+        {wide && meta && (
+          <Tooltip label={t('artifactDoc.comments.title')}>
+            <Button size="sm" aria-pressed={showHistory && side === 'comments'} onClick={() => { if (showHistory && side === 'comments') setHistoryOpen(false); else openComments() }} className="aria-pressed:border-accent/40 aria-pressed:bg-accent-soft aria-pressed:text-accent-text" data-testid="artifact-comments-toggle">
+              <MessageSquare size={15} aria-hidden /><span className="max-lg:sr-only">{t('artifactDoc.comments.title')}</span>{openCount > 0 && <span className="tabular-nums opacity-70" data-testid="artifact-comments-count">{openCount}</span>}
+            </Button>
+          </Tooltip>
+        )}
         {wide && (
           <Tooltip label={t('artifactDoc.history')}>
-            <Button size="sm" aria-pressed={showHistory} onClick={() => setHistoryOpen(!showHistory)} className="aria-pressed:border-accent/40 aria-pressed:bg-accent-soft aria-pressed:text-accent-text" data-testid="artifact-history-toggle">
+            <Button size="sm" aria-pressed={showHistory && side === 'history'} onClick={() => { if (showHistory && side === 'history') setHistoryOpen(false); else { setSide('history'); setHistoryOpen(true) } }} className="aria-pressed:border-accent/40 aria-pressed:bg-accent-soft aria-pressed:text-accent-text" data-testid="artifact-history-toggle">
               <History size={15} aria-hidden /><span>{t('artifactDoc.history')}</span>{nVersions > 0 && <span className="tabular-nums opacity-70">{nVersions}</span>}
             </Button>
           </Tooltip>
@@ -364,13 +447,26 @@ export default function ArtifactView() {
       })()}
       <div className="flex min-h-0 flex-1">
         <main className="min-w-0 flex-1">
-          {meta && shown !== null ? <Pages id={id} meta={meta} version={shown} /> : <PreviewLoading label={t('artifactDoc.loading')} />}
+          {meta && shown !== null ? <Pages id={id} meta={meta} version={shown} at={pageAt} setAt={setPageAt} marks={marks} onMarks={openComments} /> : <PreviewLoading label={t('artifactDoc.loading')} />}
         </main>
         {wide && showHistory && (
-          <aside className="flex w-80 shrink-0 flex-col border-l border-line-soft bg-surface" aria-label={t('artifactDoc.history')} data-testid="artifact-history">
-            {editBox && <div className="border-b border-line-soft p-4">{editBox}</div>}
-            <h2 className="px-4 pt-4 pb-2 text-list-head font-list-head text-list-head-ink">{t('artifactDoc.history')}</h2>
-            <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-4">{history}</div>
+          <aside className="flex w-80 shrink-0 flex-col border-l border-line-soft bg-surface" aria-label={side === 'comments' ? t('artifactDoc.comments.title') : t('artifactDoc.history')} data-testid={side === 'comments' ? 'artifact-comments-side' : 'artifact-history'}>
+            {/* History (with the request box) and Comments share the column: one at a time */}
+            <div className="flex gap-1 border-b border-line-soft px-3 pt-2" role="tablist" aria-label={t('artifactDoc.versions')}>
+              {(['history', 'comments'] as const).map((k) => (
+                <button key={k} type="button" role="tab" aria-selected={side === k} onClick={() => setSide(k)} className={clsx('-mb-px border-b-2 px-2 pt-1 pb-2 text-sm font-medium transition-colors max-md:min-h-11', side === k ? 'border-accent text-ink' : 'border-transparent text-muted hover:text-ink')} data-testid={`artifact-side-${k}`}>
+                  {k === 'history' ? t('artifactDoc.history') : t('artifactDoc.comments.title')}
+                  {k === 'comments' && openCount > 0 && <span className="ml-1 tabular-nums text-muted">{openCount}</span>}
+                </button>
+              ))}
+            </div>
+            {side === 'comments' ? commentsPanel : (
+              <>
+                {editBox && <div className="border-b border-line-soft p-4">{editBox}</div>}
+                <h2 className="px-4 pt-4 pb-2 text-list-head font-list-head text-list-head-ink">{t('artifactDoc.history')}</h2>
+                <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-4">{history}</div>
+              </>
+            )}
           </aside>
         )}
       </div>
@@ -380,6 +476,9 @@ export default function ArtifactView() {
           {canAsk && (
             <Button variant="primary" className="flex-1" onClick={() => setEditOpen(true)} data-testid="artifact-edit-open"><Sparkles size={15} aria-hidden />{t('artifactDoc.edit.title')}</Button>
           )}
+          <Button className="flex-1" onClick={() => setCommentsOpen(true)} data-testid="artifact-comments-toggle">
+            <MessageSquare size={15} aria-hidden />{t('artifactDoc.comments.title')}{openCount > 0 && <span className="tabular-nums opacity-70" data-testid="artifact-comments-count">{openCount}</span>}
+          </Button>
           <Button className="flex-1" aria-pressed={showHistory} onClick={() => setHistoryOpen(!showHistory)} data-testid="artifact-history-toggle">
             <History size={15} aria-hidden />{t('artifactDoc.history')}{nVersions > 0 && <span className="tabular-nums opacity-70">{nVersions}</span>}
           </Button>
@@ -387,6 +486,7 @@ export default function ArtifactView() {
       )}
       {!wide && showHistory && <HistorySheet onClose={() => setHistoryOpen(false)} returnTo={document.querySelector<HTMLElement>('[data-testid="artifact-history-toggle"]')}>{history}</HistorySheet>}
       {savingTemplate && meta && <SaveTemplateDialog meta={meta} onClose={() => setSavingTemplate(false)} returnTo={document.querySelector<HTMLElement>('[data-testid="artifact-save-template"]')} />}
+      {!wide && commentsOpen && commentsPanel && <HistorySheet title={t('artifactDoc.comments.title')} testId="artifact-comments-sheet" tall onClose={closeCommentsSheet} returnTo={document.querySelector<HTMLElement>('[data-testid="artifact-comments-toggle"]')}>{commentsPanel}</HistorySheet>}
       {!wide && editOpen && editBox && <HistorySheet title={t('artifactDoc.edit.title')} testId="artifact-edit-sheet" onClose={() => setEditOpen(false)} returnTo={document.querySelector<HTMLElement>('[data-testid="artifact-edit-open"]')}><div className="px-2">{editBox}</div></HistorySheet>}
     </div>
   )
@@ -512,7 +612,7 @@ function DownloadMenu({ id, meta, version }: { id: string; meta: ArtifactDocMeta
 
 /** The phone's History: a bottom sheet over a scrim. The app's focus trap (ui.tsx useFocusTrap): the focus stays in it,
  * Escape closes it, and the focus goes back to the History button. */
-function HistorySheet({ onClose, returnTo, children, title, testId = 'artifact-history-sheet' }: { onClose: () => void; returnTo: HTMLElement | null; children: ReactNode; title?: string; testId?: string }) {
+function HistorySheet({ onClose, returnTo, children, title, testId = 'artifact-history-sheet', tall }: { onClose: () => void; returnTo: HTMLElement | null; children: ReactNode; title?: string; testId?: string; /** the comments: a fixed height, its own list scrolls above the box */ tall?: boolean }) {
   const t = useT()
   const name = title ?? t('artifactDoc.history')
   const inner = testId === 'artifact-history-sheet' ? 'artifact-history' : `${testId}-body`
@@ -521,23 +621,23 @@ function HistorySheet({ onClose, returnTo, children, title, testId = 'artifact-h
   return (
     <div className="fixed inset-0 z-40 flex flex-col justify-end" data-testid={testId}>
       <button type="button" tabIndex={-1} aria-label={t('common.close')} className="absolute inset-0 animate-scrim-in bg-scrim" onClick={onClose} />
-      <section ref={ref} role="dialog" aria-modal="true" aria-label={name} className="relative max-h-[70vh] animate-pop-in overflow-y-auto rounded-t-2xl border-t border-line-soft bg-surface pb-[env(safe-area-inset-bottom)] shadow-pop" data-testid={inner}>
+      <section ref={ref} role="dialog" aria-modal="true" aria-label={name} className={clsx('relative animate-pop-in rounded-t-2xl border-t border-line-soft bg-surface pb-[env(safe-area-inset-bottom)] shadow-pop', tall ? 'flex h-[80dvh] flex-col overflow-hidden' : 'max-h-[70vh] overflow-y-auto')} data-testid={inner}>
         <div className="sticky top-0 flex items-center justify-between bg-surface px-4 pt-3 pb-2">
           <h2 className="text-title-sm">{name}</h2>
           <IconButton label={t('common.close')} onClick={onClose} data-testid={testId === 'artifact-history-sheet' ? 'artifact-history-close' : `${testId}-close`}><X size={18} aria-hidden /></IconButton>
         </div>
-        <div className="px-2 pb-4">{children}</div>
+        {tall ? <div className="flex min-h-0 flex-1 flex-col">{children}</div> : <div className="px-2 pb-4">{children}</div>}
       </section>
     </div>
   )
 }
 
-/** One version's pages, one at a time. */
-function Pages({ id, meta, version }: { id: string; meta: ArtifactDocMeta; version: number }) {
+/** One version's pages, one at a time. The page shown is the page's (`at`: a comment anchors to it); `marks`: the
+ * open comments per page, a marker on the slide that opens them (`onMarks`). */
+function Pages({ id, meta, version, at, setAt, marks, onMarks }: { id: string; meta: ArtifactDocMeta; version: number; at: number; setAt: (f: (n: number) => number) => void; marks: Record<number, number>; onMarks: () => void }) {
   const t = useT()
   const locale = useLocale()
   const [data, setData] = useState<{ for: number; pages: ArtifactDocPages } | { for: number; error: string } | null>(null)
-  const [at, setAt] = useState(0)
   useEffect(() => {
     let live = true
     api.call(API.getArtifactDocPages, { params: { id }, query: { version } }).then(
@@ -549,8 +649,8 @@ function Pages({ id, meta, version }: { id: string; meta: ArtifactDocMeta; versi
   const pages = data && data.for === version && 'pages' in data ? data.pages : null
   const count = pages?.pages.length ?? 0
   // another version keeps the place (within its pages once they are here; never reset while it loads)
-  useEffect(() => { if (count > 0) setAt((a) => Math.min(a, count - 1)) }, [count])
-  const go = useCallback((n: number) => setAt(Math.max(0, Math.min(count - 1, n))), [count])
+  useEffect(() => { if (count > 0) setAt((a) => Math.min(a, count - 1)) }, [count, setAt])
+  const go = useCallback((n: number) => setAt(() => Math.max(0, Math.min(count - 1, n))), [count, setAt])
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return
@@ -572,17 +672,32 @@ function Pages({ id, meta, version }: { id: string; meta: ArtifactDocMeta; versi
   // a free-form artifact: run in the sandbox frame, as the chat panel runs a page (components/FreeFormFrame.tsx)
   if (pages.free) return <FreeFormFrame key={`${id}:${version}`} free={pages.free} title={meta.title} confidential={meta.confidential} />
   if (!count) return <div className="flex h-full items-center justify-center p-6 text-center text-sm text-muted" data-testid="artifact-no-pages">{t('artifactDoc.noPreview')}</div>
-  const page = pages.pages[at]!
+  const page = pages.pages[Math.min(at, count - 1)]!
+  const mark = marks[at] ?? 0
   return (
     <div className="flex h-full flex-col">
       <div className={clsx('relative min-h-0 flex-1', pages.layout === 'fit' ? 'p-3 md:p-6' : '')}>
-        <PageFrame html={page.html} title={`${meta.title} · ${page.label}`} confidential={meta.confidential} fit={pages.layout === 'fit'} />
-        {pages.layout === 'fit' && count > 1 && <TapLayer at={at} count={count} go={go} />}
+        {/* the open comments of this page: a marker on the slide's corner (over the tap layer), a press opens them */}
+        <PageFrame html={page.html} title={`${meta.title} · ${page.label}`} confidential={meta.confidential} fit={pages.layout === 'fit'} over={
+          <>
+            {pages.layout === 'fit' && count > 1 && <TapLayer at={at} count={count} go={go} />}
+            {mark > 0 && (
+              <button type="button" onClick={onMarks} aria-label={t('artifactDoc.comments.marker', { n: mark })} className="absolute top-2 right-2 z-10 flex items-center gap-1 rounded-full border border-line-soft bg-surface px-2 py-1 text-xs font-medium text-ink shadow-pop hover:bg-hover max-md:min-h-11 md:top-3 md:right-3" data-testid="artifact-comment-marker">
+                <MessageSquare size={13} className="text-accent-text" aria-hidden /><span className="tabular-nums">{mark}</span>
+              </button>
+            )}
+          </>
+        } />
       </div>
       {count > 1 && (
         <div className="flex h-12 shrink-0 items-center justify-center gap-3 border-t border-line-soft bg-surface" data-testid="artifact-pager">
           <IconButton label={t('artifactDoc.prevPage')} disabled={at <= 0} onClick={() => go(at - 1)} data-testid="artifact-page-prev"><ChevronLeft size={18} aria-hidden /></IconButton>
           <span className="min-w-16 text-center text-sm tabular-nums text-muted" aria-live="polite" data-testid="artifact-page">{at + 1} / {count}</span>
+          {Object.keys(marks).length > 0 && (
+            <span className="flex items-center gap-0.5" aria-hidden data-testid="artifact-comment-dots">
+              {Array.from({ length: count }, (_, i) => <span key={i} className={clsx('size-1.5 rounded-full', marks[i] ? 'bg-accent' : 'bg-line-soft', i === at && 'ring-2 ring-accent/30')} />)}
+            </span>
+          )}
           <IconButton label={t('artifactDoc.nextPage')} disabled={at >= count - 1} onClick={() => go(at + 1)} data-testid="artifact-page-next"><ChevronRight size={18} aria-hidden /></IconButton>
         </div>
       )}
@@ -591,7 +706,7 @@ function Pages({ id, meta, version }: { id: string; meta: ArtifactDocMeta; versi
 }
 
 /** The page in the sandbox frame; its team pictures inlined as data: addresses with the viewer's own rights. */
-function PageFrame({ html, title, confidential, fit }: { html: string; title: string; confidential: boolean; fit: boolean }) {
+function PageFrame({ html, title, confidential, fit, over }: { html: string; title: string; confidential: boolean; fit: boolean; /** laid over the page (the tap layer, the comment marker) */ over?: ReactNode }) {
   const t = useT()
   const scripts = frameRunsScripts({ confidential, desktop: isDesktop() })
   const files = useFrameFiles(html, { folder: '', scripts: false })
@@ -604,11 +719,11 @@ function PageFrame({ html, title, confidential, fit }: { html: string; title: st
   if (fit) {
     return (
       <div className="grid h-full w-full place-items-center [container-type:size]" data-testid="artifact-page-frame">
-        <div className="overflow-hidden rounded-lg bg-white shadow-pop" style={{ width: 'min(100cqw, calc(100cqh * 16 / 9))', aspectRatio: '16 / 9' }}>{frame}</div>
+        <div className="relative overflow-hidden rounded-lg bg-white shadow-pop" style={{ width: 'min(100cqw, calc(100cqh * 16 / 9))', aspectRatio: '16 / 9' }}>{frame}{over}</div>
       </div>
     )
   }
-  return <div className="h-full w-full" data-testid="artifact-page-frame">{frame}</div>
+  return <div className="relative h-full w-full" data-testid="artifact-page-frame">{frame}{over}</div>
 }
 
 /** Over a slide: a swipe of 40px or more, or a click on the left or right third, turns the page. */
@@ -649,6 +764,7 @@ function HistoryList({ versions, latest, shown, canEdit, restoring, onShow, onRe
                 <span className={clsx('mt-0.5 inline-flex h-5 min-w-8 shrink-0 items-center justify-center rounded-md px-1 text-nano font-semibold tabular-nums', current ? 'bg-accent text-accent-ink' : 'bg-subtle text-muted')}>v{v.version}</span>
                 <span className="min-w-0 flex-1">
                   <span className="block text-row text-ink" data-testid="artifact-history-what">{historyWhat(v, t)}</span>
+                  {v.fromComment && <span className="block text-xs text-muted" data-testid="artifact-history-from-comment">{t('artifactDoc.comments.fromComment', { who: v.fromComment.name })}</span>}
                   <span className="block text-xs text-muted">
                     {formatRelative(v.createdAt, locale)}
                     {v.version === latest ? ` · ${t('artifactDoc.newest')}` : ''}

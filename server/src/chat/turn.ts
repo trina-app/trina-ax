@@ -187,7 +187,7 @@ import { skillDraftOf, skillDraftSystemPrompt, type SkillDraftScope } from '../o
 import { shareJudgeOf, shareJudgeSystemPrompt, type ShareJudgeScope } from '../skills/share-judge'
 import { proposeFromChat } from '../skills/suggestions'
 import { fileRankOf, fileRankSystemPrompt, type FileRankScope } from '../onboarding/file-rank'
-import { artifactEditSystemPrompt, editByChat, type EditRow } from '../artifacts/edit-session'
+import { artifactEditSystemPrompt, commentAuthorOf, editByChat, type EditRow } from '../artifacts/edit-session'
 import { isTeamIconMaterial, LOGO_LOOK, noteTeamIconSearch } from '../onboarding/site-icon-ai'
 import { shareMergeOf, shareMergeSystemPrompt, type ShareMergeScope } from '../skills/share-merge'
 import { backdateChat, DEMO_REPLAY_TOOL, demoReplayFor, runReplay } from '../demo/replay'
@@ -1865,7 +1865,7 @@ export class TurnExec {
       // 팀 파일's picks: its own instructions, the file names inside them as data (onboarding/file-rank.ts)
       if (this.fileRank) return fileRankSystemPrompt(this.fileRank, { history: input.history })
       // an artifact's edit session: its own instructions (artifacts/edit-session.ts), nothing of the team's or the creator's
-      if (this.artifactEdit) return artifactEditSystemPrompt(this.artifactEdit, { locale: spec.locale })
+      if (this.artifactEdit) return artifactEditSystemPrompt(this.artifactEdit, { locale: spec.locale, commentAuthor: commentAuthorOf(rt.db, this.artifactEdit) })
       if (fresh && sessionId) { try { recordListed(rt.db, spec.chatId, skills, sessionId) } catch (e) { rt.log.warn('skill list record failed', { err: e, turn: this.id }) } }
       return buildTurnPrompt(rt.files, input)
     }

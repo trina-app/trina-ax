@@ -38,6 +38,7 @@ import { CHAT_ANSWER_COALESCE_MS, CHAT_ANSWER_PUSH_DELAY_MS, CHAT_CARD_PUSH_DELA
 import { fileSharesOf } from '../files/shares'
 import { confidentialChat } from '../safe-ops/confidential'
 import { chatMessageNoticeOut } from '../chat/message-notices'
+import { artifactCommentNoticeOut } from '../artifacts/comment-notices'
 import { accessRequestsOf } from '../chat/access-requests'
 import { CHAT_THREAD_PUSH_DELAY_MS, chatThreadNoticeOut, threadSummaries } from '../chat/threads'
 
@@ -86,7 +87,7 @@ export type AccessRequestEvent = Extract<NotificationEventType, 'access.requeste
 const isAccessRequestEvent = (e: NotificationEventType): e is AccessRequestEvent => e === 'access.requested' || e === 'access.answered'
 /** A re-share within this long of a share still unread updates that notice in place (chatShared): no second push. */
 const SHARE_AGAIN_QUIET_MS = 10 * 60_000
-const tableOf = (e: NotificationEventType) => e === 'chat.answer_done' ? 'chat_answer_notices' : isSkillEvent(e) ? 'skill_notices' : isDevEnvEvent(e) ? 'dev_env_notices' : e === 'integration.request' ? 'integration_request_notices' : e === 'onboarding.ai_request' ? 'onboarding_notices' : e === 'team.joined' ? 'team_join_notices' : e === 'onboarding.first_run' ? 'onboarding_goal_notices' : isRoomEvent(e) ? 'room_notices' : e === 'account.deletion_request' ? 'account_deletion_notices' : e === 'account.deletion_due' ? 'account_deletion_due_notices' : isTemplateEvent(e) ? 'integration_template_notices' : e === 'drive.share_reconnect' ? 'drive_share_notices' : e === 'skills.merge_waiting' ? 'skill_merge_notices' : e === 'credential.change' ? 'credential_change_notices' : isHandoverEvent(e) ? 'handover_notices' : e === 'project.joined' ? 'project_notices' : e === 'chat.shared' ? 'chat_share_notices' : e === 'service.closed' ? 'service_request_closed_notices' : e === 'files.stored_key' ? 'stored_key_file_notices' : isServiceRequestEvent(e) ? 'service_request_notices' : e === 'account.reset_link' ? 'reset_link_notices' : e === 'account.google_connected' ? 'google_connect_notices' : isHostingEvent(e) ? 'hosting_notices' : e === 'engine.start_failed' ? 'engine_start_notices' : e === 'storage.filling' || e === 'storage.cleanup' ? 'storage_notices' : e === 'room_app.paused' ? 'room_app_notices' : e === 'room_app.leaver' ? 'room_app_leaver_notices' : isFileShareEvent(e) ? 'file_share_notices' : isAccessRequestEvent(e) ? 'access_request_notices' : e === 'chat.thread_reply' ? 'chat_thread_notices' : e === 'chat.lost' ? 'chat_lost_notices' : e === 'chat.left' ? 'chat_left_notices' : e === 'group.deleted' ? 'group_notices' : e === 'room.added' ? 'room_added_notices' : 'notification_inbox'
+const tableOf = (e: NotificationEventType) => e === 'chat.answer_done' ? 'chat_answer_notices' : isSkillEvent(e) ? 'skill_notices' : isDevEnvEvent(e) ? 'dev_env_notices' : e === 'integration.request' ? 'integration_request_notices' : e === 'onboarding.ai_request' ? 'onboarding_notices' : e === 'team.joined' ? 'team_join_notices' : e === 'onboarding.first_run' ? 'onboarding_goal_notices' : isRoomEvent(e) ? 'room_notices' : e === 'account.deletion_request' ? 'account_deletion_notices' : e === 'account.deletion_due' ? 'account_deletion_due_notices' : isTemplateEvent(e) ? 'integration_template_notices' : e === 'drive.share_reconnect' ? 'drive_share_notices' : e === 'skills.merge_waiting' ? 'skill_merge_notices' : e === 'credential.change' ? 'credential_change_notices' : isHandoverEvent(e) ? 'handover_notices' : e === 'project.joined' ? 'project_notices' : e === 'chat.shared' ? 'chat_share_notices' : e === 'service.closed' ? 'service_request_closed_notices' : e === 'files.stored_key' ? 'stored_key_file_notices' : isServiceRequestEvent(e) ? 'service_request_notices' : e === 'account.reset_link' ? 'reset_link_notices' : e === 'account.google_connected' ? 'google_connect_notices' : isHostingEvent(e) ? 'hosting_notices' : e === 'engine.start_failed' ? 'engine_start_notices' : e === 'storage.filling' || e === 'storage.cleanup' ? 'storage_notices' : e === 'room_app.paused' ? 'room_app_notices' : e === 'room_app.leaver' ? 'room_app_leaver_notices' : isFileShareEvent(e) ? 'file_share_notices' : isAccessRequestEvent(e) ? 'access_request_notices' : e === 'chat.thread_reply' ? 'chat_thread_notices' : e === 'chat.lost' ? 'chat_lost_notices' : e === 'chat.left' ? 'chat_left_notices' : e === 'group.deleted' ? 'group_notices' : e === 'room.added' ? 'room_added_notices' : e === 'artifact.comment_mention' ? 'artifact_comment_notices' : 'notification_inbox'
 /** One inbox over the tables: skill notices (migration 211, R2-SKILL-12), dev environment notices (migration 219),
  * requests to connect a service (migration 220), a member's request for an AI connection (migration 231), joins
  * through the team invite link (migration 111), a member's first run of a team skill during the 7-day team goal
@@ -101,7 +102,7 @@ const tableOf = (e: NotificationEventType) => e === 'chat.answer_done' ? 'chat_a
  * that could not start on this server (migration 127), the team's disk filling up (migration 702), and an
  * app in a room that paused for the day (migration 299) and someone who left who still knows an app's address (migration 352)
  * have their own tables, because notification_inbox has a fixed event_type CHECK list and tables are never rebuilt. */
-export const NOTICE_TABLES = ['notification_inbox', 'skill_notices', 'dev_env_notices', 'integration_request_notices', 'onboarding_notices', 'team_join_notices', 'onboarding_goal_notices', 'room_notices', 'account_deletion_notices', 'account_deletion_due_notices', 'integration_template_notices', 'drive_share_notices', 'skill_merge_notices', 'credential_change_notices', 'handover_notices', 'project_notices', 'service_request_notices', 'service_request_closed_notices', 'stored_key_file_notices', 'reset_link_notices', 'hosting_notices', 'engine_start_notices', 'storage_notices', 'room_app_notices', 'room_app_leaver_notices', 'chat_answer_notices', 'chat_share_notices', 'file_share_notices', 'chat_thread_notices', 'access_request_notices', 'chat_lost_notices', 'chat_left_notices', 'google_connect_notices', 'group_notices', 'room_added_notices'] as const
+export const NOTICE_TABLES = ['notification_inbox', 'skill_notices', 'dev_env_notices', 'integration_request_notices', 'onboarding_notices', 'team_join_notices', 'onboarding_goal_notices', 'room_notices', 'account_deletion_notices', 'account_deletion_due_notices', 'integration_template_notices', 'drive_share_notices', 'skill_merge_notices', 'credential_change_notices', 'handover_notices', 'project_notices', 'service_request_notices', 'service_request_closed_notices', 'stored_key_file_notices', 'reset_link_notices', 'hosting_notices', 'engine_start_notices', 'storage_notices', 'room_app_notices', 'room_app_leaver_notices', 'chat_answer_notices', 'chat_share_notices', 'file_share_notices', 'chat_thread_notices', 'access_request_notices', 'chat_lost_notices', 'chat_left_notices', 'google_connect_notices', 'group_notices', 'room_added_notices', 'artifact_comment_notices'] as const
 const union = (tables: readonly string[]) => `(${tables.map((t) => `SELECT id,user_id,event_type,source_id,created_at,read_at,suppressed FROM ${t}`).join(' UNION ALL ')})`
 /** A person's message in a chat shared with people (chat_message_notices, migration 436; chat/message-notices.ts; a
  * project's shared chat has none, docs/decisions/20261126-project-chat-mention-only.md): read by id (what a push opens) like every notice, never listed, counted or marked read in
@@ -347,6 +348,21 @@ export class Notifications {
     if (!this.active(userId) || createdAt < this.cutoff()) return
     const r = this.ctx.db.query(`INSERT INTO room_added_notices(id,user_id,event_type,source_id,room_id,created_at,suppressed) VALUES(?,?,'room.added',?,?,?,0)
       ON CONFLICT(user_id,event_type,source_id) DO NOTHING`).run(newId(), userId, lineId, roomId, createdAt)
+    if (r.changes) this.signal(userId)
+  }
+  /** Someone mentioned this person in a comment on an artifact they can open (artifacts/comments.ts; migration 376). One
+   * Activity line, shown always and never pushed; title, who and link are read when the notice is read. */
+  artifactCommentMention(userId: string, commentId: string, docId: string) {
+    if (!this.active(userId)) return
+    const r = this.ctx.db.query(`INSERT INTO artifact_comment_notices(id,user_id,event_type,source_id,doc_id,created_at,suppressed) VALUES(?,?,'artifact.comment_mention',?,?,?,0)
+      ON CONFLICT(user_id,event_type,source_id) DO NOTHING`).run(newId(), userId, commentId, docId, new Date().toISOString())
+    if (r.changes) this.signal(userId)
+  }
+  /** The person opened the artifact's comments: its mention lines are read. */
+  artifactCommentsSeen(userId: string, docId: string) {
+    // nothing unread (the usual case on every look at the comments): no write
+    if (!this.ctx.db.query('SELECT 1 FROM artifact_comment_notices WHERE user_id=? AND doc_id=? AND read_at IS NULL LIMIT 1').get(userId, docId)) return
+    const r = this.ctx.db.query('UPDATE artifact_comment_notices SET read_at=? WHERE user_id=? AND doc_id=? AND read_at IS NULL').run(new Date().toISOString(), userId, docId)
     if (r.changes) this.signal(userId)
   }
   /** The person opened the room (rooms/service.ts read): its "added you" line has nothing more to say. */
@@ -952,6 +968,7 @@ export class Notifications {
         groupDeleted: { name: typeof d.name === 'string' ? d.name : null, folder, by: by?.name ?? null } }
     }
     // who started to see a project, and the project while the reader still sees it (its contents' rule, canSeeProject)
+    if (row.event_type === 'artifact.comment_mention') return artifactCommentNoticeOut(this.ctx, row)
     // added to a group chat: who did, and the chat while I am still in it (its own name; none: the app names it after its people)
     if (row.event_type === 'room.added') {
       const db = this.ctx.db

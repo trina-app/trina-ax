@@ -28,6 +28,7 @@ const FIELDS: Record<string, string> = {
   'components/composer/ComposerField.tsx': 'THE message box field (every box: ComposerShell)',
   'components/artifacts/SaveTemplateDialog.tsx': "a team template's description when it is saved from an artifact",
   'pages/admin/BrandTemplates.tsx': "a team template's description (Admin › Brand › Templates)",
+  'components/ArtifactComments.tsx': "an artifact's comment or reply in its viewer (with @mentions, ⌘/Ctrl+Enter posts)",
   'components/ArtifactEditBox.tsx': "an artifact's change request in its viewer (⌘/Ctrl+Enter sends; Enter is a new line)",
   'components/TokenTextarea.tsx': 'the mention field itself (used through ComposerField)',
   'components/chat/AskCard.tsx': "an ask card's own answer field",

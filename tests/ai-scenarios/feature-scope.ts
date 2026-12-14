@@ -55,6 +55,7 @@ export const FEATURE_SCOPE: Record<string, Scope> = {
   'chat.artifact-docs-edit': { reach: 'explains' },
   // the AI fills a published team template like a built-in one (artifact_doc); saving one is the viewer's button
   'chat.artifact-docs-templates': { reach: 'explains' },
+  'chat.artifact-docs-comments': { reach: 'explains' },
   'chat.artifacts-drive': { reach: 'acts', tools: ['artifact_doc'] },
   'chat.decks': { reach: 'acts', tools: ['intro_deck', 'make_file'] },
   'chat.promo-video': { reach: 'acts', tools: ['promo_video', 'generate_video'] },
