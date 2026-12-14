@@ -137,3 +137,24 @@ test('team templates come first under "Our team"; a press answers with the team 
     await m.unmount()
   }
 })
+
+test('with templateBrand: a line names the brand it will be drawn with, and each preview has a band in its colours', async () => {
+  const brand = { source: 'project' as const, brand: '#7a1fa2', brand2: '#f2b705', paper: '#ffffff', ink: '#111111', font: 'Pretendard' }
+  const m = await mount(<AskCard req={{ request: picker({ templateBrand: brand }) }} onAnswer={async () => {}} />)
+  try {
+    const line = m.find('template-brand')
+    expect(line?.getAttribute('data-source')).toBe('project')
+    expect(line?.textContent).toContain("Drawn with this project's brand")
+    expect(m.container.querySelectorAll('[data-testid="template-preview-brand"]').length).toBe(2)
+  } finally {
+    await m.unmount()
+  }
+  // none saved: no line, no band
+  const n = await mount(<AskCard req={{ request: picker() }} onAnswer={async () => {}} />)
+  try {
+    expect(n.find('template-brand')).toBeNull()
+    expect(n.container.querySelectorAll('[data-testid="template-preview-brand"]').length).toBe(0)
+  } finally {
+    await n.unmount()
+  }
+})

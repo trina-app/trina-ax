@@ -32,7 +32,7 @@ import { pageHtml } from './engine/html'
 import { exportArtifactDoc, exportFormats } from './export'
 import type { PageContent, SlidesContent } from './model'
 import { brandVars, pageForReader } from './page'
-import { brandState } from '../admin/brand'
+import { resolveBrand, resolveProjectBrand, tokensOf, type ResolvedBrand } from './project-brand'
 import { docRow, latestOf, openDoc, requestVisible, saveVersion, versionKept, versionsOf, type Opened } from './store'
 import { copyChecked, restoreChecked } from './tool'
 import { maskPictures, validateArtifact } from './validate'
@@ -138,9 +138,12 @@ export function artifactDocPages(ctx: AppContext, userId: string, id: string, ve
   // through a grant: a picture the reader cannot open themselves is drawn from a placeholder, so no path of the owner's
   // folders reaches the page (the frame fails closed either way; review of #1323)
   const content = t && o.via === 'grant' ? maskPictures(t, o.file.content, (p) => readable(ctx, userId, p)) : o.file.content
+  // the brand of where the file is now (project-brand.ts: the project's own kit, else the team's), applied as it is drawn
+  const brand = resolveBrand(ctx, o.doc.path)
+  const tokens = tokensOf(brand)
   if (t?.engine && o.file.kind === 'slides') {
-    const out = t.engine.layout(content as SlidesContent)
-    return { version: o.version, layout: 'fit', pages: out.slides.map((s) => ({ label: s.label, html: pageHtml(s, { fontCss: DECK_FONT_CSS, lang, title: o.file.title }) })) }
+    const out = t.engine.layout(content as SlidesContent, tokens ? { tokens } : undefined)
+    return { version: o.version, layout: 'fit', pages: out.slides.map((s) => ({ label: s.label, html: pageHtml(s, { fontCss: DECK_FONT_CSS, lang, title: o.file.title, ...(out.font ? { font: out.font } : {}) }) })) }
   }
   // a free-form page: its source for the sandbox frame (the web builds the frame's document, as the chat panel does);
   // through a grant too, since this route is the viewer (raw download through the share stays refused)
@@ -148,19 +151,16 @@ export function artifactDocPages(ctx: AppContext, userId: string, id: string, ve
     // through a grant: every team path in the source the reader cannot open is masked (page.ts maskPageSource), so the
     // viewer, its Download and the frame never carry a name from the owner's folders (review of #1327)
     const c = o.via === 'grant' ? pageForReader(ctx, ctx.files.principal(userId), o.file.content as PageContent) : (o.file.content as PageContent)
-    return { version: o.version, layout: 'scroll', pages: [], free: { type: c.type, source: c.source, language: c.language ?? null, brand: pageBrand(ctx) } }
+    return { version: o.version, layout: 'scroll', pages: [], free: { type: c.type, source: c.source, language: c.language ?? null, brand: pageBrand(brand) } }
   }
-  if (t?.print) return { version: o.version, layout: 'scroll', pages: [{ label: o.file.title, html: t.print.html(content, { lang, title: o.file.title, fontCss: DECK_FONT_CSS }) }] }
+  if (t?.print) return { version: o.version, layout: 'scroll', pages: [{ label: o.file.title, html: t.print.html(content, { ...(tokens ? { tokens } : {}), lang, title: o.file.title, fontCss: DECK_FONT_CSS }) }] }
   return { version: o.version, layout: o.file.kind === 'slides' ? 'fit' : 'scroll', pages: [] }
 }
 
-/** The saved brand kit's base for a free-form page (page.ts brandVars); none while no kit is saved (the page keeps its
- * own look, nothing is guessed from the company profile here). */
-function pageBrand(ctx: AppContext): Record<string, string> {
-  try {
-    const st = brandState(ctx.db, () => ({ profileColors: [], companyName: '', teamName: '', teamIcon: false }))
-    return st.saved ? brandVars(st.fields) : {}
-  } catch { return {} }
+/** The resolved brand kit's base for a free-form page (page.ts brandVars): the project's own kit, else the team's saved
+ * one; none while neither is saved (the page keeps its own look, nothing is guessed from the company profile here). */
+function pageBrand(b: ResolvedBrand): Record<string, string> {
+  try { return b.fields ? brandVars(b.fields) : {} } catch { return {} }
 }
 
 /** a team path the person can read by the folder rules (a picture of a shared artifact) */
@@ -510,10 +510,12 @@ export function previewTeamTemplate(ctx: AppContext, userId: string, id: string,
   let sourceDocId: string | null = null
   if (ver.source_doc_id) { try { openDoc(ctx, ctxOf(ctx, userId), ver.source_doc_id, undefined, { grants: true }); sourceDocId = ver.source_doc_id } catch {} }
   const title = row.name
+  // Admin › Brand › Templates is the team's: drawn with the team's kit (a project's own kit applies in that project)
+  const tokens = tokensOf(resolveProjectBrand(ctx, null))
   if (t.engine && t.kind === 'slides') {
-    const out = t.engine.layout(content as SlidesContent)
-    return { version: row.version, layout: 'fit', pages: out.slides.map((s) => ({ label: s.label, html: pageHtml(s, { fontCss: DECK_FONT_CSS, lang, title }) })), sourceDocId }
+    const out = t.engine.layout(content as SlidesContent, tokens ? { tokens } : undefined)
+    return { version: row.version, layout: 'fit', pages: out.slides.map((s) => ({ label: s.label, html: pageHtml(s, { fontCss: DECK_FONT_CSS, lang, title, ...(out.font ? { font: out.font } : {}) }) })), sourceDocId }
   }
-  if (t.print) return { version: row.version, layout: 'scroll', pages: [{ label: title, html: t.print.html(content, { lang, title, fontCss: DECK_FONT_CSS }) }], sourceDocId }
+  if (t.print) return { version: row.version, layout: 'scroll', pages: [{ label: title, html: t.print.html(content, { ...(tokens ? { tokens } : {}), lang, title, fontCss: DECK_FONT_CSS }) }], sourceDocId }
   return { version: row.version, layout: t.kind === 'slides' ? 'fit' : 'scroll', pages: [], sourceDocId }
 }

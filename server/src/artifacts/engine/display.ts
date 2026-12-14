@@ -180,8 +180,8 @@ export interface Rendered {
   /** the deck's type family (artifacts PR 4: the brand kit's font); absent: Pretendard, as the intro deck always was */
   font?: DeckFont
 }
-/** A brand kit font (shared/src/brand-tokens.ts BRAND_FONTS). Lines are always measured with Pretendard (text.ts)
- * with 10 % to spare, which the other two faces fit in. */
+/** A brand kit font (shared/src/brand-tokens.ts BRAND_FONTS). Lines are measured with Pretendard's widths (text.ts)
+ * with 10 % to spare, times the face's factor for a wider one (text.ts measuredIn, FONT_WIDTH: Noto Serif KR). */
 export type DeckFont = 'pretendard' | 'noto-serif-kr' | 'malgun-gothic'
 
 // ── pictures ───────────────────────────────────────────────────────────────────────────────────────────────────

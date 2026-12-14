@@ -7,7 +7,11 @@
 // measured with the bundled Pretendard's widths (promo-video/metrics.ts) and must fit its box with 10 % to spare, so it
 // still fits on one line when PowerPoint, Keynote or Google Slides set it in a substitute font (Noto Sans KR's Hangul
 // is 6.5 % wider). A text too long steps down one size at most, then it is a problem for the AI.
+// A deck drawn in a wider brand kit face is measured inside measuredIn(font, …): every width is Pretendard's times the
+// face's factor (FONT_WIDTH), so the fitter wraps or steps down for it (one step more: the role's smallest size over
+// the factor) and the 10 % stays for a substitute.
 import { textWidth } from '../../promo-video/metrics'
+import type { DeckFont } from './display'
 
 export type Weight = 400 | 700 | 800
 export interface Role { size: number; min: number; weight: Weight; tracking: number; lh: number }
@@ -34,7 +38,21 @@ const hasLatinOnly = (s: string) => !/[\p{Script=Hangul}\p{Script=Han}\p{Script=
 /** Labels and eyebrows in Latin script are set in capitals; Hangul has none. */
 export const labelCase = (s: string) => (hasLatinOnly(s) ? s.toUpperCase() : s)
 
-export const width = (s: string, size: number, weight: Weight, tracking: number) => textWidth(s, size, weight, tracking)
+/** How much wider than Pretendard a brand kit face sets text (the widest of its Hangul, the bulk of a Korean deck):
+ * Noto Serif KR's syllables are 966/1000 em (some 1000) against Pretendard's 864, measured from NotoSerifKR's advance
+ * widths, rounded up. Malgun Gothic is only drawn where it is installed (else Pretendard's chain): not measured, 1. */
+export const FONT_WIDTH: Record<DeckFont, number> = { pretendard: 1, 'noto-serif-kr': 1.13, 'malgun-gothic': 1 }
+
+let factor = 1
+/** Run a layout with every width measured for `font` (FONT_WIDTH); layouts are synchronous, so the factor never leaks
+ * into another deck. */
+export function measuredIn<T>(font: DeckFont | undefined, run: () => T): T {
+  const before = factor
+  factor = FONT_WIDTH[font ?? 'pretendard'] ?? 1
+  try { return run() } finally { factor = before }
+}
+
+export const width = (s: string, size: number, weight: Weight, tracking: number) => textWidth(s, size, weight, tracking) * factor
 
 /** "*key phrase* rest" → the plain text and, per character, whether it is the accent; whitespace made single. */
 export function marked(raw: string): { text: string; accent: boolean[] } {
@@ -159,7 +177,10 @@ export function fitText(raw: string, role: Role, boxW: number, maxLines: number,
   })
   const ps = paras.filter((p) => p.length)
   if (!ps.length) return null
-  const sizes = o.size ? [o.size] : o.notch === false ? [role.size] : [role.size, role.min].filter((v, i, a) => a.indexOf(v) === i)
+  // a wider face (measuredIn) gets one more step: the smallest size where it is as wide as Pretendard at the role's
+  // smallest, so a text that fits Pretendard keeps its lines in the serif face rather than running out of its box
+  const wider = factor > 1 && !o.size && o.notch !== false ? [Math.floor(role.min / factor)] : []
+  const sizes = o.size ? [o.size] : o.notch === false ? [role.size] : [role.size, role.min, ...wider].filter((v, i, a) => a.indexOf(v) === i)
   for (const size of sizes) {
     const w = (str: string) => width(str, size, role.weight, role.tracking)
     const max = boxW / SLACK
@@ -202,7 +223,7 @@ export function fitText(raw: string, role: Role, boxW: number, maxLines: number,
 
 /** About how many Korean characters a line of `boxW` holds at a role's smallest size (for the problems' wording). */
 export function perLine(role: Role, boxW: number): number {
-  return Math.max(1, Math.floor(boxW / SLACK / ((0.864 + role.tracking) * role.min)))
+  return Math.max(1, Math.floor(boxW / SLACK / ((0.864 + role.tracking) * role.min * factor)))
 }
 
 /** CSS half-leading: the baseline's distance from the top of a line box of height `lh` (Pretendard: ascent 0.952 em,

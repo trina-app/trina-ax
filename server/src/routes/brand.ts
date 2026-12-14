@@ -19,7 +19,7 @@ import {
 } from '../admin/brand'
 
 /** What the prefill reads, as the caller may read it (the company profile follows the skills/ folder's rules). */
-function sourcesFor(ctx: AppContext, userId: string): PrefillSources {
+export function sourcesFor(ctx: AppContext, userId: string): PrefillSources {
   let profile: ReturnType<typeof readCompanyProfile> = null
   try { profile = readCompanyProfile(ctx.files, ctx.files.principal(userId)) } catch { profile = null }
   return {
@@ -32,7 +32,7 @@ function sourcesFor(ctx: AppContext, userId: string): PrefillSources {
 
 /** The converters' browser draws an SVG logo (onboarding/svg-raster.ts): 'unavailable' without one, 'busy' when every
  * print slot is taken. A wide wordmark is drawn larger, so its short side still reaches the logo's minimum. */
-const drawSvg: SvgDrawer = async (svg) => {
+export const drawSvg: SvgDrawer = async (svg) => {
   if (htmlPdfUnavailable()) return 'unavailable'
   const aspect = svgAspect(Buffer.from(svg).toString('utf8')) ?? 1
   let busy = false

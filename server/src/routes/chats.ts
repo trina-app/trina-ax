@@ -91,6 +91,7 @@ import { chatRootOf, writeChatFolderRules } from '../sync/chat-folder'
 import { syncOf } from '../sync/service'
 import { sentTyped, typedAfterEdit, typedRowOf } from '../chat/typed-text'
 import { isManager } from '../policy/access'
+import { dropProjectLogoFolder } from '../artifacts/project-brand'
 
 /** The sender's device time zone for the turn (TurnSpec.timeZone, QA TC-4549), by its canonical IANA name: a name this
  * server does not know, or an offset, is dropped (the team's zone is used), never a refusal (an older browser's list
@@ -1636,6 +1637,8 @@ export const chatsRoutes: RouteModule = {
           ctx.db.query('DELETE FROM projects WHERE id = ?').run(r.id)
           audit(ctx.db, { actor: auth.user.id, action: 'project.delete', target: r.id, detail: null })
         })()
+        // its own brand kit's row went by cascade: its logo folder goes too (artifacts/project-brand.ts)
+        dropProjectLogoFolder(ctx.config.dataDir, r.id)
         // its synced folders' rows went by cascade: their hidden repos and state caches go too
         sweepSyncOrphans(ctx)
         // and the other linked folders gone for good (folders rows removed elsewhere), under their projects' locks

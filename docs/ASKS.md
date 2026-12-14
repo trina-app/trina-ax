@@ -302,6 +302,7 @@ step the person starts; scheduled runs never reach them. "hidden for guests" mea
 | `ui.admin.folderSharing.removeLinks` | `web/src/pages/admin/FolderSharing.tsx:769` | An opt-in box to remove link holders too. | Remove those links too / 그 링크도 없애기 | checkbox | none | n/a | n/a | admin only | other:access | OK |
 | `ui.admin.groups.delete` | `web/src/pages/admin/Groups.tsx:50` | Delete a group. | Delete the group "{name}"? / "{name}" 부서를 삭제할까요? | Delete / Cancel | none | n/a | n/a | admin only | irreversible | OK |
 | `ui.admin.brandTemplates.delete` | `web/src/pages/admin/BrandTemplates.tsx:49` | Delete a team template (Admin › Brand › Templates). Artifacts made from it keep working. | Delete "{name}"? / "{name}" 템플릿을 삭제할까요? (`teamTemplates.admin.deleteTitle`) | Delete / Cancel | none | n/a | n/a | admin only | irreversible | OK |
+| `ui.project.brand.useTeam` | `web/src/pages/ProjectBrand.tsx:73` | A project's brand page: back to the team brand while the project has its own. Its own kit and logo are removed. | Use the team brand? (`projectBrand.useTeam`, `projectBrand.backConfirm`) / 팀 브랜드로 돌아갈까요? | Use the team brand / Cancel | none | n/a | n/a | the project's creator or an admin | the kit can be set again; its uploaded logo is removed | OK |
 | `ui.admin.originKept` | `web/src/pages/admin/originKept.tsx:32` | A group change where people keep folder access by name: the save goes with a notice; its Show opens this list (view, with Remove now). | Some people keep access by name / 이름으로 추가된 사람은 계속 열 수 있습니다 | Save / Cancel | none | n/a | n/a | admin only | other:info | OK |
 | `ui.admin.members.revokeTeamLink` | `web/src/pages/admin/Members.tsx:153` | Turn off the team invite link. | Turn off the invite link? / 초대 링크를 끌까요? | Turn link off / Cancel | none | n/a | n/a | admin only | irreversible | OK |
 | `ui.admin.members.resetLink` | `web/src/pages/admin/Members.tsx:183` | Create a password reset link for a member. | Create a password reset link for {name}? | Create link / Cancel | none | n/a | n/a | admin only | security | OK |
@@ -600,6 +601,7 @@ lines than the row fails the test; fewer passes.
 | `web/src/pages/ArtifactView.tsx` | 1 | `ui.artifact.directEdit.leave` |
 | `web/src/pages/BrowserSettings.tsx` | 3 | `ui.settings.browser.allowAll`, `ui.settings.browser.clearSites` |
 | `web/src/pages/Files.tsx` | 14 | `ui.files.bulkMove.narrow`, `ui.files.bulkMove.widen`, `ui.files.bulkShare`, `ui.files.uploadClash`, `ui.files.move.widen`, `ui.files.move.narrow`, `ui.files.share`, `ui.files.trashUndo.widen`, `ui.files.restoreVersion`, `ui.files.restoreVersion.widen`, `ui.files.trash.restore.widen` |
+| `web/src/pages/ProjectBrand.tsx` | 1 | `ui.project.brand.useTeam` |
 | `web/src/pages/Projects.tsx` | 1 | `not-an-ask` |
 | `web/src/pages/SentFiles.tsx` | 2 | `ui.sentFiles.delete` |
 | `web/src/pages/Settings.tsx` | 5 | `ui.settings.profile.emailReauth`, `ui.settings.security.signOutDevice`, `ui.settings.security.signOutOthers`, `ui.settings.memory.clear`, `ui.settings.memory.forget` |
