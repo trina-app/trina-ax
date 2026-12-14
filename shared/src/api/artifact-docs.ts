@@ -42,6 +42,10 @@ export const ArtifactDocMeta = z.object({
   sourceChatId: z.string().nullable(),
   /** what this server can build for it now (Download ▾): empty when none (no renderer for the template yet) */
   exports: z.array(ArtifactDocExport),
+  /** "템플릿으로 저장" (team templates, decision 20261214-artifacts-team-templates): 'publish' for an owner or admin with
+   * edit on it, 'propose' (a draft an admin publishes) for a member with edit; null when it cannot be one (no edit, a
+   * guest, confidential, a free-form page, changed outside the app). Absent: an older server */
+  saveAsTemplate: z.enum(['publish', 'propose']).nullable().optional(),
   createdAt: IsoTime,
   updatedAt: IsoTime,
 })
