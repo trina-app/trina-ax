@@ -41,6 +41,28 @@ test('the picker shows a card per template with its preview, kind and layouts', 
   }
 })
 
+test('every layout shows a word, never its key; a layout the app has no word for is left out (QA 12-14)', async () => {
+  const req = picker({
+    options: [{ label: 'KPI · data', value: 'S2' }, { label: 'Ours', value: 'team:1' }, { label: 'Without a template (free-form)', value: 'free' }],
+    templates: [
+      { id: 'S2', kind: 'slides', name: 'KPI · data', layouts: ['cover', 'big-number', 'chart', 'table', 'comparison', 'closing'] },
+      { id: 'team:1', kind: 'dashboard', name: 'Ours', layouts: ['kpi', 'burndown', 'tasks', 'milestones', 'some-new-layout'], team: true },
+    ],
+  })
+  const m = await mount(<AskCard req={{ request: req }} onAnswer={async () => {}} />)
+  try {
+    const s2 = m.container.querySelector('[data-value="S2"]')!
+    expect(s2.textContent).toContain('Slides · Cover · Big number · Chart · Table +2')
+    expect(s2.getAttribute('title')).toBe('Cover · Big number · Chart · Table · Comparison · Closing')
+    const team = m.container.querySelector('[data-value="team:1"]')!
+    expect(team.getAttribute('title')).toBe('KPI · Work left · Tasks · Milestones')
+    expect(m.container.textContent).not.toContain('big-number')
+    expect(m.container.textContent).not.toContain('some-new-layout')
+  } finally {
+    await m.unmount()
+  }
+})
+
 test('a press on a template answers with its id', async () => {
   const answers: unknown[] = []
   const m = await mount(<AskCard req={{ request: picker() }} onAnswer={async (_id, body) => void answers.push(body)} />)

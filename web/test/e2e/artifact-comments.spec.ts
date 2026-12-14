@@ -44,6 +44,21 @@ test('two people comment, one mentions the other, and an editor applies a commen
   await expect(page.getByTestId('artifact-comments-empty')).toBeVisible()
   await expect(page.getByTestId('artifact-comment-anchor')).toContainText('2')
   await page.getByTestId('artifact-comment-block').selectOption({ index: 1 })
+  // the block's own words, never its field name (QA 12-14: "title · …")
+  const blockWords = (await page.getByTestId('artifact-comment-block').locator('option').nth(1).textContent())!.trim()
+  expect(blockWords.length).toBeGreaterThan(0)
+  expect(blockWords).not.toMatch(/^title\b/)
+
+  // the mention list: Dana (it is not shared with her) comes after Bob, dimmed, "아직 공유 안 됨"
+  await page.getByTestId('artifact-comment-input').pressSequentially('@')
+  const options = page.getByTestId('mention-option')
+  await expect(options.filter({ hasText: 'Dana' })).toHaveAttribute('data-muted', '')
+  await expect(options.filter({ hasText: 'Dana' }).getByTestId('mention-option-muted')).toHaveText('아직 공유 안 됨')
+  await expect(options.filter({ hasText: 'Bob' })).not.toHaveAttribute('data-muted', '')
+  const names = (await options.allTextContents()).map((x) => (x.includes('Dana') ? 'Dana' : x.includes('Bob') ? 'Bob' : 'other'))
+  expect(names.indexOf('Bob')).toBeLessThan(names.indexOf('Dana'))
+  await shot(page, 'comments-mention-not-shared')
+  await page.getByTestId('artifact-comment-input').fill('')
 
   // Dana cannot open it: refused, nothing saved, with Share
   await mention(page, 'Dana')
@@ -60,7 +75,8 @@ test('two people comment, one mentions the other, and an editor applies a commen
   await page.getByTestId('artifact-comment-send').click()
   await expect(page.getByTestId('artifact-comment')).toHaveCount(1)
   await expect(page.getByTestId('artifact-comment-no-access')).toHaveCount(0)
-  await expect(page.getByTestId('artifact-comment-where').first()).toContainText('title')
+  await expect(page.getByTestId('artifact-comment-where').first()).toContainText(blockWords)
+  await expect(page.getByTestId('artifact-comment-where').first()).not.toContainText('title ·')
   await expect(page.getByTestId('artifact-comment-marker')).toHaveText('1')
   await expect(page.getByTestId('artifact-comments-count')).toHaveText('1')
   await shot(page, 'comments-computer')
@@ -89,6 +105,8 @@ test('two people comment, one mentions the other, and an editor applies a commen
   await bob.getByTestId('artifact-side-comments').click()
   await expect(theirs.getByTestId('artifact-comment-applied')).toHaveAttribute('data-status', 'done', { timeout: 20_000 })
   await shot(bob, 'comments-applied')
+  // applied once: "AI에게 반영 요청" is gone from it (the server refuses a second one too)
+  await expect(theirs.getByTestId('artifact-comment-apply')).toHaveCount(0)
   // made on v1: the comment says so now
   await expect(theirs.getByTestId('artifact-comment-older')).toContainText('v1')
   // Bob resolves it

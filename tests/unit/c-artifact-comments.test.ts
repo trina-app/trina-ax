@@ -7,7 +7,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { createDoc, saveVersion } from '../../server/src/artifacts/store'
-import { resetArtifactCommentLimits, applyRequest } from '../../server/src/artifacts/comments'
+import { resetArtifactCommentLimits, applyRequest, shownLabel } from '../../server/src/artifacts/comments'
 import { artifactEditSystemPrompt, editRow, stopEditTimer } from '../../server/src/artifacts/edit-session'
 import { runArtifactDoc } from '../../server/src/artifacts/tool'
 import { componentC } from '../../server/src/team-files/component'
@@ -61,7 +61,10 @@ describe('who reads and posts', () => {
     const a = await post('erin', own, { body: 'The title is too long', slot: 'slides/0/slots/title' })
     expect(a.status).toBe(200)
     expect(a.body.comment).toMatchObject({ version: 1, page: 0, slot: 'slides/0/slots/title', mine: true, canResolve: true, canDelete: true, author: { id: 'erin' } })
-    expect(a.body.comment.slotLabel).toStartWith('title · ')
+    // the block's own words, never its field name (QA 12-14: "title · …")
+    expect(a.body.comment.slotLabel).toBe('Q4 2026 sales review')
+    // stored as before (field · words), so rows saved before this read the same way
+    expect((h.ctx.db.query('SELECT slot_label FROM artifact_comments WHERE id = ?').get(a.body.comment.id) as { slot_label: string }).slot_label).toBe('title · Q4 2026 sales review')
     const b = await post('bob', own, { body: 'Agreed', page: 1 })
     expect(b.status).toBe(200)
     const asErin = await list('erin', own)
@@ -75,6 +78,17 @@ describe('who reads and posts', () => {
     expect(asBob.body.items[0]).toMatchObject({ canResolve: true, canDelete: true, mine: false })
     // the blocks of the version: every slide's slots, never a picture's path
     expect(asBob.body.blocks.some((x: any) => x.page === 0 && x.slot === 'slides/0/slots/title')).toBe(true)
+    // each block's label is its words only: no field name in front
+    expect(asBob.body.blocks.find((x: any) => x.slot === 'slides/0/slots/subtitle')?.label).toBe('Sales team · week 2 of December')
+    for (const x of asBob.body.blocks) expect(x.label).not.toMatch(/^(title|subtitle|points) · /)
+  })
+
+  test('shownLabel: the words after the field name; a field alone is no words', () => {
+    expect(shownLabel('title · 지난주 요약')).toBe('지난주 요약')
+    expect(shownLabel('overall · at-risk')).toBe('at-risk')
+    expect(shownLabel('subtitle · 영업팀 · 12월 2주차')).toBe('영업팀 · 12월 2주차')
+    expect(shownLabel('chart')).toBeNull()
+    expect(shownLabel(null)).toBeNull()
   })
 
   test('someone who cannot open it gets the 404 of a missing one on every route', async () => {
@@ -286,6 +300,12 @@ describe('apply with AI', () => {
     expect((await get('alice', `/api/artifact-docs/${own}/versions`)).body.items.at(-1).fromComment).toBeNull()
     const after = (await list('erin', own)).body.items.find((x: any) => x.id === cid)
     expect(after.applied).toMatchObject({ editId: r.body.edit.id, status: 'done', version: e.version })
+    // applied once: a second apply is refused (QA 12-14: the button stayed on "v2에 반영됨"), nothing new is queued
+    const edits = (h.ctx.db.query('SELECT COUNT(*) n FROM artifact_edit_requests').get() as { n: number }).n
+    const again = await apply('bob', own, cid)
+    expect(again.status).toBe(409)
+    expect(again.body.error.params.reason).toBe('already_done')
+    expect((h.ctx.db.query('SELECT COUNT(*) n FROM artifact_edit_requests').get() as { n: number }).n).toBe(edits)
   })
 
   test('a comment on an older version says so, and its request says which version', async () => {

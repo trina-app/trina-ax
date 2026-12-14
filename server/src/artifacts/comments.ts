@@ -10,7 +10,8 @@
 //   mentions              kept only for a person the artifact opens for at send time (openDoc as them). A team person it
 //                         does not open for refuses the whole comment (409 mention_no_access with their ids): a mention
 //                         never shares the artifact or names it to them. Unknown, removed or the poster's own ids drop
-//   apply ("AI에게 반영")  an editor turns a comment into their own request in the request box: http.ts
+//   apply ("AI에게 반영")  an editor turns a comment into their own request in the request box, once (a done one is
+//                         refused, 409 already_done; a failed one may be tried again): http.ts
 //                         startArtifactDocEdit, so the lock, the queue, the limits and the edit session's scope (§6.4:
 //                         the editor's rights only) are the request box's. A viewer is refused there (403 read_only)
 //   the AI                artifact_doc never reads comments (tool.ts): a comment reaches the AI only as an editor's
@@ -72,8 +73,24 @@ const label = (name: string, v: unknown) => {
   return cut ? `${name} · ${cut}${w && Array.from(w).length > LABEL_WORDS ? '…' : ''}` : name
 }
 
+/** What people see of a stored label ("<field> · <first words>", or the field alone): the block's own words, never its
+ * field name (QA 12-14: "title · 지난주 요약"); null when the block has no words (the app shows a plain "Block"). The
+ * field is an identifier with no " · " in it, so the words are everything after the first one; rows saved before
+ * this change read the same way. */
+export function shownLabel(stored: string | null): string | null {
+  if (!stored) return null
+  const i = stored.indexOf(' · ')
+  return i < 0 ? null : stored.slice(i + 3) || null
+}
+
+/** The blocks of a version a comment may anchor to, with their labels as people see them (shownLabel; "" when a block
+ * has no words) */
+export const shownBlocks = (kind: string, content: ArtifactContent): ArtifactCommentBlock[] =>
+  blocksOf(kind, content).map((b) => ({ ...b, label: shownLabel(b.label) ?? '' }))
+
 /** The blocks of a version a comment may anchor to: each slide's slots, a document's blocks, a dashboard's tiles (one
- * page, 0). A free-form page has none. */
+ * page, 0), each with its stored label ("<field> · <first words>": kept with a comment, shown through shownLabel). A
+ * free-form page has none. */
 export function blocksOf(kind: string, content: ArtifactContent): ArtifactCommentBlock[] {
   const out: ArtifactCommentBlock[] = []
   if (kind === 'slides') {
@@ -113,7 +130,7 @@ function view(ctx: AppContext, r: CommentRow, userId: string, editor: boolean, n
   const e = r.edit_id ? editRow(ctx.db, r.edit_id) : null
   const mine = r.author_id === userId
   return {
-    id: r.id, version: r.version, page: r.page, slot: r.slot, slotLabel: r.slot_label,
+    id: r.id, version: r.version, page: r.page, slot: r.slot, slotLabel: shownLabel(r.slot_label),
     author: nameOf(r.author_id),
     body: r.body,
     mentions: ids.map((id) => nameOf(id)).filter((x): x is { id: string; name: string } => !!x),
@@ -147,7 +164,7 @@ export function listComments(ctx: AppContext, userId: string, id: string, versio
   return {
     items: rows.map((r) => view(ctx, r, userId, editor, nameOf, moderator)),
     canApply: editor && !o.outside && !o.doc.confidential,
-    blocks: kept ? blocksOf(o.file.kind, o.file.content) : [],
+    blocks: kept ? shownBlocks(o.file.kind, o.file.content) : [],
   }
 }
 
@@ -274,6 +291,8 @@ export function applyComment(ctx: AppContext, userId: string, id: string, commen
   if (!isEditor(ctx, c, o)) throw new HttpError('forbidden', undefined, { params: { reason: c.user.role === 'guest' ? 'guest' : 'read_only' } })
   const prev = r.edit_id ? editRow(ctx.db, r.edit_id) : null
   if (prev && (prev.status === 'queued' || prev.status === 'running')) throw new HttpError('conflict', undefined, { params: { reason: 'already_applied' } })
+  // done once: never again (QA 12-14: the button stayed on "v2에 반영됨"); a failed one may be tried again
+  if (prev && prev.status === 'done') throw new HttpError('conflict', undefined, { params: { reason: 'already_done' } })
   // the request box's path: its checks (edit, confidential, outside, template), limits, queue and lock
   const nameOf = names(ctx)
   const out = startArtifactDocEdit(ctx, userId, id, applyRequest(o.file.kind, r, o.latest, { author: nameOf(r.author_id)?.name ?? null, editor: nameOf(userId)?.name ?? null }), locale, { id: r.id, by: r.author_id })

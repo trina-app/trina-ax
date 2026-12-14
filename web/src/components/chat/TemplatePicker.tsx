@@ -10,6 +10,7 @@ import { ArrowRight, CodeXml, FileText, LayoutDashboard, LayoutTemplate, Present
 import { useState } from 'react'
 import { ASK_TEMPLATE_FREE, type ArtifactDocKind, type TurnRequest } from '@mycel/shared/api'
 import { KIND_LABEL } from '../../lib/artifactDocs'
+import { LAYOUT_WORDS } from '../../lib/templateLayouts'
 import { useT, type MessageKey } from '../../i18n'
 import { Button } from '../ui'
 
@@ -17,8 +18,6 @@ type AskUser = Extract<TurnRequest, { kind: 'ask_user' }>
 type Card = NonNullable<AskUser['templates']>[number]
 const ICON: Record<ArtifactDocKind, typeof Presentation> = { slides: Presentation, document: FileText, dashboard: LayoutDashboard, page: CodeXml }
 const KINDS: ArtifactDocKind[] = ['slides', 'document', 'dashboard']
-/** layout names the app has words for (the built-in templates'); any other shows as written */
-const LAYOUT_WORDS = new Set(['cover', 'agenda', 'section', 'bullets', 'two-column', 'chart', 'table', 'closing', 'update', 'status', 'timeline', 'kpi', 'list', 'trend', 'breakdown'])
 /** how many layout names a card lists before "+n" */
 const LAYOUTS_SHOWN = 4
 
@@ -50,12 +49,13 @@ export function TemplatePicker({ r, busy, picked, error, onPick, onSkip, titleId
   const t = useT()
   const cards = r.templates ?? []
   const free = (r.options ?? []).find((o) => o.value === ASK_TEMPLATE_FREE)
-  const layoutWord = (l: string) => (LAYOUT_WORDS.has(l) ? t(`templatePicker.layout.${l}` as MessageKey) : l)
+  const layoutWords = (ls: readonly string[]) => ls.filter((l) => LAYOUT_WORDS.has(l)).map((l) => t(`templatePicker.layout.${l}` as MessageKey))
   const team = cards.filter((c) => c.team)
   const builtIn = cards.filter((c) => !c.team)
   const card = (c: Card) => {
-    const shown = c.layouts.slice(0, LAYOUTS_SHOWN).map(layoutWord)
-    const more = c.layouts.length - shown.length
+    const words = layoutWords(c.layouts)
+    const shown = words.slice(0, LAYOUTS_SHOWN)
+    const more = words.length - shown.length
     const on = busy && picked === c.id
     return (
       <button
@@ -64,7 +64,7 @@ export function TemplatePicker({ r, busy, picked, error, onPick, onSkip, titleId
         disabled={busy}
         aria-busy={on ? true : undefined}
         onClick={() => onPick(c.id)}
-        title={c.layouts.map(layoutWord).join(' · ')}
+        title={words.join(' · ')}
         className={clsx(
           'group flex min-w-0 flex-col gap-1.5 rounded-xl border p-1.5 text-left transition-[background-color,border-color,translate] duration-150 ease-[var(--ease-out-soft)] disabled:cursor-not-allowed disabled:opacity-60',
           on ? 'border-accent bg-accent-soft' : 'border-line hover:-translate-y-px hover:border-line-strong hover:bg-hover',

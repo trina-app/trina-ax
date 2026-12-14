@@ -108,6 +108,23 @@ test('problems show under their field; a stale Save is refused with Copy my text
   await expect(field(page, 'blocks[1].text')).toHaveValue('다시 바뀐 문단')
 })
 
+test('a Save that works takes the place of the last Save\'s "couldn\'t save" toast (QA 12-14)', async ({ page }) => {
+  await reset(page, { withAdmin: true })
+  await signIn(page)
+  const id = await report(page)
+  await page.goto(`/a/${id}`)
+  await page.getByTestId('artifact-direct-edit').click()
+  await field(page, 'blocks[0].text').fill('4분기 영업 실적과 지역별 매출, 재계약률, 신규 고객 유입 경로와 다음 분기 계획 요약')
+  await page.getByTestId('artifact-direct-save').click()
+  const toasts = page.getByTestId('toast')
+  await expect(toasts.filter({ hasText: '저장하지 못했어요' })).toHaveCount(1)
+  await field(page, 'blocks[0].text').fill('요약 (수정)')
+  await page.getByTestId('artifact-direct-save').click()
+  await expect(page.getByTestId('artifact-version')).toHaveText('v2 / 2')
+  await expect(toasts.filter({ hasText: 'v2로 저장했어요' })).toHaveCount(1)
+  await expect(toasts.filter({ hasText: '저장하지 못했어요' })).toHaveCount(0)
+})
+
 test('the browser\'s Back with typed text leaves, and Undo brings the edit mode back; a hold that ran out says so', async ({ page }) => {
   await reset(page, { withAdmin: true })
   await signIn(page)

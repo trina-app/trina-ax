@@ -27,7 +27,8 @@ export const ArtifactComment = z.object({
   /** the slide (or page) from 0; null: the whole artifact */
   page: z.number().int().min(0).nullable(),
   /** a block of that page: its content path in that version (e.g. slides/2/slots/title), and its label (the block's
-   * name and first words, read from that version's content); null: the whole page */
+   * first words, read from that version's content, never its field name); slot null: the whole page; label null with a
+   * slot: a block with no words */
   slot: z.string().nullable(),
   slotLabel: z.string().nullable(),
   /** null: a person no longer on the team */
@@ -49,7 +50,8 @@ export const ArtifactComment = z.object({
 })
 export type ArtifactComment = z.infer<typeof ArtifactComment>
 
-/** A block a new comment may anchor to: on page `page`, its content path and label */
+/** A block a new comment may anchor to: on page `page`, its content path and label (its first words, never its field
+ * name; "" when it has none) */
 export const ArtifactCommentBlock = z.object({ page: z.number().int().min(0), slot: z.string(), label: z.string() })
 export type ArtifactCommentBlock = z.infer<typeof ArtifactCommentBlock>
 
@@ -76,6 +78,6 @@ export const ARTIFACT_COMMENTS = {
   postArtifactDocComment: endpoint({ method: 'POST', path: '/api/artifact-docs/:id/comments', auth: 'user', owner: 'C', body: z.object({ body: z.string().min(1).max(ARTIFACT_COMMENT_MAX), version: z.number().int().min(1), page: z.number().int().min(0).nullable().optional(), slot: z.string().max(200).nullable().optional(), mentions: z.array(z.string()).max(ARTIFACT_COMMENT_MENTIONS_MAX).optional() }).strict(), response: z.object({ comment: ArtifactComment }), summary: `Comment on an artifact, on a page or one block of it in a version (a page or block that version does not have: 400). Control, direction and zero-width characters are refused (400 bad_chars). Mentions notify each person in Activity only when they can open the artifact; one who cannot refuses the whole comment (409 mention_no_access with their ids; for a guest caller without ids, and for any id it was not offered), so a mention never shares it or names it to them. 409 comments_full past ${ARTIFACT_COMMENTS_PER_DOC}, 409 too_many_open past ${ARTIFACT_COMMENTS_OPEN_PER_PERSON} open comments of one person; ${ARTIFACT_COMMENTS_PER_MINUTE} a minute per person (429). ${COMMENT_SUMMARY}` }),
   resolveArtifactDocComment: endpoint({ method: 'POST', path: '/api/artifact-docs/:id/comments/:commentId/resolve', auth: 'user', owner: 'C', body: z.object({ resolved: z.boolean() }).strict(), response: z.object({ comment: ArtifactComment }), summary: `Resolve or reopen a comment: its author or an editor of the artifact (403 for anyone else who can open it). ${COMMENT_SUMMARY}` }),
   deleteArtifactDocComment: endpoint({ method: 'DELETE', path: '/api/artifact-docs/:id/comments/:commentId', auth: 'user', owner: 'C', response: z.object({ ok: z.literal(true) }), summary: `Delete a comment: its author, an editor or the artifact's creator (audited when not the author; 403 for anyone else who can open it); its mention notices go with it. ${COMMENT_SUMMARY}` }),
-  applyArtifactDocComment: endpoint({ method: 'POST', path: '/api/artifact-docs/:id/comments/:commentId/apply', auth: 'user', owner: 'C', body: z.object({}).strict(), response: z.object({ comment: ArtifactComment, edit: ArtifactDocEdit }), summary: `Ask the AI to apply a comment ("Apply with AI"): its words (with its slide and block) become the caller's own request in the request box, through the same edit path (one at a time per artifact, the queue, the limits; the edit runs with the caller's rights only). Needs edit on it: 403 read_only for a viewer, 403 guest; 409 already_applied while an edit made from it waits or runs, and the request box's 409 and 429 answers. ${COMMENT_SUMMARY}` }),
+  applyArtifactDocComment: endpoint({ method: 'POST', path: '/api/artifact-docs/:id/comments/:commentId/apply', auth: 'user', owner: 'C', body: z.object({}).strict(), response: z.object({ comment: ArtifactComment, edit: ArtifactDocEdit }), summary: `Ask the AI to apply a comment ("Apply with AI"): its words (with its slide and block) become the caller's own request in the request box, through the same edit path (one at a time per artifact, the queue, the limits; the edit runs with the caller's rights only). Needs edit on it: 403 read_only for a viewer, 403 guest; 409 already_applied while an edit made from it waits or runs, 409 already_done once one is done (a failed one may be tried again), and the request box's 409 and 429 answers. ${COMMENT_SUMMARY}` }),
   listArtifactDocCommentPeople: endpoint({ method: 'GET', path: '/api/artifact-docs/:id/comment-people', auth: 'user', owner: 'C', response: z.object({ items: z.array(ArtifactCommentPerson) }), summary: `Who the comment box may mention: the team's active people but the caller, each with whether the artifact opens for them now (a guest caller: only those it opens for; another guest only when it opens for them). ${COMMENT_SUMMARY}` }),
 } as const

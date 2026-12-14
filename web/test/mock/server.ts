@@ -2113,10 +2113,11 @@ export class MockServer {
     const e = x.editId ? d.edits?.find((y) => y.id === x.editId) : null
     return { id: x.id, version: x.version, page: x.page, slot: x.slot, slotLabel: x.slotLabel, author: person(x.authorId), body: x.body, mentions: x.mentions.map(person).filter((y): y is { id: string; name: string } => !!y), resolved: x.resolved ? { by: person(x.resolved.by), at: x.resolved.at } : null, applied: e ? { editId: e.id, status: e.status, version: e.version } : null, mine: x.authorId === viewer.id, canResolve: x.authorId === viewer.id || editor, canDelete: x.authorId === viewer.id || editor, createdAt: x.createdAt }
   }
-  /** the blocks of a version: each slide's title (the mock's slides carry one) */
+  /** the blocks of a version: each slide's title (the mock's slides carry one), labelled with its words only (server
+   * comments.ts shownBlocks: never the field name) */
   commentBlocks(d: MockArtifactDoc, version: number) {
     const v = d.versions[version - 1]
-    return (v?.slides ?? []).map((html, i) => ({ page: i, slot: `slides/${i}/slots/title`, label: `title · ${(/<h1>([^<]*)<\/h1>/.exec(html)?.[1] ?? '').slice(0, 48)}` }))
+    return (v?.slides ?? []).map((html, i) => ({ page: i, slot: `slides/${i}/slots/title`, label: (/<h1>([^<]*)<\/h1>/.exec(html)?.[1] ?? '').slice(0, 48) }))
   }
   /** the artifact opens for this person (its maker, or a grant; never a guest by a grant) */
   docOpensFor(d: MockArtifactDoc, u: User) {
@@ -5344,6 +5345,7 @@ export class MockServer {
       if (d.userId !== me.id && !this.editGrant(d.path, me)) fail('forbidden', 403, undefined, undefined, { reason: 'read_only' })
       const prev = x.editId ? d.edits?.find((y) => y.id === x.editId) : null
       if (prev && (prev.status === 'queued' || prev.status === 'running')) fail('conflict', 409, undefined, undefined, { reason: 'already_applied' })
+      if (prev && prev.status === 'done') fail('conflict', 409, undefined, undefined, { reason: 'already_done' })
       const edits = (d.edits ??= [])
       if (edits.filter((e) => e.status === 'queued').length >= 3) fail('conflict', 409, undefined, undefined, { reason: 'queue_full' })
       const where = x.page === null ? 'the whole artifact' : `slide ${x.page + 1}`
