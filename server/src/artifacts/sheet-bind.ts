@@ -39,12 +39,12 @@ import type { AppContext } from '../context'
 import type fs from 'node:fs'
 import { officeWorkerWrite } from '../files/extract'
 import { fileSharesOf, REACHES } from '../files/shares'
-import { shareGrantees } from '../files/share-readers'
+import { shareGrantees, shareReaders } from '../files/share-readers'
 import { readRegularAsync, readRegularPieces } from '../files/store'
 import { SHEET_RANGE_MODE, sheetRangeInput, type RangeAsk, type RangeCell, type RangeResult } from '../files/sheet-range'
 import { authorize } from '../policy/authorize'
 import { ToolError } from '../policy/errors'
-import type { Principal } from '../policy/access'
+import { atLeast, loadPrincipal, type Principal } from '../policy/access'
 import { embedNarrowerFor } from '../team-files/embed'
 import { fmt } from './templates/chart'
 import { BIND_EXT, BIND_MAX, BindShape, LIMITS, boundSlotOf, layoutSchema, type ArtifactContent, type ArtifactTemplate, type ChartSlot, type ChartValue, type DashboardContent, type DashboardTile, type NumberSlot, type NumberValue, type SheetBind, type TableSlot, type TableValue } from './model'
@@ -123,15 +123,30 @@ async function readCells(ext: string, abs: string, st: fs.Stats, asks: RangeAsk[
   return (JSON.parse(out.toString('utf8')) as { results: RangeResult[] }).results
 }
 
-/** May `user` open the sheet behind the live link row `row` themselves (the folder rules, or a grant of that share)?
- * Asked before the share is opened, so someone who may not never makes the server look at the file (no hash, no pin
- * marked dead by their open). FileShares.open decides again after. */
+/** May `user` open the sheet behind the live link row `row` themselves: the folder rules, a grant of that share (the
+ * sheet's own share), or a live, unpaused folder share at or above it with a grant that reaches them? Asked before the
+ * share is opened, so someone who may not never makes the server look at the file (no hash, no pin marked dead by their
+ * open). FileShares.openPinned decides again after (with the owner's and the folder's own checks). The same people
+ * count as the sheet's readers in hideNarrower (sheetReaders). */
 function mayOpen(ctx: AppContext, user: Principal, row: { id: string; path: string }): boolean {
   try {
     const r = authorize(ctx.files.fx, ctx.files.rules(), user, row.path, 'read')
     if (r.exists && r.st!.isFile()) return true
   } catch { /* not by the folder rules */ }
-  return !!ctx.db.query(`SELECT 1 FROM file_share_grants g WHERE g.share_id = ? AND ${REACHES('g')} LIMIT 1`).get(row.id, user.id, user.id, user.id)
+  if (ctx.db.query(`SELECT 1 FROM file_share_grants g WHERE g.share_id = ? AND ${REACHES('g')} LIMIT 1`).get(row.id, user.id, user.id, user.id)) return true
+  return shareReaders(ctx.db, row.path.split('/'), { unpaused: true }).has(user.id)
+}
+
+/** The people a grant of the sheet's own live file share lets in, while its owner (when known) still edits the sheet
+ * (as FileShares.open counts them): readers of the sheet besides its folder rules and folder shares. */
+function sheetGrantees(ctx: AppContext, sheetPath: string): ReadonlySet<string> {
+  const row = ctx.db.query("SELECT id, owner_id FROM file_shares WHERE state = 'live' AND kind = 'file' AND path = ?").get(sheetPath) as { id: string; owner_id: string | null } | null
+  if (!row) return new Set()
+  if (row.owner_id) {
+    const o = loadPrincipal(ctx.db, row.owner_id)
+    if (!o || o.role === 'guest' || !atLeast(ctx.files.rules().access(o, sheetPath.split('/')), 'write')) return new Set()
+  }
+  return shareGrantees(ctx.db, row.id)
 }
 
 /** A dead pin: what is at its path now, by name, only to someone the folder rules let read it; else nothing. */
@@ -149,7 +164,7 @@ export async function readLinked(ctx: AppContext, user: Principal, link: string,
   if (!row || row.kind !== 'file') return { kind: 'no_access' }
   if (row.state === 'dead') return replacedFor(ctx, user, row.path)
   if (row.state !== 'live' || !mayOpen(ctx, user, row)) return { kind: 'no_access' }
-  const op = shares.open(user.id, link)
+  const op = shares.openPinned(user.id, link)
   if (op.kind !== 'open') {
     // open() makes the row dead as it finds the file replaced
     const now = shares.row(link)
@@ -327,11 +342,13 @@ export function standIn(slot: NumberSlot | ChartSlot | TableSlot, saved: unknown
 }
 
 /** Who reads the dashboard at `docPath` now against a sheet: (the sheet's segments) => can one of them not read it? Its
- * readers: the folder rules and a folder share above it (embedNarrowerFor, files/share-readers.ts readerCheck) and the
- * people of the dashboard's own file share (a grant reaches only the viewer routes, which show what this allows). */
+ * readers: the folder rules and a folder share above it (embedNarrowerFor, files/share-readers.ts readerCheck; a paused
+ * one counts: more readers is the safe side) and the people of the dashboard's own file share (a grant reaches only the
+ * viewer routes, which show what this allows). The sheet's readers, as mayOpen lets them open it: the folder rules, a
+ * live unpaused folder share above it (a paused one opens nothing now) and the people of the sheet's own share. */
 function audienceNarrower(ctx: AppContext, docPath: string): (sheetSegs: readonly string[]) => boolean {
   const share = ctx.db.query("SELECT id FROM file_shares WHERE state = 'live' AND kind = 'file' AND path = ?").get(docPath) as { id: string } | null
-  return embedNarrowerFor(ctx.db, ctx.files.rules(), docPath.split('/'), share ? shareGrantees(ctx.db, share.id) : new Set())
+  return embedNarrowerFor(ctx.db, ctx.files.rules(), docPath.split('/'), share ? shareGrantees(ctx.db, share.id) : new Set(), { unpaused: true, also: (segs) => sheetGrantees(ctx, segs.join('/')) })
 }
 
 /**

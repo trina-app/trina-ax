@@ -16,7 +16,7 @@ import crypto from 'node:crypto'
 import * as XLSX from 'xlsx'
 import { sheetRanges, delimited } from '../../server/src/files/sheet-range'
 import { parseA1 } from '../../server/src/files/a1'
-import { BIND_READS_PER_MINUTE, cellsToSlot, HIDDEN_SHEET, hiddenSheet, maskBindings, resetSheetCache, setSheetReaderForTests, standIn } from '../../server/src/artifacts/sheet-bind'
+import { BIND_READS_PER_MINUTE, cellsToSlot, HIDDEN_SHEET, hiddenSheet, hideNarrower, maskBindings, resetSheetCache, setSheetReaderForTests, standIn } from '../../server/src/artifacts/sheet-bind'
 import { ARTIFACT_SHEET_REFRESHES_PER_MINUTE, resetArtifactDocRestores } from '../../server/src/artifacts/http'
 import { runArtifactDoc } from '../../server/src/artifacts/tool'
 import { docRow, openDoc } from '../../server/src/artifacts/store'
@@ -413,5 +413,78 @@ describe('6. reading: checks first, one read at a time, limits', () => {
       // the table's tile shows its saved value; the other two are fresh (their file is named once, as read)
       expect(r.body.data).toMatchObject({ fresh: 2, saved: 1, files: [path.basename(SHEET)] })
     } finally { setSheetReaderForTests(null); resetSheetCache() }
+  })
+})
+
+describe('7. who reads the sheet: its own share, a folder share (paused: nobody)', () => {
+  const CANARY2 = 'TEAM-CANARY-5520'
+  const tableOf = (n: number) => `Name,Note\nPro,${CANARY2}-${n}\nBasic,x\n`
+  /** alice's board at `dir` bound to the sheet `rel` (written there first) */
+  async function boardAt(dir: string, rel: string, title: string): Promise<string> {
+    fs.mkdirSync(path.join(A.team, path.dirname(rel)), { recursive: true })
+    fs.writeFileSync(path.join(A.team, rel), tableOf(1))
+    const c: DashboardContent = { tiles: [{ layout: 'table', w: 2, slots: { title: 'T' }, bind: { file: rel, range: 'A1:B3' } }] }
+    const r = await call({ action: 'create', template: 'B1', title, content: c, place: dir })
+    if (r.isError) throw new Error(r.text)
+    return (r.structured as { id: string }).id
+  }
+  const rawOf = (id: string) => fs.readFileSync(path.join(A.team, docRow(A.ctx.db, id)!.path), 'utf8')
+  /** alice edits the title: a new version, sealed against the readers now */
+  async function touch(id: string, title: string) {
+    const o = openDoc(A.ctx, A.toolCtx('alice'), id)
+    const e = await call({ action: 'edit', id, base: o.latest, patch: [{ op: 'set', path: '/tiles/0/slots/title', value: title }] })
+    expect(e.isError).toBeFalsy()
+  }
+
+  test('the sheet\'s own share: its people read it, so the values are kept; fresh for them, and an older version shows its saved values', async () => {
+    resetSheetCache()
+    const rel = 'users/alice/Own share/g.csv'
+    const id = await boardAt('users/alice/Own share', rel, 'Own share board')
+    expect((await share('alice', rel, { add: [{ subjectType: 'user', subjectId: 'bob' }] })).status).toBe(200)
+    expect((await share('alice', docRow(A.ctx.db, id)!.path, { add: [{ subjectType: 'user', subjectId: 'bob' }] })).status).toBe(200)
+    await touch(id, 'T2')
+    // bob reads the dashboard (its share) and the sheet (its share): v2 keeps the values
+    expect(rawOf(id)).toContain(`${CANARY2}-1`)
+    const fresh = await pages(id, 'bob')
+    expect(fresh.body.data).toMatchObject({ fresh: 1, hidden: 0, files: ['g.csv'] })
+    const v1 = await pages(id, 'bob', '?version=1')
+    expect(v1.status).toBe(200)
+    expect(JSON.stringify(v1.body)).toContain(`${CANARY2}-1`)
+    // the sheet's share taken back: stand-ins again, for every version
+    await share('alice', rel, { remove: [{ subjectType: 'user', subjectId: 'bob' }] })
+    for (const q of ['', '?version=1']) expect(JSON.stringify((await pages(id, 'bob', q)).body)).not.toContain(CANARY2)
+  })
+
+  test('a folder share above both: its people open the sheet through it (fresh), an older version shows its saved values; paused, it opens nothing and the values are stand-ins', async () => {
+    resetSheetCache()
+    const dir = 'users/alice/Team data'
+    const rel = `${dir}/t.csv`
+    const id = await boardAt(dir, rel, 'Team board')
+    const s = await share('alice', dir, { add: [{ subjectType: 'user', subjectId: 'bob' }] })
+    expect(s.status).toBe(200)
+    await touch(id, 'T2')
+    expect(rawOf(id)).toContain(`${CANARY2}-1`)
+    // bob opens the sheet through the folder share: fresh values
+    // (an in-app update keeps the pin)
+    const w = A.ctx.files.writeBytes(A.toolCtx('alice'), rel, Buffer.from(tableOf(2)), new Map([[rel, sha(fs.readFileSync(path.join(A.team, rel)))]]), 'human')
+    if (w.isError) throw new Error(w.text)
+    resetSheetCache()
+    const fresh = await pages(id, 'bob')
+    expect(fresh.status).toBe(200)
+    expect(fresh.body.data).toMatchObject({ fresh: 1, files: ['t.csv'] })
+    expect(JSON.stringify(fresh.body)).toContain(`${CANARY2}-2`)
+    const v1 = await pages(id, 'bob', '?version=1')
+    expect(JSON.stringify(v1.body)).toContain(`${CANARY2}-1`)
+    // paused: the folder's people still count as the dashboard's readers (the safe side), never as the sheet's
+    const row = A.ctx.db.query("SELECT id FROM file_shares WHERE kind = 'folder' AND path = ? AND state = 'live'").get(dir) as { id: string }
+    A.ctx.db.query('UPDATE file_shares SET paused_at = ? WHERE id = ?').run(new Date().toISOString(), row.id)
+    try {
+      const o = openDoc(A.ctx, A.toolCtx('alice'), id)
+      const h = hideNarrower(A.ctx, B1, o.file.content, o.doc.path)
+      expect([...h.hidden]).toEqual([0])
+      expect(JSON.stringify(h.content)).not.toContain(CANARY2)
+      await touch(id, 'T3')
+      expect(rawOf(id)).not.toContain(CANARY2)
+    } finally { A.ctx.db.query('UPDATE file_shares SET paused_at = NULL WHERE id = ?').run(row.id) }
   })
 })
