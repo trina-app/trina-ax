@@ -19,6 +19,9 @@ This file summarizes user-visible changes; it is not a list of every commit.
 - Catalog grids keep their tiles even: a tile with a two-line name (Chrome DevTools) no longer squeezes its "desktop app only" line under it; the line is in the hover title.
 - A catalog search that finds nothing now says "No results for “…”", and a screen reader no longer hears "0 apps".
 - Share dialogs on a phone: "Only people with access." is one short line above the buttons instead of a four-line column beside Copy link.
+- The owner's **Reset two-step verification** in Admin › Members now shows for an admin whose only way to confirm is a passkey or a text-message number, as it did for the authenticator app and Google. The reset removes every way, the recovery codes and the trusted devices.
+- The recovery codes' notes, the reset dialog and the reset notice no longer speak of a lost phone or the authenticator app only: they fit a passkey or a text number too. Removing your own authenticator app is now told as just that.
+- On a phone, Settings › Two-step verification shows the whole description of passkeys, the text number and trusted devices instead of cutting it off.
 
 ## 0.51.0 — 2026-12-13
 
