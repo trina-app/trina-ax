@@ -7,8 +7,9 @@
 //   editor), Delete (its author), "AI에게 반영 요청" (an editor: the comment becomes their request in the request box,
 //   with the request box's queue and limits), and what the AI did with it.
 // - The box: anchored to the slide shown, optionally one of its blocks; "@" lists the people the server offers (the
-//   rooms' mention box). A person the artifact does not open for is refused by the server (nothing is saved): the box
-//   says so and offers Share to someone who may share it, so a mention never shares it by itself.
+//   rooms' mention box). People the artifact does not open for come last in that list, dimmed, "not shared yet"; picked
+//   anyway, the send is refused (here and by the server: nothing is saved): the box says so and offers Share to someone
+//   who may share it, so a mention never shares it by itself.
 import clsx from 'clsx'
 import { Check, MessageSquare, RotateCcw, Sparkles, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
@@ -95,12 +96,15 @@ export function ArtifactComments({ id, kind, state, latest, shown, page, meId, c
       const reason = isApiError(e) ? e.body.params?.reason : undefined
       const text = isApiError(e, 'rate_limited') ? t('artifactDoc.edit.limited')
         : reason === 'already_applied' ? t('artifactDoc.comments.alreadyApplied')
+        : reason === 'already_done' ? t('artifactDoc.comments.alreadyDone')
         : reason === 'queue_full' ? t('artifactDoc.edit.queueFull')
         : reason === 'no_ai' ? t('artifactDoc.edit.noAi')
         : reason === 'artifact_confidential' ? t('artifactDoc.edit.confidential')
         : reason === 'outside' ? t('artifactDoc.outside')
         : errorText(e, locale, t('error.network'))
       toast({ level: 'error', text })
+      // applied meanwhile (another tab or person): show it as it is now, without the button
+      if (reason === 'already_done' || reason === 'already_applied') void onReload().catch(() => {})
     } finally {
       setBusy(null)
     }
@@ -108,12 +112,15 @@ export function ArtifactComments({ id, kind, state, latest, shown, page, meId, c
 
   const where = (c: ArtifactComment) => {
     const at = c.page === null ? t('artifactDoc.comments.whole') : slides ? t('artifactDoc.comments.slide', { n: c.page + 1 }) : t('artifactDoc.comments.page')
-    return c.slotLabel ? `${at} · ${c.slotLabel}` : at
+    // the block's own words (never its field name); a block with no words: "Block"
+    return c.slot ? `${at} · ${c.slotLabel || t('artifactDoc.comments.block')}` : at
   }
 
   const row = (c: ArtifactComment) => {
     const parts = mentionParts(c.body, c.mentions)
     const applying = c.applied && (c.applied.status === 'queued' || c.applied.status === 'running')
+    // applied once (the AI saved a version from it): not offered again (the server refuses it too, 409 already_done)
+    const applied = c.applied?.status === 'done'
     return (
       <li key={c.id} data-testid="artifact-comment" data-comment-id={c.id} data-resolved={c.resolved ? '' : undefined} className={clsx('rounded-xl border px-3 py-2.5', c.id === focus ? 'border-accent/50 bg-accent-soft' : 'border-line-soft bg-surface', c.resolved && 'opacity-80')}>
         <div className="flex items-baseline gap-2">
@@ -134,7 +141,7 @@ export function ArtifactComments({ id, kind, state, latest, shown, page, meId, c
         )}
         {c.resolved && <p className="mt-1.5 text-xs text-muted">{t('artifactDoc.comments.resolvedBy', { who: c.resolved.by?.name ?? t('artifactDoc.someone') })}</p>}
         <div className="mt-2 flex flex-wrap items-center gap-1.5">
-          {state?.canApply && !c.resolved && (
+          {state?.canApply && !c.resolved && !applied && (
             <Button size="sm" busy={busy === c.id} disabled={!!applying || busy !== null} onClick={() => void act(c, 'apply')} title={t('artifactDoc.comments.applyHint')} data-testid="artifact-comment-apply">
               <Sparkles size={14} className="text-accent-text" aria-hidden />{t('artifactDoc.comments.apply')}
             </Button>
@@ -199,7 +206,10 @@ function CommentBox({ id, kind, shown, page, latest, blocks, meId, canShare, can
     return () => { live = false }
   }, [id])
   const members = useMemo(() => people.map((p) => ({ id: p.id, name: p.name })), [people])
-  const menu = useMentionMenu({ text, setText, input, members, meId })
+  // people the artifact does not open for: listed after the others, dimmed, "not shared yet" (a send still refuses them)
+  const notSharedHint = t('artifactDoc.comments.notShared')
+  const muted = useMemo(() => ({ ids: new Set(people.filter((p) => !p.canRead).map((p) => p.id)), hint: notSharedHint }), [people, notSharedHint])
+  const menu = useMentionMenu({ text, setText, input, members, meId, muted })
   const pageBlocks = blocks.filter((b) => b.page === page)
   // another slide: the block picked was this one's
   useEffect(() => setSlot(''), [page, shown])
@@ -243,7 +253,7 @@ function CommentBox({ id, kind, shown, page, latest, blocks, meId, canShare, can
         {anchor !== null && pageBlocks.length > 0 && (
           <select value={slot} onChange={(e) => setSlot(e.target.value)} aria-label={t('artifactDoc.comments.block')} className="min-w-0 flex-1 truncate rounded-md border border-field-border bg-surface px-1.5 py-1 text-xs text-ink max-md:min-h-11" data-testid="artifact-comment-block">
             <option value="">{kind === 'slides' ? t('artifactDoc.comments.wholeSlide') : t('artifactDoc.comments.wholePage')}</option>
-            {pageBlocks.map((b) => <option key={b.slot} value={b.slot}>{b.label}</option>)}
+            {pageBlocks.map((b, i) => <option key={b.slot} value={b.slot}>{b.label || `${t('artifactDoc.comments.block')} ${i + 1}`}</option>)}
           </select>
         )}
       </div>

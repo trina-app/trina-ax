@@ -41,8 +41,10 @@ export function useEveryone(roomId: string, members: UserRef[], meId: string | n
   return useMemo(() => (kind && kind !== 'dm' && count > 0 && (kind !== 'all' || role === 'owner' || role === 'admin') ? { count } : null), [kind, role, count])
 }
 
-/** `everyone`: the box may mention everyone ("@전체"), and how many people that notifies; absent, it has no "@전체". */
-export function useMentionMenu({ text, setText, input, members, meId, initial = [], everyone }: { text: string; setText: (s: string) => void; input: RefObject<HTMLTextAreaElement | null>; members: UserRef[]; meId: string | null; initial?: PickedMention[]; everyone?: { count: number } | null }) {
+/** `everyone`: the box may mention everyone ("@전체"), and how many people that notifies; absent, it has no "@전체".
+ * `muted`: people the list shows last, dimmed, with `hint` beside their name (an artifact's comment box: the people it is
+ * not shared with yet, whom a send refuses); still pickable, so the box can say why. */
+export function useMentionMenu({ text, setText, input, members, meId, initial = [], everyone, muted }: { text: string; setText: (s: string) => void; input: RefObject<HTMLTextAreaElement | null>; members: UserRef[]; meId: string | null; initial?: PickedMention[]; everyone?: { count: number } | null; muted?: { ids: ReadonlySet<string>; hint: string } }) {
   const t = useT()
   const id = useId()
   const [caret, setCaret] = useState<number | null>(null)
@@ -66,12 +68,13 @@ export function useMentionMenu({ text, setText, input, members, meId, initial = 
   const allName = t('rooms.mentionAll')
   const hits = useMemo(() => {
     if (!at || closedFor === text) return []
-    const people = matchMembers(shown, at.query, meId)
+    const matched = matchMembers(shown, at.query, meId)
+    const people = muted?.ids.size ? [...matched.filter((m) => !muted.ids.has(m.id)), ...matched.filter((m) => muted.ids.has(m.id))] : matched
     const all = allowed && allMatches(at.query, MENTION_ALL_WORDS) ? [{ id: ALL_MENTION_ID, name: allName }] : []
     // "@전체" first for a bare "@"; once something is typed, after the people it fits ("@전" for 전지현 must not pick
     // everyone with Enter)
     return at.query ? [...people, ...all] : [...all, ...people]
-  }, [at, shown, meId, closedFor, text, allowed, allName])
+  }, [at, shown, meId, closedFor, text, allowed, allName, muted])
   const open = hits.length > 0
   // phones: Back closes the list, as Esc does, and stays in the room (lib/backCloses.ts)
   useOverlayEntry(open, () => setClosedFor(text))
@@ -162,6 +165,7 @@ export function useMentionMenu({ text, setText, input, members, meId, initial = 
               className={clsx('flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm max-md:min-h-11', i === active && 'bg-accent-soft')}
               data-testid="mention-option"
               data-all={u.id === ALL_MENTION_ID ? '' : undefined}
+              data-muted={muted?.ids.has(u.id) ? '' : undefined}
             >
               {u.id === ALL_MENTION_ID ? (
                 <>
@@ -172,13 +176,23 @@ export function useMentionMenu({ text, setText, input, members, meId, initial = 
                   <span className="truncate text-xs text-muted">{t('rooms.mentionAllHint', { n: everyone?.count ?? 0 })}</span>
                 </>
               ) : (
-                <>
-                  <Avatar user={{ ...u, avatarVersion: byId[u.id]?.avatarVersion }} size={22} />
-                  <span className="truncate font-medium text-ink">{u.name}</span>
-                  <GuestTagFor userId={u.id} />
-                  <StatusEmoji userId={u.id} className="-ml-1" />
-                  {byId[u.id]?.title && <span className="truncate text-xs text-muted">{byId[u.id]!.title}</span>}
-                </>
+                muted?.ids.has(u.id) ? (
+                  <>
+                    <span className="flex min-w-0 items-center gap-2 opacity-60">
+                      <Avatar user={{ ...u, avatarVersion: byId[u.id]?.avatarVersion }} size={22} />
+                      <span className="truncate font-medium text-ink">{u.name}</span>
+                    </span>
+                    <span className="shrink-0 text-xs text-muted" data-testid="mention-option-muted">{muted.hint}</span>
+                  </>
+                ) : (
+                  <>
+                    <Avatar user={{ ...u, avatarVersion: byId[u.id]?.avatarVersion }} size={22} />
+                    <span className="truncate font-medium text-ink">{u.name}</span>
+                    <GuestTagFor userId={u.id} />
+                    <StatusEmoji userId={u.id} className="-ml-1" />
+                    {byId[u.id]?.title && <span className="truncate text-xs text-muted">{byId[u.id]!.title}</span>}
+                  </>
+                )
               )}
             </button>
           </li>
