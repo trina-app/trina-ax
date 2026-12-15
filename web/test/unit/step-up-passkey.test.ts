@@ -5,8 +5,8 @@
 // (PR 6); the OS sheet's answer goes to the server in its
 // JSON form, base64url, and a closed sheet is "cancelled", not a wrong try.
 import { afterEach, describe, expect, test } from 'bun:test'
-import { firstStepUpView, hasStepUpMethod, stepUpMethods, type StepUpState } from '../../src/lib/stepUp'
-import { createPasskey, getPasskey, isAddressHost, PasskeyError, passkeyReach, phonePasskeys } from '../../src/lib/passkey'
+import { firstStepUpView, hasStepUpMethod, passkeyOnlyWay, stepUpMethods, type StepUpState } from '../../src/lib/stepUp'
+import { createPasskey, getPasskey, isAddressHost, PasskeyError, passkeyHereFor, passkeyLikelyHere, passkeyReach, passkeysHere, phonePasskeys, rememberPasskeyHere } from '../../src/lib/passkey'
 
 const state = (o: Partial<StepUpState> = {}): StepUpState => ({
   verified: false, methods: { totp: false, google: false }, googleLinked: false, recoveryLeft: 0, ...o,
@@ -28,6 +28,23 @@ describe('the order of the ways', () => {
     expect(firstStepUpView(s, 'passkey', false)).toBe('totp')
     // a passkey alone on a browser that can't use it: the recovery code
     expect(firstStepUpView(state({ methods: { totp: false, google: false, passkey: true } }), null, false)).toBe('recovery')
+  })
+
+  test('a passkey not known here: the next way; but a passkey that is the only way stays first (never a recovery code)', () => {
+    const both = state({ methods: { totp: true, google: false, passkey: true }, recoveryLeft: 10 })
+    expect(firstStepUpView(both, null, true, false)).toBe('totp')
+    expect(firstStepUpView(both, 'passkey', true, false)).toBe('totp')
+    expect(passkeyOnlyWay(both)).toBe(false)
+    // review of #1516: the passkey alone, a browser that can use passkeys, none known here: the passkey ("anyway")
+    const only = state({ methods: { totp: false, google: false, passkey: true }, recoveryLeft: 10 })
+    expect(firstStepUpView(only, null, true, false)).toBe('passkey')
+    expect(passkeyOnlyWay(only)).toBe(true)
+    // the browser can't use passkeys at all: the recovery code
+    expect(firstStepUpView(only, null, false, false)).toBe('recovery')
+    // a paused text number is no way to open on: the passkey stays the only one
+    const paused = state({ methods: { totp: false, google: false, passkey: true }, sms: { last4: '1234', paused: true }, recoveryLeft: 10 })
+    expect(firstStepUpView(paused, null, true, false)).toBe('passkey')
+    expect(passkeyOnlyWay(paused)).toBe(true)
   })
 })
 
@@ -99,5 +116,63 @@ describe('lib/passkey', () => {
     await expect(createPasskey({ challenge: 'AA', user: { id: 'AA', name: 'o', displayName: 'o' } })).rejects.toMatchObject({ problem: 'unsupported' })
     withCredentials({ get: async () => null })
     await expect(getPasskey({ challenge: 'AA' })).rejects.toMatchObject({ problem: 'cancelled' })
+  })
+})
+
+// docs/AGENTS/plan/20261215-1303-desktop-passkey-stepup.md: owner QA 2026-12-15, a Touch ID passkey made in the desktop
+// app (device-bound, the app's own keychain group) was asked for in Chrome on the same Mac, which showed its own "No
+// passkeys" sheet over the step-up. The system sheet is asked only where one of the person's passkeys can be.
+describe('where a passkey can be', () => {
+  const realStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+  const memory = () => {
+    const m = new Map<string, string>()
+    Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+      getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => { m.set(k, String(v)) }, removeItem: (k: string) => { m.delete(k) },
+    } })
+  }
+  afterEach(() => {
+    if (realStorage) Object.defineProperty(globalThis, 'localStorage', realStorage)
+    else Reflect.deleteProperty(globalThis, 'localStorage')
+  })
+
+  test('a passkey made elsewhere and bound to that device is not here; a synced or roaming one is, in a browser', () => {
+    // the owner's case: Chrome, one Touch ID passkey the app made
+    expect(passkeyLikelyHere({ kind: 'web', madeHere: false })).toBe(false)
+    expect(passkeyLikelyHere({ kind: 'web', synced: true, madeHere: false })).toBe(true)
+    expect(passkeyLikelyHere({ kind: 'web', roaming: true, madeHere: false })).toBe(true)
+    expect(passkeyLikelyHere({ kind: 'web', madeHere: true })).toBe(true)
+    // the desktop app answers only from its own Touch ID store: a synced or roaming one does not count there
+    expect(passkeyLikelyHere({ kind: 'desktop', synced: true, roaming: true, madeHere: false })).toBe(false)
+    expect(passkeyLikelyHere({ kind: 'desktop', madeHere: true })).toBe(true)
+    // the phone app: its own lock and the password manager it syncs with
+    expect(passkeyLikelyHere({ kind: 'mobile', synced: true, madeHere: false })).toBe(true)
+    expect(passkeyLikelyHere({ kind: 'mobile', roaming: true, madeHere: false })).toBe(false)
+  })
+
+  test('the ids made or used here, per person, newest first, at most 20; at the press only the ones the server still lists', () => {
+    memory()
+    expect(passkeysHere('u1')).toEqual([])
+    expect(passkeyHereFor({ userId: 'u1' })).toBe(false)
+    // made before this list was kept: the last step-up here was a passkey
+    expect(passkeyHereFor({ userId: 'u1', lastWasPasskey: true })).toBe(true)
+    rememberPasskeyHere('u1', 'AAA')
+    rememberPasskeyHere('u1', 'BBB')
+    rememberPasskeyHere('u1', 'AAA')
+    expect(passkeysHere('u1')).toEqual(['AAA', 'BBB'])
+    expect(passkeysHere('u2')).toEqual([])
+    expect(passkeyHereFor({ userId: 'u1' })).toBe(true)
+    expect(passkeyHereFor({ userId: 'u1', allowIds: ['BBB', 'CCC'] })).toBe(true)
+    // the one made here was removed since: not here, even if a step-up here once used it
+    expect(passkeyHereFor({ userId: 'u1', allowIds: ['CCC'], lastWasPasskey: true })).toBe(false)
+    expect(passkeyHereFor({ userId: 'u1', allowIds: ['CCC'], synced: true })).toBe(true)
+    for (let i = 0; i < 25; i++) rememberPasskeyHere('u1', `id${i}`)
+    expect(passkeysHere('u1')).toHaveLength(20)
+    expect(passkeysHere('u1')[0]).toBe('id24')
+  })
+
+  test('storage that throws (a private window) is no list, never an error', () => {
+    Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: () => { throw new Error('no') }, setItem: () => { throw new Error('no') } } })
+    expect(passkeysHere('u1')).toEqual([])
+    expect(() => rememberPasskeyHere('u1', 'AAA')).not.toThrow()
   })
 })

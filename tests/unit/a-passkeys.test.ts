@@ -70,6 +70,31 @@ describe('adding a passkey', () => {
     expect(JSON.stringify(list)).not.toContain(made.json.id)
   })
 
+  // docs/AGENTS/plan/20261215-1303-desktop-passkey-stepup.md: the page asks the system's sheet only where one can be
+  test('Me says whether a passkey can be elsewhere: synced, roaming; a Touch ID one bound to its device says neither', async () => {
+    await setup('reach')
+    await addPasskey()
+    const methods = async () => (await owner.call('GET', '/api/me')).session.stepUp.methods
+    // the soft authenticator says internal + hybrid: hybrid alone is no sign it travels (a Touch ID or Windows Hello
+    // passkey may list it)
+    expect(await methods()).toEqual({ totp: false, google: false, sms: false, passkey: true })
+    // a security key
+    h.ctx.db.query(`UPDATE user_webauthn SET transports = '["usb","nfc"]'`).run()
+    expect(await methods()).toMatchObject({ passkey: true, passkeyRoaming: true })
+    expect((await methods()).passkeySynced).toBeUndefined()
+    // the owner's case (qa.trina.app, 2026-12-15): Touch ID in the desktop app, transports internal, not backed up
+    h.ctx.db.query(`UPDATE user_webauthn SET transports = '["internal"]', backed_up = 0`).run()
+    expect(await methods()).toEqual({ totp: false, google: false, sms: false, passkey: true })
+    h.ctx.db.query('UPDATE user_webauthn SET backed_up = 1').run()
+    expect(await methods()).toMatchObject({ passkey: true, passkeySynced: true })
+    // unknown transports: it may travel
+    h.ctx.db.query('UPDATE user_webauthn SET transports = NULL, backed_up = 0').run()
+    expect(await methods()).toMatchObject({ passkeyRoaming: true })
+    // a suspect one is refused at the check: it says nothing of where one can be
+    h.ctx.db.query("UPDATE user_webauthn SET suspect_at = '2026-12-15T00:00:00.000Z'").run()
+    expect(await methods()).toEqual({ totp: false, google: false, sms: false, passkey: true })
+  })
+
   test('a second one needs a stepped-up sign-in, keeps the codes and ends no device', async () => {
     await setup('second')
     const first = await addPasskey()

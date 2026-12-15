@@ -3,8 +3,8 @@
 // when Admin is opened (pages/admin/AdminLayout.tsx), with "Back to the app", and never blocks anything else. Settings ›
 // Two-step verification shows it in a dialog before a method is added, removed or new codes are made (`embedded`).
 //
-// - It opens on the method used last on this device (lib/stepUp.ts), else a passkey where this browser can use one
-//   (Passkey.tsx), else Google when linked: "Confirm with Google" (useGoogleStepUp.ts), a code from the authenticator
+// - It opens on the method used last on this device (lib/stepUp.ts), else a passkey where this browser can use one and
+//   one of the person's passkeys can be here (Passkey.tsx; lib/passkey.ts passkeyHereFor), else Google when linked: "Confirm with Google" (useGoogleStepUp.ts), a code from the authenticator
 //   app, or one recovery code ("Use a recovery code").
 // - Wrong codes lock the step-up for 15 minutes (Me.session.stepUp.lockedUntil): the screen says until when, and that
 //   the rest of the app works as usual.
@@ -29,7 +29,7 @@ import { PRODUCT } from '@mycel/shared'
 import { api, API, errorText } from '../../lib/api'
 import { canGoogleCheck } from '../../lib/googleCheck'
 import { formatTime } from '../../lib/format'
-import { firstStepUpView, firstWays, lastStepUpMethod, needsRecoveryCodes, rememberStepUpMethod, stepUpMethods, type FirstWay, type StepUpMethod, type StepUpState } from '../../lib/stepUp'
+import { firstStepUpView, firstWays, lastStepUpMethod, needsRecoveryCodes, passkeyOnlyWay, rememberStepUpMethod, stepUpMethods, type FirstWay, type StepUpMethod, type StepUpState } from '../../lib/stepUp'
 import { useLocale, useT } from '../../i18n'
 import { readMeForStepUp, useMe, useSession } from '../../store/session'
 import { RecoveryCodes, useShownRecoveryCodes } from '../RecoveryCodes'
@@ -43,6 +43,7 @@ import { SharedComputer } from './SharedComputer'
 import { FlowLink } from './FlowLink'
 import { useGoogleStepUp } from './useGoogleStepUp'
 import { PasskeyStepUp, usePasskeyAdd, usePasskeySupport } from './Passkey'
+import { passkeyHereFor } from '../../lib/passkey'
 
 type View = StepUpMethod | 'setup'
 /** the way picked in the first-time setup */
@@ -298,7 +299,11 @@ function Confirm({ s, userId }: { s: StepUpState; userId: string }) {
   const t = useT()
   const locale = useLocale()
   const passkey = usePasskeySupport()
-  const [view, setView] = useState<View>(() => firstStepUpView(s, lastStepUpMethod(userId)))
+  // whether one of the person's passkeys can be in this browser or app at all (lib/passkey.ts passkeyHereFor): a Touch ID
+  // passkey the desktop app made is not in Chrome on the same Mac, so the screen opens on the next way there, the passkey
+  // staying under "Other ways" with one line on why (docs/AGENTS/plan/20261215-1303-desktop-passkey-stepup.md)
+  const [reach] = useState(() => ({ synced: !!s.methods.passkeySynced, roaming: !!s.methods.passkeyRoaming, lastWasPasskey: lastStepUpMethod(userId) === 'passkey' }))
+  const [view, setView] = useState<View>(() => firstStepUpView(s, lastStepUpMethod(userId), true, passkeyHereFor({ userId, ...reach })))
   // this browser can't use a passkey after all: open on the next way the person has (the passkey stays in the list,
   // saying why)
   useEffect(() => {
@@ -324,7 +329,7 @@ function Confirm({ s, userId }: { s: StepUpState; userId: string }) {
   return (
     <div className="space-y-4" data-testid="step-up-confirm" data-method={view}>
       {s.broken && <p className="rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn" role="note" data-testid="step-up-broken">{t('stepUp.broken')}</p>}
-      {view === 'passkey' && <PasskeyStepUp supported={passkey} onDone={done('passkey')} />}
+      {view === 'passkey' && <PasskeyStepUp supported={passkey} userId={userId} reach={reach} only={passkeyOnlyWay(s)} onDone={done('passkey')} />}
       {view === 'google' && <GoogleCheck google={google} testId="step-up-method-google" />}
       {view === 'totp' && locked && (
         <div className="space-y-3" data-testid="step-up-locked">

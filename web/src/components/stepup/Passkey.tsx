@@ -6,14 +6,17 @@
 //   password again first (ReauthDialog, trust on first use); one with a method needs a stepped-up sign-in.
 // - PasskeyStepUp: "Use a passkey" to confirm it's you, with "This is a shared computer".
 // Closing the OS sheet is no wrong try: the screen says "Didn't finish" and the button stays.
+// Where none of the person's passkeys can be (lib/passkey.ts passkeyHereFor: a Touch ID passkey the desktop app made,
+// asked for in Chrome), the system sheet is never opened: one line says so, with "Use a passkey anyway"
+// (docs/AGENTS/plan/20261215-1303-desktop-passkey-stepup.md).
 import { useEffect, useState } from 'react'
 import { Fingerprint } from 'lucide-react'
 import { api, API, errorText, isApiError } from '../../lib/api'
-import { createPasskey, getPasskey, PasskeyError, passkeySupported, type PasskeyProblem } from '../../lib/passkey'
+import { createPasskey, getPasskey, PasskeyError, passkeyHereFor, passkeySupported, rememberPasskeyHere, type PasskeyProblem } from '../../lib/passkey'
 import { deviceLabel } from '../../lib/userAgent'
 import { clientKind } from '../../lib/desktop'
 import { useLocale, useT } from '../../i18n'
-import { readMeForStepUp } from '../../store/session'
+import { readMeForStepUp, useMe } from '../../store/session'
 import { passwordRefusal, ReauthDialog, type ReauthProof } from '../../pages/admin/common'
 import { Button } from '../ui'
 import { SharedComputer } from './SharedComputer'
@@ -51,6 +54,7 @@ export function usePasskeyAdd(o: { onCodes: (codes: string[]) => void | Promise<
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [askPassword, setAskPassword] = useState(false)
+  const userId = useMe()?.user.id
   /** null: done or handled; else the refusal's words for the password dialog (a wrong password) */
   const run = async (proof?: ReauthProof): Promise<string | null> => {
     setBusy(true)
@@ -60,6 +64,8 @@ export function usePasskeyAdd(o: { onCodes: (codes: string[]) => void | Promise<
       setAskPassword(false)
       const credential = await createPasskey(options)
       const r = await api.call(API.finishPasskeyRegistration, { body: { credential: credential as never, device: deviceLabel(clientKind(), navigator.userAgent, t).slice(0, 60), ...(o.shared ? { trustDevice: false } : {}) } })
+      // kept by the server and made here: the step-up asks for it here (and only where one of the person's passkeys can be)
+      if (userId && typeof credential.id === 'string') rememberPasskeyHere(userId, credential.id)
       await o.onCodes(r.recoveryCodes)
       return null
     } catch (e) {
@@ -84,30 +90,59 @@ export function usePasskeyAdd(o: { onCodes: (codes: string[]) => void | Promise<
   return { run: () => run(), busy, error, dialog }
 }
 
-/** Confirm it's you with a passkey. */
-export function PasskeyStepUp({ supported, onDone }: { supported: boolean | null; onDone: () => void | Promise<void> }) {
+/** Confirm it's you with a passkey. `reach`: what the server says of the person's passkeys (Me.session.stepUp.methods:
+ * a synced one, a roaming one), for whether one can be here (lib/passkey.ts passkeyHereFor). */
+export function PasskeyStepUp({ supported, userId, reach, only = false, onDone }: {
+  supported: boolean | null; userId: string; reach: { synced?: boolean; roaming?: boolean; lastWasPasskey?: boolean }
+  /** the passkey is the person's only way besides recovery codes: "Use a passkey anyway" is the main button (a recovery
+   * code is the fallback, never where the screen pushes) */
+  only?: boolean
+  onDone: () => void | Promise<void>
+}) {
   const t = useT()
   const locale = useLocale()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [shared, setShared] = useState(false)
-  const go = async () => {
+  // none of the person's passkeys can be in this browser or app: no system sheet, one line and "anyway"
+  const [notHere, setNotHere] = useState(() => !passkeyHereFor({ userId, ...reach }))
+  const go = async (anyway = false) => {
     setBusy(true)
     setError(null)
     try {
       const { options } = await api.call(API.startPasskeyCheck)
+      const allowIds = ((options as { allowCredentials?: { id?: unknown }[] }).allowCredentials ?? []).map((c) => c.id).filter((x): x is string => typeof x === 'string')
+      // at the press, against the passkeys the person still has (one made here may have been removed since)
+      if (!anyway && !passkeyHereFor({ userId, ...reach, allowIds })) {
+        setNotHere(true)
+        return
+      }
       const credential = await getPasskey(options)
+      if (typeof credential.id === 'string') rememberPasskeyHere(userId, credential.id)
       await api.call(API.verifyPasskey, { body: { credential: credential as never, ...(shared ? { trustDevice: false } : {}) } })
       await onDone()
     } catch (e) {
-      setError(e instanceof PasskeyError ? problemText(e.problem, t) : refusalText(e, t, locale))
+      // a sheet closed after "anyway": most likely none here after all; the line above says so already
+      if (anyway && e instanceof PasskeyError && e.problem === 'cancelled') setError(null)
+      else setError(e instanceof PasskeyError ? problemText(e.problem, t) : refusalText(e, t, locale))
     } finally {
       setBusy(false)
     }
   }
   if (supported === false) return <p className="text-sm text-muted" data-testid="step-up-passkey-unsupported">{t('stepUp.passkey.unsupportedHere')}</p>
+  if (notHere) {
+    return (
+      <div className="space-y-2" data-testid="step-up-method-passkey" data-here="false">
+        <p className="text-sm text-muted" data-testid="step-up-passkey-not-here">{t('stepUp.passkey.notOnDevice')}</p>
+        <Button variant={only ? 'primary' : 'secondary'} className={only ? 'min-h-12 w-full gap-2' : 'w-full gap-2'} busy={busy} disabled={supported === null} onClick={() => void go(true)} data-testid="step-up-passkey-anyway">
+          <Fingerprint size={16} aria-hidden />{t('stepUp.passkey.anyway')}
+        </Button>
+        {error && <p role="alert" className="text-sm text-danger" data-testid="step-up-passkey-error">{error}</p>}
+      </div>
+    )
+  }
   return (
-    <div className="space-y-3" data-testid="step-up-method-passkey">
+    <div className="space-y-3" data-testid="step-up-method-passkey" data-here="true">
       <p className="text-sm text-muted">{t('stepUp.passkey.hint')}</p>
       <Button variant="primary" className="min-h-12 w-full gap-2" busy={busy} disabled={supported === null} onClick={() => void go()} data-testid="step-up-passkey">
         <Fingerprint size={18} aria-hidden />{t('stepUp.card.passkey')}

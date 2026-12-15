@@ -546,6 +546,8 @@ export const zh: Record<MessageKey, string> = {
   "stepUp.passkey.unsupportedHere": "此浏览器或应用暂时无法使用通行密钥。请使用下面的其他方式。",
   "stepUp.passkey.failed": "此设备未能确认。请重试，或选择其他方式。",
   "stepUp.passkey.notHere": "你的通行密钥是在此团队的另一个地址创建的。请在这里使用其他方式。",
+  "stepUp.passkey.notOnDevice": "此浏览器或应用中可能没有你的通行密钥。请在创建它的地方确认，或使用下方的其他方式。",
+  "stepUp.passkey.anyway": "仍然使用通行密钥",
   "stepUp.passkey.addTitle": "添加通行密钥",
   "stepUp.passkey.reauthBody": "要添加第一个通行密钥，请再次输入密码。",
   "stepUp.setup.appDesc": "使用 Google Authenticator 等应用显示的 6 位验证码。",

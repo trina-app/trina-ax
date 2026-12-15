@@ -550,6 +550,8 @@ export const ko = {
   "stepUp.passkey.unsupportedHere": "이 브라우저나 앱에서는 아직 패스키를 쓸 수 없어요. 아래 다른 방법을 써 주세요.",
   "stepUp.passkey.failed": "이 기기에서 확인되지 않았어요. 다시 시도하거나 다른 방법을 골라 주세요.",
   "stepUp.passkey.notHere": "패스키를 이 팀의 다른 주소에서 만들었어요. 여기서는 다른 방법을 써 주세요.",
+  "stepUp.passkey.notOnDevice": "이 브라우저나 앱에는 패스키가 없을 수 있어요. 패스키를 만든 곳에서 확인하거나 아래 다른 방법을 써 주세요.",
+  "stepUp.passkey.anyway": "그래도 패스키 사용",
   "stepUp.passkey.addTitle": "패스키 추가",
   "stepUp.passkey.reauthBody": "처음으로 패스키를 추가하려면 비밀번호를 다시 입력해 주세요.",
   "stepUp.setup.appDesc": "Google Authenticator 같은 앱에 뜨는 6자리 숫자로 확인해요.",

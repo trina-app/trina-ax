@@ -550,6 +550,8 @@ export const id: Record<MessageKey, string> = {
   "stepUp.passkey.unsupportedHere": "Browser atau aplikasi ini belum bisa memakai kunci sandi. Gunakan salah satu cara lain di bawah.",
   "stepUp.passkey.failed": "Perangkat ini tidak mengonfirmasi. Coba lagi, atau pilih cara lain.",
   "stepUp.passkey.notHere": "Kunci sandi Anda dibuat di alamat lain tim ini. Di sini gunakan cara lain.",
+  "stepUp.passkey.notOnDevice": "Kunci sandi Anda mungkin tidak ada di browser atau aplikasi ini. Konfirmasi di tempat Anda membuatnya, atau gunakan cara lain di bawah.",
+  "stepUp.passkey.anyway": "Tetap gunakan kunci sandi",
   "stepUp.passkey.addTitle": "Tambahkan kunci sandi",
   "stepUp.passkey.reauthBody": "Untuk menambahkan kunci sandi pertama Anda, masukkan kata sandi Anda lagi.",
   "stepUp.setup.appDesc": "Kode 6 digit dari aplikasi seperti Google Authenticator.",
