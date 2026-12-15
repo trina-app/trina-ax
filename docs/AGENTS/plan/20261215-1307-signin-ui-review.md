@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-15 13:07
 - Branch: `fix/signin-ui-review`
-- Status: in progress
+- Status: done
 - Where: web (shared field and button styles, sign-in pages, the step-up and its password step), desktop (first-run
   screens). Why: the owner, after using the desktop app 0.53.1 on the QA team: "UI 너무 이상해 ;;", "구글 버튼도
   이상하고, 비번 치는 칸도 너무 이상하잖아 UI 검수도 해" (see docs/REPOSITORY-RULES.md)
@@ -55,4 +55,20 @@ Out: flows, wording meaning, test ids, permissions, the passkey logic.
 
 ## Result
 
-(filled in at the end)
+Findings (before/after shots in the PR):
+
+1. Step-up "Confirm with Google" was the orange main button with no G: now Google's own button (GoogleButton), and the
+   Google rows of the step-up show the G. Fixed.
+2. The Google button was 40 px among 36 px fields and buttons: now 36 px (44 px on a phone), Google's colours and mark
+   kept. Fixed.
+3. The password-again step (ReauthInput) was a bare field without the eye button of the sign-in page: it is the shared
+   PasswordField now (`components/PasswordField.tsx`). Fixed.
+4. A browser-filled field showed the browser's pale box (light text on it in dark mode): the field keeps its own
+   colours. Fixed (index.css).
+5. A busy main button faded to half opacity, a muddy brown in dark mode (the owner's screenshot): it keeps its colour,
+   with the wait cursor. Fixed (ui.tsx buttonClass).
+6. Desktop first run: "Continue with Google" was a plain text button with a thick focus ring the app put there itself,
+   tight under the title: Google's button with the G, no ring when the app focuses it, 16 px under the title. Fixed.
+7. Desktop cards broke Korean inside words ("알 / 면"): keep-all. Fixed.
+8. Stacked dialogs (step-up over Settings) dim the dialog below with a second scrim: fine, left.
+9. The passkey step's two lines of text and the OS "no passkey" sheet: the passkey flow is another agent's work, left.
