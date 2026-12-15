@@ -44,13 +44,11 @@ describe('folder chip', () => {
 })
 
 describe('folder chip, only when it matters (docs/decisions/20261212-folder-chip-when-needed.md)', () => {
-  test('hidden in an idle chat: a linked folder, and no folder with one to link', async () => {
+  test('hidden in an idle chat with a linked folder', async () => {
     first = idle
     const m = await mount(<FolderChip />)
     // the first answer has come in: still nothing
     await act(async () => { await new Promise((r) => setTimeout(r, 20)) })
-    expect(m.find('chat-folder-chip')).toBeFalsy()
-    await act(async () => push?.({ name: null, dot: false, running: 0, canLink: true, auto: false }))
     expect(m.find('chat-folder-chip')).toBeFalsy()
     // an older app without the github field: not GitHub
     await act(async () => push?.({ ...idle, github: false }))
@@ -91,5 +89,34 @@ describe('folder chip, only when it matters (docs/decisions/20261212-folder-chip
     expect(m.find('chat-folder-running')).toBeFalsy()
     expect(m.find('chat-folder-dot')).toBeFalsy()
     await m.unmount()
+  })
+})
+
+describe('no folder linked: "Link folder" (docs/decisions/20261215-chat-any-folder.md: nothing else asks for one)', () => {
+  test('shown with its label; a press opens the panel; gone once a folder is linked', async () => {
+    first = { name: null, dot: false, running: 0, canLink: true, auto: false }
+    const m = await mount(<FolderChip />)
+    await m.until(() => m.find('chat-folder-link'), 'the link chip')
+    expect(m.get('chat-folder-link').textContent).toBe('Link folder')
+    expect(m.get('chat-folder-chip').getAttribute('aria-label')).toBe('Link folder')
+    const before = opened.length
+    await m.click('chat-folder-chip')
+    expect(opened.length).toBe(before + 1)
+    await act(async () => push?.(idle))
+    await m.until(() => !m.find('chat-folder-chip'), 'hidden once linked')
+    await m.unmount()
+  })
+
+  test('a chat that cannot link a folder shows nothing; compact shows the icon only', async () => {
+    first = { name: null, dot: false, running: 0, canLink: false, auto: false }
+    const m = await mount(<FolderChip />)
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)) })
+    expect(m.find('chat-folder-chip')).toBeFalsy()
+    await m.unmount()
+    first = { name: null, dot: false, running: 0, canLink: true, auto: false }
+    const c = await mount(<FolderChip compact />)
+    await c.until(() => c.find('chat-folder-chip'), 'the icon')
+    expect(c.find('chat-folder-link')).toBeFalsy()
+    await c.unmount()
   })
 })

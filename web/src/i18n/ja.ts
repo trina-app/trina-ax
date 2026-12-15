@@ -1106,6 +1106,7 @@ export const ja: Record<MessageKey, string> = {
   "steps.terminalElsewhere": "デスクトップアプリのあるコンピューターで実行されました。結果はそのアプリで見られます。",
   "steps.terminalElsewhereBy": "{name}さんのコンピューターで実行されました。結果はそのコンピューターのアプリで見られます。",
   "chat.folder.tip": "このチャットのフォルダー: {name}",
+  "chat.folder.link": "フォルダーをリンク",
   "chat.folder.tipNone": "このチャットにはまだフォルダーがありません",
   "chat.folder.runningCount": "実行中のプログラム {n, plural, one {# 件} other {# 件}}",
   "chat.folder.attention": "確認が必要なことがあります",

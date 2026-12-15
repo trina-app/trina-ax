@@ -125,7 +125,7 @@ test('the folder panel\'s Change opens one picker at a time; pressing it again w
     await expect(term.getByTestId('term-panel')).toBeVisible()
     // no folder linked yet: Link a folder on this computer, and one line on what linking does
     await expect(term.getByTestId('term-folder-change')).toHaveText('내 컴퓨터 폴더 연결')
-    await expect(term.getByTestId('term-folder-what')).toContainText('프로젝트 멤버도 볼 수 있어요')
+    await expect(term.getByTestId('term-folder-what')).toContainText('프로젝트 멤버와 함께 볼 수 있어요')
     // nothing runs in this chat: no Running section
     await expect(term.getByTestId('term-running-none')).toHaveCount(0)
     // the system's folder picker, held open until the test lets it go (it answers Cancel)

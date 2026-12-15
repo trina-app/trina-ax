@@ -2,7 +2,8 @@
 // chatFolderOf). The owner, 2026-12-12: the chat's header showed the folder "Trina", and the AI said the chat had no
 // folder. The desktop app's turn-start report says the folder's name (never its path) or that none is linked.
 import { describe, expect, test } from 'bun:test'
-import { chatFolderLine, environmentSection } from '../../server/src/chat/prompt'
+import { chatFolderLine, environmentSection, TERMINAL_RUN_RULES } from '../../server/src/chat/prompt'
+import { TERMINAL_TOOLS } from '../../shared/src/terminal-tools'
 import { chatFolderOf, turnChatFolder } from '../../server/src/chat/terminal-auto'
 
 describe("the chat's folder on the person's computer in the prompt", () => {
@@ -19,6 +20,8 @@ describe("the chat's folder on the person's computer in the prompt", () => {
     const none = environmentSection('selfhost', false, true, false, null, { state: 'none' })
     expect(none).toContain("This chat has no folder linked on the user's computer: terminal_run starts in the home folder")
     expect(none).toContain('say plainly that none is linked')
+    // QA 12-15: the AI called a "작업 폴더(Trina)" that was not linked
+    expect(none).toContain("never call any folder (one named after the app, a team folder) this chat's work folder")
     // (docs/decisions/20261215-chat-any-folder.md: no folder question any more)
     expect(none).not.toContain('asks the user which folder')
     const gone = environmentSection('selfhost', false, true, false, null, { state: 'missing' })
@@ -66,5 +69,14 @@ describe("the chat's folder on the person's computer in the prompt", () => {
     expect(turnChatFolder({ shared: true, solo: false }, { mode: 'ask', chatFolder: 'none' })).toBeNull()
     expect(turnChatFolder({ shared: true, solo: true }, r)).toEqual({ state: 'linked', name: 'Trina' })
     expect(turnChatFolder({ shared: false, solo: false }, r)).toEqual({ state: 'linked', name: 'Trina' })
+  })
+})
+
+describe('approval is a card in the chat, never a window on the computer (QA 12-15: "컴퓨터에 확인 창이 뜨면 허용해 주세요")', () => {
+  test('the run rules and terminal_files say a card in this chat', () => {
+    expect(TERMINAL_RUN_RULES).toContain('ask the user first on a card in this chat')
+    expect(TERMINAL_RUN_RULES).toContain('never tell the user to watch for a window or pop-up on their computer')
+    expect(TERMINAL_TOOLS.terminal_files.description).toContain('approves every copy on a card in this chat')
+    expect(TERMINAL_TOOLS.terminal_files.description).not.toContain('on their own computer.')
   })
 })

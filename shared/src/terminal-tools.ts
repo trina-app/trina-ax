@@ -82,7 +82,7 @@ export const TERMINAL_TOOLS: Record<TerminalToolName, TerminalToolSpec> = {
       "Copy files between the team and this chat's folder on the user's computer (the folder terminal_run works in: the home folder when none is linked). Give exactly one of: " +
       '`in`, team files (or chat:files/<name>) copied into that folder, never over a file that is there (a taken name gets " (2)"); or `out`, files ' +
       'of that folder (paths relative to it) saved into the team where this chat saves files (in a shared chat, where everyone in it sees ' +
-      'them). The user approves every copy on their own computer. Hidden files, node_modules, .git and secret places are refused. At most 20 files, 100 MB a file. ' +
+      'them). The user approves every copy on a card in this chat. Hidden files, node_modules, .git and secret places are refused. At most 20 files, 100 MB a file. ' +
       'Returns the copied names, or the saved team paths for out: link them in your answer.',
   },
 }
