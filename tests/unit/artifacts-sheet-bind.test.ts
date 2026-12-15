@@ -162,11 +162,10 @@ describe('2. cells to a slot', () => {
     // a chart that merely looks like a stand-in is drawn as a chart
     const look = { type: 'line' as const, labels: ['—'], series: [{ name: '—', values: [0] }] }
     expect(layoutBoard({ tiles: [{ layout: 'trend', w: 2, slots: { title: 'T', chart: look } }] }).slides[0]!.items.some((it) => it.t === 'chart' && it.draw.some((d) => d.t === 'line'))).toBe(true)
-    const { validateArtifact } = await import('../../server/src/artifacts/validate')
-    const sent = { tiles: [{ layout: 'trend', w: 2, slots: { title: 'T', chart: { type: 'line', labels: ['a', 'b'], series: [{ name: 'S', values: [1, 2] }], hidden: true } } }] }
-    const v = await validateArtifact(B1, sent, { canRead: () => false })
-    expect(v.ok).toBe(true)
-    expect(JSON.stringify(v.ok ? v.content : null)).not.toContain('hidden')
+    // what the AI sends: its mark is stripped before the save looks at it
+    const r = await call({ action: 'create', template: 'B1', title: 'Marked', content: { tiles: [{ layout: 'trend', w: 2, slots: { title: 'T', chart: { type: 'line', labels: ['a', 'b'], series: [{ name: 'S', values: [1, 2] }], hidden: true } } }] } })
+    expect(r.isError).toBeFalsy()
+    expect(JSON.stringify(openDoc(A.ctx, A.toolCtx('alice'), (r.structured as { id: string }).id).file.content)).not.toContain('hidden')
   })
 
   test('shiftDown moves every kind of item (a path\'s points, a table\'s cells)', async () => {

@@ -11,7 +11,7 @@
 //      never the creator's): every picture is a Drive file they can read now; numbers and names must come from material
 //      they can read (`numbers`, a hook: see Grounding).
 import { ROLES, fitText, perLine } from './engine/text'
-import { ARTIFACT_MAX_BYTES, BASE_BLOCKS, LIMITS, SHAPE, boundSlotOf, stripServerMarks, layoutSchema, type ArtifactContent, type ArtifactTemplate, type DashboardContent, type DocumentContent, type ImageValue, type Layout, type SlidesContent, type Slot } from './model'
+import { ARTIFACT_MAX_BYTES, BASE_BLOCKS, LIMITS, SHAPE, boundSlotOf, layoutSchema, type ArtifactContent, type ArtifactTemplate, type DashboardContent, type DocumentContent, type ImageValue, type Layout, type SlidesContent, type Slot } from './model'
 
 export interface Problem { path: string; message: string }
 export type Stage = 'schema' | 'fit' | 'grounding'
@@ -167,9 +167,7 @@ export async function checkGrounding(t: ArtifactTemplate, c: ArtifactContent, g:
 }
 
 /** All three steps, stopping at the first that has problems. `raw` is the content the AI sent. */
-export async function validateArtifact(t: ArtifactTemplate, raw0: unknown, g: Grounding): Promise<Checked> {
-  // the server's marks are its own (a stand-in chart's `hidden`): never taken from what was sent
-  const raw = stripServerMarks(raw0)
+export async function validateArtifact(t: ArtifactTemplate, raw: unknown, g: Grounding): Promise<Checked> {
   const s = checkSchema(t, raw)
   if (!s.content) return { ok: false, stage: 'schema', problems: s.problems }
   const size = Buffer.byteLength(JSON.stringify(s.content), 'utf8')

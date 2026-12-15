@@ -61,4 +61,27 @@ CREATE TRIGGER artifact_reseal_grants_upd AFTER UPDATE ON file_share_grants BEGI
 CREATE TRIGGER artifact_reseal_grants_del AFTER DELETE ON file_share_grants BEGIN INSERT INTO artifact_reseal_dirty (scope) VALUES (COALESCE((SELECT path FROM file_shares WHERE id = OLD.share_id), '')); END;
 CREATE TRIGGER artifact_reseal_stops_ins AFTER INSERT ON file_share_stops BEGIN INSERT INTO artifact_reseal_dirty (scope) VALUES (COALESCE((SELECT path FROM file_shares WHERE id = NEW.share_id), '')); END;
 CREATE TRIGGER artifact_reseal_stops_del AFTER DELETE ON file_share_stops BEGIN INSERT INTO artifact_reseal_dirty (scope) VALUES (COALESCE((SELECT path FROM file_shares WHERE id = OLD.share_id), '')); END;
--- Additive only (reader 1): two new tables and triggers that write only to them; an older build ignores both.
+-- a project's folder or its place in the trash (a guest's one project reads through them: policy/access.ts guestProjects)
+CREATE TRIGGER artifact_reseal_projects_ins AFTER INSERT ON projects BEGIN INSERT INTO artifact_reseal_dirty (scope) VALUES (NEW.folder_path); END;
+CREATE TRIGGER artifact_reseal_projects_upd AFTER UPDATE OF folder_path, trashed_with ON projects BEGIN
+  INSERT INTO artifact_reseal_dirty (scope) VALUES (OLD.folder_path);
+  INSERT INTO artifact_reseal_dirty (scope) SELECT NEW.folder_path WHERE NEW.folder_path IS NOT OLD.folder_path;
+END;
+CREATE TRIGGER artifact_reseal_projects_del AFTER DELETE ON projects BEGIN INSERT INTO artifact_reseal_dirty (scope) VALUES (OLD.folder_path); END;
+
+-- artifact_reseal_files: every .tboard path the team folder may hold, whatever made it (a save, a Files copy, a conflict
+-- copy, an upload, a restore), kept by the file events below and by the server's walks of a copied folder (and once,
+-- of the whole team folder). A run finds the .tboard files with no artifact row here, never in file_events (which the
+-- retention prunes) and without walking folders. A path no longer there is dropped when a run finds it gone.
+CREATE TABLE artifact_reseal_files (path TEXT PRIMARY KEY);
+INSERT OR IGNORE INTO artifact_reseal_files (path) SELECT DISTINCT path FROM file_events WHERE path LIKE '%.tboard';
+INSERT OR IGNORE INTO artifact_reseal_files (path) SELECT path FROM artifact_docs WHERE path LIKE '%.tboard';
+CREATE TRIGGER artifact_reseal_files_event AFTER INSERT ON file_events WHEN NEW.path LIKE '%.tboard' AND NEW.action IN ('create', 'upload', 'update', 'restore', 'conflict')
+BEGIN INSERT OR IGNORE INTO artifact_reseal_files (path) VALUES (NEW.path); END;
+-- a move of a folder: the paths under it follow (a file's own move is the create above)
+CREATE TRIGGER artifact_reseal_files_move AFTER INSERT ON file_events WHEN json_valid(NEW.detail) AND json_extract(NEW.detail, '$.movedFrom') IS NOT NULL
+BEGIN
+  UPDATE OR IGNORE artifact_reseal_files SET path = NEW.path || substr(path, length(json_extract(NEW.detail, '$.movedFrom')) + 1)
+    WHERE substr(path, 1, length(json_extract(NEW.detail, '$.movedFrom')) + 1) = json_extract(NEW.detail, '$.movedFrom') || '/';
+END;
+-- Additive only (reader 1): three new tables and triggers that write only to them; an older build ignores them.

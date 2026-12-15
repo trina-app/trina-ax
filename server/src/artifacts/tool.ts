@@ -33,7 +33,7 @@ import type { ToolRegistry, ToolResult } from '../tools/registry'
 import { hasArtifactTemplates } from './catalogue'
 import { catalogueListing, fullCatalogueText, resolveTemplate, usableTemplate } from './team-templates'
 import { registerBuiltInTemplates } from './templates'
-import { ARTIFACT_DOC_READ_MAX_CHARS, ARTIFACT_KINDS, ARTIFACT_REQUEST_MAX, type ArtifactKind, type ArtifactTemplate, type PageContent } from './model'
+import { ARTIFACT_DOC_READ_MAX_CHARS, ARTIFACT_KINDS, ARTIFACT_REQUEST_MAX, type ArtifactKind, type ArtifactTemplate, type PageContent, stripServerMarks } from './model'
 import { pageForReader } from './page'
 import { applyPatch, PATCH_MAX_OPS, PatchError, PatchOp } from './patch'
 import { createDoc, openDoc, requestVisible, saveVersion, versionsOf, type DocRow, type Opened, type RequestScope } from './store'
@@ -113,7 +113,11 @@ function groundingFor(ctx: AppContext, c: ToolCtx, kept: ReadonlySet<string> = n
  * never makes the server read a file. `prev`: the newest version's content (its bindings count as kept). `docPath`: the
  * artifact's file, whose readers decide which values may be kept (sheet-bind.ts hideNarrower; a new artifact's are
  * hidden once its place is known: createDoc `seal`). */
-export async function checkWithSheets(ctx: AppContext, c: ToolCtx, t: ArtifactTemplate, raw: unknown, prev: ArtifactContent | null, g: Grounding, o: { dropUnreadable?: boolean; trustMarks?: boolean; docPath?: string } = {}): Promise<Checked> {
+export async function checkWithSheets(ctx: AppContext, c: ToolCtx, t: ArtifactTemplate, raw0: unknown, prev: ArtifactContent | null, g: Grounding, o: { dropUnreadable?: boolean; trustMarks?: boolean; docPath?: string } = {}): Promise<Checked> {
+  // the server's marks are its own (a stand-in chart's `hidden`): never taken from what the AI or a person sent, before
+  // anything else, so the stand-ins the save itself makes (fillAtSave, hideNarrower) keep theirs; a restore's and a
+  // copy's content is a saved version's own (`trustMarks`) and keeps them
+  const raw = o.trustMarks ? raw0 : stripServerMarks(raw0)
   if (t.kind === 'dashboard' && !SHAPE.dashboard.safeParse(raw).success) return validateArtifact(t, raw, g)
   const f = await fillAtSave(ctx, c.user, t, raw, prev, o)
   if (f.problems.length) return { ok: false, stage: 'grounding', problems: f.problems }
