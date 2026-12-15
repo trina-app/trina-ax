@@ -126,8 +126,11 @@ describe('what still asks', () => {
     expect(d('cat /etc/hosts').kind).toBe('ask')
     expect(d('ls ~/treesoop/out').kind).toBe('ask')
   })
-  test('walks of the home folder or of a folder that holds a secret place', () => {
-    for (const c of ['find ~ -name x', 'grep -r x ~', 'du -sh ~', 'ls -R ~', 'rg x', 'find . -name x', 'du -sh ~/Library', 'rg token ~/.config', 'grep -r x ~/Library'])
+  test('walks of the home folder or of a folder that holds a secret place: listing names is free, reading contents asks', () => {
+    // (docs/decisions/20261215-chat-any-folder.md: a chat with no folder runs in the home folder and finds files there)
+    for (const c of ['find ~ -name x', 'du -sh ~', 'ls -R ~', 'find . -name x', 'du -sh ~/Library', 'rg --files ~', 'find ~ -maxdepth 5 -type d -name .git'])
+      expect([c, free(c)]).toEqual([c, true])
+    for (const c of ['grep -r x ~', 'rg x', 'rg token ~/.config', 'grep -r x ~/Library', 'find ~/.ssh -name x', 'ls -R ~/.ssh', 'find / -name x', 'find ~ -name x -exec cat {} ;', 'find -L ~ -name x'])
       expect([c, free(c)]).toEqual([c, false])
     // the same walk from a folder in the home folder is fine
     expect(free('cd ~/work/Site && rg x')).toBe(true)

@@ -1533,7 +1533,8 @@ export interface FreeReadAt {
 
 /** Is this part a read that runs anywhere in the home folder with no click (Claude Code's Read, Grep and Glob, and its
  * read-only Bash)? Every file it opens, and where a walk starts, is in the home folder by its real path and no secret
- * place; a walk never starts at the home folder or above it, or in a folder that holds a secret place. Nothing it
+ * place; a walk that reads what it finds never starts at the home folder or above it, or in a folder that holds a
+ * secret place (a walk that lists names may: docs/decisions/20261215-chat-any-folder.md). Nothing it
  * writes (no redirect but /dev/null and copies of stdout and stderr, no input from a file), no glob (it could expand
  * to a flag, or through a link). The new folder for `cd` (its real path), '' for any other read, null: not a free
  * read. */
@@ -1578,10 +1579,13 @@ function freeRead(n: Normal, p: Part, cwd: string, at: FreeReadAt): string | nul
       if (!readablePath(absOf(x, cwd, at.home), at.home, at.roots)) return null
     }
   }
-  if (t.walk) {
+  // a walk that only lists names (find, du, ls -R, rg --files) runs anywhere in the home folder, the home folder itself
+  // too: it opens no file (docs/decisions/20261215-chat-any-folder.md); where it starts was checked above
+  if (t.walk && readsWhatItFinds(w)) {
     // a walk that reads what it finds (grep -r, rg, not rg --files): the secret files under it must be left out by the
     // line's own excludes (`grep --exclude=.env`, `rg -g '!.env'`), else asked (final security review of #1345: a
-    // `grep -rn SECRET .` read `.env`). rg leaves hidden files out unless told otherwise.
+    // `grep -rn SECRET .` read `.env`). rg leaves hidden files out unless told otherwise. It never starts at the home
+    // folder or in a folder that holds a secret place.
     for (const r of t.roots.length ? t.roots : [cwd]) {
       const abs = r === cwd ? cwd : absOf(r, cwd, at.home)
       const real = realOrAbove(abs)
@@ -1592,12 +1596,19 @@ function freeRead(n: Normal, p: Part, cwd: string, at: FreeReadAt): string | nul
   return ''
 }
 
+/** A walk that reads what it finds: `grep -r` (`-R`, `--recursive`), or `rg` but `rg --files` (find, du and ls -R list
+ * names only) */
+function readsWhatItFinds(w: readonly Word[]): boolean {
+  const cmd = w[0]?.value ?? ''
+  const grep = cmd === 'grep' || cmd === 'egrep' || cmd === 'fgrep'
+  return (grep && w.slice(1).some((x) => /^-[a-zA-Z]*[rR]/.test(x.value) || /^--(recursive|dereference-recursive)$/.test(x.value))) || (cmd === 'rg' && !w.some((x) => x.value === '--files'))
+}
+
 /** A walk that reads what it finds (`grep -r`, `rg` but `rg --files`): every secret file under each start left out
  * (secretsLeftOut). True for any other part. Checked for free reads, the read-only set and saved rules alike. */
 function contentWalkSafe(w: readonly Word[], cwd: string, home: string): boolean {
   const cmd = w[0]?.value ?? ''
-  const grep = cmd === 'grep' || cmd === 'egrep' || cmd === 'fgrep'
-  if (!(grep && w.slice(1).some((x) => /^-[a-zA-Z]*[rR]/.test(x.value) || /^--(recursive|dereference-recursive)$/.test(x.value))) && !(cmd === 'rg' && !w.some((x) => x.value === '--files'))) return true
+  if (!readsWhatItFinds(w)) return true
   const t = readTargets(cmd, [...w])
   if (!t) return false
   for (const r of t.roots.length ? t.roots : [cwd]) {

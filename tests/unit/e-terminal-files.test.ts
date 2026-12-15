@@ -6,7 +6,8 @@ import { afterAll, describe, expect, test } from 'bun:test'
 import { linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { appDataRoots, outFile, readOneLink, safeFileName, underAppData, writeNew } from '../../desktop/src/main/terminal'
+import { appDataRoots, outFile, readOneLink, safeFileName, secretFile, underAppData, writeNew } from '../../desktop/src/main/terminal'
+import { secretRoots } from '../../desktop/src/common/terminal-rules'
 
 const base = realpathSync(mkdtempSync(join(tmpdir(), 'term-files-')))
 const folder = join(base, 'Site')
@@ -64,5 +65,22 @@ describe('in: names and never over a file', () => {
     expect(readFileSync(join(folder, 'clip.txt'), 'utf8')).toBe('1')
     symlinkSync(join(outside, 'target'), join(folder, 'link.txt'))
     expect(writeNew(folder, 'link.txt', new TextEncoder().encode('x'))).toBe('link (2).txt')
+  })
+})
+
+describe('out of the home folder (a chat with no folder: docs/decisions/20261215-chat-any-folder.md)', () => {
+  test('a secret place or a secret\'s file is refused, by its name and through a link; other files are fine', () => {
+    const home = join(base, 'home')
+    mkdirSync(join(home, 'Library', 'Keychains'), { recursive: true })
+    mkdirSync(join(home, 'Documents'), { recursive: true })
+    writeFileSync(join(home, 'Library', 'Keychains', 'login.keychain-db'), 'k')
+    writeFileSync(join(home, 'Documents', 'report.pdf'), 'r')
+    writeFileSync(join(home, 'Documents', 'server.pem'), 'p')
+    writeFileSync(join(home, 'Documents', 'credentials.json'), 'c')
+    symlinkSync(join(home, 'Library', 'Keychains', 'login.keychain-db'), join(home, 'Documents', 'innocent.txt'))
+    const roots = secretRoots(home)
+    expect(secretFile(join(home, 'Documents', 'report.pdf'), roots)).toBe(false)
+    for (const p of ['Library/Keychains/login.keychain-db', 'Documents/server.pem', 'Documents/credentials.json', 'Documents/innocent.txt'])
+      expect([p, secretFile(join(home, p), roots)]).toEqual([p, true])
   })
 })

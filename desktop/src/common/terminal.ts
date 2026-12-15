@@ -91,12 +91,12 @@ export interface RiskLine {
 }
 
 /** A question on the run card (docs/AGENTS/plan/20261206-0939-terminal-pane-run-ui.md "Plan review"): built by the main
- * process for every question, answered run / always / deny (or a folder for `folder`). Auto mode reuses it. */
+ * process for every question, answered run / always / deny. Auto mode reuses it. */
 export interface RunQuestion {
   id: string
-  /** run a line; which folder first (`folder`); copy files into the folder (in: `command` lists the names) or out to the
+  /** run a line; copy files into the folder (in: `command` lists the names) or out to the
    * team (out: the paths); a large delete of the folder sync (sync-deletes); GitHub mode's steps (sync-github) */
-  kind: 'run' | 'folder' | 'in' | 'out' | 'sync-deletes' | 'sync-github' | 'write' | 'blocked' | 'auto-mode'
+  kind: 'run' | 'in' | 'out' | 'sync-deletes' | 'sync-github' | 'write' | 'blocked' | 'auto-mode'
   /** blocked (Auto mode: a run the review refused): the review's category ("[Destructive or Unwanted Actions]") */
   blockReason?: string
   /** write (terminal_write): the start of the new text, under Details; the path is a protected one (hooks, CI, settings) */
@@ -160,16 +160,6 @@ export interface RunQuestion {
   said?: string
   replace?: boolean
   repos?: string[]
-  /** folder: the folders offered (recent links first, then folders named like the project or chat); `missing`: the
-   * name of the linked folder that is gone; `once`: the chat has nothing to link a folder to (the pick is for this run) */
-  choices?: { id: string; name: string; path: string }[]
-  missing?: string
-  once?: boolean
-  /** folder: the folder picked last overlaps a folder linked to another project (the same one, inside it or around it),
-   * so it could not be linked: the card says so and asks again (final QA 12-07) */
-  overlap?: boolean
-  /** folder: the name "New folder" gives the folder it makes in ~/Trina (main/terminal.ts newFolderName) */
-  newName?: string
 }
 
 /** A program the AI started that still runs (the folder panel's "Running" list, with Stop) */

@@ -1,11 +1,9 @@
-// A private chat with no folder yet (docs/decisions/20261206-chat-folder-first.md, 20261205-folder-sync-solo.md), the
-// owner's case of 12-09: the AI names the chat during its first answer, then asks for a folder; "New folder" makes
-// ~/Trina/<the chat's name as it is then> (the AI's title counts, the opening words of the first message never do).
-// The next run's first-link question waits in the folder panel; Send there says at once that it is sending, also while
+// A private chat that links a folder with the chat's folder button (docs/decisions/20261215-chat-any-folder.md,
+// 20261205-folder-sync-solo.md): its runs start there. The next run's first-link question waits in the folder panel; Send there says at once that it is sending, also while
 // the team server keeps the sync waiting (a private chat's folder waits behind the person's running commands there),
 // and a sync that stops before it took the answer gives the question back. HOME is a temporary folder: nothing in this
 // computer's home is touched.
-import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test, type ElectronApplication } from '@playwright/test'
@@ -19,7 +17,7 @@ const TITLE = '트리숲 10초 소개영상 제작'
 const card = (app: ElectronApplication) => view(app, (u) => u.endsWith('/terminal.html'))
 const fake = (path: string, body?: unknown) => fetch(`http://127.0.0.1:19151${path}`, body === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json())
 
-test('New folder in a private chat takes the AI title; Send in the folder panel answers at once', async () => {
+test('a folder linked from the folder button holds the runs; Send in the folder panel answers at once', async () => {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'teamax-home-')))
   const userData = newUserData()
   writeFileSync(join(userData, 'teams.json'), JSON.stringify({ version: 1, lastTeamId: TEAM, teams: [{ id: TEAM, origin: ACME, label: 'acme', addedAt: new Date().toISOString(), lastOpenedAt: null, direct: null }] }))
@@ -38,17 +36,22 @@ test('New folder in a private chat takes the AI title; Send in the folder panel 
     // then the AI names it (title_source 'ai', sent as Chat.titleNamed) while the chat stays open
     await fake('/test/chat-title', { id: chat, title: TITLE, titleNamed: true })
 
-    const first = await call(ACME, 'terminal_run', { command: 'printf data > clip.mp4' }, { chatId: chat })
-    await expect(term.getByTestId('term-folder-new')).toBeVisible()
+    // the chat's folder button links a folder (the system picker answers with ~/Trina/<title> here)
+    const linked = join(home, 'Trina', TITLE)
+    mkdirSync(linked, { recursive: true })
+    await app.evaluate(({ dialog }, d) => { dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [d] })) as any }, linked)
+    await page.evaluate(() => (window as any).mycelDesktop.terminalChat.openFolder({ x: 20, y: 12, width: 120, height: 28 }))
     await term.waitForTimeout(1100)
-    await term.getByTestId('term-folder-new').click()
+    await term.getByTestId('term-folder-change').click()
+    await expect.poll(() => page.evaluate(() => (window as any).mycelDesktop.terminalChat.chip().then((c: { name: string | null }) => c.name))).toBe(TITLE)
+    await term.keyboard.press('Escape')
+
+    const first = await call(ACME, 'terminal_run', { command: 'printf data > clip.mp4' }, { chatId: chat })
     await expect(term.getByTestId('term-ask-full')).toHaveText('printf data > clip.mp4')
     await term.waitForTimeout(1100)
     await term.getByTestId('term-ask-run-confirm').click()
     expect((await result(ACME, first.callId)).result.ok).toBe(true)
-    // named after the chat as it is now, not "새 작업 폴더 1"
-    expect(existsSync(join(home, 'Trina', TITLE, 'clip.mp4'))).toBe(true)
-    expect(existsSync(join(home, 'Trina', '새 작업 폴더 1'))).toBe(false)
+    expect(existsSync(join(linked, 'clip.mp4'))).toBe(true)
 
     // the next run: the team server answers now; the first link's question waits in the panel
     await fake('/test/sync-on', {})
