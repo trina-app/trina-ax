@@ -21,7 +21,7 @@ import { ARTIFACT_SHEET_REFRESHES_PER_MINUTE, resetArtifactDocRestores } from '.
 import { runArtifactDoc } from '../../server/src/artifacts/tool'
 import { docRow, openDoc } from '../../server/src/artifacts/store'
 import { registerBuiltInTemplates } from '../../server/src/artifacts/templates'
-import { B1 } from '../../server/src/artifacts/templates/b1'
+import { B1, layoutBoard } from '../../server/src/artifacts/templates/b1'
 import { layoutSchema, type DashboardContent } from '../../server/src/artifacts/model'
 import { folderStat } from '../../server/src/files/folder-id'
 import { makeCApp, jsonBody, type CApp, type Person } from '../lib/c-app'
@@ -133,6 +133,47 @@ describe('2. cells to a slot', () => {
     for (const tl of board.tiles) expect(layoutSchema(B1.layouts[tl.layout]!).safeParse(tl.slots).success).toBe(true)
     expect(B1.print!.problems!(board)).toEqual([])
     expect(B1.print!.html(board, { lang: 'en', title: 'x', fontCss: '' })).toContain('—')
+  })
+
+  test('a hidden chart is an empty box with a dash: no axis, no line, no legend (page and PDF)', () => {
+    const donut = B1.layouts.breakdown!.slots.chart as Parameters<typeof cellsToSlot>[0]
+    const board: DashboardContent = { tiles: [
+      { layout: 'trend', w: 2, slots: { title: 'T', chart: standIn(trend, { type: 'line' }) } },
+      { layout: 'breakdown', w: 1, slots: { title: 'B', chart: standIn(donut, { type: 'bar' }) } },
+      { layout: 'breakdown', w: 1, slots: { title: 'D', chart: standIn(donut, { type: 'donut' }) } },
+    ] }
+    const page = layoutBoard(board).slides[0]!
+    const charts = page.items.filter((it) => it.t === 'chart')
+    expect(charts).toHaveLength(3)
+    for (const c of charts) {
+      if (c.t !== 'chart') continue
+      expect(c.draw.some((d) => d.t === 'line')).toBe(false)
+      expect(c.draw.some((d) => d.t === 'path')).toBe(false)
+      expect(c.draw.filter((d) => d.t === 'text').map((d) => (d.t === 'text' ? d.lines.flat().map((r) => r.text).join('') : ''))).toEqual(['—'])
+    }
+    // a chart with values still draws its axis
+    const real = layoutBoard({ tiles: [{ layout: 'trend', w: 2, slots: { title: 'T', chart: { type: 'line', labels: ['a', 'b'], series: [{ name: 'S', values: [1, 2] }] } } }] }).slides[0]!
+    expect(real.items.some((it) => it.t === 'chart' && it.draw.some((d) => d.t === 'line'))).toBe(true)
+  })
+
+  test('rows taller than the grid grow the page; the footer rule never runs through a tile', () => {
+    const tall: DashboardContent = { tiles: [
+      { layout: 'kpi', w: 1, slots: { stat: { label: 'A', value: 1 } } },
+      { layout: 'trend', w: 4, slots: { title: 'T', chart: { type: 'line', labels: ['a', 'b'], series: [{ name: 'S', values: [1, 2] }] } } },
+      { layout: 'table', w: 4, slots: { title: 'P', table: { columns: ['상품', '판매량'], rows: [['프로 요금제', '412'], ['베이직 요금제', '655'], ['팀 추가석', '217']] } } },
+    ] }
+    const page = layoutBoard(tall, { title: 'x' }).slides[0]!
+    expect(page.size?.h).toBeGreaterThan(1080)
+    const cards = page.items.filter((it) => it.t === 'rect' && it.radius === 20)
+    const bottom = Math.max(...cards.map((it) => (it.t === 'rect' ? it.y + it.h : 0)))
+    const rules = page.items.filter((it) => it.t === 'line' && it.x2 - it.x1 > 1000)
+    expect(rules.length).toBeGreaterThan(0)
+    for (const r of rules) if (r.t === 'line') expect(r.y1).toBeGreaterThan(bottom)
+    expect(bottom).toBeLessThanOrEqual(page.size!.h)
+    const html = B1.print!.html(tall, { lang: 'ko', title: 'x', fontCss: '' })
+    expect(html).toContain(`aspect-ratio:1920/${page.size!.h}`)
+    // a board that fits keeps its 16:9 page
+    expect(layoutBoard({ tiles: [tall.tiles[0]!] }).slides[0]!.size).toBeUndefined()
   })
 
   test('a KPI: one cell, or the value and its change; the label from the slot or the sheet', () => {
