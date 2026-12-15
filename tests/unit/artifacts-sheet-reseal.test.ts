@@ -752,8 +752,11 @@ describe('the run itself', () => {
     const dir = 'shared/flat'
     fs.mkdirSync(abs(dir), { recursive: true })
     for (let i = 0; i < 300; i++) fs.writeFileSync(abs(`${dir}/f${i}.txt`), 'x')
+    fs.mkdirSync(abs(`${dir}/sub/deeper`), { recursive: true })
     const r = indexTboardsNow(h.ctx, dir, 50)
     expect(r.left).toContain(dir)
+    // nothing under a folder left whole is left on its own too
+    expect(r.left.filter((x) => x !== dir && (x + '/').startsWith(dir + '/'))).toEqual([])
   })
 
   test('cleanup: a gone path\'s tries are forgotten; a forgotten dashboard\'s links and mark go', async () => {
@@ -775,6 +778,101 @@ describe('the run itself', () => {
     artifactDocsForgotten(h.ctx.db, pathOf(id2))
     expect(h.ctx.db.query('SELECT 1 FROM artifact_reseal_links WHERE doc_id = ?').get(id2)).toBeNull()
     expect(h.ctx.db.query('SELECT 1 FROM artifact_reseal_marks WHERE doc_id = ?').get(id2)).toBeNull()
+  })
+
+  test('a download is sealed first also when only its sheet\'s folder waits (a dashboard elsewhere bound to it)', async () => {
+    const f = await limited('shared/wf', [{ ...user(ids.alice), access: 'write' }, { ...user(ids.bob), access: 'read' }] as never)
+    fs.writeFileSync(abs('shared/wf/Pay.csv'), csv(CANARY))
+    const id = await board('Elsewhere', { file: 'shared/wf/Pay.csv' })
+    expect((await put(alice, pathOf(id), { add: [user(ids.bob)] })).status).toBe(200)
+    await flushReseal(h.ctx)
+    // bob reads the dashboard and the sheet: the values stay
+    holdsValues(id)
+    // bob's rule on the sheet's folder goes, as the database sees it (its trigger notes shared/wf; no run yet)
+    h.ctx.db.query('DELETE FROM artifact_reseal_dirty').run()
+    h.ctx.db.query("DELETE FROM folder_rules WHERE folder_id = ? AND subject_type = 'user' AND subject_id = ?").run(f.id, ids.bob)
+    expect((h.ctx.db.query('SELECT scope FROM artifact_reseal_dirty').all() as { scope: string }[]).map((r) => r.scope)).toEqual(['shared/wf'])
+    const d = componentC(h.ctx).files.fileForDownload(ids.alice, pathOf(id))
+    for (const sec of SECRETS) expect(fs.readFileSync(d.abs, 'utf8')).not.toContain(sec)
+    await flushReseal(h.ctx)
+  })
+
+  test('a folder share\'s download of a Files copy: refused while it backs off, sealed after; a repeat seals nothing again', async () => {
+    const dir = `users/${ids.alice}/Shared copies`
+    fs.mkdirSync(abs(dir), { recursive: true })
+    const id = await board('Copy source')
+    holdsValues(id)
+    // a copy (no artifact row) in a folder alice shares with carl, who opens the sheet: its values stay
+    expect((await put(alice, sheet, { add: [user(ids.carl)] })).status).toBe(200)
+    expect((await put(alice, dir, { add: [user(ids.carl)] })).status).toBe(200)
+    await alice.call('POST', '/api/files/copy', { from: pathOf(id), to: `${dir}/copy.tboard`, confirm: true })
+    await flushReseal(h.ctx)
+    const copy = `${dir}/copy.tboard`
+    expect(fs.readFileSync(abs(copy), 'utf8')).toContain(CANARY)
+    const share = (h.ctx.db.query("SELECT id FROM file_shares WHERE kind = 'folder' AND state = 'live' AND path = ?").get(dir) as { id: string }).id
+    const url = `/api/files/shared/${share}/download?sub=${encodeURIComponent('copy.tboard')}`
+    await pinUnsure(id, async () => {
+      // carl no longer opens the sheet: the copy waits, and its pin cannot be checked now (a try used, backing off)
+      expect((await put(alice, sheet, { remove: [user(ids.carl)] })).status).toBe(200)
+      await kickReseal(h.ctx)
+      expect(resealTries(h.ctx, copy)).toBe(1)
+      const r = await carl.raw('GET', url)
+      expect(r.status).toBe(503)
+      expect(await r.text()).not.toContain(CANARY)
+    })
+    await flushReseal(h.ctx)
+    const ok = await carl.raw('GET', url)
+    expect(ok.status).toBe(200)
+    const text = await ok.text()
+    for (const sec of SECRETS) expect(text).not.toContain(sec)
+    // the same download again seals nothing again (until a newer row covers it)
+    markReseal(h.ctx, dir)
+    const r0 = resealReads(h.ctx)
+    await carl.raw('GET', url)
+    const once = resealReads(h.ctx) - r0
+    await carl.raw('GET', url)
+    expect(resealReads(h.ctx) - r0).toBe(once)
+    await flushReseal(h.ctx)
+  })
+
+  test('a seal that fails before a read refuses the read (never served as it is)', async () => {
+    const id = await board('Refuse read')
+    grantQuietly(id, ids.bob)
+    const shares = fileSharesOf(h.ctx)
+    const orig = shares.confirmPin
+    shares.confirmPin = () => { throw new Error('boom') }
+    try {
+      let err: unknown = null
+      try { componentC(h.ctx).files.fileForDownload(ids.alice, pathOf(id)) } catch (e) { err = e }
+      expect((err as { code?: string } | null)?.code).toBe('unavailable')
+    } finally { shares.confirmPin = orig }
+    await flushReseal(h.ctx)
+  })
+
+  test('a mark counts only while its version row is there (numbers used again after the retention)', async () => {
+    const id = await board('Reused numbers')
+    const p = pathOf(id)
+    expect(h.ctx.db.query('SELECT 1 FROM artifact_reseal_marks WHERE doc_id = ?').get(id)).toBeTruthy()
+    const unsealed = fs.readFileSync(abs(p))
+    // a few more versions first, so its mark is above the numbers the writes below get again
+    for (const title of ['R1', 'R2', 'R3']) {
+      const o = openDoc(h.ctx, tc(ids.alice), id)
+      const e = await runArtifactDoc(h.ctx, { action: 'edit', id, base: o.latest, patch: [{ op: 'set', path: '/tiles/2/slots/title', value: title }] } as never, tc(ids.alice))
+      expect(e.isError).toBeFalsy()
+    }
+    // its readers widen and it is sealed (mark at its newest version)
+    expect((await put(alice, p, { add: [user(ids.bob)] })).status).toBe(200)
+    await flushReseal(h.ctx)
+    expect((h.ctx.db.query('SELECT version FROM artifact_reseal_marks WHERE doc_id = ?').get(id) as { version: number }).version).toBeGreaterThanOrEqual(3)
+    // the retention removes every kept version
+    for (const v of h.ctx.db.query('SELECT id, storage_path FROM file_versions WHERE path = ?').all(p) as { id: string; storage_path: string }[]) { fs.rmSync(abs(v.storage_path), { force: true }); h.ctx.db.query('DELETE FROM file_versions WHERE id = ?').run(v.id) }
+    // two writes: versions 1 and 2 again, the first holding the sheet's values
+    const c = tc(ids.alice)
+    const up = (b: Buffer) => { const o = h.ctx.files.writeBytes(c, p, b, new Map([[p, sha(fs.readFileSync(abs(p)))]]), 'human'); if (o.isError) throw new Error(o.text) }
+    up(Buffer.from(unsealed.toString('utf8').replace('"title":"Reused numbers"', '"title":"Reused A"')))
+    up(Buffer.from(unsealed.toString('utf8').replace('"title":"Reused numbers"', '"title":"Reused B"')))
+    await flushReseal(h.ctx)
+    for (const v of h.ctx.db.query('SELECT storage_path FROM file_versions WHERE path = ?').all(p) as { storage_path: string }[]) for (const sec of SECRETS) expect(fs.readFileSync(abs(v.storage_path), 'utf8')).not.toContain(sec)
   })
 
   test('a Files download and a history download of a dashboard still waiting are sealed first', async () => {

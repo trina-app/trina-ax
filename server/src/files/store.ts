@@ -237,6 +237,11 @@ export function onFileEvent(db: Database, fn: FileEventHook): void {
 const rawReadHooks = new WeakMap<Database, ((rel: string) => void)[]>()
 export function onBeforeRawRead(db: Database, fn: (rel: string) => void): void { rawReadHooks.set(db, [...(rawReadHooks.get(db) ?? []), fn]) }
 export function beforeRawRead(db: Database, rel: string): void { for (const fn of rawReadHooks.get(db) ?? []) fn(rel) }
+/** Run before any stream of a file's bytes starts (team-files/download.ts streamFile, stream-checked.ts streamChecked),
+ * with the absolute path: artifacts/sheet-reseal.ts seals a waiting sheet dashboard first (or refuses: 503). */
+const streamHooks: ((abs: string) => void)[] = []
+export function onBeforeStream(fn: (abs: string) => void): void { if (!streamHooks.includes(fn)) streamHooks.push(fn) }
+export function beforeStream(abs: string): void { for (const fn of streamHooks) fn(abs) }
 
 export function fileEvent(db: Database, e: FileEventInput) {
   db.query('INSERT INTO file_events (turn_id, user_id, path, action, size, sha256, detail) VALUES (?,?,?,?,?,?,?)')

@@ -28,11 +28,19 @@
   time with a yield between; a file's kept versions are sealed in slices of about 25 ms with a yield between. **The
   window:** while such a run is between two files or slices, another request may read a file or a version of it that
   is not sealed yet (a Files download, a history download, a computer's sync); for a folder of 200 dashboards this was
-  about a second on a loaded test machine. A Files download and a history version's download of a `.tboard` that a
-  waiting row covers seal it first, all its slices at once (`beforeRawRead`), so a single file read by a person never
-  falls in the window (a file that cannot be sealed then is served as it is and logged; the run tries it again). Left
-  in the window: a computer's folder sync (it reads the team folder itself) and a share's link (a dashboard's share
-  only ever opens the viewer, which draws stand-ins, never the bytes). Scoped runs also run while a whole-team run is
+  about a second on a loaded test machine. Every raw read of a `.tboard` (or of a kept version's blob of
+  one) seals it first when a waiting row covers it (its path, a folder above it, or a sheet it is bound to, decided as a
+  run decides: the waiting scopes and the sheets recorded for it): every stream of a team file's bytes
+  (`team-files/download.ts` streamFile and `stream-checked.ts` streamChecked: a Files download, a history version, a
+  file share's or a folder share's download, a room's or a chat's team file, a remote connector's download link), the
+  Files download and history checks themselves, and the AI's reads through a share (a file link, a granted file, a
+  shared folder's file). A stream that checked the old file answers 503 (try again) when the seal rewrote it; the next
+  request gets the sealed bytes. It fails closed: a file that cannot be sealed then, or that waits for its next try
+  (backing off), is refused (503, an AI read: "try again in a moment"), never served as it is. A seal done for the
+  newest row that covers a path is not done again until a newer one comes. Left in the window: a computer's folder sync
+  (it reads the team folder itself). A dashboard with an artifact row opens only in its viewer through a share (stand-ins);
+  a `.tboard` with no artifact row (a Files copy, a conflict copy, an upload) is a plain file there, so its raw reads are
+  covered above. Scoped runs also run while a whole-team run is
   between two files (they never wait for it). The 50 ms budget is checked between files, not inside one: a file's
   first slice (and a sheet's pin checked by its content, `confirmPin`, which hashes the sheet synchronously, up to the
   10 MB a bound sheet may have) can take longer once. A whole-team row ('': an account, a group, a guest, a setting, the start) runs a file at a time and yields
@@ -40,8 +48,8 @@
   request. A change only the triggers see (an account made) is picked up within one second (a poll of the table).
 - **Rule, cleanup:** a dashboard's recorded sheets and its mark go with its rows (purged, forgotten); a skipped file's
   tries go when no run finds the path any more, so a new file there starts at none; the "logged once" set is bounded.
-- **Rule, links and tries in the database:** the sheet pins each dashboard's versions read (`artifact_reseal_links`)
-  are recorded by the runs, so a run for a sheet's path finds its dashboards without reading any (also right after a
+- **Rule, links and tries in the database:** the sheet pins each dashboard's versions read (`artifact_reseal_links`; a
+  `.tboard` with no artifact row under `file:<path>`) are recorded by the runs, so a run for a sheet's path finds its dashboards without reading any (also right after a
   start). A skipped file's tries (`artifact_reseal_tries`) outlive a restart, so a server that keeps restarting still
   reaches the closed seal.
 - **Rule, back-off (per file):** a skipped file waits for its own next slot (1 s, 5 s, 30 s, 2 min, 10 min after its
@@ -51,7 +59,9 @@
 - **Rule, a save:** a write of a `.tboard` (a save, an upload; not a move or a restore) does not change who reads it, so
   its row is `file_only`: the file and the versions newer than the dashboard's mark (`artifact_reseal_marks`: every
   version through it is sealed for its readers now) are sealed, however many writes came in between (a back-off, two
-  uploads), and their sheets recorded (measured: a save of a dashboard with 202 kept versions read 2 blobs, 16–33 ms
+  uploads), and their sheets recorded. The mark names its version's row (`fv_id`) and counts only while that row is
+  there: a version number used again after the retention removed every version of a path drops the mark (then
+  everything is sealed) (measured: a save of a dashboard with 202 kept versions read 2 blobs, 16–33 ms
   with the save). A run for its readers drops the mark when it starts and sets it, to the newest version it saw, only
   when it ends well; no mark, or a skipped try still open: everything. A skipped file's row waits as a full one (a
   write's row for it becomes one; none is lost to a write that came meanwhile). Every change of readers seals all.

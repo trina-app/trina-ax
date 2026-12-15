@@ -26,6 +26,7 @@ import { HttpError } from '../http/errors'
 import { served } from '../http/served-stream'
 import { Denied, ToolError } from '../policy/errors'
 import { openPinned } from '../policy/pinned'
+import { beforeStream } from '../files/store'
 import { contentDisposition, HELD_CAP, heldBytes, holdBody, inlineType, parseRange, RANGE_MAX, WHOLE_MAX } from './download'
 import { mimeOf } from './service'
 
@@ -153,6 +154,8 @@ export async function streamOpen(fd: number, st: fs.Stats, o: StreamOpts): Promi
 /** A download of `abs`, which the caller just checked (`expect`: the inode and device its lstat saw): one open, the
  * descriptor proven to be that file, the body read from it. */
 export function streamChecked(o: StreamOpts & { abs: string; expect: CheckedFile }): Promise<Response> {
+  // a sheet dashboard still waiting for its re-seal is sealed first, or refused (files/store.ts beforeStream)
+  beforeStream(o.abs)
   const { fd, st } = openSame(o.abs, o.expect)
   return streamOpen(fd, st, o)
 }

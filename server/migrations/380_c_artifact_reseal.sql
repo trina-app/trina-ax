@@ -26,7 +26,9 @@ CREATE TABLE artifact_reseal_tries (path TEXT PRIMARY KEY, n INTEGER NOT NULL, n
 -- (file_versions.version of its path; dropped when a run for its readers starts, set again when that run ends well): a
 -- write of it (`file_only`) seals the file and every version newer than that, however many writes came in between (a
 -- back-off, two uploads), and records their pins. No mark: everything.
-CREATE TABLE artifact_reseal_marks (doc_id TEXT PRIMARY KEY, version INTEGER NOT NULL);
+-- `fv_id`: that version's file_versions row: a mark counts only while that very row is there (a version number is used
+-- again once the retention removed every version of a path).
+CREATE TABLE artifact_reseal_marks (doc_id TEXT PRIMARY KEY, version INTEGER NOT NULL, fv_id TEXT);
 -- artifact_reseal_journal: a run's rewrites, written before any blob is replaced and deleted in the transaction that
 -- moves the hashes (file_versions, artifact_doc_versions, artifact_docs). A run that stopped between the two finishes
 -- (or forgets) them first: the blob's bytes say which hash is right.
