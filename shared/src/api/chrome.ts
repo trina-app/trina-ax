@@ -154,6 +154,11 @@ export const ChromeHistorySearch = z.object({
   closed: z.boolean(),
   /** the extension may open its window that asks Chrome's permission (the person is in a chat now); else `needed` */
   ask: z.boolean(),
+  /** Trina's own AI (docs/decisions/20261215-history-one-ask-all-profiles.md): `ask` the person has not said yes yet, so
+   * the window, if it opens, asks once for every browser profile of theirs, always; `yes` they did, so no window asks
+   * for it again (only Chrome's own prompt, in a profile that has not given its permission). Absent: this profile's own
+   * yes (the person's MCP apps). An older extension ignores it. */
+  all: z.enum(['ask', 'yes']).optional(),
   /** the server stops waiting then (its clock) */
   deadline: z.number().int(),
 })
@@ -166,6 +171,10 @@ export const ChromeHistoryResult = z.object({
   closed: z.array(ChromeClosedTab).max(CHROME_HISTORY_MAX).optional(),
   /** pages left out by the extension's own rules (team, account, banking and payment pages, non-web addresses) */
   hidden: z.number().int().min(0).optional(),
+  /** the person pressed Allow on the window that asked for every profile (`all: 'ask'`): the server keeps that yes */
+  allowedAll: z.literal(true).optional(),
+  /** on `needed`: Chrome's own `history` permission is there in this profile (only the person's yes is missing) */
+  permission: z.boolean().optional(),
 })
 export type ChromeHistoryResult = z.infer<typeof ChromeHistoryResult>
 /** what one extension version can do beyond the browser tools (the auth frame says it; an older one says nothing) */

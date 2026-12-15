@@ -3,11 +3,12 @@
 // that link only (chrome-extension/src/history.ts searchHistory with { team }). A small chrome.* stands in here.
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
 
-type Frame = { type: string; id: string; outcome?: string }
+type Frame = { type: string; id: string; outcome?: string; allowedAll?: true; permission?: boolean }
 const store = new Map<string, unknown>()
 let permission = false
 let searches = 0
 let opened = 0
+let urls: string[] = []
 let answer: boolean | null = null
 const g = globalThis as Record<string, unknown>
 const had = g.chrome
@@ -24,7 +25,7 @@ const fake = {
   },
   runtime: { getURL: (p: string) => `chrome-extension://x/${p}` },
   windows: {
-    create: async () => { opened++; return { id: 7 } },
+    create: async (o: { url: string }) => { opened++; urls.push(o.url); return { id: 7 } },
     update: async () => ({}),
     remove: async () => {},
   },
@@ -42,14 +43,15 @@ beforeEach(() => {
   permission = false
   searches = 0
   opened = 0
+  urls = []
   answer = null
 })
 
 /** one team search; the person answers the window with `answer` (null: no window expected) */
-async function search(o: { team?: string; ask?: boolean } = {}): Promise<Frame> {
+async function search(o: { team?: string; ask?: boolean; all?: 'ask' | 'yes' } = {}): Promise<Frame> {
   const frames: Frame[] = []
   const id = `s${Math.random()}`
-  const f = { type: 'history.search' as const, id, text: '', max: 5, closed: false, ask: o.ask ?? true, deadline: Date.now() + 60_000 }
+  const f = { type: 'history.search' as const, id, text: '', max: 5, closed: false, ask: o.ask ?? true, deadline: Date.now() + 60_000, ...(o.all ? { all: o.all } : {}) }
   await mod.searchHistory(f, [], 0, (x) => {
     frames.push(x as Frame)
     if (x.type === 'history.asking') queueMicrotask(() => {
@@ -129,5 +131,42 @@ describe('history search: a yes per audience (E-2)', () => {
     permission = true
     expect((await search()).outcome).toBe('ok')
     expect(opened).toBe(0)
+  })
+})
+
+// Trina's own AI: one yes of the person for every profile, kept on the server (docs/decisions/20261215-history-one-ask-all-profiles.md)
+describe('history search: one yes for all profiles (`all`)', () => {
+  test('`ask`: the window asks for every profile; its yes goes back to the server, never kept as this link\'s own', async () => {
+    permission = true
+    answer = true
+    const r = await search({ team: 'link-1', all: 'ask' })
+    expect(r).toMatchObject({ outcome: 'ok', allowedAll: true })
+    expect(urls[0]).toContain('mode=all')
+    expect(store.has('historyTeamYes')).toBe(false)
+    // an old per-link yes does not stand in for the person's yes
+    store.set('historyTeamYes', 'link-1')
+    store.set('historyTeamYesMigrated', true)
+    expect(await search({ team: 'link-1', all: 'ask', ask: false })).toMatchObject({ outcome: 'needed', permission: true })
+  })
+
+  test('`yes`: searched with no window where Chrome allows it; elsewhere `needed` says Chrome\'s permission is missing, and its window is Chrome\'s only', async () => {
+    permission = true
+    expect((await search({ team: 'link-1', all: 'yes', ask: true })).outcome).toBe('ok')
+    expect(opened).toBe(0)
+    permission = false
+    expect(await search({ team: 'link-1', all: 'yes', ask: false })).toMatchObject({ outcome: 'needed', permission: false })
+    answer = true
+    const r = await search({ team: 'link-1', all: 'yes' })
+    expect(r.outcome).toBe('ok')
+    expect(r.allowedAll).toBeUndefined()
+    expect(urls[0]).toContain('mode=chrome')
+  })
+
+  test('without `all` (an MCP app): this profile\'s own window', async () => {
+    permission = true
+    store.set('historyTeamYesMigrated', true)
+    answer = false
+    await search({ team: 'link-1' })
+    expect(urls[0]).toContain('mode=profile')
   })
 })
