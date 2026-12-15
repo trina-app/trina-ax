@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-15 23:36
 - Branch: `fix/mac-release-passkey-profile`
-- Status: in progress
+- Status: done (PR into dev)
 - Where: .github/workflows (mac-app.yml, release.yml), scripts/release (mac-app.ts, provision-profile.ts), tests, docs.
   Why: the published Mac app offers no Touch ID passkey, although 0.53.0's notes say it does.
 - Version impact: patch (a feature that shipped switched off in the published Mac app works as its notes say)
@@ -69,4 +69,17 @@ see that macOS refuses it.
 
 ## Result
 
-(at the end)
+Built as planned. Checked on an Apple silicon Mac with Touch ID, 2026-12-16:
+
+- The profile: Developer ID, team YWW96288YY, `com.treesoop.mycel`, keychain groups `YWW96288YY.*`, to 2044-12-08, made for
+  the present release certificate. `--check-profile` passes it and refuses the Mac App Store one (app id, certificate).
+- The published 0.53.0 has no embedded profile and no keychain group.
+- A universal build signed with the Developer ID and the profile (not notarized, so nothing went to Apple): `codesign
+  --strict` passes, the entitlements are those of `entitlements.mac.passkeys.plist`, `mac-app.ts` passes it up to
+  Gatekeeper's "Unnotarized Developer ID", and it meets the published 0.53.0's designated requirement (what an update is
+  checked against).
+- It starts, and the page is told there is a platform authenticator. The same app signed without the profile and the group
+  starts and is told there is none. With the group but no profile macOS kills it at start; `mac-app.ts` refuses that app.
+
+Not done here, for a person on a Mac: making and using a passkey with a finger in a notarized build, saved sign-ins and
+Share after an update from 0.53.0, and the update itself. The workflow's own run with the secret has not happened yet.
