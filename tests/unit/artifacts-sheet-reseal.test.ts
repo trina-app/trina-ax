@@ -11,7 +11,7 @@ import crypto from 'node:crypto'
 import { runArtifactDoc } from '../../server/src/artifacts/tool'
 import { docRow, openDoc, versionsOf } from '../../server/src/artifacts/store'
 import { resetSheetCache } from '../../server/src/artifacts/sheet-bind'
-import { flushReseal, indexTboards, indexTboardsNow, kickReseal, markReseal, missingResealTriggers, resealAll, resealPending, resealReads, resealTries, resetResealMemo, RETRIES_CLOSED, setResealBudgetForTests, setResealFailAfterWritesForTests, setResealWalkChunkForTests, setResealWalkSyncForTests, setResealYieldHookForTests } from '../../server/src/artifacts/sheet-reseal'
+import { flushReseal, indexTboards, indexTboardsNow, kickReseal, markReseal, missingResealTriggers, resealAll, resealPending, resealReads, resealTries, resetResealMemo, RETRIES_CLOSED, sealedCopy, setResealBudgetForTests, setResealFailAfterWritesForTests, setResealWalkChunkForTests, setResealWalkSyncForTests, setResealYieldHookForTests } from '../../server/src/artifacts/sheet-reseal'
 import { artifactDocsForgotten } from '../../server/src/artifacts/file-life'
 import { stripServerMarks } from '../../server/src/artifacts/model'
 import { registerBuiltInTemplates } from '../../server/src/artifacts/templates'
@@ -938,6 +938,16 @@ describe('the run itself', () => {
     } finally { shares.pinCheck = orig; fs.chmodSync(abs(fv.storage_path), 0o600) }
     markReseal(h.ctx, p)
     await flushReseal(h.ctx)
+  })
+
+  test('a room\'s copy of a dashboard is sealed when it is made (every bound slot a stand-in)', async () => {
+    const id = await board('To a room')
+    const raw = fs.readFileSync(abs(pathOf(id)))
+    expect(raw.toString('utf8')).toContain(CANARY)
+    const sealed = sealedCopy(h.ctx, pathOf(id), raw)
+    expect(sealed).toBeTruthy()
+    for (const sec of SECRETS) expect(sealed!.toString('utf8')).not.toContain(sec)
+    expect(sealedCopy(h.ctx, 'shared/notes.txt', Buffer.from('x'))).toBeNull()
   })
 
   test('a seal that fails before a read refuses the read (never served as it is)', async () => {
