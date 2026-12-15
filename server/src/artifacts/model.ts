@@ -134,7 +134,7 @@ export const DrivePath = z.string().trim().min(1).max(1000)
 const Cell = z.union([z.string().max(200, 'a cell longer than 200 characters').refine(clean(false), NO_CONTROL), z.number().finite()])
 
 export interface TableValue { columns: string[]; rows: (string | number)[][]; caption?: string }
-export interface ChartValue { type: ChartType; title?: string; labels: string[]; series: { name: string; values: number[] }[] }
+export interface ChartValue { type: ChartType; title?: string; labels: string[]; series: { name: string; values: number[] }[]; /** the server's mark of a stand-in whose values are hidden (artifacts/sheet-bind.ts standIn): drawn as an empty box; never taken from what the AI or a person sent (stripServerMarks) */ hidden?: true }
 export interface NumberValue { value: number | string; label: string; delta?: string; unit?: string }
 export interface ImageValue { path: string; alt?: string }
 
@@ -157,6 +157,7 @@ const chartShape = (types: readonly ChartType[], series: [number, number], point
   title: line(80).optional(),
   labels: z.array(line(40)).min(points[0], `at least ${points[0]} points`).max(points[1], `at most ${points[1]} points`),
   series: z.array(z.object({ name: line(40), values: z.array(ChartNumber) }).strict()).min(series[0], `at least ${series[0]} series`).max(series[1], `at most ${series[1]} series`),
+  hidden: z.literal(true).optional(),
 })
 const chartRefine = (v: ChartValue, c: z.RefinementCtx, at: (string | number)[] = []) => {
   v.series.forEach((s, i) => { if (s.values.length !== v.labels.length) c.addIssue({ code: 'custom', path: [...at, 'series', i, 'values'], message: `${s.values.length} values for ${v.labels.length} labels` }) })
@@ -224,6 +225,35 @@ export interface DocumentContent { meta: { title: string; date: string; author: 
  * `link`: set by the server only (the file's file_shares id, its pin), never taken from the AI. `labelFromSheet`: set by
  * the server only (sheet-bind.ts fillAtSave): the KPI's label is a cell of the sheet, so a stand-in never shows it. */
 export interface SheetBind { slot?: string; file: string; sheet?: string; range: string; link?: string; labelFromSheet?: true }
+/** The value a sheet dashboard's stand-in shows in every cell (artifacts/sheet-bind.ts standIn) */
+export const STAND_IN = '—'
+/** A chart slot's stand-in (sheet-bind.ts standIn marks it `hidden`): drawn as an empty box with a dash, never as an
+ * axis with a flat line (templates/chart.ts). */
+export const isStandInChart = (v: { hidden?: unknown }): boolean => v.hidden === true
+
+/** A chart value that shows nothing: every label and series name a dash, every value 0. */
+const isBareStandIn = (o: Record<string, unknown>): boolean =>
+  Array.isArray(o.labels) && o.labels.length > 0 && o.labels.every((l) => l === STAND_IN) && Array.isArray(o.series) && o.series.length > 0
+  && o.series.every((x) => !!x && typeof x === 'object' && (x as { name?: unknown }).name === STAND_IN && Array.isArray((x as { values?: unknown }).values) && ((x as { values: unknown[] }).values).every((v) => v === 0))
+
+/** The content without the server's own marks (a chart's `hidden`): what the AI or a person sends never sets one
+ * (validate.ts validateArtifact); the server marks a stand-in again where it hides a slot (sheet-bind.ts hideNarrower). */
+export function stripServerMarks(raw: unknown): unknown {
+  let changed = false
+  const walk = (v: unknown, depth: number): unknown => {
+    if (depth > 12 || !v || typeof v !== 'object') return v
+    if (Array.isArray(v)) { const out = v.map((x) => walk(x, depth + 1)); return out.some((x, i) => x !== v[i]) ? out : v }
+    const o = v as Record<string, unknown>
+    let out: Record<string, unknown> | null = null
+    // kept on a chart that is exactly a stand-in (every label and series name a dash, every value 0: nothing to hide,
+    // e.g. a copy's binding dropped), so an edit keeps it an empty box; stripped from any chart with something in it
+    if ('hidden' in o && Array.isArray(o.series) && !isBareStandIn(o)) { out = { ...o }; delete out.hidden; changed = true }
+    for (const [k, x] of Object.entries(out ?? o)) { const y = walk(x, depth + 1); if (y !== x) { out ??= { ...o }; out[k] = y } }
+    return out ?? o
+  }
+  const r = walk(raw, 0)
+  return changed ? r : raw
+}
 export interface DashboardTile { layout: string; slots: SlotValues; w: number; bind?: SheetBind }
 export interface DashboardContent { filters?: string[]; tiles: DashboardTile[] }
 /** the slot kinds a binding fills */

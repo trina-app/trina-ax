@@ -14,7 +14,10 @@
 //     (main's too: the sync leaves limited folders out anyway), at every path unless the team folder holds it outside a
 //     limited folder; limited no more by the night: as `deleted` without oids;
 //   - account: the synced folder is a deleted account's personal folder (moved to the owner's archive): the history
-//     starts again from main's files (nothing is dropped from main).
+//     starts again from main's files (nothing is dropped from main);
+//   - sealed: a sheet dashboard's file was sealed again in place (artifacts/sheet-reseal.ts): `oids`, the bytes it held
+//     before, leave the history at every path unless the team folder still holds them. Only the blobs: the path stays in
+//     every list and send (the dashboard itself lives on there).
 // From the moment an item is set, the history list, the file names of a point, restores, receives and the 24 h
 // conflict copies leave its paths (and its blobs) out (history.ts hidden, restore.ts, service.ts changes, pending.ts).
 import crypto from 'node:crypto'
@@ -24,10 +27,10 @@ import type { Database } from 'bun:sqlite'
 import { PRODUCT } from '@mycel/shared'
 import { hasChatTables, tablesOf } from './tables'
 
-export type PurgeWhy = 'deleted' | 'limited' | 'account'
+export type PurgeWhy = 'deleted' | 'limited' | 'account' | 'sealed'
 export interface PurgeItem { path: string; why: PurgeWhy; at: string; oids?: string[]; failed?: number }
 
-const WHYS: readonly PurgeWhy[] = ['deleted', 'limited', 'account']
+const WHYS: readonly PurgeWhy[] = ['deleted', 'limited', 'account', 'sealed']
 /** At most this many items per synced folder; past it the whole folder is one item (the history starts again). */
 export const PURGE_ITEMS_MAX = 2000
 /** What a trigger hashes at most (files, bytes; a file over 5 MB is never in a repo): past it the item has no oids. */
@@ -64,20 +67,25 @@ export const underItem = (p: string, item: Pick<PurgeItem, 'path'>) => item.path
 
 /** A test for "this path waits to leave the history" (any item but a whole-folder account item covers it). */
 export function purgeTest(items: readonly PurgeItem[]): (p: string) => boolean {
-  if (!items.length) return () => false
-  return (p) => items.some((i) => underItem(p, i))
+  // a sealed item drops blobs only, never its path
+  const paths = items.filter((i) => i.why !== 'sealed')
+  if (!paths.length) return () => false
+  return (p) => paths.some((i) => underItem(p, i))
 }
 
 /** The blobs the deleted items named (their bytes must not come back at any path). */
 export function purgeOids(items: readonly PurgeItem[]): Set<string> {
   const out = new Set<string>()
-  for (const i of items) if (i.why === 'deleted') for (const o of i.oids ?? []) out.add(o)
+  for (const i of items) if (i.why === 'deleted' || i.why === 'sealed') for (const o of i.oids ?? []) out.add(o)
   return out
 }
 
 /** Does `a` make `b` unnecessary (b's work is part of a's)? */
 function covers(a: PurgeItem, b: Omit<PurgeItem, 'at'>): boolean {
+  // a sealed item covers nothing (its blobs only); an account item or a limited folder covers it
+  if (a.why === 'sealed') return false
   if (!underItem(b.path, a)) return false
+  if (b.why === 'sealed') return a.why === 'account' || a.why === 'limited'
   if (a.why === 'account') return true
   if (a.why === 'limited') return b.why !== 'account'
   return a.why === b.why && !a.oids
@@ -88,7 +96,7 @@ function covers(a: PurgeItem, b: Omit<PurgeItem, 'at'>): boolean {
 export function addPurgeItem(db: Database, rootId: string, item: Omit<PurgeItem, 'at'> & { at?: string }): void {
   const at = item.at ?? new Date().toISOString()
   const list = purgeItems(db, rootId)
-  const same = list.find((i) => i.path === item.path && i.why === item.why && i.why === 'deleted' && i.oids && item.oids)
+  const same = list.find((i) => i.path === item.path && i.why === item.why && (i.why === 'deleted' || i.why === 'sealed') && i.oids && item.oids)
   let next: PurgeItem[]
   if (same) {
     next = list.map((i) => (i === same ? { ...i, oids: [...new Set([...(i.oids ?? []), ...(item.oids ?? [])])] } : i))
@@ -164,7 +172,7 @@ export function blobOidsAt(abs: string): string[] | null {
  * the path is not touched here: a purged folder takes its linked subfolders with it (cleanup.ts), and a synced folder
  * that is itself limited is still checked on every call. Returns how many synced folders got an item.
  */
-export function markPurge(db: Database, teamPath: string, why: 'deleted' | 'limited', o: { folderId?: string | null; bytesAt?: string } = {}): number {
+export function markPurge(db: Database, teamPath: string, why: 'deleted' | 'limited' | 'sealed', o: { folderId?: string | null; bytesAt?: string; /** the blob ids, when the caller has them (a sheet dashboard's sealed bytes: artifacts/sheet-reseal.ts) */ oids?: string[] } = {}): number {
   if (!teamPath || teamPath.split('/')[0] === PRODUCT.systemDir) return 0
   // the item's folder row now (a row parked in the trash with a trashed folder is no help: the path decides then)
   const f = o.folderId ? db.query('SELECT path FROM folders WHERE id = ?').get(o.folderId) as { path: string } | null : null
@@ -180,7 +188,8 @@ export function markPurge(db: Database, teamPath: string, why: 'deleted' | 'limi
     } else if ((row === null || r.folder.startsWith(row + '/')) && teamPath.startsWith(r.folder + '/')) takers.push({ id: r.id, rel: teamPath.slice(r.folder.length + 1) })
   }
   if (!takers.length) return 0
-  const oids = why === 'deleted' && o.bytesAt ? blobOidsAt(o.bytesAt) : null
+  const oids = why === 'limited' ? null : o.oids ?? (why === 'deleted' && o.bytesAt ? blobOidsAt(o.bytesAt) : null)
+  if (why === 'sealed' && !oids?.length) return 0
   for (const t of takers) addPurgeItem(db, t.id, { path: t.rel, why, ...(oids ? { oids } : {}) })
   return takers.length
 }

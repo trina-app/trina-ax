@@ -884,6 +884,9 @@ export interface GrepOpts {
    * left to the background (stats.officePending). Without it, the office listing has its own 60 s and the last pass
    * its own d.timeoutMs (the AI tool). */
   strictTime?: boolean
+  /** sheet dashboards (.tboard, any case) left out of the search itself (the Files content search: their bytes on disk may
+   * hold a sheet's values; artifacts/sheet-reseal.ts) */
+  noTboard?: boolean
   /** office files extracted before the answer (default 40); the rest are extracted in the background. 0: no
    * extraction before the answer (the content search); then stats.officePending counts the stale office files that
    * the background queue holds, and stats.officeNotQueued the stale office files that it did not take */
@@ -1259,7 +1262,7 @@ export async function grepFiles(d: SearchDeps, baseSegs: string[], baseIsFile: b
     return r
   }
   // later globs win in ripgrep: user glob first, then the exclusions
-  const mainArgs = [...common, '--glob-case-insensitive', ...(nameGlob ? ['--glob', nameGlob] : []), '--glob', '!' + OFFICE_GLOB, ...excludeArgs(excludes), ...patArgs, '--', ...roots.filter((r) => !isOffice(r))]
+  const mainArgs = [...common, '--glob-case-insensitive', ...(nameGlob ? ['--glob', nameGlob] : []), ...(o.noTboard ? ['--glob', '!*.tboard'] : []), '--glob', '!' + OFFICE_GLOB, ...excludeArgs(excludes), ...patArgs, '--', ...roots.filter((r) => !isOffice(r))]
   // pass 1 searches the raw bytes; a legacy Korean (CP949) file is left to pass 2, which reads it as Korean text
   const id = (p: string) => { const r = strip(p); return { shown: r, real: r } }
   const started = Date.now()

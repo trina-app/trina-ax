@@ -37,6 +37,7 @@ import { resolveBrand, resolveProjectBrand, tokensOf, type ResolvedBrand } from 
 import { docRow, latestOf, openDoc, requestVisible, saveVersion, versionKept, versionsOf, type Opened } from './store'
 import { copyChecked, restoreChecked } from './tool'
 import { maskPictures, validateArtifact } from './validate'
+import { stripServerMarks } from './model'
 import { freshAtOpen, hasBindings, hideNarrower } from './sheet-bind'
 import { audit } from '../admin/audit'
 import { fileSharesOf } from '../files/shares'
@@ -472,7 +473,8 @@ export async function saveArtifactDocText(ctx: AppContext, userId: string, id: s
         throw e
       }
       // a document has no pictures (grounding then checks nothing); any it ever had would fail closed here
-      const checked = await validateArtifact(t, next, { canRead: () => false })
+      // the server's marks (a stand-in chart's `hidden`) are never taken from what a person sends
+      const checked = await validateArtifact(t, stripServerMarks(next), { canRead: () => false })
       if (!checked.ok) return { saved: false as const, problems: checked.problems.slice(0, 200).map(problemOf) }
       const v = saveVersion(ctx, c, id, { base, content: checked.content, grants: true, direct: true })
       return { saved: true as const, version: v.version }

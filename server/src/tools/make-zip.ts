@@ -24,13 +24,13 @@ import { fileShareUrl } from '@mycel/shared/api'
 import type { AppContext } from '../context'
 import { ext } from '../files/extract'
 import type { ToolCtx } from '../files/service'
-import { readRegularPieces } from '../files/store'
+import { readRegularPieces, sealForToolReadUnder } from '../files/store'
 import { unzipSlot } from '../files/unzip'
 import { ZipProblem } from '../files/zip-guard'
 import { ZipStream, ZipTooLarge } from '../files/zip-stream'
 import { TarChanged, TarStream } from '../files/tar'
 import { atLeast } from '../policy/access'
-import { authorize } from '../policy/authorize'
+import { authorize, visiblePath } from '../policy/authorize'
 import { ToolError } from '../policy/errors'
 import { badSegment, hiddenEntry } from '../policy/names'
 import { inAnySkills } from '../skills/guard'
@@ -99,6 +99,11 @@ const sameFormat = (x: ArchiveFormat, y: ArchiveFormat) => (x === 'tgz' ? 'tar.g
 export async function makeZip(ctx: AppContext, files: TeamFiles, c: ToolCtx, a: MakeZipIn): Promise<MakeZipResult> {
   const fx = files.fx
   const rules = files.rules()
+  // the sheet dashboards in what is zipped that wait for their re-seal: sealed before anything is looked at (within a
+  // short budget); those that cannot be now are left out of this zip, and the answer says so (artifacts/sheet-reseal.ts)
+  const preparing = new Set<string>()
+  for (const p of a.paths) { let rel: string | null = null; try { rel = authorize(fx, rules, c.user, p, 'list').rel } catch {} if (rel !== null) for (const x of sealForToolReadUnder(ctx.db, rel, (q) => !!visiblePath(fx, rules, c.user, q))) preparing.add(x) }
+  const PREPARING = 'a sheet dashboard being prepared; try again in a moment to include it'
   // each path: a file the person may read, or a folder they may list (a file they cannot open answers like a missing one)
   const roots = a.paths.map((p) => {
     try { return authorize(fx, rules, c.user, p, 'read') } catch (e) {
@@ -168,6 +173,7 @@ export async function makeZip(ctx: AppContext, files: TeamFiles, c: ToolCtx, a: 
       let st: fs.Stats
       try { st = fs.lstatSync(path.join(fx.root, ...childSegs)) } catch { continue }
       if (st.nlink > 1) { skipped.push({ path: rel, why: 'a hard-linked file, which is not read' }); continue }
+      if (preparing.has(rel)) { skipped.push({ path: rel, why: PREPARING }); continue }
       items.push({ rel, abs: path.join(fx.root, ...childSegs), st, name: `${inZip}/${e.name}` })
       total += st.size
     }
@@ -180,7 +186,8 @@ export async function makeZip(ctx: AppContext, files: TeamFiles, c: ToolCtx, a: 
       const before = items.length + folders.length
       walk(r.segs, name)
       if (items.length + folders.length === before) folders.push({ name, mtime: r.st!.mtime, rel: r.rel })
-    } else {
+    } else if (preparing.has(r.rel)) skipped.push({ path: r.rel, why: PREPARING })
+    else {
       items.push({ rel: r.rel, abs: r.abs, st: r.st!, name })
       total += r.st!.size
     }
@@ -189,6 +196,7 @@ export async function makeZip(ctx: AppContext, files: TeamFiles, c: ToolCtx, a: 
   if (items.length + folders.length > MAKE_ZIP_LIMITS.entries || total > MAKE_ZIP_TOTAL_MAX) {
     throw new ToolError(`this would put more than ${MAKE_ZIP_LIMITS.entries.toLocaleString('en')} files and folders or ${MAKE_ZIP_TOTAL_MAX / 1024 ** 3} GB into one zip, more than make_zip makes, so nothing was saved. Tell the user in plain words; zip fewer folders at a time (several zips)`)
   }
+  if (!items.length && !folders.length && skipped.some((x) => x.why === PREPARING)) throw new ToolError(`what would go in is being prepared: try again in a moment; nothing was saved`, 'busy')
   if (!items.length && !folders.length) throw new ToolError('there is nothing the user can open in these paths to zip; nothing was saved')
   const guest = rules.isGuest(c.user)
   // a guest keeps the turn's normal limits, checked before any work (as unzip_file does): the zip is one more file, and

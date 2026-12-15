@@ -79,6 +79,7 @@ import { ATTACH_RATE_MAX, hashChecked } from '../uploads/team-refs'
 import { FileError } from '../team-files/errors'
 import { componentC } from '../team-files/component'
 import { copyPinned } from '../policy/pinned'
+import { copyOut } from '../files/store'
 
 /** How a room file was made (room_files.origin, migration 433): from the computer, a phone's team pick, a copy of a team
  * file an AI answer attached. NULL on older rows. */
@@ -435,6 +436,12 @@ export class RoomFiles {
         }
       } finally { fs.closeSync(out) }
       sha = h.digest('hex')
+      // a sheet dashboard's copy: the room's people are not asked about its sheet, so every bound slot goes as a
+      // stand-in (artifacts/sheet-reseal.ts sealedCopy)
+      if (rel.toLowerCase().endsWith('.tboard') && opened.st.size <= 2 * 1024 * 1024) {
+        const sealed = copyOut(this.ctx.db, rel, fs.readFileSync(tmp))
+        if (sealed) { fs.writeFileSync(tmp, sealed, { mode: 0o600 }); sha = createHash('sha256').update(sealed).digest('hex') }
+      }
     } catch (e) {
       fs.rmSync(tmp, { force: true })
       throw e

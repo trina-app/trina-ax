@@ -22,6 +22,7 @@
 // file's keeper, store.ts saveVersion). There the content it shows has every picture the editor cannot open masked
 // (validate.ts maskPictures), no path of the file or of those pictures is ever named, and the request words saved with
 // the version are the editor's own typed words, not the AI's. Outside a session the tool stays on the folder rules.
+import { registerSheetReseal } from './sheet-reseal'
 import { z } from 'zod'
 import type { AppContext } from '../context'
 import type { ToolCtx } from '../files/service'
@@ -32,7 +33,7 @@ import type { ToolRegistry, ToolResult } from '../tools/registry'
 import { hasArtifactTemplates } from './catalogue'
 import { catalogueListing, fullCatalogueText, resolveTemplate, usableTemplate } from './team-templates'
 import { registerBuiltInTemplates } from './templates'
-import { ARTIFACT_DOC_READ_MAX_CHARS, ARTIFACT_KINDS, ARTIFACT_REQUEST_MAX, type ArtifactKind, type ArtifactTemplate, type PageContent } from './model'
+import { ARTIFACT_DOC_READ_MAX_CHARS, ARTIFACT_KINDS, ARTIFACT_REQUEST_MAX, type ArtifactKind, type ArtifactTemplate, type PageContent, stripServerMarks } from './model'
 import { pageForReader } from './page'
 import { applyPatch, PATCH_MAX_OPS, PatchError, PatchOp } from './patch'
 import { createDoc, openDoc, requestVisible, saveVersion, versionsOf, type DocRow, type Opened, type RequestScope } from './store'
@@ -112,7 +113,11 @@ function groundingFor(ctx: AppContext, c: ToolCtx, kept: ReadonlySet<string> = n
  * never makes the server read a file. `prev`: the newest version's content (its bindings count as kept). `docPath`: the
  * artifact's file, whose readers decide which values may be kept (sheet-bind.ts hideNarrower; a new artifact's are
  * hidden once its place is known: createDoc `seal`). */
-export async function checkWithSheets(ctx: AppContext, c: ToolCtx, t: ArtifactTemplate, raw: unknown, prev: ArtifactContent | null, g: Grounding, o: { dropUnreadable?: boolean; trustMarks?: boolean; docPath?: string } = {}): Promise<Checked> {
+export async function checkWithSheets(ctx: AppContext, c: ToolCtx, t: ArtifactTemplate, raw0: unknown, prev: ArtifactContent | null, g: Grounding, o: { dropUnreadable?: boolean; trustMarks?: boolean; docPath?: string } = {}): Promise<Checked> {
+  // the server's marks are its own (a stand-in chart's `hidden`): never taken from what the AI or a person sent, before
+  // anything else, so the stand-ins the save itself makes (fillAtSave, hideNarrower) keep theirs; a restore's and a
+  // copy's content is a saved version's own (`trustMarks`) and keeps them
+  const raw = o.trustMarks ? raw0 : stripServerMarks(raw0)
   if (t.kind === 'dashboard' && !SHAPE.dashboard.safeParse(raw).success) return validateArtifact(t, raw, g)
   const f = await fillAtSave(ctx, c.user, t, raw, prev, o)
   if (f.problems.length) return { ok: false, stage: 'grounding', problems: f.problems }
@@ -363,6 +368,8 @@ export async function copyChecked(ctx: AppContext, c: ToolCtx, id: string, versi
 export function registerArtifactDoc(ctx: AppContext, reg: ToolRegistry): void {
   // the built-in templates (S1, S3): from here on the catalogue has templates and the tool is offered
   registerBuiltInTemplates()
+  // a sheet dashboard's file and history sealed again when its audience may widen (once per server)
+  registerSheetReseal(ctx)
   reg.register({
     name: ARTIFACT_DOC_TOOL,
     description: ARTIFACT_DOC_DESCRIPTION,

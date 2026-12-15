@@ -54,11 +54,10 @@
 - **Rule, the raw file:** the artifact's file keeps, per binding, the sheet's path, sheet, range and its pin (`link`).
   Who reads the raw file are its folder's readers (a share's people only ever reach the viewer, never the bytes:
   files/shares.ts artifactViewerOnly), so they may see the sheet's path even when they cannot open the sheet; its values
-  never (the rule above, at every save). A version saved before the dashboard moved to a wider folder keeps what it
-  saved in the file versions (the move is the mover's: the app's move confirm counts the folder's people as for any
-  file); every surface of the app shows its stand-ins. Likewise when the SHEET becomes narrower (its share taken back, a
-  folder rule changed, the sheet moved to a narrower folder): the raw file keeps the values saved before, every surface
-  shows stand-ins, and the next save seals the file again. The pin opens nothing by itself (FileShares.open checks the
+  never (the rule above, at every save). After a move, a trash restore or a share or access change, the file and its
+  kept file versions are sealed again in place (decision
+  [20261215-sheet-dashboard-reseal](20261215-sheet-dashboard-reseal.md), which replaces the trade-off this rule had:
+  versions saved before the change kept their values in the file history). The pin opens nothing by itself (FileShares.open checks the
   reader every time).
 - **Rule, the pin:** a binding is pinned to its file by the file's link row (`file_shares`, the same row Copy link
   and the artifact's access request make; no grants are added), made only after the saver's read check and the size

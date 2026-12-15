@@ -196,6 +196,14 @@ export async function prepare(env: PrepareEnv, rel: string): Promise<Item | null
   const name = rel.slice(rel.lastIndexOf('/') + 1)
   const ext = extOf(name)
   if (env.quarantine?.hasFile(path.join(env.root, ...rel.split('/')))) return null
+  // a sheet dashboard: its name and date only, never its content (its bytes may hold a sheet's values that some who
+  // read this list may not open: artifacts/sheet-reseal.ts)
+  if (name.toLowerCase().endsWith('.tboard')) {
+    let st: fs.Stats
+    try { st = fs.lstatSync(path.join(env.root, ...rel.split('/'))) } catch { return null }
+    if (!st.isFile()) return null
+    return { rel, kind: 'binary', real: null, group: 'meta', meta: { type: 'dashboard', names: [], date: '', what: `sheet dashboard, content not read (modified ${month(st.mtimeMs)})`, lang: 'none' }, read: { size: st.size, mtimeMs: st.mtimeMs, sha: null, ino: `${st.dev}:${st.ino}` } }
+  }
   const f = await readSafe(env.root, rel)
   if (!f || (f.sha && env.quarantine?.hasHash(f.sha))) return null
   const read = { size: f.st.size, mtimeMs: f.st.mtimeMs, sha: f.sha, ino: f.ino }

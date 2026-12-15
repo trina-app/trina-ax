@@ -8913,6 +8913,7 @@ export const ja: Record<MessageKey, string> = {
   "welcome.teamChat.question": "メンバー同士のトークもTrinaで行いますか？",
   "welcome.teamChat.hint": "SlackやKakaoTalkをすでに使っているなら、オフにしてかまいません。あとから管理 › チーム設定で変更できます。",
   "rooms.teamChatOff": "このチームはトークを使っていません",
+  "files.sealing": "準備中です。少し待ってからもう一度お試しください。",
   "rooms.teamChatOffHint": "チームの会話は別の場所で行っています。Trinaのチャット、プロジェクト、ドライブはいつもどおり使えます。管理者がチーム設定でトークをもう一度オンにできます。",
   "rooms.teamChatOffGuest": "招待したチームがトークをオフにしています。招待した人に、別の連絡方法を聞いてください。",
   "chat.group.placeholder": "メッセージを送る · @{ai}で{ai}を呼ぶ",

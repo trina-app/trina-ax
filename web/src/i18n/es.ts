@@ -8913,6 +8913,7 @@ export const es: Record<MessageKey, string> = {
   "welcome.teamChat.question": "¿Su equipo también conversará entre sí en Trina?",
   "welcome.teamChat.hint": "Si ya usan Slack o KakaoTalk, puede desactivarlo. Puede cambiarlo más tarde en Administración › Configuración del equipo.",
   "rooms.teamChatOff": "Este equipo no usa las conversaciones",
+  "files.sealing": "Se está preparando. Vuelva a intentarlo en un momento.",
   "rooms.teamChatOffHint": "Su equipo conversa en otro lugar. Los chats con Trina, los proyectos y Drive funcionan como siempre. Un administrador puede volver a activar las conversaciones en la configuración del equipo.",
   "rooms.teamChatOffGuest": "El equipo que le invitó ha desactivado las conversaciones. Pregunte a quien le invitó cómo contactar.",
   "chat.group.placeholder": "Escriba un mensaje · @{ai} para llamar a {ai}",

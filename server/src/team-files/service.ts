@@ -15,7 +15,7 @@ import { forgetLiveViewers, resetEngineSessions } from '../chat/runtime'
 import { projectsRestored } from '../chat/project-restore'
 import { newId } from '../db'
 import { ext, isOffice } from '../files/extract'
-import { atomicWrite, conflictCopyName, fileEvent, readRegular, recordConflictCopy, saveVersion, sha256 } from '../files/store'
+import { atomicWrite, beforeRawRead, conflictCopyName, fileEvent, readRegular, recordConflictCopy, saveVersion, sealedView, sha256 } from '../files/store'
 import { CONTENT_KINDS, fileTimeline, placeNow } from '../files/timeline'
 import { movedFact } from '../files/moved'
 import { HttpError } from '../http/errors'
@@ -282,15 +282,23 @@ export class TeamFiles {
   async content(userId: string, rel: string, maxBytes = DEFAULT_CONTENT_BYTES): Promise<FileContent> {
     const user = this.principal(userId)
     const rules = this.rules()
-    const r = authorize(this.fx, rules, user, rel, 'read')
+    let r = authorize(this.fx, rules, user, rel, 'read')
     if (r.st!.isDirectory()) throw new ToolError('folder', 'is_folder')
-    checkRegular(r.abs)
+    // a sheet dashboard: sealed first when it waits (or refused: try again), then looked at again; bytes written outside
+    // artifact_doc are given as their sealed copy (its bytes and hash; the access is the file's): artifacts/sheet-reseal.ts
+    let view: { abs: string; st: fs.Stats } | null = null
+    if (r.rel.toLowerCase().endsWith('.tboard')) {
+      beforeRawRead(this.ctx.db, r.rel)
+      r = authorize(this.fx, rules, user, rel, 'read')
+      view = sealedView(this.ctx.db, r.rel)
+    }
+    if (!view) checkRegular(r.abs)
     // one open, of the file the check saw (place.ts openChecked): the hash and the text both come from it
-    const { fd, st } = openChecked(r.abs, r.st)
+    const { fd, st } = view ? openChecked(view.abs) : openChecked(r.abs, r.st)
     let buf: Buffer
     let base: Omit<FileContent, 'binary' | 'content' | 'truncated'>
     try {
-      const sha = await this.sha(r.abs, st, fd)
+      const sha = view ? crypto.createHash('sha256').update(fs.readFileSync(view.abs)).digest('hex') : await this.sha(r.abs, st, fd)
       base = { path: r.rel, size: st.size, mtime: st.mtime.toISOString(), sha256: sha, mime: mimeOf(r.rel), access: rules.access(user, r.segs) }
       if (BINARY_EXT.has(ext(r.rel))) return { ...base, binary: true, content: null, truncated: false }
       const n = Math.min(st.size, maxBytes)
@@ -309,7 +317,13 @@ export class TeamFiles {
   /** A readable regular file for the download endpoint. `st`: what this check saw; whoever sends the file opens it as
    * that very file (place.ts openChecked). */
   fileForDownload(userId: string, rel: string, download = true): { abs: string; name: string; st: fs.Stats } {
-    const r = authorize(this.fx, this.rules(), this.principal(userId), rel, 'read', {download})
+    let r = authorize(this.fx, this.rules(), this.principal(userId), rel, 'read', {download})
+    // a sheet dashboard waiting for its re-seal is sealed before its bytes are served (artifacts/sheet-reseal.ts), then
+    // looked at again (a seal writes a new file)
+    if (!r.st!.isDirectory() && r.rel.toLowerCase().endsWith('.tboard')) {
+      beforeRawRead(this.ctx.db, r.rel)
+      r = authorize(this.fx, this.rules(), this.principal(userId), rel, 'read', {download})
+    }
     if (r.st!.isDirectory()) throw new ToolError('folder', 'is_folder')
     const st = checkRegular(r.abs)
     return { abs: r.abs, name: r.segs[r.segs.length - 1]!, st }
@@ -378,6 +392,12 @@ export class TeamFiles {
       const cur = readRegular(r.abs, undefined, r.st).bytes
       const csha = sha256(cur)
       if (csha === ndata) return { path: r.rel, conflict: false, entry: this.entry(user, rules, r.segs) }
+      // a sheet dashboard written outside artifact_doc is shown as its sealed copy (artifacts/sheet-reseal.ts
+      // sealedViewOf): an edit of what was shown is an edit of this file, not a conflict
+      if (baseSha !== null && baseSha !== csha && r.rel.toLowerCase().endsWith('.tboard')) {
+        // (a copy that cannot be made now: as any other base that differs, a conflict copy)
+        try { const v = sealedView(this.ctx.db, r.rel); if (v && sha256(readRegular(v.abs).bytes) === baseSha) baseSha = csha } catch { /* conflict copy below */ }
+      }
       if (baseSha === null || baseSha !== csha) return this.conflictCopy(user, rules, r, data, o)
       saveVersion(this.ctx.db, this.root, r.rel, cur, { userId, turnId })
       atomicWrite(this.root, r.segs, data)
@@ -2181,6 +2201,8 @@ export class TeamFiles {
     const user = this.principal(userId)
     const v = this.versionRow(user, this.rules(), versionId)
     if (!v.storage_path) fileError('not_found', 'noBlob')
+    // (a sheet dashboard waiting for its re-seal is sealed before a version's bytes are served: artifacts/sheet-reseal.ts)
+    beforeRawRead(this.ctx.db, v.path, { fvId: v.id })
     const abs = path.join(this.root, ...v.storage_path.split('/'))
     const st = checkRegular(abs)
     const [base, x] = splitExt(v.path.split('/').pop()!)

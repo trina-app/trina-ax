@@ -23,6 +23,7 @@ import { ToolError } from '../policy/errors'
 import { neutralizeTags } from '../chat/prompt'
 import { folderSharesOf } from './folder-shares'
 import { artifactOfFile, artifactViewerOnlyTool, fileSharesOf, REACHES, type SharedWithFile } from './shares'
+import { sealForToolRead } from './store'
 
 /** A link into a shared folder as the AI wrote it: /f/<id>, f/<id>/<sub>, https://<any host>/f/<id>/<sub>, or the
  * folder page's own address of a place inside (/f/<id>?p=<sub> for a folder, ?f=<sub> for a file, URL-encoded). */
@@ -118,6 +119,8 @@ export function sharedFolderChild(ctx: AppContext, user: Principal, input: unkno
     if (o.st.isDirectory()) throw new ToolError(`'${l.link}' is a folder; use list`, 'is_folder')
     if (o.by === 'grant' && artifactOfFile(ctx.db, o.child.rel, o.st)) throw artifactViewerOnlyTool(o.name)
     const rel = o.child.rel
+    // a .tboard with no artifact row (a Files copy) waiting for its re-seal: sealed first, or refused for now
+    sealForToolRead(ctx.db, rel)
     const open = (): Authorized | null => {
       const again = f.openChild(user.id, l.id, sub)
       return again.kind === 'open' && again.child.rel === rel && !again.st.isDirectory() ? { ...again.child, st: again.st } : null

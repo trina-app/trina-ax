@@ -6422,7 +6422,8 @@ export class TurnExec {
       if (r.st!.isDirectory() || (!produced && !(tool === 'write' ? mayReplace(files, r.rel) : files.readHashes.has(r.rel)))) return null
       try {
         const cur = readRegular(r.abs, undefined, r.st).bytes
-        before = cur.subarray(0, 8000).includes(0) ? null : cur.toString('utf8')
+        // (a sheet dashboard's bytes are never shown on a card: they may hold a sheet's values, artifacts/sheet-reseal.ts)
+        before = cur.subarray(0, 8000).includes(0) || r.rel.toLowerCase().endsWith('.tboard') ? null : cur.toString('utf8')
       } catch { return null }
     }
     if (tool === 'write') {

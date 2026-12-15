@@ -20,6 +20,7 @@ import { deleteTeamTemplate, listAdminTeamTemplates, listTeamTemplates, patchTea
 import { streamFile } from '../team-files/download'
 import type { RouteModule } from './module'
 import { registerProjectBrandRoutes } from './project-brand'
+import { registerSheetReseal } from '../artifacts/sheet-reseal'
 
 const sameSite = (site: string | undefined) => {
   if (site !== undefined && site !== 'same-origin') throw new HttpError('forbidden', undefined, { params: { reason: 'cross_site' } })
@@ -29,6 +30,8 @@ export const artifactDocsRoutes: RouteModule = {
   name: 'artifact-docs',
   owner: 'C',
   register(kit, ctx) {
+    // a sheet dashboard's file and history sealed again when its audience may widen (artifacts/sheet-reseal.ts)
+    registerSheetReseal(ctx)
     // AI edits the last process left running or waiting: settled once the server is up (the chat runtime is installed by
     // then), and watched while any is still active (artifacts/edit-session.ts resumeEdits)
     const boot = setTimeout(() => { try { resumeEdits(ctx) } catch {} }, 0)

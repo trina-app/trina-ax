@@ -8962,6 +8962,7 @@ export const en: Record<MessageKey, string> = {
   "welcome.teamChat.question": "Will your team also talk to each other in Trina?",
   "welcome.teamChat.hint": "If you already use Slack or KakaoTalk, you can turn it off. You can change this later in Admin › Team settings.",
   "rooms.teamChatOff": "This team doesn't use chat",
+  "files.sealing": "It's being prepared. Try again in a moment.",
   "rooms.teamChatOffHint": "Your team talks somewhere else. Trina chats, projects and Drive work as usual. An admin can turn chat back on in Team settings.",
   "rooms.teamChatOffGuest": "The team that invited you has turned chat off. Ask the person who invited you how to reach them.",
   "chat.group.placeholder": "Message · @{ai} to ask {ai}",

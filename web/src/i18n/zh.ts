@@ -8885,6 +8885,7 @@ export const zh: Record<MessageKey, string> = {
   "welcome.teamChat.question": "团队成员之间也在 Trina 中聊天吗？",
   "welcome.teamChat.hint": "如果已经在用 Slack 或 KakaoTalk，可以关闭。之后可以在 管理 › 团队设置 中更改。",
   "rooms.teamChatOff": "此团队不使用聊天",
+  "files.sealing": "正在准备中。请稍后再试。",
   "rooms.teamChatOffHint": "团队在其他地方聊天。Trina 对话、项目和云端硬盘照常使用。管理员可以在团队设置中重新开启聊天。",
   "rooms.teamChatOffGuest": "邀请你的团队已关闭聊天。请询问邀请你的人用什么方式联系。",
   "chat.group.placeholder": "发送消息 · 用 @{ai} 叫{ai}",

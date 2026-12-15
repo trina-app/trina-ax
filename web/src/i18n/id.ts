@@ -8957,6 +8957,7 @@ export const id: Record<MessageKey, string> = {
   "welcome.teamChat.question": "Apakah tim Anda juga akan saling mengobrol di Trina?",
   "welcome.teamChat.hint": "Jika sudah memakai Slack atau KakaoTalk, Anda bisa mematikannya. Anda bisa mengubahnya nanti di Admin › Pengaturan tim.",
   "rooms.teamChatOff": "Tim ini tidak memakai obrolan",
+  "files.sealing": "Sedang disiapkan. Coba lagi sebentar lagi.",
   "rooms.teamChatOffHint": "Tim Anda mengobrol di tempat lain. Chat Trina, proyek, dan Drive tetap berjalan seperti biasa. Admin bisa menyalakan obrolan lagi di Pengaturan tim.",
   "rooms.teamChatOffGuest": "Tim yang mengundang Anda sudah mematikan obrolan. Tanyakan kepada orang yang mengundang Anda cara menghubunginya.",
   "chat.group.placeholder": "Kirim pesan · @{ai} untuk memanggil {ai}",

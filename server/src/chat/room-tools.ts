@@ -41,7 +41,8 @@ import { ext, extractText, looksScanned } from '../files/extract'
 import { deckPdf, deckPdfUnavailable, pagesOnlyText, SLIDE_IMAGE_EXT, slidesFailedText, slidesHead, slidesNotes, slidesUnavailableText, type DrawnDeck } from '../files/deck-pdf'
 import { appendText, isVisionImage, layerText, pageList, pagesToRead, pdfLayer, PDF_PAGES_PER_READ, PDF_PAGES_WITHOUT_RANGE, textTokens, visionBlock, WHOLE_PDF_RULE } from '../files/vision'
 import { mediaKind } from '@mycel/shared'
-import { copyRegular, readRegular } from '../files/store'
+import { copyRegular, isTboardPath, readRegular, sealedView, sealForToolRead } from '../files/store'
+import { teamPathOf } from '../policy/pinned'
 import { assertStorageRoomForAI } from '../system/storage'
 import { readMaxBytes } from '../system/limits'
 import { roomFilesOf } from '../rooms/files'
@@ -487,9 +488,28 @@ export async function readRoomFileFor(r: RoomFileReader, a: RoomFileArgs, named:
   // a file on the team's quarantine list (safe operations) is not given, like a chat attachment held there
   if (files.quarantine.hasHash(file.sha256)) return { ...text(`${head}\nThis file is held by the team's safety check, so it cannot be read here.`, true), summary: 'room_file -> held' }
   let abs: string
-  try { abs = roomFilesOf(ctx).open(userId, room.id, file.id, false).abs } catch { return { ...text(`No file "${a.file.replace(/[\r\n"]+/g, ' ').slice(0, 120)}" in that room that the user can see.`), summary: 'room_file -> not found' } }
+  let teamRel: string | null = null
+  /** what is read: the file, or a sheet dashboard's sealed copy (`abs` stays the file: the checks below compare it) */
+  let readAbs: string | null = null
+  try {
+    const op = roomFilesOf(ctx).open(userId, room.id, file.id, false)
+    abs = op.abs
+    // a project room's team file that is a sheet dashboard: sealed first (or "try again"), and bytes written outside
+    // artifact_doc as their sealed copy (artifacts/sheet-reseal.ts)
+    // (by the team file's name now: a referenced file renamed to .tboard after it was posted is one too)
+    if (op.teamFile) {
+      const tp = teamPathOf(op.abs)
+      const rel = tp ? tp.segs.join('/') : null
+      if (rel ? isTboardPath(rel) : isTboardPath(file.name)) teamRel = rel
+    }
+  } catch { return { ...text(`No file "${a.file.replace(/[\r\n"]+/g, ' ').slice(0, 120)}" in that room that the user can see.`), summary: 'room_file -> not found' } }
+  if (teamRel) {
+    try { sealForToolRead(ctx.db, teamRel) } catch (e) { return { ...text(`${head}\n${e instanceof Error ? e.message : 'try again in a moment'}.`, true), summary: 'room_file -> being prepared' } }
+    const v = sealedView(ctx.db, teamRel)
+    if (v) readAbs = v.abs
+  }
   let bytes: Buffer
-  try { bytes = readRegular(abs, ROOM_FILE_BYTES()).bytes } catch (e) {
+  try { bytes = readRegular(readAbs ?? abs, ROOM_FILE_BYTES()).bytes } catch (e) {
     const big = e instanceof Error && /too large/.test(e.message)
     return { ...text(`${head}\n${big ? `The file is larger than ${Math.round(ROOM_FILE_BYTES() / 1024 / 1024)} MB, the most a file is read here. Tell the user plainly; they can open it from the room themselves.` : 'The file could not be read.'}`, true), summary: `room_file -> ${big ? 'too large' : 'unreadable'}` }
   }

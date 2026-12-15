@@ -37,7 +37,7 @@ import { checkRegular } from '../team-files/place'
 import { toHttp } from '../team-files/errors'
 import { mimeOf } from '../team-files/service'
 import { newId } from '../db'
-import { onFileEvent } from './store'
+import { onFileEvent, sealForToolRead } from './store'
 import { FILE_SHARE_TEXT } from './share-text'
 import { folderMadeAt, folderReadersLost, folderRowsLanded, folderSharesOf } from './folder-shares'
 import { folderGranteesUnder, shareAbove, shareGrantees } from './share-readers'
@@ -216,6 +216,11 @@ const ALL = FILE_SHARE_EVERYONE
  * database (FileShares) then sends the content-free file_shares_changed after the step has returned (changedSoon). */
 const touchedHooks = new WeakMap<Database, () => void>()
 export const sharesTouched = (db: Database) => { touchedHooks.get(db)?.() }
+/** Who wants to know that some share or access changed (FileShares.changedSoon: a grant added or removed, a row made,
+ * moved, restored, resumed or dead, a folder share's change, an access change): artifacts/sheet-reseal.ts seals a
+ * sheet dashboard's file again. Called in the change's step: a hook only schedules its work (no I/O there). */
+const changeHooks = new WeakMap<Database, (() => void)[]>()
+export function onSharesChanged(db: Database, fn: () => void): void { changeHooks.set(db, [...(changeHooks.get(db) ?? []), fn]) }
 /** A Share press of several files takes one send token per this many files (shareMany) */
 export const BATCH_FILES_PER_TOKEN = 10
 /** SQL: a grant row `g` that reaches the person whose id is the bound `?` (twice): their own, a group's they are in, or
@@ -470,6 +475,7 @@ export class FileShares {
    * every connected active member who is not a guest gets file_shares_changed, at most once a second, from a timer that
    * runs after the change's step has returned (its transaction committed). */
   changedSoon(): void {
+    for (const fn of changeHooks.get(this.db) ?? []) { try { fn() } catch (err) { this.ctx.log.warn('share change hook failed', { err }) } }
     if (this.timer) return
     const wait = Math.max(0, this.sentAt + SHARES_CHANGED_GAP_MS - Date.now())
     this.timer = setTimeout(() => {
@@ -516,6 +522,33 @@ export class FileShares {
     return p === 'same' ? 'same' : p === 'needs_hash' ? 'unsure' : 'no'
   }
 
+  /** pinCheck, and a row that would need its hash checked ('unsure') checked now, as open() does: the same content
+   * re-pins it ('same'), another makes it dead ('no'); an error reading it leaves it 'unsure'. A sheet dashboard's
+   * re-seal (artifacts/sheet-reseal.ts) asks it so that it never decides on a pin open() would still accept. */
+  confirmPin(id: string): 'same' | 'unsure' | 'no' {
+    const p = this.pinCheck(id)
+    if (p !== 'unsure') return p
+    const s = this.row(id)!
+    const r = this.resolve(s.path, this.rules())
+    if (!r) return 'no'
+    let h: string
+    try { h = sha256File(r.abs) } catch { return 'unsure' }
+    if (h !== s.sha256) { markDead(this.db, s.id); return 'no' }
+    this.db.query('UPDATE file_shares SET ino = ?, dev = ?, size = ?, mtime_ms = ?, ctime_ms = ? WHERE id = ?').run(r.st!.ino, r.st!.dev, r.st!.size, r.st!.mtimeMs, r.st!.ctimeMs, s.id)
+    return 'same'
+  }
+  /** The live file row at `rel`, if it is still that file now (pinCheck 'same', or its stored hash is `sha`, the content
+   * there now): asked before the app rewrites the file in place without a file event (artifacts/sheet-reseal.ts), so
+   * only a row that is that file is re-pinned after (`rewritten`); a row pinned to something else is never adopted. */
+  stillPinned(rel: string, sha: string): string | null {
+    const row = this.db.query("SELECT id, sha256 FROM file_shares WHERE state = 'live' AND kind = 'file' AND path = ?").get(rel) as { id: string; sha256: string | null } | null
+    if (!row) return null
+    const p = this.pinCheck(row.id)
+    return p === 'same' || (p === 'unsure' && row.sha256 === sha) ? row.id : null
+  }
+  /** The row `id` (stillPinned before the write) is its file again after the app rewrote it in place. `sha`: the new
+   * content's hash. */
+  rewritten(id: string, rel: string, sha: string): void { this.repin(id, rel, sha) }
   /** The row is this file again: what is at the path now (the same file, written by the app). */
   private repin(id: string, rel: string, sha: string | null) {
     const set = () => {
@@ -1400,6 +1433,7 @@ export class FileShares {
     const o = this.open(userId, s.id)
     if (o.kind !== 'open' || o.by !== 'grant') return null
     if (artifactAt(this.db, s.path)) throw artifactViewerOnlyTool(o.name)
+    sealForToolRead(this.db, s.path)
     return this.resolve(s.path, this.rules())
   }
 
@@ -1411,6 +1445,7 @@ export class FileShares {
     const o = this.open(userId, id)
     if (o.kind !== 'open') return null
     if (o.by === 'grant' && artifactAt(this.db, o.share.path)) throw artifactViewerOnlyTool(o.name)
+    sealForToolRead(this.db, o.share.path)
     return this.resolve(o.share.path, this.rules())
   }
 
