@@ -89,8 +89,9 @@ test('signing in asks nothing; Admin shows the first-time setup, then the codes 
   await page.getByTestId('mfa-submit').click()
   await expect(page.getByTestId('mfa-error')).toHaveText(t['mfa.codeSix'])
   expect(confirmBody).toBeNull()
-  // "This is a shared computer": the device is not remembered
-  await page.getByTestId('step-up-shared-check').check()
+  // "Remember this device for 30 days" is on by default; cleared, the device is not remembered
+  await expect(page.getByTestId('step-up-remember-check')).toBeChecked()
+  await page.getByTestId('step-up-remember-check').uncheck()
   await page.getByTestId('mfa-code').fill('123 456')
   await page.getByTestId('mfa-submit').click()
   await expect.poll(() => confirmBody).toEqual({ code: '123456', trustDevice: false })

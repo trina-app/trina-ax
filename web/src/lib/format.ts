@@ -64,6 +64,17 @@ export function formatResetTime(iso: string, locale: Locale): string {
   return new Intl.DateTimeFormat(TAG[locale], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(new Date(iso))
 }
 
+/** When a limit lifts, short and in this viewer's time zone: "오늘 오후 3:20", "내일 오전 9:00" tomorrow, else
+ * formatResetTime's date and time (the text check's limit: components/stepup/Sms.tsx). */
+export function formatRetryAt(iso: string, locale: Locale, now = new Date()): string {
+  const d = new Date(iso)
+  const time = new Intl.DateTimeFormat(TAG[locale], { hour: 'numeric', minute: '2-digit' }).format(d)
+  const dayOf = (x: Date) => Date.UTC(x.getFullYear(), x.getMonth(), x.getDate())
+  const days = Math.round((dayOf(d) - dayOf(now)) / 86_400_000)
+  if (days === 0 || days === 1) return `${new Intl.RelativeTimeFormat(TAG[locale], { numeric: 'auto' }).format(days, 'day')} ${time}`
+  return formatResetTime(iso, locale)
+}
+
 export function formatMonthDay(iso: string | null | undefined, locale: Locale): string {
   if (!iso) return ''
   return new Intl.DateTimeFormat(TAG[locale], { month: 'long', day: 'numeric' }).format(new Date(iso))
