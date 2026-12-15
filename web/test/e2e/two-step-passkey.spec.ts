@@ -5,7 +5,8 @@
 // a relying party). The mock server has no step-up: /api/me and the passkey endpoints are answered here as the team
 // server would, and what the page sends is checked (the challenge, the origin, the ceremony type, the user handle).
 // Also: signing in never asks; the card appears only at Admin; a closed OS sheet is no error but "Didn't finish";
-// the card at 390 px.
+// the card at 390 px; a passkey bound to another browser or app (a Touch ID one the desktop app made, owner QA
+// 2026-12-15) never brings up the system sheet, only with "Use a passkey anyway".
 import { expect, test, type CDPSession, type Page } from '@playwright/test'
 import crypto from 'node:crypto'
 import type { Me } from '@mycel/shared/api'
@@ -127,7 +128,8 @@ test('a closed OS sheet is no error: "Didn\'t finish", the button stays; 390 px,
   const { cdp, id } = await virtualAuthenticator(page)
   // the person says no at the sheet
   await cdp.send('WebAuthn.setUserVerified', { authenticatorId: id, isUserVerified: false })
-  await meWithStepUp(page, () => stepUp({ methods: { totp: true, google: false, passkey: true }, recoveryLeft: 10 }))
+  // a passkey that can travel (a phone by QR code): this browser may be asked
+  await meWithStepUp(page, () => stepUp({ methods: { totp: true, google: false, passkey: true, passkeyRoaming: true }, recoveryLeft: 10 }))
   let verifies = 0
   await page.route(/\/api\/me\/mfa\/passkeys\/check\/start$/, (r) => r.fulfill({ json: { options: { challenge: b64u(crypto.randomBytes(32)), rpId: 'localhost', timeout: 2000, userVerification: 'required', allowCredentials: [{ id: b64u(crypto.randomBytes(16)), type: 'public-key' }] } } }))
   await page.route(/\/api\/me\/mfa\/passkeys\/check$/, (r) => { verifies++; return r.fulfill({ json: { ok: true } }) })
@@ -144,4 +146,58 @@ test('a closed OS sheet is no error: "Didn\'t finish", the button stays; 390 px,
   await expect(page.getByTestId('step-up-use-totp')).toBeVisible()
   const box = await page.getByTestId('step-up-passkey').boundingBox()
   expect(box!.x + box!.width).toBeLessThanOrEqual(390)
+})
+
+// docs/AGENTS/plan/20261215-1303-desktop-passkey-stepup.md: the owner's case. The person's only passkey is a Touch ID one
+// the desktop app made (device-bound, transports internal, not synced); in this browser, which never made or used it, the
+// screen opens on the next way, and choosing the passkey says it isn't here, without the system sheet ("패스키 없음").
+test('a passkey bound to another browser or app: opens on the next way; no system sheet unless "Use a passkey anyway"', async ({ page }) => {
+  await reset(page, { teamLocale: 'en', usersFollowTeam: true })
+  const { cdp, id } = await virtualAuthenticator(page)
+  await meWithStepUp(page, () => stepUp({ methods: { totp: true, google: false, passkey: true }, recoveryLeft: 10 }))
+  let starts = 0
+  let verifies = 0
+  await page.route(/\/api\/me\/mfa\/passkeys\/check\/start$/, (r) => { starts++; return r.fulfill({ json: { options: { challenge: b64u(crypto.randomBytes(32)), rpId: 'localhost', timeout: 2000, userVerification: 'required', allowCredentials: [{ id: b64u(crypto.randomBytes(32)), type: 'public-key', transports: ['internal'] }] } } }) })
+  await page.route(/\/api\/me\/mfa\/passkeys\/check$/, (r) => { verifies++; return r.fulfill({ json: { ok: true } }) })
+  await signIn(page)
+  await page.goto('/admin')
+  await expect(page.getByTestId('step-up-confirm')).toHaveAttribute('data-method', 'totp')
+  await expect(page.getByTestId('step-up-use-passkey')).toBeVisible()
+  await page.getByTestId('step-up-use-passkey').click()
+  await expect(page.getByTestId('step-up-method-passkey')).toHaveAttribute('data-here', 'false')
+  await expect(page.getByTestId('step-up-passkey-not-here')).toHaveText(t['stepUp.passkey.notOnDevice'])
+  // no primary "Use a passkey" that would open a sheet with nothing in it; the other ways right under it
+  await expect(page.getByTestId('step-up-passkey')).toHaveCount(0)
+  await expect(page.getByTestId('step-up-use-totp')).toBeVisible()
+  expect(starts).toBe(0)
+  // "anyway": the sheet is asked (nothing here answers; it times out as a closed sheet would), no error on top of the line
+  await page.getByTestId('step-up-passkey-anyway').click()
+  await expect.poll(() => starts).toBe(1)
+  await expect(page.getByTestId('step-up-passkey-anyway')).toBeEnabled({ timeout: 15_000 })
+  await expect(page.getByTestId('step-up-passkey-error')).toHaveCount(0)
+  await expect(page.getByTestId('step-up-passkey-not-here')).toBeVisible()
+  expect(verifies).toBe(0)
+  const { credentials } = await cdp.send('WebAuthn.getCredentials', { authenticatorId: id })
+  expect(credentials).toHaveLength(0)
+})
+
+test('a passkey made here and removed since: at the press the server lists another one only, so no system sheet', async ({ page }) => {
+  await reset(page, { teamLocale: 'en', usersFollowTeam: true })
+  await virtualAuthenticator(page)
+  await meWithStepUp(page, () => stepUp({ methods: { totp: true, google: false, passkey: true }, recoveryLeft: 10 }))
+  let gets = 0
+  await page.exposeFunction('__countGet', () => { gets++ })
+  await page.addInitScript(() => {
+    const real = navigator.credentials.get.bind(navigator.credentials)
+    navigator.credentials.get = (o?: CredentialRequestOptions) => { (window as unknown as { __countGet: () => void }).__countGet(); return real(o) }
+  })
+  await page.route(/\/api\/me\/mfa\/passkeys\/check\/start$/, (r) => r.fulfill({ json: { options: { challenge: b64u(crypto.randomBytes(32)), rpId: 'localhost', timeout: 2000, userVerification: 'required', allowCredentials: [{ id: 'still-mine', type: 'public-key', transports: ['internal'] }] } } }))
+  await signIn(page)
+  const me = await page.evaluate(async () => (await (await fetch('/api/me')).json()).user.id as string)
+  await page.evaluate((u) => localStorage.setItem(`mycel.passkeys.here.${u}`, JSON.stringify(['removed-one'])), me)
+  await page.goto('/admin')
+  await expect(page.getByTestId('step-up-confirm')).toHaveAttribute('data-method', 'passkey')
+  await page.getByTestId('step-up-passkey').click()
+  await expect(page.getByTestId('step-up-passkey-not-here')).toBeVisible()
+  expect(gets).toBe(0)
 })

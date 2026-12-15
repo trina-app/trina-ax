@@ -550,6 +550,8 @@ export const en: Record<MessageKey, string> = {
   "stepUp.passkey.unsupportedHere": "This browser or app can't use passkeys yet. Use one of the other ways below.",
   "stepUp.passkey.failed": "This device didn't confirm. Try again, or choose another way.",
   "stepUp.passkey.notHere": "Your passkeys were made at another address of this team. Use another way here.",
+  "stepUp.passkey.notOnDevice": "Your passkey isn't in this browser or app. Confirm where you made it, or use another way below.",
+  "stepUp.passkey.anyway": "Use a passkey anyway",
   "stepUp.passkey.addTitle": "Add a passkey",
   "stepUp.passkey.reauthBody": "To add your first passkey, enter your password again.",
   "stepUp.setup.appDesc": "A 6-digit code from an app like Google Authenticator.",

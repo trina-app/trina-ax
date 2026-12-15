@@ -25,6 +25,57 @@ export function passkeyReach(w: Where): 'none' | 'platform' | 'any' {
   if (w.kind === 'mobile' && w.mobilePasskeys === true) return 'platform'
   return 'none'
 }
+// Which device holds a passkey (docs/AGENTS/plan/20261215-1303-desktop-passkey-stepup.md). A passkey kept by a password
+// manager (synced) is on every device of the person, a security key or a phone (roaming) comes to any computer; any
+// other one is bound to the one authenticator that made it: Touch ID in the desktop app (its own keychain group, per team
+// partition: desktop/src/common/passkeys.ts) or in one browser profile, Windows Hello. Chrome on the Mac where the app
+// made one holds none, and asking it brought up its own "No passkeys" sheet over the step-up (owner QA 2026-12-15). So
+// this browser or app keeps the ids of the passkeys it made or used (localStorage: per browser profile, and in the
+// desktop app per team partition, the scope of its Touch ID store), and the step-up asks the system's sheet only where
+// one of the person's passkeys can be.
+
+const hereKey = (userId: string) => `mycel.passkeys.here.${userId}`
+const HERE_MAX = 20
+
+/** The credential ids of this person's passkeys made or used in this browser or app. */
+export function passkeysHere(userId: string): string[] {
+  try {
+    const v = JSON.parse(localStorage.getItem(hereKey(userId)) ?? '[]')
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []
+  } catch { return [] }
+}
+
+/** A passkey was made or used here: the step-up asks for it here from now on. */
+export function rememberPasskeyHere(userId: string, credentialId: string): void {
+  if (!credentialId) return
+  try {
+    const ids = [credentialId, ...passkeysHere(userId).filter((x) => x !== credentialId)].slice(0, HERE_MAX)
+    localStorage.setItem(hereKey(userId), JSON.stringify(ids))
+  } catch { /* private window: the screen opens on the next way next time, "Use a passkey anyway" still works */ }
+}
+
+/**
+ * One of the person's passkeys can answer here: one made or used in this browser or app (`madeHere`), or, in a browser,
+ * a synced or roaming one (a phone by QR code, a security key, a password manager), or, in the phone app, a synced one
+ * (its Credential Manager or iCloud Keychain). The desktop app answers only from its own Touch ID store, so there only
+ * one it made.
+ */
+export function passkeyLikelyHere(o: { kind: 'web' | 'desktop' | 'mobile'; synced?: boolean; roaming?: boolean; madeHere: boolean }): boolean {
+  if (o.madeHere) return true
+  if (o.kind === 'web') return !!o.synced || !!o.roaming
+  if (o.kind === 'mobile') return !!o.synced
+  return false
+}
+
+/** passkeyLikelyHere for this page and person: `allowIds` (the server's allowCredentials, at the press) narrows "made
+ * here" to the passkeys the person still has; `lastWasPasskey` (their last step-up here was a passkey) stands in for
+ * passkeys made before this list was kept. */
+export function passkeyHereFor(o: { userId: string; synced?: boolean; roaming?: boolean; allowIds?: string[]; lastWasPasskey?: boolean }): boolean {
+  const known = passkeysHere(o.userId)
+  const madeHere = known.length ? (o.allowIds ? o.allowIds.some((id) => known.includes(id)) : true) : !!o.lastWasPasskey
+  return passkeyLikelyHere({ kind: clientKind(), synced: o.synced, roaming: o.roaming, madeHere })
+}
+
 /** The phone app on this page lists passkey-v1 (an app without it never offers a passkey). */
 export const phonePasskeys = (app = mobileApp()): boolean => !!app?.capabilities.includes(PASSKEY_CAPABILITY)
 

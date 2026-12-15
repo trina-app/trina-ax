@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-15 13:03
 - Branch: `fix/desktop-passkey-stepup`
-- Status: in progress
+- Status: done (PR into dev)
 - Where: web/src/lib (passkey.ts, stepUp.ts), web/src/components/stepup (Passkey.tsx, StepUp.tsx), web i18n (6
   languages), server/src/auth (mfa.ts, service.ts), shared/src/api/auth.ts (Me.session.stepUp.methods), tests.
   Why: the owner's QA on 2026-12-15 (MacBook, Trina AX 0.53.1, QA-Acme, qa-admin): a passkey added with Touch ID in
@@ -83,4 +83,8 @@ none (applies docs/decisions/20261213-admin-mfa-passkey-sms.md to the device-bou
 
 ## Result
 
-(filled in at the end)
+Done as planned. Me.session.stepUp.methods carries `passkeySynced` / `passkeyRoaming` (only when true); the web keeps
+`mycel.passkeys.here.<userId>`; the confirm screen opens on the next way where no passkey can be, and "Use a passkey
+anyway" is the only way to the system sheet there. Checks: typecheck, web unit (5486 pass), server passkey/step-up
+unit + security (79 pass), e2e two-step-passkey (4 pass, 2 new), check:prepush. Still to see on a real Mac: the
+owner's walk (PR body).

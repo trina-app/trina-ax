@@ -546,6 +546,8 @@ export const ja: Record<MessageKey, string> = {
   "stepUp.passkey.unsupportedHere": "このブラウザやアプリではまだパスキーを使えません。下のほかの方法を使ってください。",
   "stepUp.passkey.failed": "このデバイスで確認できませんでした。もう一度試すか、別の方法を選んでください。",
   "stepUp.passkey.notHere": "パスキーはこのチームの別のアドレスで作成されています。ここでは別の方法を使ってください。",
+  "stepUp.passkey.notOnDevice": "このブラウザやアプリにはパスキーがありません。パスキーを作成した場所で確認するか、下の別の方法を使ってください。",
+  "stepUp.passkey.anyway": "それでもパスキーを使う",
   "stepUp.passkey.addTitle": "パスキーを追加",
   "stepUp.passkey.reauthBody": "最初のパスキーを追加するには、もう一度パスワードを入力してください。",
   "stepUp.setup.appDesc": "Google Authenticatorなどのアプリに表示される6桁のコードで確認します。",

@@ -135,8 +135,11 @@ export const Me = z.object({
     stepUp: z.object({
       verified: z.boolean(),
       /** `sms` (a confirmed text-message number, hosted servers), `passkey` (one or more passkeys, server/src/auth/passkeys.ts;
-       * a suspect one included): absent from older servers */
-      methods: z.object({ totp: z.boolean(), google: z.boolean(), sms: z.boolean().optional(), passkey: z.boolean().optional() }),
+       * a suspect one included): absent from older servers. `passkeySynced` (one is kept by a password manager, so other
+       * devices of the person have it) and `passkeyRoaming` (one can come to any computer: a security key, a phone):
+       * present only when true; with neither, every passkey is bound to the one browser or app that made it, and the
+       * step-up opens on the next way elsewhere (web/src/lib/passkey.ts passkeyLikelyHere) */
+      methods: z.object({ totp: z.boolean(), google: z.boolean(), sms: z.boolean().optional(), passkey: z.boolean().optional(), passkeySynced: z.literal(true).optional(), passkeyRoaming: z.literal(true).optional() }),
       googleLinked: z.boolean(),
       recoveryLeft: z.number().int().min(0),
       /** the authenticator can no longer be checked on this server (its secret does not open, e.g. a restore without
