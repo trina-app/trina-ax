@@ -22,6 +22,7 @@
 // file's keeper, store.ts saveVersion). There the content it shows has every picture the editor cannot open masked
 // (validate.ts maskPictures), no path of the file or of those pictures is ever named, and the request words saved with
 // the version are the editor's own typed words, not the AI's. Outside a session the tool stays on the folder rules.
+import { registerSheetReseal } from './sheet-reseal'
 import { z } from 'zod'
 import type { AppContext } from '../context'
 import type { ToolCtx } from '../files/service'
@@ -363,6 +364,8 @@ export async function copyChecked(ctx: AppContext, c: ToolCtx, id: string, versi
 export function registerArtifactDoc(ctx: AppContext, reg: ToolRegistry): void {
   // the built-in templates (S1, S3): from here on the catalogue has templates and the tool is offered
   registerBuiltInTemplates()
+  // a sheet dashboard's file and history sealed again when its audience may widen (once per server)
+  registerSheetReseal(ctx)
   reg.register({
     name: ARTIFACT_DOC_TOOL,
     description: ARTIFACT_DOC_DESCRIPTION,
