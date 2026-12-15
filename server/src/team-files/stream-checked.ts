@@ -27,6 +27,7 @@ import { served } from '../http/served-stream'
 import { Denied, ToolError } from '../policy/errors'
 import { openPinned } from '../policy/pinned'
 import { beforeStream } from '../files/store'
+import { openChecked } from './place'
 import { contentDisposition, HELD_CAP, heldBytes, holdBody, inlineType, parseRange, RANGE_MAX, WHOLE_MAX } from './download'
 import { mimeOf } from './service'
 
@@ -155,7 +156,8 @@ export async function streamOpen(fd: number, st: fs.Stats, o: StreamOpts): Promi
  * descriptor proven to be that file, the body read from it. */
 export function streamChecked(o: StreamOpts & { abs: string; expect: CheckedFile }): Promise<Response> {
   // a sheet dashboard still waiting for its re-seal is sealed first, or refused (files/store.ts beforeStream)
-  beforeStream(o.abs)
-  const { fd, st } = openSame(o.abs, o.expect)
+  const alt = beforeStream(o.abs)
+  // (a sealed copy, when the file's own bytes may not go out)
+  const { fd, st } = alt ? openChecked(alt) : openSame(o.abs, o.expect)
   return streamOpen(fd, st, o)
 }

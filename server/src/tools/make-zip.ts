@@ -30,7 +30,7 @@ import { ZipProblem } from '../files/zip-guard'
 import { ZipStream, ZipTooLarge } from '../files/zip-stream'
 import { TarChanged, TarStream } from '../files/tar'
 import { atLeast } from '../policy/access'
-import { authorize } from '../policy/authorize'
+import { authorize, visiblePath } from '../policy/authorize'
 import { ToolError } from '../policy/errors'
 import { badSegment, hiddenEntry } from '../policy/names'
 import { inAnySkills } from '../skills/guard'
@@ -102,7 +102,7 @@ export async function makeZip(ctx: AppContext, files: TeamFiles, c: ToolCtx, a: 
   // the sheet dashboards in what is zipped that wait for their re-seal: sealed before anything is looked at (within a
   // short budget); those that cannot be now are left out of this zip, and the answer says so (artifacts/sheet-reseal.ts)
   const preparing = new Set<string>()
-  for (const p of a.paths) { let rel: string | null = null; try { rel = authorize(fx, rules, c.user, p, 'list').rel } catch {} if (rel !== null) for (const x of sealForToolReadUnder(ctx.db, rel)) preparing.add(x) }
+  for (const p of a.paths) { let rel: string | null = null; try { rel = authorize(fx, rules, c.user, p, 'list').rel } catch {} if (rel !== null) for (const x of sealForToolReadUnder(ctx.db, rel, (q) => !!visiblePath(fx, rules, c.user, q))) preparing.add(x) }
   const PREPARING = 'a sheet dashboard being prepared; try again in a moment to include it'
   // each path: a file the person may read, or a folder they may list (a file they cannot open answers like a missing one)
   const roots = a.paths.map((p) => {

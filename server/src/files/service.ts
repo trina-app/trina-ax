@@ -18,7 +18,7 @@ import type { ServerConfig } from '../config'
 import { getTeamSettings, HOSTED_SPEECH_KEY_SETTING, teamDefaultLocale, teamTimeZone } from '../admin/settings'
 import { audit } from '../admin/audit'
 import { atLeast, isStaff, loadPrincipal, RuleSet, setProjectsCaseInsensitive, type Principal } from '../policy/access'
-import { authorize, type Authorized, type FsCtx } from '../policy/authorize'
+import { authorize, visiblePath, type Authorized, type FsCtx } from '../policy/authorize'
 import { Denied, ToolError } from '../policy/errors'
 import { HEAD_BYTES, producedTypeProblem } from '../uploads/file-type'
 import { LOST_ACCESS_NOTE, lostAccess, movedFact, movedNoteForAi, refusedFolder, refusedPath } from './moved'
@@ -41,7 +41,7 @@ import { CHAT_FILES_NONE, PLACE_WORDS } from './places'
 import { copyWorkFile, isWorkPath, namesWorkFolder, noWorkText, readWorkSmall, shownWorkPath, walkWork, workAliasRel, workEntries, workRel, NO_WORK_WORDS, WORK_GREP_TOTAL_MAX, WORK_RENEWED_WORDS, WORK_WRITE_WORDS, WORK_WALK_MAX, type NoWorkWhy, type WorkFolder } from '../devenv/work-files'
 import { locsOfRange } from './locations'
 import type { SourceLoc } from '@mycel/shared/api'
-import { atomicWrite, conflictCopyName, KEPT_BOTH_SAY, fileEvent, isTboardPath, moveToTrash, preparingNote, readHead, readRegular, recordConflictCopy, saveVersion, sealForToolRead, sealForToolReadUnder, sha256 } from './store'
+import { atomicWrite, conflictCopyName, KEPT_BOTH_SAY, fileEvent, isTboardPath, moveToTrash, preparingNote, readHead, readRegular, recordConflictCopy, saveVersion, sealedView, sealForToolRead, sealForToolReadUnder, sha256 } from './store'
 import { newId } from '../db'
 import { consumeSkillApproval, editedText, requireSkillApproval } from '../skills/guard'
 import { refuseSkillScriptCopy } from '../skills/script-copies'
@@ -643,7 +643,13 @@ export class FileService {
     const r = this.readAuthOnce(ctx, user, input)
     // a sheet dashboard waiting for its re-seal: sealed before the AI reads it, then looked at again (a seal writes a
     // new file); not sealable now: the AI is told to try again (artifacts/sheet-reseal.ts)
-    if (r.st?.isFile() && isTboardPath(r.rel)) { sealForToolRead(this.db, r.rel); return this.readAuthOnce(ctx, user, input) }
+    if (r.st?.isFile() && isTboardPath(r.rel)) {
+      sealForToolRead(this.db, r.rel)
+      const again = this.readAuthOnce(ctx, user, input)
+      // bytes that are not the dashboard's own (written outside artifact_doc): its copy with every bound slot a stand-in
+      const v = sealedView(this.db, again.rel)
+      return v ? { ...again, abs: v.abs, st: v.st } : again
+    }
     return r
   }
   private readAuthOnce(ctx: Pick<ToolCtx, 'files' | 'sharedChild'>, user: Principal, input: string): Authorized {
@@ -988,7 +994,8 @@ export class FileService {
     const virtual = vp ? new Map([[vp.rel, vp.file.text]]) : isFile ? new Map<string, string>() : new Map([...this.virtualUnder(ctx, rules, r.segs)].filter(([k]) => !skippedBy(skip, k)).map(([k, v]) => [k, v.text]))
     // the sheet dashboards under the search waiting for their re-seal: sealed first (within a short budget); those that
     // cannot be now are left out of this search, and the answer says so
-    const preparing = vp ? [] : sealForToolReadUnder(this.db, r.rel)
+    // (only what the person may see is sealed or counted)
+    const preparing = vp ? [] : sealForToolReadUnder(this.db, r.rel, (p) => !!visiblePath(this.fx, rules, ctx.user, p))
     skip = [...skip, ...preparing]
     const ctxN = a['-C'] ?? 0
     // the person's own background share, not the shared "system" owner (one AI grep must not fill the queue for all)

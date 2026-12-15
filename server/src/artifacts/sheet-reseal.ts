@@ -47,7 +47,7 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import type { AppContext } from '../context'
-import { onBeforeRawRead, onBeforeRawReadUnder, onBeforeStream, onCopyOut, onFileEvent, readRegular } from '../files/store'
+import { onBeforeRawRead, onBeforeRawReadUnder, onBeforeStream, onCopyOut, onFileEvent, onSealedView, readRegular } from '../files/store'
 import { HttpError } from '../http/errors'
 import { fileSharesOf, onSharesChanged } from '../files/shares'
 import { onAccessChange } from '../admin/folders'
@@ -105,12 +105,14 @@ interface State {
   writes: number
   /** a seal before a read done for a path: the newest waiting row it covered (not again until a newer one) */
   readSealed: Map<string, number>
+  /** sealedViewOf's answers by path: the file's identity, and its sealed copy (null: none needed) */
+  views: Map<string, { id: string; view: string | null }>
 }
 const states = new WeakMap<AppContext, State>()
 const stateOf = (ctx: AppContext): State => {
   let s = states.get(ctx)
   if (!s) {
-    s = { running: null, again: false, poll: null, tries: new Map(), told: new Set(), yielding: false, taken: new Set(), reads: 0, writes: 0, readSealed: new Map() }
+    s = { running: null, again: false, poll: null, tries: new Map(), told: new Set(), yielding: false, taken: new Set(), reads: 0, writes: 0, readSealed: new Map(), views: new Map() }
     // a skipped file's tries outlive a restart (a server that keeps restarting still reaches the closed seal)
     try { for (const r of ctx.db.query('SELECT path, n, not_before FROM artifact_reseal_tries').all() as { path: string; n: number; not_before: number }[]) s.tries.set(r.path, { n: r.n, notBefore: r.not_before }) } catch { /* no table */ }
     states.set(ctx, s)
@@ -188,9 +190,8 @@ const linkKey = (t: { path: string; doc: { id: string } | null }) => t.doc?.id ?
  * them already (artifact_reseal_marks): the file and the versions newer than that */
 /** `only`: a read seals just what it serves: the file itself ('file'), or one kept version (its file_versions id) */
 interface Target { path: string; doc: { id: string; ino: number | null; dev: number | null; birth_ms: number | null } | null; since?: number; only?: 'file' | { fvId: string } }
-/** `keepRow`: a blob whose bytes are not its row's hash (changed outside the app): sealed, its row left as it is.
- * `outside`: the file itself changed outside the app: sealed closed, its pins never moved (not adopted) */
-interface Write { fvId: string | null; segs: string[]; oldSha: string; newSha: string; bytes: Buffer; old: Buffer; keepRow?: boolean; outside?: boolean; /** the file as it was read: checked again right before it is written over */ seen?: { abs: string; ino: number; size: number; mtimeMs: number } }
+/** `keepRow`: a blob whose bytes are not its row's hash (changed outside the app): sealed, its row left as it is */
+interface Write { fvId: string | null; segs: string[]; oldSha: string; newSha: string; bytes: Buffer; old: Buffer; keepRow?: boolean; /** the file as it was read: checked again right before it is written over */ seen?: { abs: string; ino: number; size: number; mtimeMs: number } }
 interface Drop { fvId: string; storage: string }
 
 /** A problem that trying again does not fix, logged once a file. */
@@ -215,16 +216,12 @@ const SLICE_MS = 25
 function resealTarget(ctx: AppContext, tgt: Target, people: readonly Principal[], closed: boolean, cursor: Cursor = { after: null, retry: false }): 'done' | 'retry' | 'final' | 'more' {
   const root = ctx.files.fx.root
   const t0 = Date.now()
+  // a file gone (deleted, in the trash) still has its kept versions, which its path's new readers may open: they are
+  // sealed whatever the file is now; only the file's own step needs it there
   let r
-  try { r = authorize(ctx.files.fx, ctx.files.rules(), keeperOf(tgt.path), tgt.path, 'read') } catch { return 'final' }
-  // (a kept version alone, `only` a version: its blob, whatever the file is now)
-  const versionOnly = typeof tgt.only === 'object'
-  if (!r.exists && !versionOnly) {
-    ctx.db.query('DELETE FROM artifact_reseal_files WHERE path = ?').run(tgt.path)
-    ctx.db.query('DELETE FROM artifact_reseal_links WHERE doc_id = ?').run(`file:${tgt.path}`)
-    return 'final'
-  }
-  if (r.exists && !r.st!.isFile() && !versionOnly) { tellOnce(ctx, tgt.path, 'not a regular file'); return 'final' }
+  try { r = authorize(ctx.files.fx, ctx.files.rules(), keeperOf(tgt.path), tgt.path, 'read', { mustExist: false }) } catch { return 'final' }
+  const fileHere = !!r.exists && !!r.st?.isFile()
+  if (r.exists && !r.st!.isFile()) tellOnce(ctx, tgt.path, 'not a regular file')
   // the sheets this dashboard's versions read (a run for a sheet's path finds the dashboard by them)
   const addLink = ctx.db.query('INSERT OR IGNORE INTO artifact_reseal_links (doc_id, link) VALUES (?, ?)')
   const onLinks = (links: string[]) => { for (const l of links) addLink.run(linkKey(tgt), l) }
@@ -234,7 +231,7 @@ function resealTarget(ctx: AppContext, tgt: Target, people: readonly Principal[]
   let shareId: string | null = null
   // the file itself first: only while it is the artifact's own (pinned to it, and the newest version's bytes); a file
   // changed or replaced outside the app is never adopted (store.ts openDoc refuses it too)
-  if (cursor.after === null && (tgt.only === undefined || tgt.only === 'file')) {
+  if (fileHere && cursor.after === null && (tgt.only === undefined || tgt.only === 'file')) {
     let cur: Buffer | null = null
     if (r.st!.size > ARTIFACT_MAX_BYTES) tellOnce(ctx, tgt.path, 'larger than an artifact')
     else try { st.reads++; cur = readRegular(r.abs, ARTIFACT_MAX_BYTES + 1, r.st).bytes } catch { cursor.retry = true }
@@ -296,9 +293,16 @@ function resealTarget(ctx: AppContext, tgt: Target, people: readonly Principal[]
     if (s.kind === 'drop') { drops.push({ fvId: v.id, storage: v.storage_path }); continue }
     if (s.kind === 'sealed') writes.push({ fvId: v.id, segs: v.storage_path.split('/'), oldSha: h, newSha: sha(s.bytes), bytes: s.bytes, old: raw, keepRow })
   }
-  if (writes.length || drops.length) commit(ctx, tgt, writes, drops, shareId)
+  if (writes.length || drops.length) { if (!commit(ctx, tgt, writes, drops, shareId)) cursor.retry = true }
   if (more) return 'more'
-  return cursor.retry ? 'retry' : 'done'
+  if (cursor.retry) return 'retry'
+  // a file gone: its versions sealed, it leaves the index (a version read of it later finds them sealed)
+  if (!r.exists && typeof tgt.only !== 'object') {
+    ctx.db.query('DELETE FROM artifact_reseal_files WHERE path = ?').run(tgt.path)
+    ctx.db.query('DELETE FROM artifact_reseal_links WHERE doc_id = ?').run(`file:${tgt.path}`)
+    return 'final'
+  }
+  return r.exists && !fileHere ? 'final' : 'done'
 }
 
 /** Tests only: entries a copied folder is walked at once (null: WALK_SYNC). */
@@ -312,26 +316,32 @@ export const setResealSliceForTests = (ms: number | null) => { sliceForTests = m
 let failAfterWritesForTests: (() => void) | null = null
 export const setResealFailAfterWritesForTests = (f: (() => void) | null) => { failAfterWritesForTests = f }
 
-/** Journal, write, then move the hashes in one transaction (see the header). Synchronous from the plan to the end. */
-function commit(ctx: AppContext, tgt: Target, writes: Write[], drops: Drop[], shareId: string | null): void {
+/** Journal, write, then move the hashes in one transaction (see the header). Synchronous from the plan to the end.
+ * false: the file itself changed meanwhile and was left for a retry (its kept versions are written all the same). */
+function commit(ctx: AppContext, tgt: Target, writes0: Write[], drops: Drop[], shareId0: string | null): boolean {
   const db = ctx.db
   const root = ctx.files.fx.root
-  // the file as it was read, still (another program may have written it meanwhile): else nothing now, tried again
-  for (const w of writes) {
+  // the file as it was read, still (another program may have written it meanwhile): else not now (tried again), the
+  // planned versions still written
+  let fileOk = true
+  for (const w of writes0) {
     if (!w.seen) continue
     let now: fs.Stats | null = null
     try { now = fs.lstatSync(w.seen.abs) } catch { now = null }
-    if (!now || now.ino !== w.seen.ino || now.size !== w.seen.size || now.mtimeMs !== w.seen.mtimeMs) throw new Error('the file changed while it was being sealed')
+    if (!now || now.ino !== w.seen.ino || now.size !== w.seen.size || now.mtimeMs !== w.seen.mtimeMs) fileOk = false
   }
-  const ids = db.transaction(() => writes.filter((w) => !w.keepRow && !w.outside).map((w) => Number(db.query('INSERT INTO artifact_reseal_journal (doc_id, path, fv_id, old_sha, new_sha, size) VALUES (?,?,?,?,?,?)')
+  const writes = fileOk ? writes0 : writes0.filter((w) => !w.seen)
+  const shareId = fileOk ? shareId0 : null
+  if (!writes.length && !drops.length) return fileOk
+  const ids = db.transaction(() => writes.filter((w) => !w.keepRow).map((w) => Number(db.query('INSERT INTO artifact_reseal_journal (doc_id, path, fv_id, old_sha, new_sha, size) VALUES (?,?,?,?,?,?)')
     .run(tgt.doc?.id ?? null, tgt.path, w.fvId, w.oldSha, w.newSha, w.bytes.length).lastInsertRowid)))()
   for (const w of writes) writeAt(root, w.segs, w.bytes)
   stateOf(ctx).writes += writes.length + drops.length
   failAfterWritesForTests?.()
   const fileWrite = writes.find((w) => w.fvId === null)
   db.transaction(() => {
-    for (const w of writes) if (!w.keepRow && !w.outside) applyHash(ctx, tgt.doc?.id ?? null, w.fvId, w.oldSha, w.newSha, w.bytes.length)
-    if (fileWrite && tgt.doc && !fileWrite.outside) pinDoc(ctx, tgt.doc.id, tgt.path)
+    for (const w of writes) if (!w.keepRow) applyHash(ctx, tgt.doc?.id ?? null, w.fvId, w.oldSha, w.newSha, w.bytes.length)
+    if (fileWrite && tgt.doc) pinDoc(ctx, tgt.doc.id, tgt.path)
     for (const d of drops) db.query('DELETE FROM file_versions WHERE id = ?').run(d.fvId)
     for (const id of ids) db.query('DELETE FROM artifact_reseal_journal WHERE id = ?').run(id)
     // the folder sync's history drops the replaced bytes at night (only the blobs: the path stays)
@@ -339,6 +349,7 @@ function commit(ctx: AppContext, tgt: Target, writes: Write[], drops: Drop[], sh
   })()
   for (const d of drops) { try { unlinkAt(root, d.storage.split('/'), { missingOk: true }) } catch (err) { ctx.log.warn('sheet dashboard reseal: a history blob was not removed', { err }) } }
   if (fileWrite && shareId) fileSharesOf(ctx).rewritten(shareId, tgt.path, fileWrite.newSha)
+  return fileOk
 }
 
 /** A blob's hash moved from `oldSha` to `newSha`: its file_versions row, and the artifact's versions of those bytes. */
@@ -488,7 +499,13 @@ function targetsOf(ctx: AppContext, scopes: string[]): Target[] {
     : scopes.flatMap((sc) => (ctx.db.query("SELECT path FROM artifact_reseal_files WHERE path = ? OR substr(path, 1, length(?) + 1) = ? || '/'").all(sc, sc, sc) as { path: string }[]).map((r) => r.path))
   // and the .tboard files with no artifact row bound to a sheet there (their recorded sheets: `file:<path>`)
   for (const k of bound) if (k.startsWith('file:')) loose.push(k.slice(5))
-  for (const p of new Set(loose)) if (!live.has(p) && !ctx.db.query("SELECT 1 FROM artifact_docs WHERE state = 'live' AND path = ?").get(p)) out.push({ path: p, doc: null })
+  for (const p of new Set(loose)) {
+    if (live.has(p) || ctx.db.query("SELECT 1 FROM artifact_docs WHERE state = 'live' AND path = ?").get(p)) continue
+    // a dashboard in the trash: its kept versions are still its versions (their hashes move with them, so it opens
+    // again when it comes back)
+    const trashed = ctx.db.query("SELECT id, ino, dev, birth_ms FROM artifact_docs WHERE state = 'trashed' AND path = ?").get(p) as NonNullable<Target['doc']> | null
+    out.push({ path: p, doc: trashed })
+  }
   return out
 }
 /** The keys (linkKey) of the files bound to a sheet at or under `scope`, by the sheets runs recorded. */
@@ -695,12 +712,19 @@ export const resealRefusal = () => new HttpError('unavailable', undefined, { par
 function coverOf(ctx: AppContext, rel: string): { newest: number; doc: { id: string; ino: number | null; dev: number | null; birth_ms: number | null } | null } | null {
   const rows = ctx.db.query('SELECT id, scope FROM artifact_reseal_dirty').all() as { id: number; scope: string }[]
   if (!rows.length) return null
-  const doc = ctx.db.query("SELECT id, ino, dev, birth_ms FROM artifact_docs WHERE state = 'live' AND path = ?").get(rel) as { id: string; ino: number | null; dev: number | null; birth_ms: number | null } | null
+  const doc = ctx.db.query("SELECT id, ino, dev, birth_ms FROM artifact_docs WHERE state IN ('live', 'trashed') AND path = ? ORDER BY state = 'live' DESC").get(rel) as { id: string; ino: number | null; dev: number | null; birth_ms: number | null } | null
   // the sheets it reads, where they are now
   const sheets = (ctx.db.query("SELECT s.path FROM artifact_reseal_links l JOIN file_shares s ON s.id = l.link WHERE l.doc_id = ? AND s.kind = 'file'").all(doc ? doc.id : `file:${rel}`) as { path: string }[]).map((r) => r.path)
   let newest = 0
   for (const r of rows) if (under(rel, r.scope) || sheets.some((p) => under(p, r.scope))) newest = Math.max(newest, r.id)
   return newest ? { newest, doc } : null
+}
+/** Is `rel` known (by its identity now) to need no sealed copy (sealedViewOf answered null for these very bytes)? */
+function viewKnownNone(ctx: AppContext, rel: string): boolean {
+  if (!ctx.db.query("SELECT 1 FROM artifact_docs WHERE state = 'live' AND path = ?").get(rel)) return true
+  const known = stateOf(ctx).views.get(rel)
+  if (!known || known.view !== null) return false
+  try { const st = fs.lstatSync(path.join(ctx.files.fx.root, ...rel.split('/'))); return known.id === `${st.ino}:${st.size}:${st.mtimeMs}:${st.ctimeMs}` } catch { return false }
 }
 /** Does `rel` still wait for a seal a read would do (a waiting row covers it, newer than what a read sealed)? */
 function pendingFor(ctx: AppContext, rel: string): boolean {
@@ -751,16 +775,19 @@ export function sealBeforeRead(ctx: AppContext, rel: string, o: { fvId?: string;
  * row covers are sealed now (each its file itself), the active people loaded once, within BULK_BUDGET_MS; those that
  * cannot be sealed now (refused, backing off) or that are past the budget are returned, to be left out of the read
  * (and said so), never a refusal of the whole read. Nothing waits: nothing done. */
-export function sealUnderBeforeRead(ctx: AppContext, scope: string): string[] {
-  if (!ctx.db.query('SELECT 1 FROM artifact_reseal_dirty LIMIT 1').get()) return []
+export function sealUnderBeforeRead(ctx: AppContext, scope: string, o: { visible?: (rel: string) => boolean } = {}): string[] {
   const paths = (ctx.db.query("SELECT path FROM artifact_reseal_files WHERE ? = '' OR path = ? OR substr(path, 1, length(?) + 1) = ? || '/'").all(scope, scope, scope, scope) as { path: string }[]).map((r) => r.path)
   if (!paths.length) return []
   const people = activePeople(ctx.db)
   const left: string[] = []
   const t0 = Date.now()
   for (const p of paths) {
-    if (Date.now() - t0 >= (bulkBudgetForTests ?? BULK_BUDGET_MS)) { if (pendingFor(ctx, p)) left.push(p); continue }
-    try { sealBeforeRead(ctx, p, { people }) } catch { left.push(p) }
+    if (o.visible && !o.visible(p)) continue
+    // past the budget: left out unless known to need nothing (nothing waits for it, and its bytes are known its own)
+    if (Date.now() - t0 >= (bulkBudgetForTests ?? BULK_BUDGET_MS)) { if (pendingFor(ctx, p) || !viewKnownNone(ctx, p)) left.push(p); continue }
+    try { sealBeforeRead(ctx, p, { people }) } catch { left.push(p); continue }
+    // bytes that are not the dashboard's own: a bulk read reads the disk, so it leaves them out
+    try { if (sealedViewOf(ctx, p)) left.push(p) } catch { left.push(p) }
   }
   if (left.length) queueMicrotask(() => { void kickReseal(ctx) })
   return left
@@ -770,26 +797,77 @@ const BULK_BUDGET_MS = 50
 let bulkBudgetForTests: number | null = null
 export const setResealBulkBudgetForTests = (ms: number | null) => { bulkBudgetForTests = ms }
 
+/** A dashboard whose current bytes are not its own (written outside artifact_doc: a Files save, an upload over it, a
+ * folder sync's push) is never rewritten (its pins stay), but none of its values is served either: a read gets a copy
+ * with every bound slot a stand-in, made from those bytes and kept under the data folder by its hash. null: the file
+ * is the dashboard's own (sealed in place as usual), not a dashboard, or holds no binding. Known answers are kept by the
+ * file's identity (inode, size, times), so a read of an unchanged file hashes nothing. */
+export function sealedViewOf(ctx: AppContext, rel: string): { abs: string; st: fs.Stats } | null {
+  if (!isTboard(rel)) return null
+  const doc = ctx.db.query("SELECT id FROM artifact_docs WHERE state = 'live' AND path = ?").get(rel) as { id: string } | null
+  if (!doc) return null
+  let r
+  try { r = authorize(ctx.files.fx, ctx.files.rules(), keeperOf(rel), rel, 'read') } catch { return null }
+  if (!r.exists || !r.st?.isFile() || r.st.size > ARTIFACT_MAX_BYTES) return null
+  const st = stateOf(ctx)
+  const id = `${r.st.ino}:${r.st.size}:${r.st.mtimeMs}:${r.st.ctimeMs}`
+  const known = st.views.get(rel)
+  let view: string | null
+  if (known && known.id === id) view = known.view
+  else {
+    view = null
+    const cur = readRegular(r.abs, ARTIFACT_MAX_BYTES + 1, r.st).bytes
+    const latest = ctx.db.query('SELECT sha256 FROM artifact_doc_versions WHERE doc_id = ? ORDER BY version DESC LIMIT 1').get(doc.id) as { sha256: string } | null
+    if (!latest || latest.sha256 !== sha(cur)) {
+      const s = sealBytes(ctx, cur, rel, [], { closed: true, droppable: false, onLinks: () => {} })
+      if (s.kind === 'sealed') {
+        const dir = path.join(ctx.config.dataDir, 'reseal-views')
+        fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+        view = path.join(dir, `${sha(s.bytes)}.tboard`)
+        if (!fs.existsSync(view)) { const tmp = `${view}.${process.pid}.tmp`; fs.writeFileSync(tmp, s.bytes, { mode: 0o600 }); fs.renameSync(tmp, view) }
+      }
+    }
+    if (st.views.size > 10_000) st.views.clear()
+    st.views.set(rel, { id, view })
+  }
+  if (!view) return null
+  try { return { abs: view, st: fs.lstatSync(view) } } catch { st.views.delete(rel); return null }
+}
+
 /** The teams by their root (a stream knows only the absolute path it serves). */
 const byRoot = new Map<string, AppContext>()
 /** A stream of `abs` is about to start (team-files/download.ts streamFile, stream-checked.ts): a team's .tboard is
  * sealed first; when that rewrote it, the stream (which checked the old file) answers "try again" (503) and the next
  * request gets the sealed bytes. Nothing under .system/ (a kept version is sealed by its download's own check,
  * versionFile; a room's copy was sealed when it was made). */
-function beforeStreamOf(abs: string): void {
+function beforeStreamOf(abs: string): string | null {
   const tp = teamPathOf(abs)
-  if (!tp || !tp.segs.length || tp.segs[0] === PRODUCT.systemDir) return
+  if (!tp || !tp.segs.length || tp.segs[0] === PRODUCT.systemDir) return null
   const ctx = byRoot.get(tp.root)
-  if (!ctx) return
-  if (sealBeforeRead(ctx, tp.segs.join('/')) === 'sealed') throw resealRefusal()
+  if (!ctx) return null
+  const rel = tp.segs.join('/')
+  if (!isTboard(rel)) return null
+  if (sealBeforeRead(ctx, rel) === 'sealed') throw resealRefusal()
+  // bytes that are not the dashboard's own: the stream serves its sealed copy instead
+  try { return sealedViewOf(ctx, rel)?.abs ?? null } catch { throw resealRefusal() }
 }
 
 /** A .tboard's bytes copied out of the team folder (a room's copy, rooms/files.ts fromTeamFile): every bound slot a
  * stand-in (the room's people are not asked about the sheet); null when there is nothing to seal. */
 export function sealedCopy(ctx: AppContext, rel: string, raw: Buffer): Buffer | null {
   if (!isTboard(rel)) return null
-  const s = sealBytes(ctx, raw, rel, [], { closed: true, droppable: false, onLinks: () => {} })
-  return s.kind === 'sealed' ? s.bytes : null
+  try {
+    const s = sealBytes(ctx, raw, rel, [], { closed: true, droppable: false, onLinks: () => {} })
+    return s.kind === 'sealed' ? s.bytes : null
+  } catch {
+    // the template's own stand-ins could not be made: every bound tile's values a stand-in all the same (it throws when
+    // even that fails: the caller refuses the copy, never keeps it raw)
+    const json = JSON.parse(raw.toString('utf8')) as { content?: { tiles?: { bind?: Record<string, unknown>; slots?: Record<string, unknown> }[] } }
+    const tiles = json.content?.tiles
+    if (!Array.isArray(tiles)) return null
+    for (const tile of tiles) if (tile?.bind && tile.slots && typeof tile.slots === 'object') for (const [k, v] of Object.entries(tile.slots)) tile.slots[k] = genericStandIn(v, tile.bind)
+    return Buffer.from(JSON.stringify(json), 'utf8')
+  }
 }
 
 const registered = new WeakSet<AppContext>()
@@ -815,7 +893,8 @@ export function registerSheetReseal(ctx: AppContext): void {
   onSharesChanged(ctx.db, soon)
   onBeforeRawRead(ctx.db, (rel, o) => { sealBeforeRead(ctx, rel, o) })
   onCopyOut(ctx.db, (rel, raw) => sealedCopy(ctx, rel, raw))
-  onBeforeRawReadUnder(ctx.db, (scope) => sealUnderBeforeRead(ctx, scope))
+  onBeforeRawReadUnder(ctx.db, (scope, o) => sealUnderBeforeRead(ctx, scope, o))
+  onSealedView(ctx.db, (rel) => sealedViewOf(ctx, rel))
   byRoot.set(ctx.files.fx.root, ctx)
   onBeforeStream(beforeStreamOf)
   ctx.onClose(() => { if (byRoot.get(ctx.files.fx.root) === ctx) byRoot.delete(ctx.files.fx.root) })

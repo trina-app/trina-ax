@@ -242,10 +242,21 @@ export function onBeforeRawRead(db: Database, fn: RawRead): void { rawReadHooks.
 export function beforeRawRead(db: Database, rel: string, o: { fvId?: string } = {}): void { for (const fn of rawReadHooks.get(db) ?? []) fn(rel, o) }
 /** Before the files at or under `rel` are read in bulk (the AI's grep, a zip of a folder): artifacts/sheet-reseal.ts
  * seals the sheet dashboards there still waiting (or refuses). */
-const rawReadUnderHooks = new WeakMap<Database, ((rel: string) => string[])[]>()
-export function onBeforeRawReadUnder(db: Database, fn: (rel: string) => string[]): void { rawReadUnderHooks.set(db, [...(rawReadUnderHooks.get(db) ?? []), fn]) }
-/** the files to leave out of this bulk read (sheet dashboards still being prepared) */
-export function beforeRawReadUnder(db: Database, rel: string): string[] { return (rawReadUnderHooks.get(db) ?? []).flatMap((fn) => fn(rel)) }
+type RawReadUnder = (rel: string, o: { visible?: (rel: string) => boolean }) => string[]
+const rawReadUnderHooks = new WeakMap<Database, RawReadUnder[]>()
+export function onBeforeRawReadUnder(db: Database, fn: RawReadUnder): void { rawReadUnderHooks.set(db, [...(rawReadUnderHooks.get(db) ?? []), fn]) }
+/** the files to leave out of this bulk read (sheet dashboards still being prepared, or whose bytes are not their own);
+ * `visible`: only the files the reader may see are sealed or counted */
+export function beforeRawReadUnder(db: Database, rel: string, o: { visible?: (rel: string) => boolean } = {}): string[] { return (rawReadUnderHooks.get(db) ?? []).flatMap((fn) => fn(rel, o)) }
+/** A read of a file whose bytes must not go out as they are (a sheet dashboard changed outside artifact_doc): the
+ * copy to serve instead (artifacts/sheet-reseal.ts sealedViewOf); null: the file itself. */
+type SealedView = (rel: string) => { abs: string; st: fs.Stats } | null
+const sealedViewHooks = new WeakMap<Database, SealedView[]>()
+export function onSealedView(db: Database, fn: SealedView): void { sealedViewHooks.set(db, [...(sealedViewHooks.get(db) ?? []), fn]) }
+export function sealedView(db: Database, rel: string): { abs: string; st: fs.Stats } | null {
+  for (const fn of sealedViewHooks.get(db) ?? []) { const v = fn(rel); if (v) return v }
+  return null
+}
 /** What a bulk read's answer says of the dashboards it left out. */
 export const preparingNote = (n: number) => `${n} sheet dashboard${n === 1 ? ' was' : 's were'} left out while ${n === 1 ? 'it is' : 'they are'} being prepared; try again in a moment to include ${n === 1 ? 'it' : 'them'}`
 /** a sheet dashboard's file by its name, in any letter case */
@@ -257,7 +268,7 @@ function asToolBusy(e: unknown, what: string): never {
 }
 export function sealForToolRead(db: Database, rel: string): void { try { beforeRawRead(db, rel) } catch (e) { asToolBusy(e, rel.split('/').pop() ?? rel) } }
 /** A bulk read (grep, a zip): the dashboards there that cannot be sealed now, to leave out (never a refusal of all). */
-export function sealForToolReadUnder(db: Database, rel: string): string[] { return beforeRawReadUnder(db, rel) }
+export function sealForToolReadUnder(db: Database, rel: string, visible?: (rel: string) => boolean): string[] { return beforeRawReadUnder(db, rel, visible ? { visible } : {}) }
 
 /** Bytes of a team file copied out of the team folder (a room's copy): artifacts/sheet-reseal.ts gives a sheet
  * dashboard's sealed bytes instead (null: keep the bytes). */
@@ -271,9 +282,10 @@ export function copyOut(db: Database, rel: string, raw: Buffer): Buffer | null {
 }
 /** Run before any stream of a file's bytes starts (team-files/download.ts streamFile, stream-checked.ts streamChecked),
  * with the absolute path: artifacts/sheet-reseal.ts seals a waiting sheet dashboard first (or refuses: 503). */
-const streamHooks: ((abs: string) => void)[] = []
-export function onBeforeStream(fn: (abs: string) => void): void { if (!streamHooks.includes(fn)) streamHooks.push(fn) }
-export function beforeStream(abs: string): void { for (const fn of streamHooks) fn(abs) }
+const streamHooks: ((abs: string) => string | null)[] = []
+export function onBeforeStream(fn: (abs: string) => string | null): void { if (!streamHooks.includes(fn)) streamHooks.push(fn) }
+/** the file to stream instead of `abs` (a sealed copy), or null */
+export function beforeStream(abs: string): string | null { for (const fn of streamHooks) { const alt = fn(abs); if (alt) return alt } return null }
 
 export function fileEvent(db: Database, e: FileEventInput) {
   db.query('INSERT INTO file_events (turn_id, user_id, path, action, size, sha256, detail) VALUES (?,?,?,?,?,?,?)')

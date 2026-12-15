@@ -17,6 +17,7 @@
 // Limits are the chat attachments' (≤ 50 MB a file, the storage check, the download-only list); the bytes are counted in
 // the team's storage (system/storage.ts counts .system/chat-files with the team folder).
 import { copyOut, isTboardPath } from '../files/store'
+import { HttpError } from '../http/errors'
 import fs from 'node:fs'
 import path from 'node:path'
 import { assertSafeTeamPath, readVouchers, replacedAsRead } from '../files/office-exit'
@@ -50,6 +51,11 @@ import { copyOffLoop, moveOffLoop } from '../files/copy-off-loop'
 import { lstatPinned } from '../policy/pinned'
 /** a sheet dashboard is sealed when it is at most this large (an artifact's limit) */
 const SEAL_MAX = 2 * 1024 * 1024
+/** A sheet dashboard's copy for a chat, every bound slot a stand-in (files/store.ts copyOut); one that cannot be
+ * prepared is refused (503 sealing: try again), never kept as it is. Anything else: null (kept as it is). */
+function sealedChatCopy(db: Parameters<typeof copyOut>[0], name: string, raw: Buffer): Buffer | null {
+  try { return copyOut(db, name, raw) } catch { throw new HttpError('unavailable', undefined, { params: { reason: 'sealing' }, retryAfter: 5 }) }
+}
 
 /** An upload not sent in a message within a day is removed (as a room's). */
 export const UNSENT_CHAT_FILE_MS = 24 * 3600_000
@@ -357,13 +363,14 @@ export class ChatFiles {
     const clean = name.normalize('NFC').replace(/[\u0000-\u001f]/g, '').trim()
     const bad = !clean || clean.includes('/') || clean.includes('\\') ? 'not a file name' : badSegment(clean)
     if (bad) throw new ToolError(`'${clean}' cannot be a file name here: ${bad}`, 'bad_name')
-    const size = fs.statSync(src).size
+    let size = fs.statSync(src).size
     if (size > CHAT_FILE_AI_MAX) throw new ToolError(`the file is ${(size / 1024 ** 2).toFixed(0)} MB; a file attached to an answer may be at most ${CHAT_FILE_AI_MAX / 1024 ** 3} GB. Make it smaller (a lower bitrate or a shorter cut)`, 'too_large')
     assertStorageRoomForAI(size)
     // a sheet dashboard copied into a chat: every bound slot a stand-in (artifacts/sheet-reseal.ts sealedCopy)
     if (isTboardPath(clean) && size <= SEAL_MAX) {
-      const sealed = copyOut(this.ctx.db, clean, fs.readFileSync(src))
-      if (sealed) { fs.writeFileSync(src, sealed); sha256 = createHash('sha256').update(sealed).digest('hex') }
+      let sealed: Buffer | null
+      try { sealed = sealedChatCopy(this.ctx.db, clean, fs.readFileSync(src)) } catch { throw new ToolError(`'${clean}' could not be prepared for this chat (its sheet's values must not go with it); nothing was attached`, 'seal_failed') }
+      if (sealed) { fs.writeFileSync(src, sealed); sha256 = createHash('sha256').update(sealed).digest('hex'); size = sealed.length }
     }
     let stored = sha256
     // the one check of an AI's file, by its content (files/office-exit.ts): the files this answer read vouch, as read
@@ -397,7 +404,7 @@ export class ChatFiles {
     if (!isTboardPath(name)) return src
     const raw = 'bytes' in src ? Buffer.from(src.bytes) : fs.statSync(src.file).size <= SEAL_MAX ? fs.readFileSync(src.file) : null
     if (!raw) return src
-    const sealed = copyOut(this.ctx.db, name, raw)
+    const sealed = sealedChatCopy(this.ctx.db, name, raw)
     return sealed ? { bytes: sealed } : src
   }
 
@@ -728,7 +735,7 @@ export class ChatFiles {
       const size0 = 'bytes' in src0 ? src0.bytes.byteLength : src0.st.size
       if (size0 <= SEAL_MAX) {
         const raw = 'bytes' in src0 ? Buffer.from(src0.bytes) : (() => { const b = Buffer.alloc(size0); let off = 0; while (off < size0) { const n = fs.readSync(src0.fd, b, off, size0 - off, off); if (!n) break; off += n } return b.subarray(0, off) })()
-        const sealed = copyOut(this.ctx.db, root.name, raw)
+        const sealed = sealedChatCopy(this.ctx.db, root.name, raw)
         if (sealed) src = { bytes: sealed }
       }
     }

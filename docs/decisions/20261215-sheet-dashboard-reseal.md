@@ -36,8 +36,8 @@
   `stream-checked.ts` streamChecked: a Files download, a file share's or a folder share's download, a room's or a chat's
   team file, a remote connector's download link, whose pin follows a seal of its very file), a history version's
   download (versionFile, by its version: no lookup by blob), and the AI's reads of team files: `read` (and `read
-  raw`, the versions' diff), `grep` and `make_zip` (the dashboards under their paths: sealed within a
-  50 ms budget, the active people loaded once; those that cannot be sealed now, backing off or past the budget, are
+  raw`, the versions' diff), `grep` and `make_zip` (the dashboards under their paths that the person may see:
+  sealed within a 50 ms budget, the active people loaded once; those that cannot be sealed now, backing off or past the budget, are
   left out of that search or zip and the answer says so, never a refusal of the whole call), `make_file` sources and its reads
   through a share (a file link, a granted file, a shared folder's file). A stream that checked the file before the seal
   rewrote that very file answers 503 (`reason: sealing`, try again; the web app says "It's being prepared"); a seal of
@@ -91,11 +91,23 @@
 - **Rule, never adopt (B3):** the newest file is sealed only while it is the artifact's own by its content, as
   store.ts openDoc decides: it holds the newest version's bytes (at any inode: after a backup restore, a move to a new
   disk or a trash restore the same bytes are at a new inode, and the commit moves the artifact's pin to the file it
-  writes). Bytes changed outside the app are left as they are: never adopted, never rewritten, their pins not moved
-  (see "Left out"). The dashboard's own share is re-pinned after a rewrite
+  writes). Bytes written outside artifact_doc (a Files save, an upload over it, a folder sync's push, a program) are
+  never adopted, never rewritten, their pins not moved, but never served with values either: a read of such a file
+  (any download or stream of it, the AI's `read`) gets a copy built from those bytes with every bound slot a stand-in
+  (`sealedViewOf`; kept under the data folder by its hash, known by the file's identity so an unchanged file is hashed
+  once; the stream's length, dates and etag are the copy's), and a bulk read (`grep`, `make_zip`) leaves such a file
+  out. Copies into a room or a chat are made sealed anyway. The owner opening or editing it through the app reads the
+  file itself, as before. The dashboard's own share is re-pinned after a rewrite
   only when, before it, it was that file (`stillPinned`: pin `same`, or its stored hash is the content there).
 - **Rule, an outside writer:** right before a file is written over, its inode, size and modification time are checked
-  again; a change meanwhile (another program) leaves it unwritten for now (tried again).
+  again; a change meanwhile (another program) leaves it unwritten for now (tried again), while the kept versions that
+  run planned are written all the same.
+- **Rule, a file gone:** a dashboard deleted or in the trash keeps its kept versions, which its path's new readers may
+  open (history): they are sealed all the same, by the runs and before a version's download (only the file's own
+  step needs the file). A dashboard in the trash keeps its versions' hashes in step, so it opens when it comes back.
+  It leaves the index only once its versions are sealed.
+- **Rule, a chat's copy that cannot be prepared:** refused (503 sealing, the AI: "could not be prepared"), never kept
+  as it is; a copy of anything else is untouched.
 - **Rule, how (H3):** all blobs are read and sealed first; then a journal row each (`artifact_reseal_journal`), the
   blobs written by a temp name and a rename, and in one transaction the hashes move (`file_versions`,
   `artifact_doc_versions`, the artifact's pin) and the journal rows go. A run that stopped in between is finished from
@@ -150,11 +162,10 @@
   - the dev environment's content store (devenv): its own copy of files for running code, not a Drive file or its
     history; it is outside what this change rewrites;
   - the trash's own copy of a trashed file: read by nobody; sealed when it is restored;
-  - a dashboard whose current bytes were changed outside the app (not the newest version's): left as it is, values
-    included. Sealing it in place would make it neither the artifact's nor openable (the earlier attempt did: a
-    restore at a new inode bricked every bound dashboard), and adopting it would take bytes nobody saved through the
-    app. Its kept versions are sealed as usual; the next save through the app (which refuses until the file is read
-    again) writes a sealed version. Who changed it outside the app had its bytes already;
+  - on disk, a dashboard whose current bytes were written outside artifact_doc keeps them (values included): sealing it
+    in place would make it neither the artifact's nor openable (an earlier attempt did: a restore at a new inode
+    bricked every bound dashboard), and adopting it would take bytes nobody saved through artifact_doc. Every read the
+    app serves gets its sealed copy (above); a computer's folder sync reads the disk itself;
   - nothing under `.system/` is sealed in place. The copies made from a team file into `.system/` are sealed when
     they are made, every bound slot a stand-in (their people are not asked about the sheet): a room's copy
     (rooms/files.ts fromTeamFile), a chat's kept copy, a chat file's new version and a file the AI puts in a chat

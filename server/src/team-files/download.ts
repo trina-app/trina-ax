@@ -210,9 +210,10 @@ export function parseRange(h: string | null | undefined, size: number): { start:
  * for a file whose address always means the same bytes, read with this sign-in's key). */
 export async function streamFile(o: { abs: string; seen?: fs.Stats; name: string; req: Request; disposition: 'inline' | 'attachment'; etag?: string; via?: string; cache?: `private, ${string}`; wholeRange?: boolean }): Promise<Response> {
   // a sheet dashboard still waiting for its re-seal is sealed first, or refused (files/store.ts beforeStream)
-  beforeStream(o.abs)
-  // the one open of this response: its size, its dates and every byte of the body come from this descriptor
-  const { fd, st } = openChecked(o.abs, o.seen)
+  const alt = beforeStream(o.abs)
+  // the one open of this response: its size, its dates and every byte of the body come from this descriptor (a sealed
+  // copy's, when the file's own bytes may not go out: its size, dates and etag are the copy's)
+  const { fd, st } = alt ? openChecked(alt) : openChecked(o.abs, o.seen)
   // ours to close until a body takes it
   let ours = true
   const give = () => { ours = false; return fd }
