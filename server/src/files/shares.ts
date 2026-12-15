@@ -37,7 +37,7 @@ import { checkRegular } from '../team-files/place'
 import { toHttp } from '../team-files/errors'
 import { mimeOf } from '../team-files/service'
 import { newId } from '../db'
-import { beforeRawRead, onFileEvent } from './store'
+import { onFileEvent, sealForToolRead } from './store'
 import { FILE_SHARE_TEXT } from './share-text'
 import { folderMadeAt, folderReadersLost, folderRowsLanded, folderSharesOf } from './folder-shares'
 import { folderGranteesUnder, shareAbove, shareGrantees } from './share-readers'
@@ -79,14 +79,6 @@ export function confidentialArtifactInodes(db: Database): Set<string> {
  * language (HttpError's own words for a conflict; the app reads the reason). */
 export const artifactViewerOnly = (id: string | null) => new HttpError('conflict', undefined, { params: { reason: 'artifact_use_viewer', ...(id ? { artifact: id } : {}) } })
 /** The same for the AI's reads: the words it gets instead of the file. */
-/** An AI read of a file through a share: a sheet dashboard still waiting for its re-seal is sealed first, or the read is
- * refused for now (files/store.ts beforeRawRead; artifacts/sheet-reseal.ts). */
-export function sealForToolRead(db: Database, rel: string): void {
-  try { beforeRawRead(db, rel) } catch (e) {
-    if (e instanceof HttpError) throw new ToolError(`'${rel.split('/').pop()}' is being updated: try again in a moment`, 'busy')
-    throw e
-  }
-}
 export const artifactViewerOnlyTool = (name: string) => new ToolError(`'${name}' is an artifact shared with the user: it opens only in its viewer (the link the user was sent), not as a file. Its raw file is not readable through a share.`, 'artifact_use_viewer')
 export type Via = 'dialog' | 'ai' | 'request'
 /** accounts looked at for "who can still open it" after a stop (stillOpens) */

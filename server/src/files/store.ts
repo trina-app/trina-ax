@@ -9,6 +9,7 @@ import type { Database } from 'bun:sqlite'
 import { PRODUCT } from '@mycel/shared'
 import { DEFAULT_LOCALE, type Locale } from '@mycel/shared/api'
 import { Denied, ToolError } from '../policy/errors'
+import { HttpError } from '../http/errors'
 import { CHANGED, lstatIn, openPinned, unlinkIn, withDir, writeAt } from '../policy/pinned'
 import { newId } from '../db'
 import { zonedParts } from '../system/time-zone'
@@ -234,9 +235,36 @@ export function onFileEvent(db: Database, fn: FileEventHook): void {
 
 /** Run before the app serves a file's raw bytes to a person (a Files download, a history version's download):
  * artifacts/sheet-reseal.ts seals a sheet dashboard still waiting for a run first. `rel`: the file's team path. */
-const rawReadHooks = new WeakMap<Database, ((rel: string) => void)[]>()
-export function onBeforeRawRead(db: Database, fn: (rel: string) => void): void { rawReadHooks.set(db, [...(rawReadHooks.get(db) ?? []), fn]) }
-export function beforeRawRead(db: Database, rel: string): void { for (const fn of rawReadHooks.get(db) ?? []) fn(rel) }
+type RawRead = (rel: string, o: { fvId?: string }) => void
+const rawReadHooks = new WeakMap<Database, RawRead[]>()
+export function onBeforeRawRead(db: Database, fn: RawRead): void { rawReadHooks.set(db, [...(rawReadHooks.get(db) ?? []), fn]) }
+/** `fvId`: one kept version of `rel` is read (its history blob), not the file itself */
+export function beforeRawRead(db: Database, rel: string, o: { fvId?: string } = {}): void { for (const fn of rawReadHooks.get(db) ?? []) fn(rel, o) }
+/** Before the files at or under `rel` are read in bulk (the AI's grep, a zip of a folder): artifacts/sheet-reseal.ts
+ * seals the sheet dashboards there still waiting (or refuses). */
+const rawReadUnderHooks = new WeakMap<Database, ((rel: string) => void)[]>()
+export function onBeforeRawReadUnder(db: Database, fn: (rel: string) => void): void { rawReadUnderHooks.set(db, [...(rawReadUnderHooks.get(db) ?? []), fn]) }
+export function beforeRawReadUnder(db: Database, rel: string): void { for (const fn of rawReadUnderHooks.get(db) ?? []) fn(rel) }
+/** a sheet dashboard's file by its name, in any letter case */
+export const isTboardPath = (p: string) => p.toLowerCase().endsWith('.tboard')
+/** An AI tool's read of team bytes: a refusal of the re-seal (503 sealing) becomes the tool's "try again". */
+function asToolBusy(e: unknown, what: string): never {
+  if (e instanceof HttpError && e.extra.params?.reason === 'sealing') throw new ToolError(`'${what}' is being updated: try again in a moment`, 'busy')
+  throw e
+}
+export function sealForToolRead(db: Database, rel: string): void { try { beforeRawRead(db, rel) } catch (e) { asToolBusy(e, rel.split('/').pop() ?? rel) } }
+export function sealForToolReadUnder(db: Database, rel: string): void { try { beforeRawReadUnder(db, rel) } catch (e) { asToolBusy(e, rel.split('/').pop() || 'the folder') } }
+
+/** Bytes of a team file copied out of the team folder (a room's copy): artifacts/sheet-reseal.ts gives a sheet
+ * dashboard's sealed bytes instead (null: keep the bytes). */
+type CopyOut = (rel: string, raw: Buffer) => Buffer | null
+const copyOutHooks = new WeakMap<Database, CopyOut[]>()
+export function onCopyOut(db: Database, fn: CopyOut): void { copyOutHooks.set(db, [...(copyOutHooks.get(db) ?? []), fn]) }
+export function copyOut(db: Database, rel: string, raw: Buffer): Buffer | null {
+  let out: Buffer | null = null
+  for (const fn of copyOutHooks.get(db) ?? []) { const b = fn(rel, out ?? raw); if (b) out = b }
+  return out
+}
 /** Run before any stream of a file's bytes starts (team-files/download.ts streamFile, stream-checked.ts streamChecked),
  * with the absolute path: artifacts/sheet-reseal.ts seals a waiting sheet dashboard first (or refuses: 503). */
 const streamHooks: ((abs: string) => void)[] = []

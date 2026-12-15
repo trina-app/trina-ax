@@ -18,6 +18,7 @@ import { audit } from '../../admin/audit'
 import { touchActivity } from '../../system/activity'
 import { parseRange, streamFile } from '../../team-files/download'
 import { HttpError } from '../../http/errors'
+import { beforeRawRead } from '../../files/store'
 import { hash, OAuthError, secret } from './policy'
 import { remoteOAuthOf, type Grant, type RemoteOAuth } from './oauth'
 import { fail, type UploadOutcome } from './upload'
@@ -124,8 +125,27 @@ export async function linkDownload(ctx: AppContext, request: Request, token: str
       if (e instanceof Denied || e instanceof ToolError) { record(false, { reason: 'access' }); return gone() }
       throw e
     }
-    const st = r.st!
+    let st = r.st!
     if (r.rel !== link.path || String(st.ino) !== link.ino || st.size !== link.size || st.mtimeMs !== link.mtime_ms) { record(false, { reason: 'changed' }); return gone() }
+    // a sheet dashboard waiting for its re-seal is sealed first (artifacts/sheet-reseal.ts). The link was for this very
+    // file: a rewrite by that seal moves its pin with it (the same file, sealed), never kills it. Not sealable now: 503,
+    // try again (the use is given back)
+    if (r.rel.toLowerCase().endsWith('.tboard')) {
+      try { beforeRawRead(ctx.db, r.rel) } catch (e) {
+        if (e instanceof HttpError) {
+          ctx.db.query('UPDATE remote_mcp_download_links SET uses=uses-1 WHERE hash=? AND uses>0').run(link.hash)
+          record(false, { reason: 'sealing' })
+          return new Response(JSON.stringify({ error: 'temporarily_unavailable' }), { status: 503, headers: { 'content-type': 'application/json', 'retry-after': '5', ...noStore } })
+        }
+        throw e
+      }
+      try { r = readable(ctx, user, link.path) } catch { record(false, { reason: 'access' }); return gone() }
+      const now2 = r.st!
+      if (String(now2.ino) !== link.ino || now2.size !== link.size || now2.mtimeMs !== link.mtime_ms) {
+        ctx.db.query('UPDATE remote_mcp_download_links SET ino = ?, size = ?, mtime_ms = ? WHERE hash = ?').run(String(now2.ino), now2.size, now2.mtimeMs, link.hash)
+        st = now2
+      }
+    }
     // a Range past the end: 416 with the size, and the use is given back (nothing was sent)
     if (parseRange(request.headers.get('range'), st.size) === 'bad') {
       ctx.db.query('UPDATE remote_mcp_download_links SET uses=uses-1 WHERE hash=? AND uses>0').run(link.hash)
@@ -145,6 +165,12 @@ export async function linkDownload(ctx: AppContext, request: Request, token: str
     } catch (e) {
       // the file was swapped between the check and the open (place.ts openChecked), or a bad Range
       if (e instanceof Denied || e instanceof ToolError) { record(false, { reason: 'changed' }); return gone() }
+      // (a sheet dashboard sealed or refused right before its stream: try again, the use given back)
+      if (e instanceof HttpError && e.extra.params?.reason === 'sealing') {
+        ctx.db.query('UPDATE remote_mcp_download_links SET uses=uses-1 WHERE hash=? AND uses>0').run(link.hash)
+        record(false, { reason: 'sealing' })
+        return new Response(JSON.stringify({ error: 'temporarily_unavailable' }), { status: 503, headers: { 'content-type': 'application/json', 'retry-after': '5', ...noStore } })
+      }
       throw e
     }
     for (const [k, v] of Object.entries(noStore)) res.headers.set(k, v)

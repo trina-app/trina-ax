@@ -8959,6 +8959,7 @@ export const ko = {
   "welcome.teamChat.question": "팀원끼리 대화도 Trina에서 할까요?",
   "welcome.teamChat.hint": "슬랙이나 카톡을 이미 쓰면 꺼도 돼요. 나중에 관리 › 팀 설정에서 바꿀 수 있어요.",
   "rooms.teamChatOff": "이 팀은 대화를 쓰지 않아요",
+  "files.sealing": "준비하고 있어요. 잠시 뒤에 다시 해 주세요.",
   "rooms.teamChatOffHint": "팀 대화는 다른 곳에서 해요. 트리나 채팅, 프로젝트, 드라이브는 그대로 쓸 수 있어요. 관리자가 팀 설정에서 대화를 다시 켤 수 있어요.",
   "rooms.teamChatOffGuest": "초대한 팀이 대화를 꺼 두었어요. 초대한 사람에게 다른 연락 방법을 물어봐 주세요.",
   "chat.group.placeholder": "메시지 보내기 · @{ai}로 {ai} 부르기",

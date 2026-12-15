@@ -22,6 +22,7 @@ import type { DashboardContent } from '../../server/src/artifacts/model'
 import { addMember, harness, withOwner, type Client, type Harness } from './a-lib'
 import { addGuest } from './guest-lib'
 import { componentC } from '../../server/src/team-files/component'
+import { makeZip } from '../../server/src/tools/make-zip'
 
 setDefaultTimeout(60_000)
 
@@ -354,7 +355,7 @@ describe('what must not happen', () => {
     expect(JSON.stringify((await bob.try('GET', `/api/artifact-docs/${id}/pages`)).body)).toContain(CANARY)
   })
 
-  test('a file replaced outside the app is never adopted: not rewritten, its pins not moved', async () => {
+  test('a file replaced outside the app is never adopted (its pins not moved), yet holds no value: sealed closed', async () => {
     const id = await board('Replaced')
     expect((await put(alice, sheet, { add: [user(ids.carl)] })).status).toBe(200)
     expect((await put(alice, pathOf(id), { add: [user(ids.carl)] })).status).toBe(200)
@@ -368,7 +369,11 @@ describe('what must not happen', () => {
     const share0 = fileSharesOf(h.ctx).liveAt(p)!
     expect((await put(alice, p, { add: [user(ids.bob)] })).status).toBeLessThan(500)
     await flushReseal(h.ctx)
-    expect(fs.readFileSync(abs(p), 'utf8')).toBe(outside)
+    // every bound slot a stand-in (closed), its own words kept; never the artifact's own bytes again (still "outside")
+    const now = fs.readFileSync(abs(p), 'utf8')
+    for (const sec of SECRETS) expect(now).not.toContain(sec)
+    expect(now).toContain('"title":"Replaced outside"')
+    expect(versionsOf(h.ctx.db, id).at(-1)!.sha256).not.toBe(sha(Buffer.from(now)))
     const doc1 = docRow(h.ctx.db, id)!
     expect([doc1.ino, doc1.dev]).toEqual([doc0.ino, doc0.dev])
     const share1 = fileSharesOf(h.ctx).row(share0.id)!
@@ -832,6 +837,106 @@ describe('the run itself', () => {
     const once = resealReads(h.ctx) - r0
     await carl.raw('GET', url)
     expect(resealReads(h.ctx) - r0).toBe(once)
+    await flushReseal(h.ctx)
+  })
+
+  test('a stream that checked the file before its seal answers 503, the next one gets the sealed bytes; a history blob is sealed by its own download; other files go as ever', async () => {
+    const dir = `users/${ids.alice}/Stream share`
+    fs.mkdirSync(abs(dir), { recursive: true })
+    const id = await board('Streamed')
+    expect((await put(alice, sheet, { add: [user(ids.carl)] })).status).toBe(200)
+    expect((await put(alice, dir, { add: [user(ids.carl)] })).status).toBe(200)
+    await alice.call('POST', '/api/files/copy', { from: pathOf(id), to: `${dir}/s.tboard`, confirm: true })
+    fs.writeFileSync(abs(`${dir}/plain.txt`), 'plain words')
+    await flushReseal(h.ctx)
+    const copy = `${dir}/s.tboard`
+    expect(fs.readFileSync(abs(copy), 'utf8')).toContain(CANARY)
+    const share = (h.ctx.db.query("SELECT id FROM file_shares WHERE kind = 'folder' AND state = 'live' AND path = ?").get(dir) as { id: string }).id
+    // carl's access to the sheet goes as only the database sees it: rows wait, no run yet
+    h.ctx.db.query("DELETE FROM file_share_grants WHERE share_id = (SELECT id FROM file_shares WHERE path = ? AND kind = 'file' AND state = 'live') AND subject_id = ?").run(sheet, ids.carl)
+    expect(resealPending(h.ctx)).toBe(true)
+    // a file that is no dashboard: served as ever
+    const plain = await carl.raw('GET', `/api/files/shared/${share}/download?sub=plain.txt`)
+    expect(plain.status).toBe(200)
+    expect(await plain.text()).toBe('plain words')
+    // the copy: its stream checked the old file, so the seal makes it answer 503 once
+    const first = await carl.raw('GET', `/api/files/shared/${share}/download?sub=s.tboard`)
+    expect(first.status).toBe(503)
+    expect((await first.json()).error.params.reason).toBe('sealing')
+    const second = await carl.raw('GET', `/api/files/shared/${share}/download?sub=s.tboard`)
+    expect(second.status).toBe(200)
+    const text = await second.text()
+    for (const sec of SECRETS) expect(text).not.toContain(sec)
+    // a kept version's download of the dashboard itself, while a row waits: its blob sealed first
+    grantQuietly(id, ids.bob)
+    const fv = h.ctx.db.query('SELECT id FROM file_versions WHERE path = ?').get(pathOf(id)) as { id: string }
+    const vd = await alice.raw('GET', `/api/files/history/${fv.id}/download`)
+    expect(vd.status).toBe(200)
+    const vt = await vd.text()
+    for (const sec of SECRETS) expect(vt).not.toContain(sec)
+    await flushReseal(h.ctx)
+  })
+
+  test('the AI\'s read, grep and make_zip of a dashboard backing off get "try again"', async () => {
+    const dir = `users/${ids.alice}/AI reads`
+    fs.mkdirSync(abs(dir), { recursive: true })
+    const id = await board('AI read', { to: dir })
+    const p = pathOf(id)
+    await pinUnsure(id, async () => {
+      expect((await put(alice, p, { add: [user(ids.bob)] })).status).toBe(200)
+      await kickReseal(h.ctx)
+      expect(resealTries(h.ctx, p)).toBe(1)
+      const c = tc(ids.alice)
+      const read = await h.ctx.files.call('read', { file_path: p }, c as never)
+      expect(read.isError).toBe(true)
+      expect(read.text).toContain('try again')
+      const grep = await h.ctx.files.call('grep', { pattern: 'People', path: dir }, c as never)
+      expect(grep.isError).toBe(true)
+      expect(grep.text).toContain('try again')
+      let zipErr: unknown = null
+      try { await makeZip(h.ctx, componentC(h.ctx).files, c as never, { paths: [dir], output: `${dir}.zip` } as never) } catch (e) { zipErr = e }
+      expect(String((zipErr as Error)?.message)).toContain('try again')
+    })
+    await flushReseal(h.ctx)
+  })
+
+  test('a read seals only what it serves: one file, never 500 versions at once', async () => {
+    const id = await board('Many pending')
+    const p = pathOf(id)
+    const v1 = h.ctx.db.query('SELECT storage_path FROM file_versions WHERE path = ? ORDER BY version LIMIT 1').get(p) as { storage_path: string }
+    for (let i = 0; i < 500; i++) {
+      const sp = `${v1.storage_path}-many${i}`
+      fs.copyFileSync(abs(v1.storage_path), abs(sp))
+      const bytes = fs.readFileSync(abs(sp))
+      h.ctx.db.query("INSERT INTO file_versions (id, path, version, sha256, size, author_id, kind, storage_path) VALUES (?,?,?,?,?,?,'edit',?)").run(`fv-many-${i}`, p, 1000 + i, sha(bytes), bytes.length, ids.alice, sp)
+    }
+    grantQuietly(id, ids.bob)
+    const r0 = resealReads(h.ctx)
+    const t0 = performance.now()
+    const d = componentC(h.ctx).files.fileForDownload(ids.alice, p)
+    const ms = performance.now() - t0
+    expect(resealReads(h.ctx) - r0).toBeLessThanOrEqual(1)
+    console.log(`reseal timing: a download with 501 versions waiting sealed 1 file in ${Math.round(ms)} ms`)
+    for (const sec of SECRETS) expect(fs.readFileSync(d.abs, 'utf8')).not.toContain(sec)
+    await flushReseal(h.ctx)
+    for (const b of rawBytes(p)) for (const sec of SECRETS) expect(b).not.toContain(sec)
+  })
+
+  test('closed: a blob that cannot be read is skipped, so the file is not kept waiting for ever', async () => {
+    const id = await board('Closed skip')
+    const p = pathOf(id)
+    const fv = h.ctx.db.query('SELECT storage_path FROM file_versions WHERE path = ?').get(p) as { storage_path: string }
+    const shares = fileSharesOf(h.ctx)
+    const orig = shares.pinCheck
+    shares.pinCheck = () => { throw new Error('boom') }
+    fs.chmodSync(abs(fv.storage_path), 0o000)
+    try {
+      markReseal(h.ctx, p)
+      for (let i = 0; i <= RETRIES_CLOSED; i++) await flushReseal(h.ctx)
+      expect(resealTries(h.ctx, p)).toBe(0)
+      for (const sec of SECRETS) expect(fs.readFileSync(abs(p), 'utf8')).not.toContain(sec)
+    } finally { shares.pinCheck = orig; fs.chmodSync(abs(fv.storage_path), 0o600) }
+    markReseal(h.ctx, p)
     await flushReseal(h.ctx)
   })
 

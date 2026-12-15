@@ -309,10 +309,13 @@ export class TeamFiles {
   /** A readable regular file for the download endpoint. `st`: what this check saw; whoever sends the file opens it as
    * that very file (place.ts openChecked). */
   fileForDownload(userId: string, rel: string, download = true): { abs: string; name: string; st: fs.Stats } {
-    const r0 = authorize(this.fx, this.rules(), this.principal(userId), rel, 'read', {download})
-    // (a sheet dashboard waiting for its re-seal is sealed before its bytes are served: artifacts/sheet-reseal.ts)
-    if (!r0.st!.isDirectory()) beforeRawRead(this.ctx.db, r0.rel)
-    const r = authorize(this.fx, this.rules(), this.principal(userId), rel, 'read', {download})
+    let r = authorize(this.fx, this.rules(), this.principal(userId), rel, 'read', {download})
+    // a sheet dashboard waiting for its re-seal is sealed before its bytes are served (artifacts/sheet-reseal.ts), then
+    // looked at again (a seal writes a new file)
+    if (!r.st!.isDirectory() && r.rel.toLowerCase().endsWith('.tboard')) {
+      beforeRawRead(this.ctx.db, r.rel)
+      r = authorize(this.fx, this.rules(), this.principal(userId), rel, 'read', {download})
+    }
     if (r.st!.isDirectory()) throw new ToolError('folder', 'is_folder')
     const st = checkRegular(r.abs)
     return { abs: r.abs, name: r.segs[r.segs.length - 1]!, st }
@@ -2185,7 +2188,7 @@ export class TeamFiles {
     const v = this.versionRow(user, this.rules(), versionId)
     if (!v.storage_path) fileError('not_found', 'noBlob')
     // (a sheet dashboard waiting for its re-seal is sealed before a version's bytes are served: artifacts/sheet-reseal.ts)
-    beforeRawRead(this.ctx.db, v.path)
+    beforeRawRead(this.ctx.db, v.path, { fvId: v.id })
     const abs = path.join(this.root, ...v.storage_path.split('/'))
     const st = checkRegular(abs)
     const [base, x] = splitExt(v.path.split('/').pop()!)

@@ -24,7 +24,7 @@ import { fileShareUrl } from '@mycel/shared/api'
 import type { AppContext } from '../context'
 import { ext } from '../files/extract'
 import type { ToolCtx } from '../files/service'
-import { readRegularPieces } from '../files/store'
+import { readRegularPieces, sealForToolReadUnder } from '../files/store'
 import { unzipSlot } from '../files/unzip'
 import { ZipProblem } from '../files/zip-guard'
 import { ZipStream, ZipTooLarge } from '../files/zip-stream'
@@ -99,6 +99,9 @@ const sameFormat = (x: ArchiveFormat, y: ArchiveFormat) => (x === 'tgz' ? 'tar.g
 export async function makeZip(ctx: AppContext, files: TeamFiles, c: ToolCtx, a: MakeZipIn): Promise<MakeZipResult> {
   const fx = files.fx
   const rules = files.rules()
+  // the sheet dashboards in what is zipped that wait for their re-seal: sealed before anything is looked at, or the zip
+  // waits (try again; artifacts/sheet-reseal.ts)
+  for (const p of a.paths) { try { sealForToolReadUnder(ctx.db, authorize(fx, rules, c.user, p, 'list').rel) } catch (e) { if (e instanceof ToolError && e.code === 'busy') throw e } }
   // each path: a file the person may read, or a folder they may list (a file they cannot open answers like a missing one)
   const roots = a.paths.map((p) => {
     try { return authorize(fx, rules, c.user, p, 'read') } catch (e) {

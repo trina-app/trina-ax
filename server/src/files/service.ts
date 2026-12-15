@@ -41,7 +41,7 @@ import { CHAT_FILES_NONE, PLACE_WORDS } from './places'
 import { copyWorkFile, isWorkPath, namesWorkFolder, noWorkText, readWorkSmall, shownWorkPath, walkWork, workAliasRel, workEntries, workRel, NO_WORK_WORDS, WORK_GREP_TOTAL_MAX, WORK_RENEWED_WORDS, WORK_WRITE_WORDS, WORK_WALK_MAX, type NoWorkWhy, type WorkFolder } from '../devenv/work-files'
 import { locsOfRange } from './locations'
 import type { SourceLoc } from '@mycel/shared/api'
-import { atomicWrite, conflictCopyName, KEPT_BOTH_SAY, fileEvent, moveToTrash, readHead, readRegular, recordConflictCopy, saveVersion, sha256 } from './store'
+import { atomicWrite, conflictCopyName, KEPT_BOTH_SAY, fileEvent, isTboardPath, moveToTrash, readHead, readRegular, recordConflictCopy, saveVersion, sealForToolRead, sealForToolReadUnder, sha256 } from './store'
 import { newId } from '../db'
 import { consumeSkillApproval, editedText, requireSkillApproval } from '../skills/guard'
 import { refuseSkillScriptCopy } from '../skills/script-copies'
@@ -640,6 +640,13 @@ export class FileService {
   /** A read tool's file: what the folder rules let `user` read, else a file shared with them by a grant (by its path;
    * read() turns a link into the path first). The rules' own refusal stands when there is no grant. */
   private readAuth(ctx: Pick<ToolCtx, 'files' | 'sharedChild'>, user: Principal, input: string): Authorized {
+    const r = this.readAuthOnce(ctx, user, input)
+    // a sheet dashboard waiting for its re-seal: sealed before the AI reads it, then looked at again (a seal writes a
+    // new file); not sealable now: the AI is told to try again (artifacts/sheet-reseal.ts)
+    if (r.st?.isFile() && isTboardPath(r.rel)) { sealForToolRead(this.db, r.rel); return this.readAuthOnce(ctx, user, input) }
+    return r
+  }
+  private readAuthOnce(ctx: Pick<ToolCtx, 'files' | 'sharedChild'>, user: Principal, input: string): Authorized {
     // a file inside a folder shared with the person, by its link (read): every check of openChild again, never the path
     const child = ctx.sharedChild
     if (child && input === child.rel) {
@@ -979,6 +986,8 @@ export class FileService {
     const vp = this.virtualPath(ctx, a.path)
     const { rules, r, isFile } = vp ? { rules: vp.rules, r: authorize(this.fx, vp.rules, ctx.user, vp.segs.slice(0, -1).join('/'), 'list'), isFile: false } : this.base(ctx, a.path)
     const virtual = vp ? new Map([[vp.rel, vp.file.text]]) : isFile ? new Map<string, string>() : new Map([...this.virtualUnder(ctx, rules, r.segs)].filter(([k]) => !skippedBy(skip, k)).map(([k, v]) => [k, v.text]))
+    // the sheet dashboards under the search waiting for their re-seal: sealed first, or the search waits (try again)
+    if (!vp) sealForToolReadUnder(this.db, r.rel)
     const ctxN = a['-C'] ?? 0
     // the person's own background share, not the shared "system" owner (one AI grep must not fill the queue for all)
     const res = await grepFiles({ fx: this.fx, rules, user: ctx.user, rg: this.cfg.rg, timeoutMs: this.cfg.grepTimeoutMs, office: this.office, virtual, virtualOnly: !!vp, skip }, r.segs, isFile, {

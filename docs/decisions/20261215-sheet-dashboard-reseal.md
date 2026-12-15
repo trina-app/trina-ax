@@ -29,18 +29,23 @@
   window:** while such a run is between two files or slices, another request may read a file or a version of it that
   is not sealed yet (a Files download, a history download, a computer's sync); for a folder of 200 dashboards this was
   about a second on a loaded test machine. Every raw read of a `.tboard` (or of a kept version's blob of
-  one) seals it first when a waiting row covers it (its path, a folder above it, or a sheet it is bound to, decided as a
-  run decides: the waiting scopes and the sheets recorded for it): every stream of a team file's bytes
-  (`team-files/download.ts` streamFile and `stream-checked.ts` streamChecked: a Files download, a history version, a
-  file share's or a folder share's download, a room's or a chat's team file, a remote connector's download link), the
-  Files download and history checks themselves, and the AI's reads through a share (a file link, a granted file, a
-  shared folder's file). A stream that checked the old file answers 503 (try again) when the seal rewrote it; the next
-  request gets the sealed bytes. It fails closed: a file that cannot be sealed then, or that waits for its next try
-  (backing off), is refused (503, an AI read: "try again in a moment"), never served as it is. A seal done for the
-  newest row that covers a path is not done again until a newer one comes. Left in the window: a computer's folder sync
-  (it reads the team folder itself). A dashboard with an artifact row opens only in its viewer through a share (stand-ins);
-  a `.tboard` with no artifact row (a Files copy, a conflict copy, an upload) is a plain file there, so its raw reads are
-  covered above. Scoped runs also run while a whole-team run is
+  one) seals what it serves first when a waiting row covers it (its path, a folder above it, or a sheet it is bound
+  to, decided as a run decides: the waiting scopes and the sheets recorded for it): only the file itself, or only the
+  one version a history download serves; the rest is the run's, kicked at once (a read never seals a whole history).
+  Where: every stream of a team file's bytes outside `.system/` (`team-files/download.ts` streamFile and
+  `stream-checked.ts` streamChecked: a Files download, a file share's or a folder share's download, a room's or a chat's
+  team file, a remote connector's download link, whose pin follows a seal of its very file), a history version's
+  download (versionFile, by its version: no lookup by blob), and the AI's reads of team files: `read` (and `read
+  raw`, the versions' diff), `grep` (the dashboards under its path), `make_zip`, `make_file` sources and its reads
+  through a share (a file link, a granted file, a shared folder's file). A stream that checked the file before the seal
+  rewrote that very file answers 503 (`reason: sealing`, try again; the web app says "It's being prepared"); a seal of
+  other bytes never does. It fails closed: a file that cannot be sealed then, or that waits for its next try (backing
+  off), is refused (503; the AI: "try again in a moment"), never served as it is. A seal done for the newest row that
+  covers what is served is not done again until a newer one comes. Left in the window: a computer's folder sync (it
+  reads the team folder itself) and the office text cache's search hits (only office files are extracted; a `.tboard`
+  never is). A dashboard with an artifact row opens only in its viewer through a share (stand-ins); a `.tboard` with no
+  artifact row (a Files copy, a conflict copy, an upload) is a plain file there, so its raw reads are covered above.
+  Scoped runs also run while a whole-team run is
   between two files (they never wait for it). The 50 ms budget is checked between files, not inside one: a file's
   first slice (and a sheet's pin checked by its content, `confirmPin`, which hashes the sheet synchronously, up to the
   10 MB a bound sheet may have) can take longer once. A whole-team row ('': an account, a group, a guest, a setting, the start) runs a file at a time and yields
@@ -82,8 +87,9 @@
   (`FileShares.confirmPin`): a pin a rename left "needs its hash" is hashed, re-pinned when it is the same file, made
   dead when it is not (what the next open would do). A pin that cannot be checked now skips the file (tried again).
 - **Rule, never adopt (B3):** the newest file is sealed only while it is the artifact's own: pinned to it (`samePin`)
-  and holding the newest version's bytes. A file changed or replaced outside the app is left as it is (the app refuses
-  to open it as the artifact anyway) and its pins are not moved. The dashboard's own share is re-pinned after a rewrite
+  and holding the newest version's bytes. A file changed or replaced outside the app is never adopted (the app refuses
+  to open it as the artifact anyway; its pins are not moved), but it is never left holding values either: its bound
+  slots are sealed closed (stand-ins) in place. The dashboard's own share is re-pinned after a rewrite
   only when, before it, it was that file (`stillPinned`: pin `same`, or its stored hash is the content there).
 - **Rule, how (H3):** all blobs are read and sealed first; then a journal row each (`artifact_reseal_journal`), the
   blobs written by a temp name and a rename, and in one transaction the hashes move (`file_versions`,
@@ -139,7 +145,9 @@
   - the dev environment's content store (devenv): its own copy of files for running code, not a Drive file or its
     history; it is outside what this change rewrites;
   - the trash's own copy of a trashed file: read by nobody; sealed when it is restored;
-  - a `.tboard` under `.system/` (no person reads it there).
+  - nothing under `.system/` is sealed in place. A room's copy of a dashboard (`.system/rooms`, made when a team file
+    is sent to a room, rooms/files.ts fromTeamFile) is sealed when it is made: every bound slot a stand-in, since the
+    room's people are not asked about the sheet. Chat attachments of team files are references, not copies.
 - **Also in this change:** a hidden chart (its stand-in, marked `hidden` by the server; the mark is stripped from what
   the AI or a person sends) is an empty box with a dash, not a 0–1 axis with a flat line (templates/chart.ts, the page,
   the phone page and the PDF); a board whose rows outgrow the 16:9 grid grows its page and puts the footer under the
