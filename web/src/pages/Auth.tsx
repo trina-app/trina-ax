@@ -1,7 +1,7 @@
 // Sign-in, first-run setup (/setup#token=… or /setup?token=), invite acceptance (/invite/:token), the team invite link
 // (/join#t=…) and the forced password change.
 import clsx from 'clsx'
-import { Eye, EyeOff, Loader2 } from 'lucide-react'
+import { Loader2 } from 'lucide-react'
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { APP_DOWNLOADS, PRODUCT } from '@mycel/shared'
@@ -31,7 +31,7 @@ import { copyInTap } from '../lib/copy-in-tap'
 import { APP_LINKS } from '@mycel/shared/app-links'
 import { SourceCodeLink } from '../components/SourceCodeLink'
 import { openStepUp } from '../components/stepup/StepUpDialog'
-import { Button, buttonClass, Field, IconButton, inputCls, TextAction } from '../components/ui'
+import { Button, buttonClass, Field, inputCls, TextAction } from '../components/ui'
 import { LanguageSelect } from '../components/LanguageSelect'
 import { isSignInPath } from '@mycel/shared/team-link'
 import { teamAddressHost } from '../lib/team-address'
@@ -44,6 +44,7 @@ import { FreeRoamStart } from '../components/demo/FreeRoam'
 import { freeRoamSignInLocales } from '../lib/freeRoam'
 import { useDemo, useFreeRoam } from '../store/demo'
 import { GoogleButton } from '../components/GoogleButton'
+import { PasswordField, usePasswordReveal } from '../components/PasswordField'
 
 /** The password rule's minimum (server: server/src/auth/passwords.ts, the same 8 everywhere). */
 export const PASSWORD_MIN = 8
@@ -273,36 +274,7 @@ function useSubmit() {
   return { busy, error, failure: shown && 'e' in shown ? shown.e : null, run, setError: (key: MessageKey) => setShown({ key }), setFailure: (e: unknown) => setShown({ e }) }
 }
 
-/**
- * Typing a new password once (invite, team link, setup) or twice (password change): the eye button shows what was
- * typed and Caps Lock is named, which catches a typo better than typing blind twice. `caps` goes on the password
- * inputs' onKeyDown and onKeyUp; the row goes under the last password field.
- */
-export function usePasswordReveal() {
-  const [show, setShow] = useState(false)
-  const [capsOn, setCapsOn] = useState(false)
-  const caps = (e: React.KeyboardEvent) => setCapsOn(e.getModifierState?.('CapsLock') ?? false)
-  return { show, capsOn, caps, toggle: () => setShow((v) => !v) }
-}
-
-/** A password field with its eye button inside, at the field's right edge (before, the button had a row of its own
- * under the field, which pushed a phone's button under the keyboard: QA TC-272). `reveal` is shared by the fields of
- * one form, so one tap shows both of a password change; `eye` is false on the second of them (one button is enough). */
-export function PasswordField({ label, hint, error, reveal, eyeTestId, eye = true, ...props }: Omit<React.InputHTMLAttributes<HTMLInputElement>, 'type' | 'className'> & { label: string; hint?: string; error?: string | null; reveal: ReturnType<typeof usePasswordReveal>; eyeTestId?: string; eye?: boolean; 'data-testid': string }) {
-  const t = useT()
-  const { show, caps, toggle } = reveal
-  const name = show ? t('auth.hidePassword') : t('auth.showPassword')
-  const button = eye ? (
-    <IconButton label={name} aria-pressed={show} onClick={toggle} className="mr-0.5 max-md:mr-0" data-testid={eyeTestId}>
-      {show ? <EyeOff size={16} /> : <Eye size={16} />}
-    </IconButton>
-  ) : undefined
-  return (
-    <Field label={label} hint={hint} error={error} aside={button}>
-      <input {...props} className={clsx(inputCls, eye && 'pr-11')} type={show ? 'text' : 'password'} onKeyDown={caps} onKeyUp={caps} autoCapitalize="none" />
-    </Field>
-  )
-}
+export { PasswordField, usePasswordReveal } from '../components/PasswordField'
 
 /** The Caps Lock note under the last password field (empty while it is off); with `hint`, on the field's hint line
  * instead: the input names `hint.id` in aria-describedby, and the text is left empty while the field shows an error

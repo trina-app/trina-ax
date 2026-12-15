@@ -21,7 +21,7 @@
 // - The recovery codes: shown once at the setup (kept in RecoveryCodes.tsx useShownRecoveryCodes, so the next read of
 //   the account cannot take them off screen), and made right after any step-up that left the person with none (the
 //   first one through Google): "I saved them" before Continue.
-import { ArrowLeft, ChevronRight, Fingerprint, KeyRound, LifeBuoy, MessageSquare, ShieldCheck, Smartphone } from 'lucide-react'
+import { ArrowLeft, ChevronRight, Fingerprint, KeyRound, LifeBuoy, MessageSquare, Smartphone } from 'lucide-react'
 import clsx from 'clsx'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
@@ -35,6 +35,7 @@ import { readMeForStepUp, useMe, useSession } from '../../store/session'
 import { RecoveryCodes, useShownRecoveryCodes } from '../RecoveryCodes'
 import { MfaCodeForm } from '../MfaCodeForm'
 import { Button, Spinner } from '../ui'
+import { GoogleButton, GoogleMark } from '../GoogleButton'
 import { ListIcon, pageRowBox } from '../list/List'
 import { settingDesc, settingName } from '../settings/SettingRow'
 import { AuthenticatorSetup } from './AuthenticatorSetup'
@@ -162,14 +163,14 @@ function Frame({ embedded, title, sub, children }: { embedded: boolean; title: s
   )
 }
 
-/** Confirm with Google: the button and what happens, or, in the desktop and phone apps, that it needs the browser. */
+/** Confirm with Google: Google's own button (GoogleButton.tsx, as on the sign-in page), what happens, or, in the desktop and phone apps, that it needs the browser. */
 function GoogleCheck({ google, testId }: { google: ReturnType<typeof useGoogleStepUp>; testId: string }) {
   const t = useT()
   return (
     <div className="space-y-2" data-testid={testId}>
       {canGoogleCheck() ? (
         <>
-          <Button variant="primary" className="w-full" busy={google.state === 'waiting'} onClick={google.start} data-testid="step-up-google">{t('stepUp.google')}</Button>
+          <GoogleButton busy={google.state === 'waiting'} onClick={google.start} data-testid="step-up-google">{t('stepUp.google')}</GoogleButton>
           <p className="text-xs text-muted">{t(google.state === 'waiting' ? 'stepUp.googleWaiting' : 'stepUp.googleHint')}</p>
           {google.state === 'not-counted' && <p className="rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn" role="alert" data-testid="step-up-google-not-counted">{t('stepUp.googleNotCounted')}</p>}
           {google.error && <p className="text-sm text-danger" role="alert" data-testid="step-up-google-error">{google.error}</p>}
@@ -278,7 +279,7 @@ function Setup({ s, userId, hosted, pick, onPick }: { s: StepUpState; userId: st
           <ul id="step-up-other-ways" className="mt-2 divide-y divide-line overflow-hidden rounded-2xl border border-line bg-surface" data-testid="step-up-setup-methods">
             {other.includes('app') && <MethodRow icon={<Smartphone aria-hidden />} name={t('settings.twoStep.app')} desc={t('stepUp.setup.appDesc')} onClick={() => onPick('app')} testId="step-up-setup-use-app" />}
             {s.googleLinked && (
-              <MethodRow icon={<ShieldCheck aria-hidden />} name={t('settings.twoStep.google')} disabled={!inBrowser}
+              <MethodRow icon={<GoogleMark />} name={t('settings.twoStep.google')} disabled={!inBrowser}
                 desc={inBrowser ? t('stepUp.setup.googleDesc') : t('stepUp.setup.googleInApp')} onClick={() => onPick('google')} testId="step-up-setup-use-google" />
             )}
             {other.includes('sms') && (
@@ -319,7 +320,7 @@ function Confirm({ s, userId }: { s: StepUpState; userId: string }) {
 
   const others = methods.filter((m) => m !== view)
   const otherLabel = (m: StepUpMethod) => m === 'sms' ? t('stepUp.useSms', { number: masked(s.sms?.last4 ?? '') }) : t(m === 'passkey' ? 'stepUp.card.passkey' : m === 'google' ? 'stepUp.google' : m === 'totp' ? 'stepUp.useApp' : 'stepUp.useRecovery')
-  const otherIcon = (m: StepUpMethod) => m === 'passkey' ? <Fingerprint size={15} aria-hidden /> : m === 'google' ? <ShieldCheck size={15} aria-hidden /> : m === 'totp' ? <KeyRound size={15} aria-hidden /> : m === 'sms' ? <MessageSquare size={15} aria-hidden /> : <LifeBuoy size={15} aria-hidden />
+  const otherIcon = (m: StepUpMethod) => m === 'passkey' ? <Fingerprint size={15} aria-hidden /> : m === 'google' ? <GoogleMark size={15} /> : m === 'totp' ? <KeyRound size={15} aria-hidden /> : m === 'sms' ? <MessageSquare size={15} aria-hidden /> : <LifeBuoy size={15} aria-hidden />
   const otherButtons = others.map((m) => <FlowLink key={m} icon={otherIcon(m)} label={otherLabel(m)} onClick={() => { google.cancel(); setView(m) }} testId={`step-up-use-${m}`} />)
   return (
     <div className="space-y-4" data-testid="step-up-confirm" data-method={view}>

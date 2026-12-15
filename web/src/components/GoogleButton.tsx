@@ -4,6 +4,10 @@
 // own proportions, and Google's button colours: light, white with a #747775 edge and #1F1F1F text; dark, #131314 with
 // a #8E918F edge and #E3E3E3 text. 12 px before the mark, 10 px between it and the text, 12 px after the text. The
 // guidelines name Google Sans Medium; the app does not load it, so the button uses the app's own font at medium weight.
+// Its height and corners are the app's Button (36 px, 44 px on a phone; 8 px radius), so it lines up with the fields and
+// the main button under it (owner, 2026-12-15: "구글 버튼도 이상하고"): the 40 px button stood out on every form.
+// Every Google way in or Google check uses it: the sign-in, setup, invite and team link pages, and "Confirm with
+// Google" of the step-up (components/stepup/StepUp.tsx).
 import { Loader2 } from 'lucide-react'
 import type { ButtonHTMLAttributes } from 'react'
 import clsx from 'clsx'
@@ -29,10 +33,10 @@ export function GoogleButton({ busy, children, className, disabled, ...props }: 
       disabled={disabled || busy}
       aria-busy={busy || undefined}
       className={clsx(
-        'flex h-10 w-full items-center justify-center gap-2.5 rounded-lg border pr-3 pl-3 text-sm font-medium whitespace-nowrap transition max-md:min-h-11',
+        'flex h-9 w-full items-center justify-center gap-2.5 rounded-lg border px-3 text-sm font-medium whitespace-nowrap transition max-md:min-h-11',
         'border-[#747775] bg-white text-[#1F1F1F] hover:bg-[#F8F9FA]',
         'dark:border-[#8E918F] dark:bg-[#131314] dark:text-[#E3E3E3] dark:hover:bg-[#1F1F21]',
-        'disabled:cursor-not-allowed disabled:opacity-60',
+        busy ? 'disabled:cursor-wait' : 'disabled:cursor-not-allowed disabled:opacity-60',
         className,
       )}
     >
