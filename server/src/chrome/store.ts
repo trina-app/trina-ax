@@ -185,7 +185,17 @@ export function profileIdsAsNames(db: Database, userId: string, text: string): s
 
 /** End one link of this person (false: not theirs or gone). */
 export function unlink(db: Database, userId: string, linkId: string): boolean {
-  return db.query('DELETE FROM chrome_links WHERE id = ? AND user_id = ?').run(linkId, userId).changes > 0
+  const gone = db.query('DELETE FROM chrome_links WHERE id = ? AND user_id = ?').run(linkId, userId).changes > 0
+  if (gone) forgetHistoryYesWithoutLinks(db, userId)
+  return gone
+}
+
+/** The person's one history yes for all their profiles (user_chrome_history_yes, migration 491) goes with their last
+ * linked profile: a profile linked later (perhaps holding Chrome's permission from long ago) asks again instead of being
+ * searched without a word (docs/decisions/20261215-history-one-ask-all-profiles.md). No `userId`: every person. */
+function forgetHistoryYesWithoutLinks(db: Database, userId?: string): void {
+  if (userId !== undefined) db.query('DELETE FROM user_chrome_history_yes WHERE user_id = ? AND NOT EXISTS (SELECT 1 FROM chrome_links WHERE user_id = ?)').run(userId, userId)
+  else db.query('DELETE FROM user_chrome_history_yes WHERE user_id NOT IN (SELECT user_id FROM chrome_links)').run()
 }
 
 /** Told when links end outside a route (the runtime closes their live connections at once: chrome/links.ts). */
@@ -197,6 +207,7 @@ const tellEnded = (ids: string[]) => { if (ids.length) for (const l of ended) tr
 export function unlinkAll(db: Database, userId: string): string[] {
   db.query('DELETE FROM chrome_pair_codes WHERE user_id = ?').run(userId)
   const ids = (db.query('DELETE FROM chrome_links WHERE user_id = ? RETURNING id').all(userId) as { id: string }[]).map((r) => r.id)
+  forgetHistoryYesWithoutLinks(db, userId)
   tellEnded(ids)
   return ids
 }
@@ -206,6 +217,7 @@ export function sweepChrome(db: Database, now = Date.now()): string[] {
   db.query('DELETE FROM chrome_pair_codes WHERE expires_at <= ?').run(iso(now))
   const cut = iso(now - CHROME_LINK_IDLE_DAYS * 86_400_000)
   const ids = (db.query('DELETE FROM chrome_links WHERE COALESCE(last_seen_at, created_at) < ? RETURNING id').all(cut) as { id: string }[]).map((r) => r.id)
+  if (ids.length) forgetHistoryYesWithoutLinks(db)
   tellEnded(ids)
   return ids
 }

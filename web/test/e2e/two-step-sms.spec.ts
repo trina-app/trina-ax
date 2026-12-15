@@ -29,7 +29,7 @@ async function fakePhoneCheck(page: Page, o: { silent?: boolean } = {}) {
     // a page that never says ready (blocked, offline)
     if (o.silent) return r.fulfill({ contentType: 'text/html', body: '<!doctype html><body>Loading</body>' })
     return r.fulfill({ contentType: 'text/html', body: `<!doctype html><body style="font:14px sans-serif">
-      <p>Fake phone check</p><button id="done">Verify</button> <button id="cancel">Close</button> <button id="cant">Can't text</button>
+      <p>Fake phone check</p><button id="done">Verify</button> <button id="cancel">Close</button> <button id="cant">Can't text</button> <button id="limit">Limit</button> <button id="limitOld">Limit (old)</button>
       <script>
         let nonce = null
         // as the real page: to the team page's origin only (the frame is opened with referrerPolicy origin), and a
@@ -48,6 +48,9 @@ async function fakePhoneCheck(page: Page, o: { silent?: boolean } = {}) {
         document.getElementById('done').onclick = () => say({ event: 'done', nonce })
         document.getElementById('cancel').onclick = () => say({ event: 'closed', nonce, reason: 'cancel' })
         document.getElementById('cant').onclick = () => say({ event: 'closed', nonce, reason: 'cant_text' })
+        // as the newer page: the time first, then the plain close for older team pages
+        document.getElementById('limit').onclick = () => { say({ event: 'closed', nonce, reason: 'rate_limited', retryAfterSec: 3600 }); say({ event: 'closed', nonce, reason: 'rate_limited' }) }
+        document.getElementById('limitOld').onclick = () => say({ event: 'closed', nonce, reason: 'rate_limited' })
       </script></body>` })
   })
   return seen
@@ -85,14 +88,17 @@ test('Settings › Security: add a number with the country and the consent tick,
   await expect(page.getByTestId('two-step-sms')).toContainText(t['settings.twoStep.sms'])
   await expect(page.getByTestId('two-step-sms-warning')).toHaveText(t['settings.twoStep.smsWarning'])
   await page.getByTestId('two-step-sms-add').click()
-  await expect(page.getByTestId('sms-consent')).toContainText(t['sms.consent'])
-  // where each text goes: behind "Learn more", one tap away
-  await expect(page.getByTestId('sms-processors')).toBeHidden()
-  await page.getByTestId('sms-consent-more').click()
-  await expect(page.getByTestId('sms-processors')).toHaveText(t['sms.consentProcessors'])
+  // one consent line with the privacy policy link; no step bar, no hint, no "Learn more" (docs/decisions/20261215-sms-check-lean.md)
+  await expect(page.getByTestId('sms-consent')).toHaveText(`${t['sms.consent']} · ${t['sms.privacy']}`)
   await expect(page.getByTestId('sms-privacy')).toHaveAttribute('href', /\/legal\/privacy$/)
-  // the countries texts go to, by name with their code, and "Other country"; a number from another country is refused here
+  await expect(page.getByTestId('two-step-sms-setup-steps')).toHaveCount(0)
+  await expect(page.getByTestId('sms-send')).toHaveText(t['sms.sendCode'])
+  // the countries texts go to, by name with their code, and "Other country", in a picker inside the number field that
+  // shows only the code; a number from another country is refused here
   await page.getByTestId('sms-country').selectOption('KR')
+  await expect(page.getByTestId('sms-country-code')).toHaveText('+82')
+  await expect(page.getByRole('combobox', { name: t['sms.country'] })).toBeVisible()
+  await expect(page.getByRole('textbox', { name: t['sms.number'] })).toBeVisible()
   await expect(page.getByTestId('sms-country').locator('option')).toHaveText(['Japan (+81)', 'South Korea (+82)', 'United States (+1)', t['sms.otherCountry']])
   await page.getByTestId('sms-phone').fill('+1 415 555 0100')
   await page.getByTestId('sms-consent-check').check()
@@ -107,7 +113,7 @@ test('Settings › Security: add a number with the country and the consent tick,
   await page.getByTestId('sms-consent-check').check()
   await page.getByTestId('sms-send').click()
   await expect.poll(() => enrolBody).toEqual({ phone: '010 1234 5678', country: 'KR', consent: true })
-  await expect(page.getByTestId('sms-sent')).toContainText('•••• 5678')
+  await expect(page.getByTestId('two-step-sms-setup')).toHaveAttribute('data-last4', '5678')
   // the frame at the page's address with only `for`; the ticket came by postMessage once the page said ready
   await expect(page.getByTestId('two-step-sms-setup-check')).toHaveAttribute('data-ready', 'true')
   await expect.poll(() => frame.tickets).toEqual([check().ticket])
@@ -138,9 +144,11 @@ test('the step-up by text: started only when asked, checked in the frame; Close 
   await expect(page.getByTestId('step-up-confirm')).toHaveAttribute('data-method', 'totp')
   await page.getByTestId('step-up-use-sms').click()
   await expect(page.getByTestId('sms-step-up')).toHaveAttribute('data-step', 'ask')
+  // one button that names the number
+  await expect(page.getByTestId('sms-send')).toHaveText(t['stepUp.useSms'].replace('{number}', '•••• 5678'))
   expect(sends).toBe(0)
   await page.getByTestId('sms-send').click()
-  await expect(page.getByTestId('sms-sent')).toContainText('•••• 5678')
+  await expect(page.getByTestId('sms-step-up')).toHaveAttribute('data-last4', '5678')
   expect(sends).toBe(1)
   await expect(page.getByTestId('step-up-other-ways').getByTestId('step-up-use-totp')).toBeVisible()
   // the page's Close: back to "Send code", nothing said
@@ -206,7 +214,7 @@ test('paused: text messages say so and nobody is locked out; phone width', async
   expect(box!.width).toBeLessThanOrEqual(390)
 })
 
-test('first-time setup: text messages are a way to pick; number, the check, back a step, then the codes', async ({ page }) => {
+test('first-time setup: text messages are a way to pick; number, the check, the page\'s Cancel back to the number, then the codes', async ({ page }) => {
   await reset(page, { teamLocale: 'en', usersFollowTeam: true })
   let state = stepUp()
   await meWithStepUp(page, () => state)
@@ -222,7 +230,8 @@ test('first-time setup: text messages are a way to pick; number, the check, back
   await expect(page.getByTestId('step-up-card')).toHaveAttribute('data-buttons', 'sms')
   await expect(page.getByTestId('step-up-card-sms')).toHaveText(t['stepUp.card.sms'])
   await page.getByTestId('step-up-card-sms').click()
-  await expect(page.getByTestId('step-up-setup-sms-steps').locator('li')).toHaveText([t['sms.stepNumber'], t['sms.stepCode']])
+  await expect(page.getByTestId('step-up-setup-sms')).toHaveAttribute('data-step', 'number')
+  await expect(page.getByTestId('step-up-setup-sms-steps')).toHaveCount(0)
   // "Choose another way" goes back to the card
   await page.getByTestId('step-up-setup-back').click()
   await expect(page.getByTestId('step-up-card')).toBeVisible()
@@ -233,13 +242,14 @@ test('first-time setup: text messages are a way to pick; number, the check, back
   await page.getByTestId('sms-phone').fill('010 1234 5678')
   await page.getByTestId('sms-consent-check').check()
   await page.getByTestId('sms-send').click()
-  await expect(page.getByTestId('step-up-setup-sms-steps')).toHaveAttribute('data-at', '1')
-  await expect(page.getByTestId('sms-sent')).toHaveText(t['sms.checkFor'].replace('{number}', '•••• 5678'))
-  // "Previous step" goes back to the number, separate from "Choose another way"
-  await page.getByTestId('step-up-setup-sms-prev').click()
-  await expect(page.getByTestId('step-up-setup-sms-steps')).toHaveAttribute('data-at', '0')
+  await expect(page.getByTestId('step-up-setup-sms')).toHaveAttribute('data-step', 'code')
+  // no "Previous step" of its own: the page's Cancel goes back to the number, separate from "Choose another way"
+  await expect(page.getByTestId('step-up-setup-sms-prev')).toHaveCount(0)
+  await page.frameLocator('[data-testid="step-up-setup-sms-check-frame"]').locator('#cancel').click()
+  await expect(page.getByTestId('step-up-setup-sms')).toHaveAttribute('data-step', 'number')
+  await expect(page.getByTestId('sms-phone')).toHaveValue('010 1234 5678')
   await page.getByTestId('sms-send').click()
-  await expect(page.getByTestId('step-up-setup-sms-steps')).toHaveAttribute('data-at', '1')
+  await expect(page.getByTestId('step-up-setup-sms')).toHaveAttribute('data-step', 'code')
   await page.frameLocator('[data-testid="step-up-setup-sms-check-frame"]').locator('#done').click()
   await expect(page.getByTestId('mfa-recovery-codes').locator('li')).toHaveCount(2)
 })
@@ -316,4 +326,20 @@ test('first-time setup: a number the hosting service will not text brings the ca
   await expect(page.getByTestId('step-up-setup-use-app')).toHaveCount(0)
   await page.getByTestId('step-up-card-app').click()
   await expect(page.getByTestId('step-up-setup-app-steps')).toBeVisible()
+})
+
+test('the step-up by text: the limit says when it lifts (retryAfterSec); an older page without it gets the short line', async ({ page }) => {
+  await reset(page, { teamLocale: 'en', usersFollowTeam: true })
+  await meWithStepUp(page, () => stepUp({ methods: { totp: false, google: false, sms: true }, sms: { last4: '5678', paused: false }, recoveryLeft: 10 }))
+  await fakePhoneCheck(page)
+  await page.route(/\/api\/me\/mfa\/sms\/send$/, (r) => r.fulfill({ json: check() }))
+  await signIn(page)
+  await page.goto('/admin')
+  await page.getByTestId('sms-send').click()
+  await page.frameLocator('[data-testid="step-up-sms-check-frame"]').locator('#limit').click()
+  // an hour away: "Too many tries. You can try again at 3:20 PM." (after 11 PM: tomorrow's daily wording), this browser's zone
+  await expect(page.getByTestId('sms-error')).toHaveText(/^(Too many tries\. You can try again at|You've used up today's text checks\. You can try again tomorrow at) \d{1,2}:\d{2}\s?[AP]M\.$/)
+  await page.getByTestId('sms-send').click()
+  await page.frameLocator('[data-testid="step-up-sms-check-frame"]').locator('#limitOld').click()
+  await expect(page.getByTestId('sms-error')).toHaveText(t['sms.tooManyLater'])
 })
