@@ -1,5 +1,5 @@
 -- min_compatible_reader: 1
--- Component B: the person's one yes to Trina's AI searching the browsing history of every browser profile of theirs,
+-- 491: 490 is the highest b on dev. Component B: the person's one yes to Trina's AI searching the browsing history of every browser profile of theirs,
 -- linked now or later (search_browser_history, docs/decisions/20261215-history-one-ask-all-profiles.md). A row: they
 -- pressed "Always allow" on the one window that asks; no other profile shows its own window for it (Chrome still asks
 -- once in a profile that has not given its own permission). Turning history off for any profile in Settings › AI browser

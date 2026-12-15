@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-15 10:37
 - Branch: `fix/history-one-ask-all-profiles`
-- Status: in progress
+- Status: done
 - Where: server/src/chrome/history.ts, server/src/chat/browser-history.ts, chrome-extension/src/history*.ts, shared/src/api/chrome.ts.
   Why: the owner's screenshot (2026-12-15): one search opened a window in every linked profile, then Chrome's prompt in each.
 - Version impact: server minor (a person-level yes, a migration, a new window wording); Chrome extension minor
@@ -55,7 +55,7 @@ Also: the AI searched the history when the person only asked to find an email on
 
 ## Steps
 
-1. Migration `713_b_chrome_history_yes.sql`; `chrome/history-yes.ts` (read, set, forget); account cleanup.
+1. Migration `491_b_chrome_history_yes.sql`; `chrome/history-yes.ts` (read, set, forget); account cleanup.
 2. shared/src/api/chrome.ts: `all`, `allowedAll`, `permission`.
 3. server/src/chrome/history.ts: `everyProfile` run option; one-window scheduling; store the yes; notes.
 4. chat/browser-history.ts passes `everyProfile: true`; routes/chrome.ts forgets the yes when history goes off.
@@ -70,7 +70,7 @@ Also: the AI searched the history when the person only asked to find an email on
 
 ## Risks
 
-Migration number (713, highest on dev 712). Protocol compatibility with shipped extensions (optional fields only).
+Migration number (491: highest B on dev 490). Protocol compatibility with shipped extensions (optional fields only).
 A person-level yes is broader than one profile's: limited to Trina's own AI, the person's own profiles, and forgotten by
 any profile's off switch.
 
@@ -80,4 +80,7 @@ any profile's off switch.
 
 ## Result
 
-(at the end)
+Built as planned. Migration 491 (component B's range; 713 was outside it). The extension's window has three wordings
+(`profile`, `all`, `chrome`) and leaves out the "Chrome asks once more" line when the profile already holds Chrome's
+permission. Decision: [20261215-history-one-ask-all-profiles](../../decisions/20261215-history-one-ask-all-profiles.md).
+Chrome extension 0.17.0 (`chrome:bump minor`).

@@ -12,7 +12,7 @@
   찾아봐도 될까요?" in every profile without a yes, one after the other, each followed by Chrome's own prompt.
 - **Rule, one yes for all:** for Trina's own AI (chat/browser-history.ts), the window asks once for **every** browser
   profile of the person, linked now or later, and its button is **Always allow**. The yes is kept on the server per
-  person (`user_chrome_history_yes`, migration 713), not in the extension: no other profile shows its own window for it.
+  person (`user_chrome_history_yes`, migration 491), not in the extension: no other profile shows its own window for it.
   The search frame says which (`all: 'ask' | 'yes'`), the extension answers `allowedAll` when that window's Allow was
   pressed, and on `needed` says whether Chrome's own permission is there (`permission`). A per-link yes kept before does
   not stand in for the person's yes (the first search after this change asks once).

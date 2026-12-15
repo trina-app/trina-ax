@@ -1,5 +1,5 @@
 // The person's one yes to Trina's AI searching the browsing history of all their browser profiles, kept until they turn
-// history off for any profile (docs/decisions/20261215-history-one-ask-all-profiles.md; migration 713). Only Trina's own
+// history off for any profile (docs/decisions/20261215-history-one-ask-all-profiles.md; migration 491). Only Trina's own
 // AI (chat/browser-history.ts) reads it; the person's MCP apps keep the per-profile yes.
 import type { Database } from 'bun:sqlite'
 
