@@ -340,7 +340,7 @@ function commit(ctx: AppContext, tgt: Target, writes0: Write[], drops: Drop[], s
   failAfterWritesForTests?.()
   const fileWrite = writes.find((w) => w.fvId === null)
   db.transaction(() => {
-    for (const w of writes) if (!w.keepRow) applyHash(ctx, tgt.doc?.id ?? null, w.fvId, w.oldSha, w.newSha, w.bytes.length)
+    for (const w of writes) if (!w.keepRow) applyHash(ctx, tgt.doc?.id ?? null, w.fvId, w.oldSha, w.newSha, w.bytes.length, tgt.path)
     if (fileWrite && tgt.doc) pinDoc(ctx, tgt.doc.id, tgt.path)
     for (const d of drops) db.query('DELETE FROM file_versions WHERE id = ?').run(d.fvId)
     for (const id of ids) db.query('DELETE FROM artifact_reseal_journal WHERE id = ?').run(id)
@@ -357,13 +357,32 @@ function commit(ctx: AppContext, tgt: Target, writes0: Write[], drops: Drop[], s
  * with it; a kept blob is an older version's, so only older versions move with it, never the newest (after a restore
  * the newest has the same bytes as an older one: sealing that older one's blob must leave the newest pointing at the
  * file, which keeps it the artifact's own and editable). */
-function applyHash(ctx: AppContext, docId: string | null, fvId: string | null, oldSha: string, newSha: string, size: number): void {
+function applyHash(ctx: AppContext, docId: string | null, fvId: string | null, oldSha: string, newSha: string, size: number, rel?: string): void {
   if (fvId) ctx.db.query('UPDATE file_versions SET sha256 = ?, size = ? WHERE id = ?').run(newSha, size, fvId)
   if (!docId) return
   const newest = `(SELECT MAX(version) FROM artifact_doc_versions WHERE doc_id = ?)`
+  // a kept blob with the newest version's bytes while the file is not them (a Files save put other bytes there: the
+  // newest version's bytes are kept only as this blob): the newest follows the blob too, so it names bytes that are
+  // somewhere (a restore of that blob gives the artifact back its own). The file still those bytes, or not there (in
+  // the trash): the newest names the file and stays.
+  const newestSha = fvId ? (ctx.db.query('SELECT sha256 FROM artifact_doc_versions WHERE doc_id = ? ORDER BY version DESC LIMIT 1').get(docId) as { sha256: string } | null)?.sha256 : null
+  const fileNow = fvId && rel && newestSha === oldSha ? fileShaOf(ctx, rel) : null
+  if (fileNow !== null && fileNow !== oldSha) {
+    ctx.db.query('UPDATE artifact_doc_versions SET sha256 = ?, size = ? WHERE doc_id = ? AND sha256 = ?').run(newSha, size, docId, oldSha)
+    return
+  }
   if (fvId) ctx.db.query(`UPDATE artifact_doc_versions SET sha256 = ?, size = ? WHERE doc_id = ? AND sha256 = ? AND version < ${newest}`).run(newSha, size, docId, oldSha, docId)
   else ctx.db.query(`UPDATE artifact_doc_versions SET sha256 = ?, size = ? WHERE doc_id = ? AND sha256 = ? AND version = ${newest}`).run(newSha, size, docId, oldSha, docId)
 }
+/** The hash of the file at `rel` now (null: not there, or not readable as one). */
+function fileShaOf(ctx: AppContext, rel: string): string | null {
+  try {
+    const r = authorize(ctx.files.fx, ctx.files.rules(), keeperOf(rel), rel, 'read')
+    if (!r.exists || !r.st?.isFile() || r.st.size > ARTIFACT_MAX_BYTES) return null
+    return sha(readRegular(r.abs, ARTIFACT_MAX_BYTES + 1, r.st).bytes)
+  } catch { return null }
+}
+
 /** The artifact's pin follows its file rewritten in place (a new inode). */
 function pinDoc(ctx: AppContext, docId: string, rel: string): void {
   const st = authorize(ctx.files.fx, ctx.files.rules(), keeperOf(rel), rel, 'read').st
@@ -387,7 +406,7 @@ function repairJournal(ctx: AppContext): void {
     } catch { bytes = null }
     ctx.db.transaction(() => {
       if (bytes && sha(bytes) === j.new_sha) {
-        applyHash(ctx, j.doc_id, j.fv_id, j.old_sha, j.new_sha, j.size)
+        applyHash(ctx, j.doc_id, j.fv_id, j.old_sha, j.new_sha, j.size, j.path)
         if (!j.fv_id && j.doc_id) pinDoc(ctx, j.doc_id, j.path)
       }
       ctx.db.query('DELETE FROM artifact_reseal_journal WHERE id = ?').run(j.id)
@@ -858,7 +877,7 @@ function pruneViews(dir: string): void {
     }
   } catch { /* no folder */ }
 }
-/** Tests only: prune now, with copies older than `keepMs` (null: VIEW_KEEP_MS). */
+/** Tests only: prune now the copies older than `keepMs` (-1: all), and forget the answers known. */
 export function pruneViewsForTests(ctx: AppContext, keepMs: number): void {
   const dir = path.join(ctx.config.dataDir, 'reseal-views')
   for (const n of fs.existsSync(dir) ? fs.readdirSync(dir) : []) { const f = path.join(dir, n); if (Date.now() - fs.lstatSync(f).mtimeMs > keepMs) fs.rmSync(f, { force: true }) }

@@ -22,6 +22,7 @@ import type { DashboardContent } from '../../server/src/artifacts/model'
 import { addMember, harness, withOwner, type Client, type Harness } from './a-lib'
 import { addGuest } from './guest-lib'
 import { componentC } from '../../server/src/team-files/component'
+import { roomsOf } from '../../server/src/rooms/service'
 import { makeZip } from '../../server/src/tools/make-zip'
 import { chatFilesOf } from '../../server/src/chat/chat-files'
 
@@ -41,7 +42,11 @@ const csv = (note: string) => `Name,Amount,Note\nPro,${KPI_VALUE},${note}\nBasic
 const abs = (rel: string) => path.join(h.ctx.files.fx.root, ...rel.split('/'))
 const count = (sql: string) => (h.ctx.db.query(sql).get() as { n: number }).n
 const sha = (b: Uint8Array) => crypto.createHash('sha256').update(b).digest('hex')
-const put = (c: Client, p: string, body: Record<string, unknown>) => c.try('PUT', '/api/files/shares', { path: p, add: [], remove: [], ...body })
+/** a share change (the people's sending budget refilled first: these tests make many shares in a row, never a 429) */
+const put = (c: Client, p: string, body: Record<string, unknown>) => {
+  ;(roomsOf(h.ctx) as unknown as { sendBudget: Map<string, unknown> }).sendBudget.clear()
+  return c.try('PUT', '/api/files/shares', { path: p, add: [], remove: [], ...body })
+}
 const user = (id: string) => ({ subjectType: 'user', subjectId: id })
 const pathOf = (id: string) => docRow(h.ctx.db, id)!.path
 
@@ -1105,6 +1110,58 @@ describe('the run itself', () => {
     // artifact_doc is what store.ts openDoc decides about, as before)
     const rowAfter = docRow(h.ctx.db, id)!
     expect([rowAfter.ino, rowAfter.dev]).toEqual([rowBefore.ino, rowBefore.dev])
+  })
+
+  test('GET /api/files/content: a waiting dashboard is sealed first, outside bytes come as the sealed copy; the editor saves it without a conflict', async () => {
+    // waiting: its readers widened as only the database sees it
+    const own = await board('Content own')
+    const q = pathOf(own)
+    holdsValues(own)
+    grantQuietly(own, ids.bob)
+    const c1 = await alice.call('GET', `/api/files/content?path=${encodeURIComponent(q)}`)
+    for (const sec of SECRETS) expect(c1.content).not.toContain(sec)
+    await flushReseal(h.ctx)
+    // outside bytes in shared/: bob gets the sealed copy, its hash; alice's editor saves over it with no conflict
+    const w = await board('Content outside')
+    const wp = pathOf(w)
+    const cctx = tc(ids.alice)
+    const o = h.ctx.files.writeBytes(cctx, wp, Buffer.from(fs.readFileSync(abs(wp), 'utf8').replace('"title":"Content outside"', '"title":"Content outside saved"')), new Map([[wp, sha(fs.readFileSync(abs(wp)))]]), 'human')
+    expect(o.isError).toBeFalsy()
+    await alice.call('POST', '/api/files/move', { from: wp, to: 'shared/Content outside.tboard', confirm: true })
+    await flushReseal(h.ctx)
+    const sp = pathOf(w)
+    expect(fs.readFileSync(abs(sp), 'utf8')).toContain(CANARY)
+    const b = await bob.call('GET', `/api/files/content?path=${encodeURIComponent(sp)}`)
+    for (const sec of SECRETS) expect(b.content).not.toContain(sec)
+    expect(b.sha256).toBe(sha(Buffer.from(b.content)))
+    const ed = await alice.call('GET', `/api/files/content?path=${encodeURIComponent(sp)}`)
+    const saved = await alice.call('PUT', '/api/files/content', { path: sp, content: ed.content.replace('"title":"Content outside saved"', '"title":"Edited in the editor"'), baseSha256: ed.sha256 })
+    expect(saved.conflict).toBe(false)
+    for (const sec of SECRETS) expect(fs.readFileSync(abs(sp), 'utf8')).not.toContain(sec)
+  })
+
+  test('a Files save, then a move and a seal, then that Files version restored: the dashboard is its own again and edits work', async () => {
+    const id = await board('Files then restore')
+    const p = pathOf(id)
+    const c = tc(ids.alice)
+    // a Files save: the newest version's bytes go to a kept blob, other bytes in the file
+    const o = h.ctx.files.writeBytes(c, p, Buffer.from(fs.readFileSync(abs(p), 'utf8').replace('"title":"Files then restore"', '"title":"Saved in Files"')), new Map([[p, sha(fs.readFileSync(abs(p)))]]), 'human')
+    expect(o.isError).toBeFalsy()
+    await alice.call('POST', '/api/files/move', { from: p, to: 'shared/Files then restore.tboard', confirm: true })
+    await flushReseal(h.ctx)
+    const q = pathOf(id)
+    // the Files version that is the newest version's bytes: restored
+    const newest = versionsOf(h.ctx.db, id).at(-1)!
+    const fv = h.ctx.db.query('SELECT id FROM file_versions WHERE path = ? AND sha256 = ?').get(q, newest.sha256) as { id: string } | null
+    expect(fv).toBeTruthy()
+    const r = await alice.try('POST', '/api/files/restore', { path: q, versionId: fv!.id, confirm: true })
+    expect(r.status).toBe(200)
+    await flushReseal(h.ctx)
+    for (const sec of SECRETS) expect(fs.readFileSync(abs(q), 'utf8')).not.toContain(sec)
+    const od = openDoc(h.ctx, tc(ids.alice), id)
+    expect(od.outside).toBe(false)
+    const e = await runArtifactDoc(h.ctx, { action: 'edit', id, base: od.latest, patch: [{ op: 'set', path: '/tiles/2/slots/title', value: 'Edited after' }] } as never, tc(ids.alice))
+    expect(e.isError).toBeFalsy()
   })
 
   /** a dashboard whose newest version has the same bytes as v1 (v1 restored) */

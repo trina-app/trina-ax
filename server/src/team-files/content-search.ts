@@ -215,7 +215,7 @@ export async function searchFileContents(files: TeamFiles, userId: string, q: st
       { fx: files.fx, rules, user, rg: cfg.rg, timeoutMs: Math.min(cfg.grepTimeoutMs, CONTENT_SEARCH_TIMEOUT_MS), office: files.ctx.files.office },
       b.segs, false,
       { pattern: query, fixed: true, ignoreCase: true, mode: 'content', lineNumbers: true, before: 0, after: 0, limit, maxPerFile: CONTENT_SEARCH_PER_FILE,
-        strictTime: true, officeBudget: 0, officeOwner: userId, signal },
+        strictTime: true, officeBudget: 0, noTboard: true, officeOwner: userId, signal },
     )
     // a newer search of the same person stopped this one: its list is not complete, so it is not sent as an answer
     // (a client that still waits, e.g. in a second tab, tries again after retryAfter)

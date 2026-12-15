@@ -43,7 +43,13 @@
   rewrote that very file answers 503 (`reason: sealing`, try again; the web app says "It's being prepared"); a seal of
   other bytes never does. It fails closed: a file that cannot be sealed then, or that waits for its next try (backing
   off), is refused (503; the AI: "try again in a moment"), never served as it is. A seal done for the newest row that
-  covers what is served is not done again until a newer one comes. The Files content search (team-files/content-search.ts)
+  covers what is served is not done again until a newer one comes. The file's text for preview and editing (`GET /api/files/content`,
+  TeamFiles.content: the Files text editor, the guest app, the skill suggestion) does what a download does: sealed first
+  when it waits, and bytes written outside artifact_doc come as their sealed copy, with that copy's hash (the access is
+  the file's). Other readers of a team file's bytes for a person were checked: the HEIC, HWP and HTML previews and
+  thumbnails read their own kinds only (no `.tboard`); a chat's or a room's file is a copy, sealed when made; the
+  attachment thumbnail reads pictures only. The Files content search (team-files/content-search.ts; ripgrep leaves
+  `.tboard` out itself, so it costs nothing of the result limit)
   never shows a `.tboard`'s lines, at any time: it reads the disk, where a file may wait for its seal or hold bytes
   written outside artifact_doc (a dashboard is found by its name). The office text cache never extracts a `.tboard`
   (only office files), and no preview or thumbnail reads one (dashboards have no thumbnail; a preview is a download,
@@ -112,13 +118,19 @@
   as it is; a copy of anything else is untouched.
 - **Rule, version by version:** the artifact's versions follow their own bytes: the file itself is the newest
   version's, a kept blob an older version's. Sealing a kept blob moves the hash of the older versions with those bytes
-  only, never the newest's (after a restore the newest has the same bytes as an older one; it keeps naming the file,
-  which stays the artifact's own and editable); writing the file moves the newest's only. A dashboard in the trash keeps
+  only, not the newest's while the file still holds them (after a restore the newest has the same bytes as an older
+  one; it keeps naming the file, which stays the artifact's own and editable); when the file holds other bytes (a Files
+  save put them there, so the newest version's bytes are kept only as that blob), the newest moves with the blob too,
+  so it names bytes that are somewhere (restoring that Files version gives the artifact back its own). Writing the file
+  moves the newest's only. An older version whose bytes were the newest's and whose own blob the retention removed is
+  not moved (it was not kept anyway: "no longer kept"). A dashboard in the trash keeps
   its newest hash as it is (its file waits in the trash) and is sealed when it comes back.
 - **Rule, sealed copies on the data folder:** a sealed copy (sealedViewOf) is touched each time it is served and
   removed after 7 days without use (checked at most once an hour, when a copy is made); it is made again when needed.
   A Files text-editor save of what was shown (the sealed copy, by its hash) saves over the file as an edit, not as a
-  conflict copy.
+  conflict copy: whoever edits it so writes the stand-ins over the bytes written outside artifact_doc, the same as a seal
+  in place (the sheet stays where the values come from). A copy that cannot be made then: a conflict copy, as for any
+  other base that differs.
 - **Rule, how (H3):** all blobs are read and sealed first; then a journal row each (`artifact_reseal_journal`), the
   blobs written by a temp name and a rename, and in one transaction the hashes move (`file_versions`,
   `artifact_doc_versions`, the artifact's pin) and the journal rows go. A run that stopped in between is finished from
