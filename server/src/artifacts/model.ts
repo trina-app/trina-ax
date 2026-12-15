@@ -233,7 +233,7 @@ export const isStandInChart = (v: { hidden?: unknown }): boolean => v.hidden ===
 
 /** A chart value that shows nothing: every label and series name a dash, every value 0. */
 const isBareStandIn = (o: Record<string, unknown>): boolean =>
-  Array.isArray(o.labels) && o.labels.every((l) => l === STAND_IN) && Array.isArray(o.series) && o.series.length > 0
+  Array.isArray(o.labels) && o.labels.length > 0 && o.labels.every((l) => l === STAND_IN) && Array.isArray(o.series) && o.series.length > 0
   && o.series.every((x) => !!x && typeof x === 'object' && (x as { name?: unknown }).name === STAND_IN && Array.isArray((x as { values?: unknown }).values) && ((x as { values: unknown[] }).values).every((v) => v === 0))
 
 /** The content without the server's own marks (a chart's `hidden`): what the AI or a person sends never sets one

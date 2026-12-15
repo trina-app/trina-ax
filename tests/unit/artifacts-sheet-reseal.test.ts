@@ -11,7 +11,9 @@ import crypto from 'node:crypto'
 import { runArtifactDoc } from '../../server/src/artifacts/tool'
 import { docRow, openDoc, versionsOf } from '../../server/src/artifacts/store'
 import { resetSheetCache } from '../../server/src/artifacts/sheet-bind'
-import { flushReseal, indexTboards, kickReseal, markReseal, missingResealTriggers, resealAll, resealPending, resealReads, resealTries, resetResealMemo, RETRIES_CLOSED, setResealBudgetForTests, setResealFailAfterWritesForTests, setResealWalkChunkForTests, setResealWalkSyncForTests } from '../../server/src/artifacts/sheet-reseal'
+import { flushReseal, indexTboards, indexTboardsNow, kickReseal, markReseal, missingResealTriggers, resealAll, resealPending, resealReads, resealTries, resetResealMemo, RETRIES_CLOSED, setResealBudgetForTests, setResealFailAfterWritesForTests, setResealWalkChunkForTests, setResealWalkSyncForTests, setResealYieldHookForTests } from '../../server/src/artifacts/sheet-reseal'
+import { artifactDocsForgotten } from '../../server/src/artifacts/file-life'
+import { stripServerMarks } from '../../server/src/artifacts/model'
 import { registerBuiltInTemplates } from '../../server/src/artifacts/templates'
 import { fileSharesOf, newLinkId } from '../../server/src/files/shares'
 import { TurnFiles } from '../../server/src/files/service'
@@ -623,6 +625,8 @@ describe('the run itself', () => {
       const bytes = fs.readFileSync(abs(sp))
       h.ctx.db.query("INSERT INTO file_versions (id, path, version, sha256, size, author_id, kind, storage_path) VALUES (?,?,?,?,?,?,'edit',?)").run(`fv-long-${i}`, p, 100 + i, sha(bytes), bytes.length, ids.alice, sp)
     }
+    // one run for its readers: all of them sealed, and its mark at the newest
+    markReseal(h.ctx, p)
     await flushReseal(h.ctx)
     const o = openDoc(h.ctx, tc(ids.alice), id)
     const before = resealReads(h.ctx)
@@ -668,6 +672,132 @@ describe('the run itself', () => {
       for (const x of rawBytes(pathOf(b))) for (const sec of SECRETS) expect(x).not.toContain(sec)
       await run2
     } finally { setResealBudgetForTests(null) }
+  })
+
+  /** `id`'s sheet cannot be checked now (its pin stays unsure) while `fn` runs */
+  async function pinUnsure(id: string, fn: () => Promise<void>) {
+    const shares = fileSharesOf(h.ctx)
+    const orig = shares.confirmPin
+    const link = (openDoc(h.ctx, tc(ids.alice), id).file.content as DashboardContent).tiles[0]!.bind!.link!
+    shares.confirmPin = (x: string) => (x === link ? 'unsure' : orig.call(shares, x))
+    try { await fn() } finally { shares.confirmPin = orig }
+  }
+
+  test('a folder run that skips a dashboard keeps it waiting for all of it, also when it is saved meanwhile', async () => {
+    const dir = `users/${ids.alice}/Saved meanwhile`
+    fs.mkdirSync(abs(dir), { recursive: true })
+    const id = await board('Saved meanwhile', { to: dir })
+    await board('Other in folder', { to: dir })
+    holdsValues(id)
+    const p = pathOf(id)
+    setResealBudgetForTests(0)
+    let saved = false
+    // a save of the dashboard during the run's yield (a file_only row for it)
+    setResealYieldHookForTests(() => { if (!saved) { saved = true; markReseal(h.ctx, p, { fileOnly: true }) } })
+    try {
+      await pinUnsure(id, async () => {
+        h.ctx.db.query('DELETE FROM artifact_reseal_dirty').run()
+        grantQuietly(id, ids.bob)
+        h.ctx.db.query('DELETE FROM artifact_reseal_dirty').run()
+        markReseal(h.ctx, dir)
+        await kickReseal(h.ctx)
+        expect(saved).toBe(true)
+        expect(resealTries(h.ctx, p)).toBe(1)
+        // the dashboard's row is a full one (the write's row became one), never only its write
+        const rows = h.ctx.db.query('SELECT file_only FROM artifact_reseal_dirty WHERE scope = ?').all(p) as { file_only: number }[]
+        expect(rows.length).toBeGreaterThan(0)
+        expect(rows.every((r) => r.file_only === 0)).toBe(true)
+      })
+    } finally { setResealYieldHookForTests(null); setResealBudgetForTests(null) }
+    await flushReseal(h.ctx)
+    for (const b of rawBytes(p)) for (const sec of SECRETS) expect(b).not.toContain(sec)
+    hashesTrue(p)
+  })
+
+  test('two uploads while a dashboard backs off: every version is sealed, and its sheets recorded', async () => {
+    const id = await board('Two uploads')
+    const p = pathOf(id)
+    const unsealed = fs.readFileSync(abs(p))
+    await pinUnsure(id, async () => {
+      expect((await put(alice, p, { add: [user(ids.bob)] })).status).toBe(200)
+      await kickReseal(h.ctx)
+      expect(resealTries(h.ctx, p)).toBe(1)
+      // two writes of the file in the app (uploads) while it waits: the first one's bytes hold the sheet's values
+      const c = tc(ids.alice)
+      const up = (b: Buffer) => { const o = h.ctx.files.writeBytes(c, p, b, new Map([[p, sha(fs.readFileSync(abs(p)))]]), 'human'); if (o.isError) throw new Error(o.text) }
+      up(Buffer.from(unsealed.toString('utf8').replace('"title":"Two uploads"', '"title":"Two uploads A"')))
+      up(Buffer.from(unsealed.toString('utf8').replace('"title":"Two uploads"', '"title":"Two uploads B"')))
+      await kickReseal(h.ctx)
+    })
+    await flushReseal(h.ctx)
+    const fvs = h.ctx.db.query('SELECT storage_path FROM file_versions WHERE path = ?').all(p) as { storage_path: string }[]
+    expect(fvs.length).toBeGreaterThanOrEqual(3)
+    for (const v of fvs) for (const sec of SECRETS) expect(fs.readFileSync(abs(v.storage_path), 'utf8')).not.toContain(sec)
+    expect(h.ctx.db.query('SELECT 1 FROM artifact_reseal_links WHERE doc_id = ?').get(id)).toBeTruthy()
+    // and with a mark (no back-off): two uploads seal both new versions, not only the newest
+    const mark = h.ctx.db.query('SELECT version FROM artifact_reseal_marks WHERE doc_id = ?').get(id) as { version: number } | null
+    expect(mark).toBeTruthy()
+    const c = tc(ids.alice)
+    const up = (b: Buffer) => { const o = h.ctx.files.writeBytes(c, p, b, new Map([[p, sha(fs.readFileSync(abs(p)))]]), 'human'); if (o.isError) throw new Error(o.text) }
+    h.ctx.db.query('DELETE FROM artifact_reseal_dirty').run()
+    up(Buffer.from(unsealed.toString('utf8').replace('"title":"Two uploads"', '"title":"Two uploads C"')))
+    up(Buffer.from(unsealed.toString('utf8').replace('"title":"Two uploads"', '"title":"Two uploads D"')))
+    // (the writes' own runs ran in their microtasks)
+    await flushReseal(h.ctx)
+    const after = h.ctx.db.query('SELECT storage_path FROM file_versions WHERE path = ?').all(p) as { storage_path: string }[]
+    for (const v of after) for (const sec of SECRETS) expect(fs.readFileSync(abs(v.storage_path), 'utf8')).not.toContain(sec)
+  })
+
+  test('the walk done at once stops inside a flat folder too, and leaves the rest for after', () => {
+    const dir = 'shared/flat'
+    fs.mkdirSync(abs(dir), { recursive: true })
+    for (let i = 0; i < 300; i++) fs.writeFileSync(abs(`${dir}/f${i}.txt`), 'x')
+    const r = indexTboardsNow(h.ctx, dir, 50)
+    expect(r.left).toContain(dir)
+  })
+
+  test('cleanup: a gone path\'s tries are forgotten; a forgotten dashboard\'s links and mark go', async () => {
+    const id = await board('Cleanup')
+    const p = pathOf(id)
+    await pinUnsure(id, async () => {
+      markReseal(h.ctx, p)
+      await kickReseal(h.ctx)
+      expect(resealTries(h.ctx, p)).toBe(1)
+    })
+    h.ctx.db.query("UPDATE artifact_docs SET state = 'dead' WHERE id = ?").run(id)
+    fs.rmSync(abs(p))
+    h.ctx.db.query('DELETE FROM artifact_reseal_files WHERE path = ?').run(p)
+    await flushReseal(h.ctx)
+    expect(resealTries(h.ctx, p)).toBe(0)
+    expect(h.ctx.db.query('SELECT 1 FROM artifact_reseal_tries WHERE path = ?').get(p)).toBeNull()
+    const id2 = await board('Cleanup two')
+    expect(h.ctx.db.query('SELECT 1 FROM artifact_reseal_links WHERE doc_id = ?').get(id2)).toBeTruthy()
+    artifactDocsForgotten(h.ctx.db, pathOf(id2))
+    expect(h.ctx.db.query('SELECT 1 FROM artifact_reseal_links WHERE doc_id = ?').get(id2)).toBeNull()
+    expect(h.ctx.db.query('SELECT 1 FROM artifact_reseal_marks WHERE doc_id = ?').get(id2)).toBeNull()
+  })
+
+  test('a Files download and a history download of a dashboard still waiting are sealed first', async () => {
+    const id = await board('Read first')
+    const p = pathOf(id)
+    holdsValues(id)
+    // its readers widen as only the database sees it, and no run came by yet
+    grantQuietly(id, ids.bob)
+    expect(resealPending(h.ctx)).toBe(true)
+    const files = componentC(h.ctx).files
+    const f = files.fileForDownload(ids.alice, p)
+    for (const sec of SECRETS) expect(fs.readFileSync(f.abs, 'utf8')).not.toContain(sec)
+    const fv = h.ctx.db.query('SELECT id FROM file_versions WHERE path = ?').get(p) as { id: string }
+    const v = files.versionFile(ids.alice, fv.id)
+    for (const sec of SECRETS) expect(fs.readFileSync(v.abs, 'utf8')).not.toContain(sec)
+    await flushReseal(h.ctx)
+  })
+
+  test('the hidden mark stays only on a chart that shows nothing at all (labels too)', () => {
+    const empty = { type: 'line', labels: [], series: [{ name: '—', values: [] }], hidden: true }
+    expect(JSON.stringify(stripServerMarks({ c: empty }))).not.toContain('hidden')
+    const bare = { type: 'line', labels: ['—'], series: [{ name: '—', values: [0] }], hidden: true }
+    expect(JSON.stringify(stripServerMarks({ c: bare }))).toContain('hidden')
   })
 
   test('a skipped file\'s tries are kept in the database (a restart keeps counting)', async () => {

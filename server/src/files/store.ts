@@ -232,6 +232,12 @@ export function onFileEvent(db: Database, fn: FileEventHook): void {
   hooks.set(db, [...(hooks.get(db) ?? []), fn])
 }
 
+/** Run before the app serves a file's raw bytes to a person (a Files download, a history version's download):
+ * artifacts/sheet-reseal.ts seals a sheet dashboard still waiting for a run first. `rel`: the file's team path. */
+const rawReadHooks = new WeakMap<Database, ((rel: string) => void)[]>()
+export function onBeforeRawRead(db: Database, fn: (rel: string) => void): void { rawReadHooks.set(db, [...(rawReadHooks.get(db) ?? []), fn]) }
+export function beforeRawRead(db: Database, rel: string): void { for (const fn of rawReadHooks.get(db) ?? []) fn(rel) }
+
 export function fileEvent(db: Database, e: FileEventInput) {
   db.query('INSERT INTO file_events (turn_id, user_id, path, action, size, sha256, detail) VALUES (?,?,?,?,?,?,?)')
     .run(e.turnId, e.userId, e.path, e.action, e.size ?? null, e.sha256 ?? null, e.detail === undefined ? null : JSON.stringify(e.detail))

@@ -28,11 +28,18 @@
   time with a yield between; a file's kept versions are sealed in slices of about 25 ms with a yield between. **The
   window:** while such a run is between two files or slices, another request may read a file or a version of it that
   is not sealed yet (a Files download, a history download, a computer's sync); for a folder of 200 dashboards this was
-  about a second on a loaded test machine. Refusing those reads while a path waits was not done: it would touch every
-  raw read path (Files, history, shares, the folder sync) for a window that closes within the run. Scoped runs also
-  run while a whole-team run is between two files (they never wait for it). A whole-team row ('': an account, a group, a guest, a setting, the start) runs a file at a time and yields
+  about a second on a loaded test machine. A Files download and a history version's download of a `.tboard` that a
+  waiting row covers seal it first, all its slices at once (`beforeRawRead`), so a single file read by a person never
+  falls in the window (a file that cannot be sealed then is served as it is and logged; the run tries it again). Left
+  in the window: a computer's folder sync (it reads the team folder itself) and a share's link (a dashboard's share
+  only ever opens the viewer, which draws stand-ins, never the bytes). Scoped runs also run while a whole-team run is
+  between two files (they never wait for it). The 50 ms budget is checked between files, not inside one: a file's
+  first slice (and a sheet's pin checked by its content, `confirmPin`, which hashes the sheet synchronously, up to the
+  10 MB a bound sheet may have) can take longer once. A whole-team row ('': an account, a group, a guest, a setting, the start) runs a file at a time and yields
   between files, so it does not hold other requests up; its files are sealed within that run, not before the next
   request. A change only the triggers see (an account made) is picked up within one second (a poll of the table).
+- **Rule, cleanup:** a dashboard's recorded sheets and its mark go with its rows (purged, forgotten); a skipped file's
+  tries go when no run finds the path any more, so a new file there starts at none; the "logged once" set is bounded.
 - **Rule, links and tries in the database:** the sheet pins each dashboard's versions read (`artifact_reseal_links`)
   are recorded by the runs, so a run for a sheet's path finds its dashboards without reading any (also right after a
   start). A skipped file's tries (`artifact_reseal_tries`) outlive a restart, so a server that keeps restarting still
@@ -42,13 +49,17 @@
   A kick between two slots (a hook, another change) uses no slot. After the fifth slot the file is sealed closed. A file
   too large to be an artifact (over 2 MB) or not a regular file is final: logged once, never retried.
 - **Rule, a save:** a write of a `.tboard` (a save, an upload; not a move or a restore) does not change who reads it, so
-  its row is `file_only`: the file and its newest kept version are sealed, not the whole history (measured: a save of a
-  dashboard with 202 kept versions read 2 blobs, 16–33 ms with the save). Every change of readers still seals all.
+  its row is `file_only`: the file and the versions newer than the dashboard's mark (`artifact_reseal_marks`: every
+  version through it is sealed for its readers now) are sealed, however many writes came in between (a back-off, two
+  uploads), and their sheets recorded (measured: a save of a dashboard with 202 kept versions read 2 blobs, 16–33 ms
+  with the save). A run for its readers drops the mark when it starts and sets it, to the newest version it saw, only
+  when it ends well; no mark, or a skipped try still open: everything. A skipped file's row waits as a full one (a
+  write's row for it becomes one; none is lost to a write that came meanwhile). Every change of readers seals all.
 - **Rule, which:** the live dashboards in scope and the `.tboard` files there with no artifact row (a Files copy, a
   conflict copy, an upload, a copied folder), found in `artifact_reseal_files`: an index of every `.tboard` path, kept
   by triggers on `file_events` (a create, upload, update, restore or conflict of a `.tboard`; a folder's move moves its
-  paths), by a walk of each copied or restored folder (up to 2,000 entries in the copy's own step, so its run seals them
-  before the next request; the rest in chunks after) and a walk of the whole team folder at every start, in chunks (it
+  paths), by a walk of each copied or restored folder (up to 2,000 entries in the copy's own step, counted inside a folder
+  too, in one transaction, so its run seals them before the next request; the rest in chunks after) and a walk of the whole team folder at every start, in chunks (it
   finds files no event named: copied onto the disk, a partial restore, events the retention pruned). Walks yield every
   500 entries and go to the end: no cap. The extension is compared in any letter case (`.TBOARD`). No run
   walks folders or scans `file_events`. Their file and every kept version (`file_versions` blobs in
