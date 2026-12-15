@@ -47,7 +47,13 @@
   TeamFiles.content: the Files text editor, the guest app, the skill suggestion) does what a download does: sealed first
   when it waits, and bytes written outside artifact_doc come as their sealed copy, with that copy's hash (the access is
   the file's). Other readers of a team file's bytes for a person were checked: the HEIC, HWP and HTML previews and
-  thumbnails read their own kinds only (no `.tboard`); a chat's or a room's file is a copy, sealed when made; the
+  thumbnails read their own kinds only (no `.tboard`); a chat's or a room's file is a copy, sealed when made, except a project
+  room's file kept in its project folder, which is the team file itself: the AI's `room_file` reads it as `read` does
+  (sealed first, or "try again"; bytes written outside artifact_doc as their sealed copy); `copy_files` into the work
+  folder gives a dashboard as `read` gives it (a folder copy leaves out the ones that cannot be given now, as
+  `make_zip`); the file list's reader (file-list/prepare.ts) never reads a dashboard's content, only its name and date
+  (its description is shown to everyone who opens the list); a skill's history never keeps a dashboard's bytes and a
+  dashboard never goes into a skill folder or onto a skill card; the
   attachment thumbnail reads pictures only. The Files content search (team-files/content-search.ts; ripgrep leaves
   `.tboard` out itself, so it costs nothing of the result limit)
   never shows a `.tboard`'s lines, at any time: it reads the disk, where a file may wait for its seal or hold bytes
@@ -129,7 +135,9 @@
   removed after 7 days without use (checked at most once an hour, when a copy is made); it is made again when needed.
   A Files text-editor save of what was shown (the sealed copy, by its hash) saves over the file as an edit, not as a
   conflict copy: whoever edits it so writes the stand-ins over the bytes written outside artifact_doc, the same as a seal
-  in place (the sheet stays where the values come from). A copy that cannot be made then: a conflict copy, as for any
+  in place (the sheet stays where the values come from). Its race: a save whose sealed base was made from bytes that
+  another writer changed meanwhile, and whose new bytes seal to the same copy, saves over that change (it showed the
+  same stand-ins either way; the narrow window of one request). A copy that cannot be made then: a conflict copy, as for any
   other base that differs.
 - **Rule, how (H3):** all blobs are read and sealed first; then a journal row each (`artifact_reseal_journal`), the
   blobs written by a temp name and a rename, and in one transaction the hashes move (`file_versions`,
@@ -180,6 +188,12 @@
   - file versions the retention removed (`file_versions` pruned) before a run: their bytes are gone from the server
     but may still be in a synced folder's git history, which only learns of the blobs a run replaces;
   - copies outside the server: downloads, a computer's synced copy or its git clone, an export already downloaded;
+  - the dev environment's `box_shell`: it mounts the folders the person may read as they are on disk, so a dashboard
+    there that waits for its seal, or whose bytes were written outside artifact_doc, can be read raw by commands the
+    person runs. Hiding single files from a mount is not done cleanly (the mount is the folder); the reach is the
+    person's own readable files, the same files a run seals in place within its run;
+  - the admin's whole-team export zip (system/team-export-zip.ts): the owner's copy of every team file as it is on disk
+    (like a backup), for the owner alone;
   - server backups (`mycel-ctl` backups and restore points): they are whole copies of a moment, restored as a whole;
     sealing inside them would make a backup differ from what it backed up;
   - the dev environment's content store (devenv): its own copy of files for running code, not a Drive file or its

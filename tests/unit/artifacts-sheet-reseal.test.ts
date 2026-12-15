@@ -1195,6 +1195,28 @@ describe('the run itself', () => {
     await editable(id)
   })
 
+  test('in the trash with a new, other file at its path: sealing its v1 blob leaves its newest hash, so it comes back its own', async () => {
+    const dir = `users/${ids.alice}/Trash then new`
+    fs.mkdirSync(abs(dir), { recursive: true })
+    const id = await restoredToV1('Trash then new', dir)
+    const p = pathOf(id)
+    const newest = versionsOf(h.ctx.db, id).at(-1)!.sha256
+    const del = await alice.call('DELETE', `/api/files?path=${encodeURIComponent(p)}`)
+    // another file takes the path meanwhile
+    const o = h.ctx.files.writeBytes(tc(ids.alice), p, Buffer.from('{"something":"new"}'), new Map(), 'human')
+    expect(o.isError).toBeFalsy()
+    expect((await put(alice, dir, { add: [user(ids.bob)] })).status).toBe(200)
+    await flushReseal(h.ctx)
+    expect(versionsOf(h.ctx.db, id).at(-1)!.sha256).toBe(newest)
+    // the new file goes; the dashboard comes back to its path
+    await alice.call('DELETE', `/api/files?path=${encodeURIComponent(p)}`)
+    const back = await alice.try('POST', `/api/files/trash/${del.trashId}/restore?confirm=1`, {})
+    expect(back.status).toBe(200)
+    await flushReseal(h.ctx)
+    for (const b of rawBytes(pathOf(id))) for (const sec of SECRETS) expect(b).not.toContain(sec)
+    await editable(id)
+  })
+
   test('the same through the trash: sealed in the trash, restored, it opens and takes edits', async () => {
     const dir = `users/${ids.alice}/Restored trash`
     fs.mkdirSync(abs(dir), { recursive: true })

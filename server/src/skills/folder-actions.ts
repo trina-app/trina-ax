@@ -569,6 +569,8 @@ function into(ctx: AppContext, user: Principal, rules: RuleSet, a: FolderActionI
   let chars = 0
   for (const f of files) {
     if (INSTRUCTION.test(nameOf(f.path))) refuse(`'${f.path}' is an instruction file (CLAUDE.md, AGENTS.md, GEMINI.md); it is not put into a skill folder`, 'take it out of the folder first, or the user can do it in Drive')
+    // a sheet dashboard: never shown on the card nor kept in a skill (its bytes may hold a sheet's values: artifacts/sheet-reseal.ts)
+    if (f.path.toLowerCase().endsWith('.tboard')) refuse(`'${f.path}' is a sheet dashboard, which is not put into a skill folder`, 'take it out of the folder first, or the user can do it in Drive')
     if (!looksText(f.bytes)) refuse(`'${f.path}' is not a text file, and the AI does not put pictures, media or any other file that is not text into a skill folder: its content would not be on the card`, MEDIA_NEXT, 'fileMediaNext')
     const t = f.bytes.toString('utf8')
     // every word on the card: no character a person cannot see there (review MUST 1)

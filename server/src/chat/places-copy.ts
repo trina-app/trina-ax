@@ -27,7 +27,7 @@ import { chatFilePath, isReservedPlace, parsePlace, workPlacePath, type Place } 
 import type { McpContent } from '../turns'
 import type { ToolCtx, TurnFiles } from '../files/service'
 import { mayAttachChatFile, PLACE_WORDS, resolvePlace, type ResolveCtx } from '../files/places'
-import { openToRead } from '../files/store'
+import { isTboardPath, openToRead, sealedView, sealForToolRead, sealForToolReadUnder } from '../files/store'
 import { contentKind, fdReader, readVouchers, type ContentKind } from '../files/office-exit'
 import { officeRecalc, officeViewer } from '../files/office-view'
 import { OFFICE_WRITE_MAX, officeWorkerWrite } from '../files/extract'
@@ -35,7 +35,7 @@ import { DOCX_REVIEW_MODE, docxReviewLine, type DocxReview } from '../files/docx
 import { CHART_DATA_MODE, chartDataLine, newPictures, pictureChartLine, type ChartDataReview } from '../files/chart-data'
 import { CHART_PART } from '../files/office-xml'
 import { turnWriteLimits } from '../files/turn-write-limits'
-import { authorize } from '../policy/authorize'
+import { authorize, visiblePath } from '../policy/authorize'
 import { atLeast } from '../policy/access'
 import { Denied, ToolError } from '../policy/errors'
 import { hiddenEntry } from '../policy/names'
@@ -609,24 +609,36 @@ export function chatFileFor(exec: TurnExec, place: Extract<Place, { kind: 'chatF
 /** A team file or folder as a copy into the work folder reads it: every entry the person may read (a folder: links,
  * pipes and hard links are skipped by the writer; hidden and skills entries here), and the read scope's sources of it
  * (its folder, and each folder with its own rules under it the person may read: turn.ts sharedSources). */
-function teamSource(exec: TurnExec, p: string): { source: WorkSource; sources: ReadSource[] } | string {
+export function teamSource(exec: TurnExec, p: string): { source: WorkSource; sources: ReadSource[] } | string {
   const { rt } = exec
   const me = exec.livePrincipal()
   const rules = rt.files.rules()
   const rel = clean(p)
   if (inSkills(rel)) return SKILL_FILES_REFUSAL
-  const r = authorize(rt.files.fx, rules, me, rel, 'read')
+  let r = authorize(rt.files.fx, rules, me, rel, 'read')
   if (!r.exists || !r.st) return `'${rel}' was not found or you have no access`
   const sources = exec.sharedSources(COPY_FILES_TOOL, { paths: [r.rel], to_folder: 'chat:work/' }).filter((s) => s.type !== 'chat')
   if (r.st.isDirectory()) {
+    // the sheet dashboards in it that cannot be given as they are now (waiting for their seal, or written outside
+    // artifact_doc: artifacts/sheet-reseal.ts) are left out of the copy, as make_zip leaves them out
+    const preparing = new Set(sealForToolReadUnder(rt.db, r.rel, (q) => !!visiblePath(rt.files.fx, rules, me, q)))
     const include = (sub: string, kind: 'file' | 'folder') => {
       const parts = sub.split('/')
+      if (kind === 'file' && preparing.has(`${r.rel}/${sub}`)) return false
       if (parts.some((n, i) => hiddenEntry(n, r.segs.length + i))) return false
       const segs = [...r.segs, ...parts]
       if (inSkills(segs.join('/'))) return false
       return kind === 'folder' ? rules.canList(me, segs) || atLeast(rules.access(me, segs), 'read') : atLeast(rules.access(me, segs), 'read')
     }
     return { source: { kind: 'folder', abs: r.abs, include }, sources }
+  }
+  // a sheet dashboard: sealed first (or "try again"), and bytes written outside artifact_doc as their sealed copy
+  if (isTboardPath(r.rel)) {
+    try { sealForToolRead(rt.db, r.rel) } catch (e) { if (e instanceof ToolError) return e.message; throw e }
+    r = authorize(rt.files.fx, rules, me, rel, 'read')
+    if (!r.exists || !r.st) return `'${rel}' was not found or you have no access`
+    const v = sealedView(rt.db, r.rel)
+    if (v) return { source: { kind: 'file', abs: v.abs, seen: v.st }, sources }
   }
   return { source: { kind: 'file', abs: r.abs, seen: r.st }, sources }
 }

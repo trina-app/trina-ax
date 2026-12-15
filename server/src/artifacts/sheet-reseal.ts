@@ -366,7 +366,11 @@ function applyHash(ctx: AppContext, docId: string | null, fvId: string | null, o
   // somewhere (a restore of that blob gives the artifact back its own). The file still those bytes, or not there (in
   // the trash): the newest names the file and stays.
   const newestSha = fvId ? (ctx.db.query('SELECT sha256 FROM artifact_doc_versions WHERE doc_id = ? ORDER BY version DESC LIMIT 1').get(docId) as { sha256: string } | null)?.sha256 : null
-  const fileNow = fvId && rel && newestSha === oldSha ? fileShaOf(ctx, rel) : null
+  // (only while the artifact is live at that path: a dashboard in the trash whose path another, new file took keeps its
+  // newest hash, so it is its own again when it comes back; a live artifact's file at its path is its file, a Files
+  // save over it included, whatever inode that save made)
+  const live = fvId && rel && newestSha === oldSha ? !!ctx.db.query("SELECT 1 FROM artifact_docs WHERE id = ? AND state = 'live' AND path = ?").get(docId, rel) : false
+  const fileNow = live ? fileShaOf(ctx, rel!) : null
   if (fileNow !== null && fileNow !== oldSha) {
     ctx.db.query('UPDATE artifact_doc_versions SET sha256 = ?, size = ? WHERE doc_id = ? AND sha256 = ?').run(newSha, size, docId, oldSha)
     return
