@@ -156,6 +156,27 @@ describe('2. cells to a slot', () => {
     expect(real.items.some((it) => it.t === 'chart' && it.draw.some((d) => d.t === 'line'))).toBe(true)
   })
 
+  test('the hidden mark is the server\'s: a sent one is stripped, a stand-in carries it', async () => {
+    const c = standIn(trend, { type: 'line' }) as { hidden?: boolean }
+    expect(c.hidden).toBe(true)
+    // a chart that merely looks like a stand-in is drawn as a chart
+    const look = { type: 'line' as const, labels: ['—'], series: [{ name: '—', values: [0] }] }
+    expect(layoutBoard({ tiles: [{ layout: 'trend', w: 2, slots: { title: 'T', chart: look } }] }).slides[0]!.items.some((it) => it.t === 'chart' && it.draw.some((d) => d.t === 'line'))).toBe(true)
+    const { validateArtifact } = await import('../../server/src/artifacts/validate')
+    const sent = { tiles: [{ layout: 'trend', w: 2, slots: { title: 'T', chart: { type: 'line', labels: ['a', 'b'], series: [{ name: 'S', values: [1, 2] }], hidden: true } } }] }
+    const v = await validateArtifact(B1, sent, { canRead: () => false })
+    expect(v.ok).toBe(true)
+    expect(JSON.stringify(v.ok ? v.content : null)).not.toContain('hidden')
+  })
+
+  test('shiftDown moves every kind of item (a path\'s points, a table\'s cells)', async () => {
+    const { shiftDown } = await import('../../server/src/artifacts/templates/b1')
+    expect(shiftDown({ t: 'path', d: 'M 1 2 L 3 4 C 5 6 7 8 9 10 V 11 H 12 Z' }, 100)).toEqual({ t: 'path', d: 'M 1 102 L 3 104 C 5 106 7 108 9 110 V 111 H 12 Z' })
+    const tbl = shiftDown({ t: 'table', x: 0, y: 10, cols: [10], rows: [10], cells: [[{ x: 0, y: 10, w: 10, h: 10, text: null }]], rule: { color: '#000000', width: 1 }, header: true, role: 'table' }, 5)
+    expect(tbl).toMatchObject({ y: 15, cells: [[{ y: 15 }]] })
+    expect(shiftDown({ t: 'line', x1: 0, y1: 1, x2: 0, y2: 2, color: '#000000', width: 1 }, 5)).toMatchObject({ y1: 6, y2: 7 })
+  })
+
   test('rows taller than the grid grow the page; the footer rule never runs through a tile', () => {
     const tall: DashboardContent = { tiles: [
       { layout: 'kpi', w: 1, slots: { stat: { label: 'A', value: 1 } } },

@@ -9,44 +9,87 @@
   [20261215-0302-sheet-dashboard-reseal](../AGENTS/plan/20261215-0302-sheet-dashboard-reseal.md))
 
 - **Ask:** the raw `.tboard` and its file history never hold a sheet value that someone who can read them could not
-  open, also after the dashboard is moved or shared, or the sheet's readers narrow. The owner closed the accepted
-  trade-off.
-- **Rule, when:** one run soon after (300 ms, coalesced) any change that may widen who reads a dashboard or narrow who
-  opens a sheet: a file event of a move or rename (a dashboard, a sheet, or a folder holding either) and of a trash
-  restore, and every share or access change (files/shares.ts `onSharesChanged`, called from `changedSoon`: a file
-  share made, widened, narrowed, stopped or resumed, a folder share made or resumed at any level above, a share row
-  moved, trashed, restored or dead, a folder-rule or group change). A run looks at every live dashboard: a team has
-  few, and a version blob known (by its hash) to hold no binding is never read again.
-- **Rule, what:** the file and every kept file version of it (`file_versions` of its path with a blob in
-  `.system/history/`) that hold a binding are sealed with `hideNarrower` against where the dashboard is now and who it
-  is shared with now: a slot it hides becomes its stand-in (the KPI's own label and unit, a dash; the chart's type and
-  title; the table's caption), everything else stays as it was. A blob is written only when its bytes change, so a
-  second run writes nothing (idempotent).
-- **Rule, how (the smallest safe design):** in place, not as new versions. The file is written over without a history
-  row (the sealed bytes are the same version, less what must not be kept); each version's blob is written over at its
-  own place. In one transaction the hashes follow: `file_versions.sha256` and `size`, `artifact_doc_versions.sha256`
-  and `size` (each version still opens by its hash; the "changed outside" check still holds), the artifact's pin
-  (`artifact_docs` inode). The dashboard's own share is re-pinned to the rewritten file (`FileShares.rewritten`), so
-  its link keeps working. Version numbers, authors, times, requests and comments are unchanged. Rejected: deleting the
-  history (loses the dashboard's own words and layout) and adding sealed copies as new versions (the old blobs would
-  still be there).
-- **Rule, no side effects:** like `folderReaders`, a run only looks at shares: no audit row, no notice, no file event,
-  no share made, paused, ended or changed. Tests compare all of those before and after.
-- **Rule, failing closed:** an error deciding a version's readers (hideNarrower throwing) seals every bound slot of
-  that version (`standInAll`). A blob that cannot be read or is not an artifact is left alone (not written by
-  artifact_doc). A save that races a run is refused as stale by its own check, never lost.
-- **Rule, the values come back:** whoever can open the sheet sees it fresh on open (unchanged), and their next save
-  keeps the values in the new version where all the dashboard's readers open the sheet then. The sealed older versions
-  stay sealed.
-- **Left out:** copies outside the server (a download, a synced copy made before the change), a conflict copy, and the
-  trash's copy of a trashed dashboard (sealed when it is restored; a trashed file is read by nobody).
-- **Also in this change:** a hidden chart (its stand-in) is an empty box with a dash, not a 0–1 axis with a flat line
-  (templates/chart.ts, the page, the phone page and the PDF); a board whose rows outgrow the 16:9 grid grows its page
-  and puts the footer under the rows (it was cut at the bottom, and the footer's rule at y 988 ran through a table
-  row).
-- **Tests:** tests/unit/artifacts-sheet-reseal.test.ts: a move to a wider folder, a move into a shared folder of
-  one's own, a file share made, a file share widened, a folder share resumed, a folder share up the tree, a trash
-  restore, the sheet moved somewhere narrower; for each, the file and every kept version hold no hidden value and
-  every version still opens; idempotent; no audit, notice, event or share change; an error fails closed; the values
-  come back; a dashboard without bindings is never rewritten.
-- **Version impact:** patch (it fixes how an unreleased feature keeps a sheet's values and how its page is drawn).
+  open, also after the dashboard is moved, copied or shared, someone joins, or the sheet's readers narrow.
+- **Rule, what waits (durable):** migration 380 adds `artifact_reseal_dirty`. SQLite triggers write a row in the same
+  transaction as every change of who reads what: an account made, switched on or off, made a guest, given a role or
+  deleted (`users`), a group's people (`group_members`), a guest's place (`guests`), a folder rule (`folder_rules`; a
+  project's people are folder rules), a folder moved or made limited (`folders`), a share made, moved, paused, resumed,
+  trashed or dead (`file_shares`), its grants and stops, and the team's folder-access model and sharing switch
+  (`settings`). No code path can be missed (an invite accepted, a Google join, an admin's new account, a reactivation),
+  and nothing waiting is lost when the server stops. A row's scope is a path (the dashboards at or under it, and those
+  bound to a sheet at or under it) or '' (all). A move, a trash restore, a folder made and every write of a `.tboard`
+  (a save, a copy, an upload) add their paths from the file events.
+- **Rule, when:** at once after the change where a hook sees it (the file events, `onSharesChanged`, `onAccessChange`):
+  a microtask, so it runs when the change's step has returned and before any other request or the content-free
+  `file_shares_changed` notice; a change only the triggers see (an account made) within one second (a poll of the
+  table); everything once at start. A run of up to 20 files is synchronous; a longer one yields between files. A failed
+  file is put back and tried again after 1 s, 5 s, 30 s, 2 min and 10 min.
+- **Rule, which:** the live dashboards in scope and the `.tboard` files there with no artifact row (a Files copy, a
+  conflict copy, an upload, a copied folder: walked, at most 5,000 entries a scope; at start, every `.tboard` path the
+  file events know). Their file and every kept version (`file_versions` blobs in `.system/history/`).
+- **Rule, what:** each blob that holds a binding is sealed with `hideNarrower` against where the file is now and who
+  it is shared with now: a slot it hides becomes its stand-in (the KPI's own label and unit, a dash; a label taken from
+  the sheet a dash too; the chart's type and title, marked `hidden`; the table's caption), everything else stays. A
+  blob is written only when its bytes change: a second run writes nothing.
+- **Rule, never on a guess (B2):** before deciding, every pin a version reads is checked as `open()` checks it
+  (`FileShares.confirmPin`): a pin a rename left "needs its hash" is hashed, re-pinned when it is the same file, made
+  dead when it is not (what the next open would do). A pin that cannot be checked now skips the file (tried again).
+- **Rule, never adopt (B3):** the newest file is sealed only while it is the artifact's own: pinned to it (`samePin`)
+  and holding the newest version's bytes. A file changed or replaced outside the app is left as it is (the app refuses
+  to open it as the artifact anyway) and its pins are not moved. The dashboard's own share is re-pinned after a rewrite
+  only when, before it, it was that file (`stillPinned`: pin `same`, or its stored hash is the content there).
+- **Rule, how (H3):** all blobs are read and sealed first; then a journal row each (`artifact_reseal_journal`), the
+  blobs written by a temp name and a rename, and in one transaction the hashes move (`file_versions`,
+  `artifact_doc_versions`, the artifact's pin) and the journal rows go. A run that stopped in between is finished from
+  the journal at the next run (the blob's bytes say which hash is right); a version row whose hash is not its blob's is
+  repaired from the blob. Versions keep their numbers, authors, times, requests and comments. Rejected: deleting the
+  history (loses the dashboard's own words) and sealed copies as new versions (the old blobs would stay).
+- **Rule, quiet:** no audit row, no notice, no file event; a share is changed only as any `open()` changes it (a pin
+  re-pinned or made dead, above). Tests compare the audit log, notices, file events, share rows, grants and pauses.
+- **Rule, failing (M2):** a reader error (an unreadable blob, a pin that cannot be checked, `hideNarrower` throwing) skips
+  the file and tries again; after the fifth try every bound slot of it is sealed (closed). A history blob that is not
+  JSON but names a binding leaves the history (row and blob). A template this server does not have: every bound tile's
+  values become stand-ins.
+- **Rule, a switched-off or deleted person (M3):** their personal files are read as their folder (the rules give
+  `users/<id>/` to that id whatever its account), so they are sealed too.
+- **Rule, the folder sync (H1):** the git history of a synced folder (`.system/git/<id>.git`) held the old bytes. Each
+  sealed file adds a `sealed` item with the replaced blobs' ids to `sync_roots.purge_due`; the nightly rewrite drops
+  exactly those blobs at every path (unless the team folder still holds them) and restores leave them out from now on.
+  Unlike `deleted`, the path stays in every list and send. Until the night the blobs are still in the repository, and
+  computers that already fetched them keep them (outside the server).
+- **Rule, a save that races a run:** the run is synchronous from its read to its last write, so no save interleaves
+  with it. A save that read the dashboard before a run and writes after it goes through (the version number did not
+  change): its content was sealed at the save for the place then, and its write is a `.tboard` update that starts
+  another run, which seals it for the readers now. (The earlier text said such a save was refused as stale: wrong.)
+- **Rule, the values come back:** whoever can open the sheet sees it fresh on open, and their next save keeps the values
+  in the new version where all the dashboard's readers open the sheet then. Sealed older versions stay sealed.
+- **Checked, nothing to do (L2):** chat and room references to a team file (`team_file_refs`, `room_file_refs`) follow
+  by path (a file saved in place keeps its path even with a new inode: uploads/ref-follow.ts) and show the file as it
+  is now, sealed.
+- **Left out:**
+  - copies outside the server: downloads, a computer's synced copy or its git clone, an export already downloaded;
+  - server backups (`mycel-ctl` backups and restore points): they are whole copies of a moment, restored as a whole;
+    sealing inside them would make a backup differ from what it backed up;
+  - the dev environment's content store (devenv): its own copy of files for running code, not a Drive file or its
+    history; it is outside what this change rewrites;
+  - the trash's own copy of a trashed file: read by nobody; sealed when it is restored;
+  - a `.tboard` under `.system/` (no person reads it there).
+- **Also in this change:** a hidden chart (its stand-in, marked `hidden` by the server; the mark is stripped from what
+  the AI or a person sends) is an empty box with a dash, not a 0–1 axis with a flat line (templates/chart.ts, the page,
+  the phone page and the PDF); a board whose rows outgrow the 16:9 grid grows its page and puts the footer under the
+  rows (it was cut at the bottom, and the footer's rule at y 988 ran through a table row); `shiftDown` moves every item
+  kind.
+- **Tests:** tests/unit/artifacts-sheet-reseal.test.ts (canaries in a table cell, a KPI's number and a KPI label taken
+  from the sheet): a move to a wider folder, a move into a shared folder of one's own, a file share made (its pin stays
+  `same`; a grantee's older version and the Files history download hold nothing), widened, a folder share resumed, a
+  folder share up the tree, a trash restore, the sheet moved somewhere narrower, a group's people, a folder rule, a
+  project member added (and its sync history's purge item), a guest who joins a project, a member who joins the team
+  (the poll), a switched-off person's dashboard; for each, the file and every kept version hold no hidden value, every
+  `file_versions` hash is its blob's, every version opens. Also: a same-readers rename of the sheet keeps the values; a
+  file replaced outside the app is not rewritten and its pins not moved; a Files copy is sealed; quiet; idempotent; a
+  stop between the writes and the hashes is finished; an unreadable blob is retried and a broken one leaves the
+  history; a reader error is retried, then sealed closed; the values come back; an unbound dashboard is never
+  rewritten. tests/unit/artifacts-sheet-bind.test.ts: the hidden mark, the empty chart box, the growing page,
+  `shiftDown`.
+- **Version impact:** patch (it fixes how an unreleased feature keeps a sheet's values and how its page is drawn; the
+  migration is additive, reader 1).

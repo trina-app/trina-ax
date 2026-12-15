@@ -15,7 +15,7 @@ import { flushReseal, resealAll, resealPending, resealTries, resetResealMemo, RE
 import { registerBuiltInTemplates } from '../../server/src/artifacts/templates'
 import { fileSharesOf, newLinkId } from '../../server/src/files/shares'
 import { TurnFiles } from '../../server/src/files/service'
-import { purgeOids, purgeTest, type PurgeItem } from '../../server/src/sync/purge-due'
+import { gitBlobOid, parsePurge, purgeOids, purgeTest, type PurgeItem } from '../../server/src/sync/purge-due'
 import type { DashboardContent } from '../../server/src/artifacts/model'
 import { addMember, harness, withOwner, type Client, type Harness } from './a-lib'
 import { addGuest } from './guest-lib'
@@ -263,10 +263,16 @@ describe('each trigger seals the file and every version', () => {
     const p1 = await alice.call('POST', '/api/projects', { name: 'Reseal one', scope: 'team', participants: [user(ids.carl)] })
     const id = await board('Project board', { file: 'shared/fin/Pay.csv', to: p1.folderPath })
     holdsValues(id)
+    // the project's folder is synced to computers: its history must drop the bytes the file held (at night)
+    h.ctx.db.query("INSERT INTO sync_roots (id, kind, project_id, created_at) VALUES ('root-reseal', 'project', ?, ?)").run(p1.id, new Date().toISOString())
+    const held = rawBytes(pathOf(id)).map((b) => gitBlobOid(Buffer.from(b, 'utf8')))
     const acc = await alice.call('GET', `/api/projects/${p1.id}/access`)
     await alice.call('PUT', `/api/projects/${p1.id}/participants`, { participants: [user(ids.carl), user(ids.bob)], expectedHash: acc.rulesHash ?? acc.hash })
     await runQuietly()
     sealed(id)
+    const due = parsePurge((h.ctx.db.query("SELECT purge_due FROM sync_roots WHERE id = 'root-reseal'").get() as { purge_due: string | null }).purge_due)
+    expect(due.every((i) => i.why === 'sealed')).toBe(true)
+    expect(due.flatMap((i) => i.oids ?? []).sort()).toEqual([...new Set(held)].sort())
 
     const p2 = await alice.call('POST', '/api/projects', { name: 'Reseal two', scope: 'team', participants: [user(ids.carl)] })
     const id2 = await board('Guest board', { file: 'shared/fin/Pay.csv', to: p2.folderPath })

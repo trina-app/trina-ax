@@ -7,7 +7,7 @@
 // folder above it), someone may join the team or a group, a folder rule may change, or the sheet's own readers may
 // narrow. Every page of the app shows stand-ins then; here the raw bytes follow:
 //
-//   What waits  artifact_reseal_dirty (migration 713): its triggers write a row in the same transaction as every change
+//   What waits  artifact_reseal_dirty (migration 380): its triggers write a row in the same transaction as every change
 //               of who reads what (accounts, groups, guests, folder rules, folders, shares and their grants, the team's
 //               sharing switch), so nothing is missed and nothing waiting is lost when the server stops. A move, a
 //               trash restore and a write of a .tboard add their paths here (onFileEvent).

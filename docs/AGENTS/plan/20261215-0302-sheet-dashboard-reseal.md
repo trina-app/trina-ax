@@ -54,9 +54,9 @@ copy of a trashed dashboard (it is sealed when it comes back).
 ## Risks
 
 - Rewriting history bytes changes their hashes: artifact_doc_versions and file_versions are updated together in one
-  transaction so a version still opens by its hash.
-- A concurrent save between the reseal's read and write: the save sees `stale` (its own check), never lost data.
-- No migration.
+  transaction so a version still opens by its hash (a journal finishes a run that stopped in between).
+- A save racing a run goes through; its write starts another run.
+- Migration 380 (component C's next number on dev): two tables and triggers, additive, reader 1.
 
 ## Tests
 
@@ -71,3 +71,8 @@ share re-pinned through `FileShares.rewritten`. The clipped page and the table s
 board's 16:9 grid ran past the page, and the footer's rule (y 988) ran through the table row under them. The board now
 grows its page and puts the footer under the rows (static page and PDF). A hidden chart is an empty box with a dash.
 Tests: `tests/unit/artifacts-sheet-reseal.test.ts` (12) and two in `tests/unit/artifacts-sheet-bind.test.ts`.
+
+After the security review of #1509: durable triggers (migration 380) and a poll, pins checked before deciding, no
+adopting of files replaced outside the app, a journal, `.tboard` files without an artifact row, the folder sync's
+history ('sealed' purge items), retries with a closed fallback, scoped runs; the decision file lists each and what is
+left out. `tests/unit/artifacts-sheet-reseal.test.ts` now has 24 tests.
