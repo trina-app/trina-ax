@@ -45,6 +45,7 @@ import { buildTypst, type TypstDoc } from './engine/typst'
 import type { BrandTokens } from './engine/template'
 import type { ArtifactKind, ArtifactTemplate, SlidesContent } from './model'
 import { fileTitle, versionKept, versionsOf, docRow, type Opened } from './store'
+import { hideNarrower } from './sheet-bind'
 import { resolveBrand, tokensOf } from './project-brand'
 
 /** Bumped when an exporter draws differently: every kept file is built again. */
@@ -174,10 +175,13 @@ export function framePictures(out: Rendered, read: (src: string) => Uint8Array |
  * may use it (pictureView). Its file under the cache, and the views to build with. */
 function planOf(ctx: AppContext, user: Principal, t: ArtifactTemplate, op: Opened, format: ArtifactDocExport, lang: Locale) {
   const views = new Map(contentPictures(op.file.content).map((s) => [s, pictureView(ctx, user, s)] as const))
+  // a dashboard bound to a sheet: its saved values hidden where its readers now are wider than the sheet's
+  // (sheet-bind.ts hideNarrower); which tiles are hidden is part of what the file depends on
+  const hid = op.file.kind === 'dashboard' ? hideNarrower(ctx, t, op.file.content, op.doc.path) : null
   // the brand of where the file is now (project-brand.ts): a changed kit, or a move to another project, builds again
   const brand = resolveBrand(ctx, op.doc.path)
-  const key = sha(JSON.stringify([EXPORT_REV, format, sha(op.raw), `${t.id}@${t.version}`, lang, [...views].map(([s, v]) => [s, v?.id ?? null]), brand.key])).slice(0, 40)
-  return { file: path.join(exportsRoot(ctx), op.doc.id, `${op.version}-${key}.${EXT[format]}`), views, tokens: tokensOf(brand) }
+  const key = sha(JSON.stringify([EXPORT_REV, format, sha(op.raw), `${t.id}@${t.version}`, lang, [...views].map(([s, v]) => [s, v?.id ?? null]), [...(hid?.hidden ?? [])].sort((a, b) => a - b), brand.key])).slice(0, 40)
+  return { file: path.join(exportsRoot(ctx), op.doc.id, `${op.version}-${key}.${EXT[format]}`), views, content: hid ? hid.content : op.file.content, tokens: tokensOf(brand) }
 }
 
 // ── limits ─────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -330,7 +334,7 @@ export async function exportArtifactDoc(ctx: AppContext, user: Principal, opened
     const created = versionsOf(ctx.db, again.doc.id).find((v) => v.version === again.version)?.created_at ?? again.doc.created_at
     const read = pictureReader(plan.views, { webp: format !== 'pptx' })
     // the renderers see the content without the paths of pictures the requester may not use (maskContentPictures)
-    const shown: Opened = { ...again, file: { ...again.file, content: maskContentPictures(again.file.content, plan.views) } }
+    const shown: Opened = { ...again, file: { ...again.file, content: maskContentPictures(plan.content, plan.views) } }
     let bytes: Uint8Array
     try { bytes = await builder(t, format)({ ctx, opened: shown, template: t, ...(plan.tokens ? { tokens: plan.tokens } : {}), read, lang: o.lang, created, signal: o.signal }) } catch (e) { throw queueError(e) }
     fs.mkdirSync(path.dirname(plan.file), { recursive: true, mode: 0o700 })

@@ -14,6 +14,7 @@ import { docxExtraText, pptxExtraText, quoteLines, SECTION_MARK, xlsxChartsText,
 import { DOCX_COMMENT_MODE, docxCommentRequest } from './docx-comment'
 import { DOCX_REVIEW_MODE, docxReviewRequest } from './docx-review'
 import { CHART_DATA_MODE, chartDataRequest } from './chart-data'
+import { SHEET_RANGE_MODE, sheetRangeRequest } from './sheet-range'
 import { hwpxWriteRequest } from './hwpx-write'
 import { hwpxEditRequest, hwpxVerifyRequest } from './hwpx-edit'
 import { hwpEditRequest, hwpVerifyRequest } from './hwp-edit'
@@ -323,6 +324,8 @@ WRITE_MODES.add(XLSX_VALUES_MODE)
 WRITE_MODES.add(DOCX_REVIEW_MODE)
 // a deck or Word file leaving the work folder: whether each chart keeps its data sheet (chart-data.ts), JSON out
 WRITE_MODES.add(CHART_DATA_MODE)
+// a dashboard bound to a sheet (artifacts/sheet-bind.ts): the cells of a few ranges of one spreadsheet, JSON out
+WRITE_MODES.add(SHEET_RANGE_MODE)
 
 /** Text of one file of a WORKER_EXT format (or an EXTRA_MODES mode); ToolError for a file it cannot or will not read.
  * `ask`: one sheet and range of a spreadsheet (read's `sheet` / `range`). */
@@ -355,6 +358,7 @@ export function officeWrite(mode: string, input: Uint8Array): Uint8Array | Promi
   if (mode === XLSX_VALUES_MODE) return xlsxValuesRequest(input)
   if (mode === DOCX_REVIEW_MODE) return docxReviewRequest(input)
   if (mode === CHART_DATA_MODE) return chartDataRequest(input)
+  if (mode === SHEET_RANGE_MODE) return sheetRangeRequest(input)
   if (mode === HWPX_WRITE_MODE) return hwpxWriteRequest(input)
   if (mode === HWPX_EDIT_MODE) return hwpxEditRequest(input)
   if (mode === HWPX_VERIFY_MODE) return hwpxVerifyRequest(input)

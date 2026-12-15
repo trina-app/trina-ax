@@ -149,12 +149,15 @@ export interface CreateInput {
   template: ArtifactTemplate; title: string; content: ArtifactContent; chatId: string | null; place?: string; request?: string
   /** a copy keeps its source's (http.ts copyArtifactDoc) */ confidential?: boolean
   /** a chat page saved to Drive (artifacts/chat-page.ts): `<chat id>/<key>` */ sourceArtifact?: string
+  /** the content as it may be kept at `rel`, the new file's path (a dashboard bound to a sheet: sheet-bind.ts
+   * hideNarrower, once the place is known) */ seal?: (rel: string) => ArtifactContent
 }
 /** A new artifact: its file (version 1) and its rows. */
 export async function createDoc(ctx: AppContext, c: ToolCtx, o: CreateInput): Promise<{ doc: DocRow; version: VersionRow }> {
   const folder = await placeFolder(ctx, c, o.chatId, o.place)
   const rel = freeName(ctx, c, folder, o.title, KIND_EXT[o.template.kind])
-  const file: ArtifactFile = { format: ARTIFACT_FORMAT, kind: o.template.kind, template: { id: o.template.id, version: o.template.version }, brandKit: null, title: codePoints(o.title.toWellFormed().replace(NAME_JUNK, ' ').replace(/\s+/g, ' ').trim(), 120).trim() || fileTitle(o.title), content: o.content }
+  const content = o.seal ? o.seal(rel) : o.content
+  const file: ArtifactFile = { format: ARTIFACT_FORMAT, kind: o.template.kind, template: { id: o.template.id, version: o.template.version }, brandKit: null, title: codePoints(o.title.toWellFormed().replace(NAME_JUNK, ' ').replace(/\s+/g, ' ').trim(), 120).trim() || fileTitle(o.title), content }
   const data = fileBytes(file)
   const w = writeFile(ctx, c, rel, data, null)
   const id = newDocId(), at = now()

@@ -40,7 +40,7 @@ import { newId } from '../db'
 import { onFileEvent } from './store'
 import { FILE_SHARE_TEXT } from './share-text'
 import { folderMadeAt, folderReadersLost, folderRowsLanded, folderSharesOf } from './folder-shares'
-import { folderGranteesUnder, shareGrantees } from './share-readers'
+import { folderGranteesUnder, shareAbove, shareGrantees } from './share-readers'
 import { saveUndo, undosClosed } from './share-undo'
 import { registerAccountCleanup } from '../auth/account-removal'
 import { onAccessChange } from '../admin/folders'
@@ -500,6 +500,20 @@ export class FileShares {
       checkRegular(r.abs)
       return r
     } catch { return null }
+  }
+
+  /** Is the live file row `id` still its file, as far as open() would see without opening it: a regular, singly linked
+   * file at its path ('no': none, a folder, a link, a hard-linked file, a row not live) whose pin is the same by its
+   * identity ('same'), or would need its hash checked ('unsure'; pinState 'dead' is 'no'). Reads nothing of the file and
+   * changes no row: asked for every viewer of a dashboard bound to it (artifacts/sheet-bind.ts hideNarrower), who must
+   * never be the one whose page makes a pin dead. */
+  pinCheck(id: string): 'same' | 'unsure' | 'no' {
+    const s = this.row(id)
+    if (!s || s.state !== 'live' || s.kind !== 'file') return 'no'
+    const r = this.resolve(s.path, this.rules())
+    if (!r) return 'no'
+    const p = pinState(s, r.st!)
+    return p === 'same' ? 'same' : p === 'needs_hash' ? 'unsure' : 'no'
   }
 
   /** The row is this file again: what is at the path now (the same file, written by the app). */
@@ -975,6 +989,24 @@ export class FileShares {
     if (by === 'rules') return { kind: 'open', share: s, abs: r.abs, st: r.st!, name, size: r.st!.size, by: s.owner_id === me.id ? 'owner' : 'rules' }
     if (by === 'grant') return { kind: 'open', share: s, abs: r.abs, st: r.st!, name, size: r.st!.size, by: 'grant' }
     return { kind: 'no_access', share: s }
+  }
+  /** open(), and besides it a live, unpaused folder share at or above the file that lets `userId` in
+   * (FolderShares.openChild: its own checks, the folder's pin), for the very file this row is pinned to (the same
+   * pin check as open; the child must be that file, inode and device). A dashboard bound to a sheet
+   * (artifacts/sheet-bind.ts) reads through it, so who may open the sheet there is who may open it in Files. */
+  openPinned(userId: string, id: string): OpenResult {
+    const o = this.open(userId, id)
+    if (o.kind !== 'no_access' || !o.share || o.share.kind !== 'file') return o
+    const s = this.row(id)
+    if (!s || s.state !== 'live' || s.kind !== 'file') return o
+    const r = this.resolve(s.path, this.rules())
+    if (!r || pinState(s, r.st!) !== 'same') return o
+    const above = shareAbove(this.db, r.segs)
+    const row = above ? this.row(above) : null
+    if (!row) return o
+    const f = folderSharesOf(this.ctx).openChild(userId, row.id, r.segs.slice(segsOf(row.path).length).join('/'))
+    if (f.kind !== 'open' || f.child.rel !== r.rel || !f.st.isFile() || f.st.ino !== r.st!.ino || f.st.dev !== r.st!.dev) return o
+    return { kind: 'open', share: s, abs: f.child.abs, st: f.st, name: baseName(r.rel), size: f.st.size, by: 'grant' }
   }
   /** An edit grant (migration 372) reaching `userId` on a live file share that still counts: the same file, its owner
    * still editing it, never a guest (artifacts/store.ts grantOf). Whether they read the file is asked separately. */

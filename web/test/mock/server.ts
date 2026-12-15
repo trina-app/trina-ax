@@ -74,6 +74,7 @@ import { z } from 'zod'
 import type { DriveShare as MockDriveShare, DriveShareFolder as MockDriveFolder } from '@mycel/shared/api'
 import type { LocalSpeechTool } from '@mycel/shared/api'
 import type { Effort } from '@mycel/shared/api'
+import type { ArtifactDocBoundData } from '@mycel/shared/api'
 import type { AdminTeamTemplate } from '@mycel/shared/api'
 import type { ReplyQuote } from '@mycel/shared/api'
 import { cleanRecommended } from '@mycel/shared/api'
@@ -275,7 +276,7 @@ const MOCK_BRAND_VARS = { '--brand': '#1f6feb', '--brand-2': '#f2b705', '--font'
 /** a free-form page as the AI writes one (/tpage): Tailwind and the brand's base colour, run only in the sandbox */
 const MOCK_FREE_PAGE = 'import { useState } from "react"\nexport default function App() {\n  const [n, setN] = useState(3)\n  return (\n    <div className="min-h-screen bg-slate-50 p-8">\n      <h1 className="text-2xl font-bold" style={{ color: "var(--brand)" }}>대출 이자 계산기</h1>\n      <p className="mt-2 text-slate-600">기간을 바꾸면 월 이자가 바로 바뀌어요.</p>\n      <div className="mt-6 flex items-center gap-3">\n        <button className="rounded-lg bg-slate-900 px-3 py-2 text-white" onClick={() => setN(Math.max(1, n - 1))}>-</button>\n        <span className="text-lg tabular-nums">{n}년</span>\n        <button className="rounded-lg bg-slate-900 px-3 py-2 text-white" onClick={() => setN(n + 1)}>+</button>\n      </div>\n      <p className="mt-6 text-4xl font-semibold tabular-nums" data-testid="free-result">{(1200 / (n * 12)).toFixed(1)}만 원 / 월</p>\n    </div>\n  )\n}\n'
 interface MockArtifactComment { id: string; version: number; page: number | null; slot: string | null; slotLabel: string | null; authorId: string; body: string; mentions: string[]; resolved: { by: string; at: string } | null; editId: string | null; createdAt: string }
-interface MockArtifactDoc { /** POST /__test/artifact-doc-hold-over: its holds' 15 minutes are over (hold answers held: false) */ holdOver?: boolean; /** people typing in the edit mode now (server/src/artifacts/edit-session.ts holds): user → until (ms) */ holds?: Map<string, number>; id: string; chatId: string; userId: string; title: string; path: string; createdAt: string; versions: MockArtifactDocVersion[]; /** comments (server/src/artifacts/comments.ts) */ comments?: MockArtifactComment[]; /** the request box's AI edits (server/src/artifacts/edit-session.ts) */ edits?: MockArtifactEdit[]; kind?: 'slides' | 'document' | 'dashboard' | 'page'; /** a chat page saved to Drive (Drive에 저장): `<chat id>/<key>` */ sourceArtifact?: string; /** POST /__test/artifact-doc: the first page's thumbnail (GET /api/files/thumb); none: 503 no_preview */ thumb?: Uint8Array; /** made in a confidential chat: never reaches a folder share (server/src/files/folder-shares.ts openChild) */ confidential?: boolean; /** pages drawn by the server's own renderer (POST /__test/artifact-doc `pages`): 'scroll' for a document or dashboard */ layout?: 'fit' | 'scroll' }
+interface MockArtifactDoc { /** POST /__test/artifact-doc-hold-over: its holds' 15 minutes are over (hold answers held: false) */ holdOver?: boolean; /** people typing in the edit mode now (server/src/artifacts/edit-session.ts holds): user → until (ms) */ holds?: Map<string, number>; id: string; chatId: string; userId: string; title: string; path: string; createdAt: string; versions: MockArtifactDocVersion[]; /** comments (server/src/artifacts/comments.ts) */ comments?: MockArtifactComment[]; /** the request box's AI edits (server/src/artifacts/edit-session.ts) */ edits?: MockArtifactEdit[]; kind?: 'slides' | 'document' | 'dashboard' | 'page'; /** a chat page saved to Drive (Drive에 저장): `<chat id>/<key>` */ sourceArtifact?: string; /** POST /__test/artifact-doc: the first page's thumbnail (GET /api/files/thumb); none: 503 no_preview */ thumb?: Uint8Array; /** made in a confidential chat: never reaches a folder share (server/src/files/folder-shares.ts openChild) */ confidential?: boolean; /** pages drawn by the server's own renderer (POST /__test/artifact-doc `pages`): 'scroll' for a document or dashboard */ layout?: 'fit' | 'scroll'; /** a dashboard bound to a sheet (server/src/artifacts/sheet-bind.ts): what the newest version's pages say of its data (POST /__test/artifact-doc `sheetData`) */ sheetData?: ArtifactDocBoundData }
 /** a slide as the server draws it (server/src/artifacts/engine/html.ts pageHtml): a static 16:9 page, no script */
 /** A made-up report for direct editing: every editable block kind, and a chart that stays "ask the AI". */
 const mockDocBlocks = (): MockDocBlock[] => {
@@ -5163,7 +5164,9 @@ export class MockServer {
       const n = c.query.version ? Number(c.query.version) : d.versions.length
       const v = d.versions[n - 1] ?? fail('not_found', 404)
       if (v.free) return { version: n, layout: 'scroll' as const, pages: [], free: { ...v.free, brand: MOCK_BRAND_VARS } }
-      return { version: n, layout: d.layout ?? 'fit' as const, pages: v.slides.map((html, i) => ({ label: d.layout === 'scroll' ? d.title : `slide ${i + 1}`, html })) }
+      // a bound dashboard's newest version: its data line (refresh=1 reads again: now)
+      const data = d.sheetData && n === d.versions.length ? { ...d.sheetData, ...(c.query.refresh === '1' && d.sheetData.fresh > 0 ? { readAt: now() } : {}) } : undefined
+      return { version: n, layout: d.layout ?? 'fit' as const, pages: v.slides.map((html, i) => ({ label: d.layout === 'scroll' ? d.title : `slide ${i + 1}`, html })), ...(data ? { data } : {}) }
     },
     restoreArtifactDoc: (c) => {
       const d = this.mockDoc(c)
@@ -8312,7 +8315,7 @@ export class MockServer {
       const text = kind === 'document' && body.text === true
       const versions = Array.from({ length: n }, (_, i) => ({ version: i + 1, messageId: null, askedBy: { id: me.id, name: me.name }, request: null, restoredFrom: null, createdAt: now(), slides: text ? [mockDocPage(title, mockDocBlocks())] : given ?? (kind === 'page' ? [] : [title, '이번 주 요약', '다음 주 계획'].map((x, k) => mockSlidePage(title, x, k))), ...(kind === 'page' ? { free: { type: 'react' as const, source: MOCK_FREE_PAGE, language: null } } : {}), ...(text ? { doc: mockDocBlocks() } : {}) }))
       const id = uuidv7().replace(/-/g, '').slice(0, 22)
-      this.artifactDocs.push({ id, chatId: '', userId: me.id, title, path, createdAt: now(), versions, kind, ...(typeof body.thumb === 'string' ? { thumb: new Uint8Array(Buffer.from(body.thumb, 'base64')) } : {}), ...(body.confidential === true ? { confidential: true } : {}), ...(given || text ? { layout: kind === 'slides' ? 'fit' as const : 'scroll' as const } : {}) })
+      this.artifactDocs.push({ id, chatId: '', userId: me.id, title, path, createdAt: now(), versions, kind, ...(typeof body.thumb === 'string' ? { thumb: new Uint8Array(Buffer.from(body.thumb, 'base64')) } : {}), ...(body.confidential === true ? { confidential: true } : {}), ...(given || text ? { layout: kind === 'slides' ? 'fit' as const : 'scroll' as const } : {}), ...(body.sheetData && typeof body.sheetData === 'object' ? { sheetData: { savedAt: now(), ...(body.sheetData as Partial<ArtifactDocBoundData>) } as ArtifactDocBoundData } : {}) })
       return Response.json({ id })
     }
     else if (p === '/__test/artifact-doc-hold-over') {

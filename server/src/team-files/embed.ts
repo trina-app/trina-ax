@@ -7,7 +7,7 @@
 // the person looking at it may open. users/<id>/ follows the same rule (a page there is that person's only, unless it
 // is inside a folder they share: then its people read the page too, files/share-readers.ts).
 import type { Database } from 'bun:sqlite'
-import { loadPrincipal, type Principal, type RuleSet } from '../policy/access'
+import { atLeast, loadPrincipal, type Principal, type RuleSet } from '../policy/access'
 import { readerCheck } from '../files/share-readers'
 
 function activePeople(db: Database): Principal[] {
@@ -23,10 +23,16 @@ export function embedNarrower(db: Database, rules: RuleSet, pageSegs: readonly s
 /** embedNarrower for many files of one page: the people and the reader check are loaded once, the page's readers found
  * once, and each file then asks only whether one of them cannot read it (an artifact's thumbnail checks every picture
  * it draws: artifacts/thumb.ts). Use it within one request: the people and the rules are as they were when it was made. */
-export function embedNarrowerFor(db: Database, rules: RuleSet, pageSegs: readonly string[]): (fileSegs: readonly string[]) => boolean {
+export function embedNarrowerFor(db: Database, rules: RuleSet, pageSegs: readonly string[], also: ReadonlySet<string> = new Set(), file: { unpaused?: boolean; also?: (fileSegs: readonly string[]) => ReadonlySet<string> } = {}): (fileSegs: readonly string[], o?: { noFolderShares?: boolean }) => boolean {
   const reads = readerCheck(db, rules)
-  const readers = activePeople(db).filter((p) => reads(p, pageSegs))
-  return (fileSegs) => readers.some((p) => !reads(p, fileSegs))
+  // `also`: people the page's own file share lets in besides (a dashboard bound to a sheet: artifacts/sheet-bind.ts)
+  const readers = activePeople(db).filter((p) => reads(p, pageSegs) || also.has(p.id))
+  // `file`: on the file's side, a paused folder share lets nobody in (`unpaused`: it opens nothing now), and `also` adds
+  // the people the file's own share lets in (a sheet behind a dashboard)
+  const fileReads = file.unpaused ? readerCheck(db, rules, { unpaused: true }) : reads
+  // `noFolderShares`: a folder share above the file would not open it now (its checks fail): the folder rules alone
+  const rulesOnly = (p: Principal, segs: readonly string[]) => atLeast(rules.access(p, segs as string[]), 'read')
+  return (fileSegs, o) => { const more = file.also?.(fileSegs); const r = o?.noFolderShares ? rulesOnly : fileReads; return readers.some((p) => !r(p, fileSegs) && !more?.has(p.id)) }
 }
 
 /** embedNarrowerFor with the whole team as the page's readers: can some active member (never a guest: guests use no

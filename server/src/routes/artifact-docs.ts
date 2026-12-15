@@ -35,7 +35,7 @@ export const artifactDocsRoutes: RouteModule = {
     ;(boot as { unref?: () => void }).unref?.()
     kit.handle(API.getArtifactDoc, ({ c, params, auth }) => { sameSite(c.req.header('sec-fetch-site')); return artifactDocMeta(ctx, auth.user.id, params.id, c.get('locale'), { manager: canManage(auth) }) })
     kit.handle(API.listArtifactDocVersions, ({ c, params, auth }) => { sameSite(c.req.header('sec-fetch-site')); return artifactDocVersions(ctx, auth.user.id, params.id) })
-    kit.handle(API.getArtifactDocPages, ({ c, params, query, auth }) => { sameSite(c.req.header('sec-fetch-site')); return artifactDocPages(ctx, auth.user.id, params.id, query.version, c.get('locale')) })
+    kit.handle(API.getArtifactDocPages, ({ c, params, query, auth }) => { sameSite(c.req.header('sec-fetch-site')); return artifactDocPages(ctx, auth.user.id, params.id, query.version, c.get('locale'), { refresh: query.refresh === '1' }) })
     // a download (artifacts/export.ts): built from the content on the server and kept per version, an attachment with a
     // cleaned name, never cached by the browser, nothing in it runs with this origin's rights; the request's signal
     // stops a build the browser gave up on. Kept files of artifacts that are gone, or not downloaded for 30 days, are

@@ -75,15 +75,16 @@ export function readersAt(db: Database, rules: RuleSet, segs: readonly string[],
 }
 
 /** A check "does this person read `segs`" for many people and paths at once (the share readers of each path read
- * once): the folder rules, plus a folder share's people. */
-export function readerCheck(db: Database, rules: RuleSet): (p: Principal, segs: readonly string[]) => boolean {
+ * once): the folder rules, plus a folder share's people. `unpaused`: a paused folder share lets nobody in (what a
+ * receiver can open now: the side that must not count too many readers, e.g. a sheet behind a dashboard). */
+export function readerCheck(db: Database, rules: RuleSet, o: { unpaused?: boolean } = {}): (p: Principal, segs: readonly string[]) => boolean {
   const memo = new Map<string, Set<string>>()
   return (p, segs) => {
     if (atLeast(rules.access(p, segs as string[]), 'read')) return true
     if (segs[0] !== 'users' || segs.length < 3) return false
     const k = segs.join('/')
     let s = memo.get(k)
-    if (!s) memo.set(k, (s = shareReaders(db, segs)))
+    if (!s) memo.set(k, (s = shareReaders(db, segs, { unpaused: o.unpaused })))
     return s.has(p.id)
   }
 }

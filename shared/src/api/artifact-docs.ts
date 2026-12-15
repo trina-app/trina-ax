@@ -85,6 +85,22 @@ export const ArtifactDocFree = z.object({
   brand: z.record(z.string(), z.string()),
 })
 export type ArtifactDocFree = z.infer<typeof ArtifactDocFree>
+export const ArtifactDocBoundData = z.object({
+  fresh: z.number().int().min(0),
+  saved: z.number().int().min(0),
+  /** of `saved`, those showing no values (a dash): their sheet is one that someone who reads the dashboard cannot open.
+   * Absent: an older server (none) */
+  hidden: z.number().int().min(0).optional(),
+  /** when the fresh values were read (the oldest of them); null: none is fresh */
+  readAt: IsoTime.nullable(),
+  /** the files read now, by name: each one the caller can open */
+  files: z.array(z.string()),
+  /** files the caller can open that could not be read now, by name (their saved values are shown) */
+  failed: z.array(z.string()),
+  /** when the version shown was saved (the saved values' date) */
+  savedAt: IsoTime,
+})
+export type ArtifactDocBoundData = z.infer<typeof ArtifactDocBoundData>
 export const ArtifactDocPages = z.object({
   version: z.number().int().min(1),
   /** 'fit': each page is one 16:9 slide that fits the frame; 'scroll': one long page (documents, dashboards) */
@@ -93,6 +109,10 @@ export const ArtifactDocPages = z.object({
   pages: z.array(ArtifactDocPage),
   /** a free-form artifact (kind page): what the sandbox frame runs */
   free: ArtifactDocFree.optional(),
+  /** a dashboard bound to a sheet in Drive (docs/decisions/20261214-artifacts-sheet-dashboards.md), newest version only:
+   * the bindings drawn from their sheet now (read with the caller's own rights) and those showing the values saved with
+   * the version. Absent: nothing bound (or an older version, or an older server) */
+  data: ArtifactDocBoundData.optional(),
 })
 export type ArtifactDocPages = z.infer<typeof ArtifactDocPages>
 
@@ -219,7 +239,7 @@ const IdParam = { method: 'GET' as const, auth: 'user' as const, owner: 'C' as c
 export const ARTIFACT_DOCS = {
   getArtifactDoc: endpoint({ ...IdParam, path: '/api/artifact-docs/:id', response: ArtifactDocMeta, summary: 'An artifact made from a template (a Drive file): title, kind, template, newest version, whether the caller may restore. Only for someone who can read its file; everyone else gets 404, as for a missing one. A request another site starts (Fetch Metadata) is refused (403 cross_site).' }),
   listArtifactDocVersions: endpoint({ ...IdParam, path: '/api/artifact-docs/:id/versions', response: ArtifactDocVersions, summary: 'The versions of an artifact, newest first: who asked, when, a restore\'s source, and the request words where the history rule allows (the asker; source-chat requests to the creator only; never from a confidential chat to others). The same read check and Fetch Metadata rule as the artifact.' }),
-  getArtifactDocPages: endpoint({ ...IdParam, path: '/api/artifact-docs/:id/pages', query: z.object({ version: z.coerce.number().int().min(1).optional() }), response: ArtifactDocPages, summary: 'One version of an artifact (default the newest) drawn by its template as static HTML pages without scripts, for the sandbox frame; for a free-form artifact (kind page) its source and type (`free`), which the viewer runs only in the sandbox frame, with the brand kit\'s base colours and font. The same read check and Fetch Metadata rule as the artifact; a version no longer kept: 404 with reason version_gone.' }),
+  getArtifactDocPages: endpoint({ ...IdParam, path: '/api/artifact-docs/:id/pages', query: z.object({ version: z.coerce.number().int().min(1).optional(), refresh: z.enum(['1']).optional() }), response: ArtifactDocPages, summary: 'One version of an artifact (default the newest) drawn by its template as static HTML pages without scripts, for the sandbox frame; for a free-form artifact (kind page) its source and type (`free`), which the viewer runs only in the sandbox frame, with the brand kit\'s base colours and font. A dashboard bound to a sheet in Drive: the newest version is drawn with the sheet\'s current values where the caller can open the sheet themselves (else the values saved with the version, and nothing about the file; any version shows a dash instead of saved values whose sheet someone who reads the dashboard now cannot open: `data.hidden`), and `data` says which; `refresh=1` reads the sheets again (30 a minute per person: 429). The same read check and Fetch Metadata rule as the artifact; a version no longer kept: 404 with reason version_gone.' }),
   restoreArtifactDoc: endpoint({ method: 'POST', path: '/api/artifact-docs/:id/restore', auth: 'user', owner: 'C', body: z.object({ version: z.number().int().min(1) }), response: z.object({ version: z.number().int().min(1), restoredFrom: z.number().int().min(1) }), summary: 'Bring an old version of an artifact back as its newest (a new version; nothing is deleted). Needs write on its file (403 for a reader, 404 for someone who cannot read it); 30 a minute per person; 409 reason outside when the file was changed outside the artifact tools, stale when another save came first.' }),
   copyArtifactDoc: endpoint({ method: 'POST', path: '/api/artifact-docs/:id/copy', auth: 'user', owner: 'C', body: z.object({ version: z.number().int().min(1).optional() }).strict(), response: z.object({ id: z.string(), version: z.literal(1) }), summary: 'Make my own copy: one version (default the newest) of an artifact the caller can open, also through a share, becomes a new artifact in their own My files › Artifacts, with its own history from v1, no request words and no source chat. Checked with the copier\'s own rights: 409 not_copyable when it shows a picture they cannot read. 404 as for a missing one; guests 403; 20 a minute per person. Audited (artifact.copy).' }),
   requestArtifactDocAccess: endpoint({ method: 'POST', path: '/api/artifact-docs/:id/request', auth: 'user', owner: 'C', body: z.object({}).strict(), response: z.object({ status: z.literal('sent'), askedAt: IsoTime }), summary: 'Request access from the link page /a/<id>: the file\'s owner (or the team owner and admins for a team file) gets the existing access request notice. Answers sent alike for an unknown, trashed, confidential or already-open artifact, so it never tells one exists; the request names the link only. Guests 403; 20 requests an hour per person (429). The same Fetch Metadata rule as the artifact.' }),
