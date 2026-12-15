@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-15 03:02
 - Branch: `feat/artifacts-sheet-dashboards-reseal` (on top of #1501, `feat/artifacts-sheet-dashboards`)
-- Status: in progress
+- Status: done
 - Where: public repo, `server/src/artifacts/` (sheet-bind.ts, a hook in files/shares.ts) and the B1/B2 dashboard
   templates. Why: it closes a trade-off of the sheet-bound dashboards of #1501, which live there.
 - Version impact: patch. It fixes how an unreleased feature keeps a sheet's values and how its page is drawn; no API,
@@ -65,4 +65,9 @@ copy of a trashed dashboard (it is sealed when it comes back).
 
 ## Result
 
-(at the end)
+Built as planned: `server/src/artifacts/sheet-reseal.ts` (in-place re-seal of the file and its kept versions, hashes
+following in one transaction; triggers from `onFileEvent` and the new `files/shares.ts onSharesChanged`), the dashboard
+share re-pinned through `FileShares.rewritten`. The clipped page and the table seam had one cause: rows taller than the
+board's 16:9 grid ran past the page, and the footer's rule (y 988) ran through the table row under them. The board now
+grows its page and puts the footer under the rows (static page and PDF). A hidden chart is an empty box with a dash.
+Tests: `tests/unit/artifacts-sheet-reseal.test.ts` (12) and two in `tests/unit/artifacts-sheet-bind.test.ts`.
