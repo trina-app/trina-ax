@@ -503,22 +503,19 @@ export function postToRoomTool(exec: TurnExec): Tool {
         // (the room's check reads only team-path links; chat/share-next-steps.ts grantedLinksCant)
         const grantLines = pendingTo ? [] : grantedLinksCant(exec, first.body, roomId).map((g) => tr('postRoomSharedFileCant', L, { n: String(g.missing.length), file: oneLine(g.name, 60) }))
         // ---- the files the person may let the room open: on this same card (docs/decisions/20261117-post-to-room-one-card.md) ----
-        // a linked file or a source file the person may share, that some people there cannot open: the card says how many
-        // will be able to open it, and its yes posts and then shares it with exactly those people (ShareFixes.viewPlan:
-        // the server's records of the room, the files and their access, never the AI's words). One card, not the card and
-        // then a "Let them view" button. A new 1:1 chat (made only on the yes) keeps the button after the post
+        // a linked file the person may share, that some people there cannot open (never one the chat only read:
+        // docs/decisions/20261215-post-offers-only-linked-files.md): the card says how many will be able to open it, and
+        // its yes posts and then shares it with exactly those people (ShareFixes.viewPlan: the server's records of the
+        // room, the files and their access, never the AI's words). One card, not the card and then a "Let them view"
+        // button. A new 1:1 chat (made only on the yes) keeps the button after the post
         const shareFixes = shareFixesOf(ctx)
         const prepared = pendingTo ? null : first as PreparedShare
-        const planFor = async (attached: ReadonlySet<string>): Promise<ViewPlan | null> => {
+        const planFor = (attached: ReadonlySet<string>): ViewPlan | null => {
           if (!prepared) return null
-          // a Send that carries copies grants no source file: what the people asked for goes as the copy, and a source
-          // (what the chat that made it read: a business card photo, another chat's page) was never named on this card,
-          // yet its share notice named it in place of the file that was posted (QA TC-r2u-29). Such a source keeps the
-          // "Let them view" button after the post (fixesAfterPost)
-          try { return shareFixes.viewPlan(spec.userId, await fileGapsOf(exec, prepared, attached, roomId, { sources: attached.size === 0 })) } catch (e) { rt.log.warn('post_to_room: who could open the files not worked out', { err: e }); return null }
+          try { return shareFixes.viewPlan(spec.userId, fileGapsOf(exec, prepared, attached, roomId)) } catch (e) { rt.log.warn('post_to_room: who could open the files not worked out', { err: e }); return null }
         }
-        const viewNone = await planFor(new Set())
-        const viewAll = all ? await planFor(copies) : null
+        const viewNone = planFor(new Set())
+        const viewAll = all ? planFor(copies) : null
         // ---- one Send (QA TC-4791): copies of the files the person may share, and the view the card grants for the rest ----
         // (the card had [보내기], [파일도 함께 보내기] and "Always send with the files": office workers had to work out which
         // one let people open what; now Send is the choice that leaves the fewest people out, and the card says who it lets in)
@@ -842,7 +839,7 @@ export function postToRoomTool(exec: TurnExec): Tool {
         // who there cannot open a file of it, and the one button for it (never a reason to fail a post that went)
         let cannotOpen = ''
         try {
-          const fx = await fixesAfterPost(exec, target, new Set(withFiles ? copies : []), { roomId, place: title })
+          const fx = fixesAfterPost(exec, target, new Set(withFiles ? copies : []), { roomId, place: title })
           if (fx.fixes.length) { fixes = fx.fixes; cannotOpen = `${viewFailed}${fx.note}` }
         } catch (e) { rt.log.warn('post_to_room: next steps not worked out', { err: e }) }
         if (viewFailed && !cannotOpen) cannotOpen = `${viewFailed}Tell the user so in one short sentence, without naming anyone.`

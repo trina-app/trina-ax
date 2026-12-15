@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-15 05:05
 - Branch: `fix/post-offers-only-linked-files`
-- Status: in progress
+- Status: done
 - Where: `server/src/chat/share-next-steps.ts`, `server/src/chat/post-to-room.ts`. Why: the next step after a post and
   the view its card grants are both worked out there.
 - Version impact: patch (a wrong offer and a wrong grant go away; no new screen, setting, API or table)
@@ -47,4 +47,6 @@ people there cannot see, so a smaller view plan does not change that.
 
 ## Result
 
-Filled in at the end.
+Built as planned. Before the fix, the new tests failed for both callers (the offers after the post and the card's
+grant). `plainPost` keeps its card through `hiddenSource`, with a test. No existing test asserted the old source-file
+offer, so none changed.

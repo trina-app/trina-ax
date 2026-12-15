@@ -481,6 +481,126 @@ describe('post to a room: who cannot open the file, one card for the post and th
     expect((h.ctx.db.query("SELECT COUNT(*) n FROM file_access_requests WHERE requester_id = 'bob' AND asked_by IS NULL").get() as { n: number }).n).toBe(0)
   })
 
+  // only the files a post links (docs/decisions/20261215-post-offers-only-linked-files.md): what the chat read to write
+  // the text is never offered, asked for, shared or mentioned
+  describe('files the chat only read', () => {
+    const read = (rel: string) => fake({ tool: 'read', args: { file_path: rel } })
+    const offers = () => (h.ctx.db.query('SELECT COUNT(*) n FROM share_fix_offers').get() as { n: number }).n
+    const allGrants = () => (h.ctx.db.query('SELECT COUNT(*) n FROM file_share_grants').get() as { n: number }).n
+    const asks = () => (h.ctx.db.query('SELECT COUNT(*) n FROM file_access_requests').get() as { n: number }).n
+    const state = () => [offers(), allGrants(), asks(), shareAudits()]
+    /** three private files of alice's and one of a teammate's, new for each test */
+    let made = 0
+    const files = () => {
+      const n = ++made
+      const mine = ['a', 'b', 'c'].map((x) => `users/alice/read-${n}-${x}.txt`)
+      const erins = `groups/marketing/erins-read-${n}.txt`
+      for (const rel of mine) put(rel, 'code 12-345')
+      put(erins, 'code 12-345', 'erin')
+      return { mine, all: [...mine, erins] }
+    }
+    /** a new chat of alice's that read them in an earlier answer */
+    const readChat = async () => {
+      const { mine, all } = files()
+      return { chat: (await turn('alice', all.map(read).join('\n'))).chatId, mine }
+    }
+    const always = async (kinds: ('post_to_room' | 'post_files')[], f: () => Promise<void>) => {
+      const { keepAlways } = await import('../../server/src/chat/always-allow')
+      h.ctx.db.query("DELETE FROM card_always_allow WHERE user_id = 'alice'").run()
+      for (const k of kinds) keepAlways(h.ctx.db, 'alice', k, null)
+      try { await f() } finally { h.ctx.db.query("DELETE FROM card_always_allow WHERE user_id = 'alice'").run() }
+    }
+    const nothingOffered = (r: Awaited<ReturnType<typeof turn>>, before: number[]) => {
+      const out = JSON.parse(r.content)
+      expect(out.status).toBe('sent')
+      expect(out.cannot_open).toBeUndefined()
+      expect(out.can_open_now).toBeUndefined()
+      expect(fixesOf(r.steps, 'post_to_room')).toEqual([])
+      expect(state()).toEqual(before)
+    }
+
+    test('plain text, on the card: the card says nothing about files; no button, no grant, no word to the AI', async () => {
+      const { chat } = await readChat()
+      const before = state()
+      const r = await turn('alice', post({ room: rooms.all, text: 'The code is 12-345.' }), { chat, answer: 'send' })
+      const cards = cardsOf(r.turnId)
+      expect(cards).toHaveLength(1)
+      expect(cards[0]!.data.request.question).toBe('Send to #Everyone (6 people)?')
+      expect(postedIn(rooms.all, r.turnId)).toBe(1)
+      nothingOffered(r, before)
+    })
+
+    test('plain text in the answer that read the files: the same', async () => {
+      const { all } = files()
+      const before = state()
+      const same = await turn('alice', all.map(read).join('\n') + '\n' + post({ room: rooms.all, text: 'The code is 12-345!' }), { answer: 'send' })
+      nothingOffered(same, before)
+    })
+
+    test('plain text, under "Always allow": no card, no button, no grant', async () => {
+      const { chat } = await readChat()
+      const before = state()
+      await always(['post_to_room'], async () => {
+        const r = await turn('alice', post({ room: rooms.all, text: 'The code is 12-345.' }), { chat })
+        expect(cardsOf(r.turnId)).toHaveLength(0)
+        nothingOffered(r, before)
+      })
+    })
+
+    // (the card stays: what it decides by is the sources themselves, not the files it would have shared)
+    test('after a yes on this room\'s card earlier in the chat, a post from files someone there cannot open still asks', async () => {
+      const { all } = files()
+      const first = await turn('alice', post({ room: rooms.all, text: 'one' }), { answer: 'send' })
+      const plain = await turn('alice', post({ room: rooms.all, text: 'two' }), { chat: first.chatId })
+      expect(cardsOf(plain.turnId)).toHaveLength(0)
+      await turn('alice', all.map(read).join('\n'), { chat: first.chatId })
+      const r = await turn('alice', post({ room: rooms.all, text: 'The code is 12-345.' }), { chat: first.chatId, answer: 'no' })
+      expect(cardsOf(r.turnId)).toHaveLength(1)
+      expect(postedIn(rooms.all, r.turnId)).toBe(0)
+    })
+
+    test('plain text to a new 1:1 chat: no button', async () => {
+      const { chat } = await readChat()
+      const before = state()
+      nothingOffered(await turn('alice', post({ room: 'Tess Yoon', text: 'The code is 12-345.' }), { chat, answer: 'send' }), before)
+    })
+
+    test('a post that links one of them: the card\'s yes shares only that one', async () => {
+      const { chat, mine } = await readChat()
+      // (own words: the file stays a link, no copy goes)
+      const r = await turn('alice', post({ room: rooms.marketing, own_words: true, text: `It is in ${link(mine[0]!)}` }), { chat, answer: 'send' })
+      expect(cardsOf(r.turnId)[0]!.data.request.question).toContain("Erin Yoo can't open the file yet; sending shares it with them.")
+      expect(mine.map(grants)).toEqual([['erin'], [], []])
+      const fixes = fixesOf(r.steps, 'post_to_room')
+      expect(fixes).toHaveLength(1)
+      expect(fixes[0]).toMatchObject({ kind: 'let_view', file: mine[0]!.split('/').pop()!, state: 'done' })
+      expect(fixes[0]!.moreFiles).toBeUndefined()
+    })
+
+    test('a post that links one of them, under "Always allow": the button is for that one only', async () => {
+      const { chat, mine } = await readChat()
+      await always(['post_to_room', 'post_files'], async () => {
+        const r = await turn('alice', post({ room: rooms.marketing, own_words: true, text: `It is in ${link(mine[1]!)}` }), { chat })
+        expect(cardsOf(r.turnId)).toHaveLength(0)
+        const fixes = fixesOf(r.steps, 'post_to_room')
+        expect(fixes).toHaveLength(1)
+        expect(fixes[0]).toMatchObject({ kind: 'let_view', file: mine[1]!.split('/').pop()!, state: 'open' })
+        expect(fixes[0]!.moreFiles).toBeUndefined()
+        expect(grants(mine[1]!)).toEqual([])
+        expect(await run('alice', fixes[0]!.id)).toMatchObject({ state: 'done', doneCount: 1 })
+        expect(grants(mine[1]!)).toEqual(['erin'])
+        expect(grants(mine[2]!)).toEqual([])
+      })
+    })
+
+    test('a post whose linked file goes as a copy: no button for the files it read', async () => {
+      const { chat, mine } = await readChat()
+      const before = state()
+      const r = await turn('alice', post({ room: rooms.all, text: `It is in ${link(mine[2]!)}` }), { chat, answer: 'send_files' })
+      nothingOffered(r, before)
+    })
+  })
+
   test('everyone there can open it: no line, no button', async () => {
     const r = await turn('alice', post({ room: rooms.marketing, text: `Brief: ${link('groups/marketing/alices-brief.txt')}` }), { answer: 'send' })
     expect(JSON.parse(r.content).cannot_open).toBeUndefined()
