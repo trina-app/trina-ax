@@ -464,4 +464,33 @@ describe('history: one yes for all the person\'s profiles (Trina\'s own AI)', ()
     expect(asks).toEqual(['Home', 'Work'])
     expect(next.hits.map((x) => x.title)).toEqual(['Work'])
   })
+
+  test('two calls of one answer at the same time: one window (the cap is taken when a profile is picked); a call that needed none gives it back', async () => {
+    const ps = await three()
+    const byId = new Map(ps.map((p) => [p.linkId, p.label]))
+    const asks: string[] = []
+    let ready = false
+    const chrome = {
+      online: () => true, historyReady: () => true,
+      searchHistory: async (_u: string, linkId: string, q: Q, o: { asking?: () => void }): Promise<ChromeHistoryResult> => {
+        const label = byId.get(linkId)!
+        if (!q.ask) return { outcome: 'needed', permission: false } as ChromeHistoryResult
+        // the profile turned out ready: searched, no window
+        if (ready) return { outcome: 'ok', items: [] } as unknown as ChromeHistoryResult
+        asks.push(label)
+        o.asking?.()
+        await Bun.sleep(50)
+        return { outcome: 'denied' } as ChromeHistoryResult
+      },
+    }
+    const window = { shown: false }
+    const call = (profile?: string) => runHistorySearch({ db: h.ctx.db, chrome: chrome as never, userId: 'alice', profiles: ps, tz: 'Asia/Seoul', now: Date.now(), teamHosts: [], ask: true, timeoutMs: { ask: 1000, quiet: 500 }, everyProfile: true, denied: new Set(), window }, profile ? { query: 'x', profile } : { query: 'x' })
+    await Promise.all([call('Work'), call('Side'), call()])
+    expect(asks).toHaveLength(1)
+    // a call that asked but needed no window gives the answer's window back
+    ready = true
+    const free = { shown: false }
+    await runHistorySearch({ db: h.ctx.db, chrome: chrome as never, userId: 'alice', profiles: ps, tz: 'Asia/Seoul', now: Date.now(), teamHosts: [], ask: true, timeoutMs: { ask: 1000, quiet: 500 }, everyProfile: true, denied: new Set(), window: free }, { query: 'x', profile: 'Work' })
+    expect(free.shown).toBe(false)
+  })
 })

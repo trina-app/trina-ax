@@ -276,8 +276,10 @@ export async function runHistorySearch(run: HistoryRun, raw: unknown): Promise<{
   // Trina's own AI: one yes of the person covers every profile of theirs, kept (docs/decisions/20261215-history-one-ask-
   // all-profiles.md). `ask`: not given yet (the one window asks for all, always); `yes`: given (no window asks for it).
   let all: 'ask' | 'yes' | undefined = run.everyProfile ? (historyYesAll(run.db, run.userId) ? 'yes' : 'ask') : undefined
+  /** a window that asks opened in this call (the extension said `history.asking`) */
+  let windowOpened = false
   const search = (p: ChromeProfile, ask: boolean, signal = run.signal) => run.chrome.searchHistory(run.userId, p.linkId, { text: query, startTime: range.start, ...(range.end !== undefined ? { endTime: range.end } : {}), max, closed: a.data.recently_closed === true, ask, ...(all ? { all } : {}) }, {
-    timeoutMs: ask ? run.timeoutMs.ask : run.timeoutMs.quiet, ...(signal ? { signal } : {}), asking: () => { if (run.window) run.window.shown = true; run.asking?.(p.label) },
+    timeoutMs: ask ? run.timeoutMs.ask : run.timeoutMs.quiet, ...(signal ? { signal } : {}), asking: () => { windowOpened = true; if (run.window) run.window.shown = true; run.asking?.(p.label) },
   })
   // no profile named and several open: first all of them quietly (no window). All at once, and once one has answered
   // with its history the others get a moment more (QUIET_GRACE_MS), never their whole wait each.
@@ -307,6 +309,7 @@ export async function runHistorySearch(run: HistoryRun, raw: unknown): Promise<{
   // person is at (the side panel's, `here`). Where they said no: none.
   const order = [...usable].sort((x, y) => Number(y.here === true) - Number(x.here === true))
   let askIn: ChromeProfile | undefined
+  let claimed = false
   // a window already shown in this answer: none more (QA after #1511)
   const windowShown = run.window?.shown === true
   if (run.ask && !windowShown) {
@@ -318,6 +321,9 @@ export async function runHistorySearch(run: HistoryRun, raw: unknown): Promise<{
     // asking for the yes: first where Chrome's own permission is there already (the click is then the only step, Chrome
     // shows no prompt for a permission it holds)
     askIn = (all === 'ask' ? pick.find((p) => early.get(p.linkId)?.permission === true) : undefined) ?? pick[0]
+    // the answer's one window is taken now, before the ask goes out: another call of the same answer running at the
+    // same time sees it and asks nowhere (review of #1515); given back below if no window opened after all
+    if (askIn && run.window) { run.window.shown = true; claimed = true }
   }
   let gaveYes = false
   // the person's profiles with history off before the window opened: one turned off while it was open (Settings ›
@@ -334,6 +340,8 @@ export async function runHistorySearch(run: HistoryRun, raw: unknown): Promise<{
     const ask = p === askIn
     const had = early.has(p.linkId)
     let r = ask ? await search(p, true) : had ? early.get(p.linkId) ?? null : await search(p, false)
+    // the profile was ready after all (no window opened): the answer's one window is free again
+    if (ask && claimed && !windowOpened && run.window) run.window.shown = false
     if (run.signal?.aborted) return fail('Cancelled.', 'cancelled')
     if (ask && r && all === 'ask') {
       const turnedOff = [...offIds()].some((id) => !offBefore.has(id))

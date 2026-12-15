@@ -36,7 +36,12 @@ MCP apps have no turn: their per-call rule stays. No migration.
 
 ## Tests
 
-`bun run typecheck`, `bun run check:prepush`, `tests/unit/chrome-*.test.ts`, `remote-mcp-browser.test.ts`.
+- `bun run typecheck`, `bun run check:prepush` (incl. `check:docs`, `check:i18n`, `chrome:check`).
+- `tests/unit/chrome-qa-run3.test.ts`: "one window per answer" (three calls in one answer, the later ones naming a
+  profile: one window; the next answer may ask again) and "two calls of one answer at the same time: one window"
+  (the cap is taken when a profile is picked to ask in, and given back when no window opened).
+- `tests/unit/chrome-*.test.ts` (extension wording, protocol snapshot 0.17.1), `tests/unit/remote-mcp-browser.test.ts`
+  (MCP apps keep the per-call rule), `tests/unit/i18n-*.test.ts` (Settings › AI browser row in 6 languages).
 
 ## Result
 
