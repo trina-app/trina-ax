@@ -496,9 +496,11 @@ export async function readRoomFileFor(r: RoomFileReader, a: RoomFileArgs, named:
     abs = op.abs
     // a project room's team file that is a sheet dashboard: sealed first (or "try again"), and bytes written outside
     // artifact_doc as their sealed copy (artifacts/sheet-reseal.ts)
-    if (op.teamFile && isTboardPath(file.name)) {
+    // (by the team file's name now: a referenced file renamed to .tboard after it was posted is one too)
+    if (op.teamFile) {
       const tp = teamPathOf(op.abs)
-      teamRel = tp ? tp.segs.join('/') : null
+      const rel = tp ? tp.segs.join('/') : null
+      if (rel ? isTboardPath(rel) : isTboardPath(file.name)) teamRel = rel
     }
   } catch { return { ...text(`No file "${a.file.replace(/[\r\n"]+/g, ' ').slice(0, 120)}" in that room that the user can see.`), summary: 'room_file -> not found' } }
   if (teamRel) {

@@ -370,6 +370,8 @@ function applyHash(ctx: AppContext, docId: string | null, fvId: string | null, o
   // newest hash, so it is its own again when it comes back; a live artifact's file at its path is its file, a Files
   // save over it included, whatever inode that save made)
   const live = fvId && rel && newestSha === oldSha ? !!ctx.db.query("SELECT 1 FROM artifact_docs WHERE id = ? AND state = 'live' AND path = ?").get(docId, rel) : false
+  // (a live artifact's path holding no readable file of artifact size, a folder or one over the limit, is not those
+  // bytes either: the newest follows the blob, so it never names bytes that are nowhere)
   const fileNow = live ? fileShaOf(ctx, rel!) : null
   if (fileNow !== null && fileNow !== oldSha) {
     ctx.db.query('UPDATE artifact_doc_versions SET sha256 = ?, size = ? WHERE doc_id = ? AND sha256 = ?').run(newSha, size, docId, oldSha)
@@ -378,11 +380,12 @@ function applyHash(ctx: AppContext, docId: string | null, fvId: string | null, o
   if (fvId) ctx.db.query(`UPDATE artifact_doc_versions SET sha256 = ?, size = ? WHERE doc_id = ? AND sha256 = ? AND version < ${newest}`).run(newSha, size, docId, oldSha, docId)
   else ctx.db.query(`UPDATE artifact_doc_versions SET sha256 = ?, size = ? WHERE doc_id = ? AND sha256 = ? AND version = ${newest}`).run(newSha, size, docId, oldSha, docId)
 }
-/** The hash of the file at `rel` now (null: not there, or not readable as one). */
+/** The hash of the file at `rel` now: '' when no file of artifact size is there (none, a folder, one over the limit);
+ * null when it could not be read (then nothing is decided from it). */
 function fileShaOf(ctx: AppContext, rel: string): string | null {
   try {
-    const r = authorize(ctx.files.fx, ctx.files.rules(), keeperOf(rel), rel, 'read')
-    if (!r.exists || !r.st?.isFile() || r.st.size > ARTIFACT_MAX_BYTES) return null
+    const r = authorize(ctx.files.fx, ctx.files.rules(), keeperOf(rel), rel, 'read', { mustExist: false })
+    if (!r.exists || !r.st?.isFile() || r.st.size > ARTIFACT_MAX_BYTES) return ''
     return sha(readRegular(r.abs, ARTIFACT_MAX_BYTES + 1, r.st).bytes)
   } catch { return null }
 }
