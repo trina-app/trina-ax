@@ -1,7 +1,7 @@
 # The chat header's folder chip shows only while a program runs, something needs the person, or the chat is in GitHub mode
 
 - Date: 2026-12-12
-- Status: accepted
+- Status: accepted (its no-folder part superseded by [20261215-folder-chip-no-folder](20261215-folder-chip-no-folder.md): with no folder linked the chip shows "Link folder")
 - Supersedes: none (narrows the chip of [20261209-folder-chip-icon](20261209-folder-chip-icon.md))
 - Branch: fix/folder-chip-when-needed (plan: [docs/AGENTS/plan/20261212-1535-folder-chip-when-needed.md](../AGENTS/plan/20261212-1535-folder-chip-when-needed.md); UX pick delegated by the owner Dion, 2026-12-12, with a UX reviewer)
 

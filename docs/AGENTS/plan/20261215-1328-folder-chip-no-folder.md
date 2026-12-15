@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-15 13:28
 - Branch: `fix/folder-chip-no-folder`
-- Status: in progress
+- Status: done
 - Where: web chat header (`web/src/components/chat/FolderChip.tsx`), desktop folder panel (`desktop/src/ui/terminal.ts`,
   `desktop/src/common/i18n.ts`), the AI's terminal text (`server/src/chat/prompt.ts`, `shared/src/terminal-tools.ts`).
   Why: QA walk of dev after #1514 (docs/decisions/20261215-chat-any-folder.md) (see docs/REPOSITORY-RULES.md)
@@ -33,7 +33,8 @@ Out: renaming server folders; changing what asks; GitHub mode.
 1. FolderChip + its unit test; web i18n key in 6 languages.
 2. Desktop i18n `panel.whatChat` / `panel.whatProject`; panel hides the waiting line while the first-link question shows.
 3. prompt.ts / terminal-tools.ts lines + `tests/unit/b-chat-folder-prompt.test.ts`.
-4. Amend docs/decisions/20261212-folder-chip-when-needed.md and 20261215-chat-any-folder.md; changes/ file.
+4. Decision file 20261215-folder-chip-no-folder.md; mark the no-folder part of 20261212-folder-chip-when-needed.md
+   superseded and point to it from 20261215-chat-any-folder.md; changes/ file.
 
 ## Decisions
 

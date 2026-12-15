@@ -98,7 +98,7 @@ describe('no folder linked: "Link folder" (docs/decisions/20261215-chat-any-fold
     const m = await mount(<FolderChip />)
     await m.until(() => m.find('chat-folder-link'), 'the link chip')
     expect(m.get('chat-folder-link').textContent).toBe('Link folder')
-    expect(m.get('chat-folder-chip').getAttribute('aria-label')).toBe('Link folder · This chat has no folder yet')
+    expect(m.get('chat-folder-chip').getAttribute('aria-label')).toBe('Link folder')
     const before = opened.length
     await m.click('chat-folder-chip')
     expect(opened.length).toBe(before + 1)

@@ -44,7 +44,7 @@ export function FolderChip({ compact }: { compact?: boolean }) {
           the ink on hover and while its panel is asked for; 32px with an 8px corner like the message box's controls and
           the header's buttons; a long name is cut with "…" (the tooltip has it in full). Never the folder's path: the
           desktop app gives the page only its name (20261206-chat-folder-first.md). */}
-      <button ref={ref} type="button" onClick={open} aria-label={link ? `${t('chat.folder.link')} · ${tip}` : tip} aria-haspopup="dialog"
+      <button ref={ref} type="button" onClick={open} aria-label={link ? t('chat.folder.link') : tip} aria-haspopup="dialog"
         className={clsx('relative inline-flex shrink-0 items-center text-xs text-muted transition-colors duration-150 hover:bg-hover hover:text-ink pointer-coarse:min-h-11', composerControl,
           named || label ? 'max-w-52 min-w-0 gap-1.5 px-2.5' : 'w-8 justify-center pointer-coarse:min-w-11')}
         data-testid="chat-folder-chip">

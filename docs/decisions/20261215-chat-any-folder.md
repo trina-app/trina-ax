@@ -37,6 +37,8 @@
   Documents, Downloads) and walks the whole home folder only then, pruning app data (a whole-home walk is slow and on a
   Mac brings the system's folder-access questions); "never search the home folder"
   and "the first run asks which folder" are gone.
+- **Later (the same day):** with no folder linked the chat header shows a quiet "Link folder" chip, and an approval
+  is said to be a card in the chat: [20261215-folder-chip-no-folder](20261215-folder-chip-no-folder.md).
 - **Why:** the owner prefers Claude Code's feel with no extra card; the folder question stopped the first run of every
   new chat, and reads already ran anywhere in the home folder (20261210).
 - **Left out:** reads outside the home folder; making Auto mode act in the home folder; PowerShell recursive listing.
