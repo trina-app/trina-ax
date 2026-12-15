@@ -242,9 +242,12 @@ export function onBeforeRawRead(db: Database, fn: RawRead): void { rawReadHooks.
 export function beforeRawRead(db: Database, rel: string, o: { fvId?: string } = {}): void { for (const fn of rawReadHooks.get(db) ?? []) fn(rel, o) }
 /** Before the files at or under `rel` are read in bulk (the AI's grep, a zip of a folder): artifacts/sheet-reseal.ts
  * seals the sheet dashboards there still waiting (or refuses). */
-const rawReadUnderHooks = new WeakMap<Database, ((rel: string) => void)[]>()
-export function onBeforeRawReadUnder(db: Database, fn: (rel: string) => void): void { rawReadUnderHooks.set(db, [...(rawReadUnderHooks.get(db) ?? []), fn]) }
-export function beforeRawReadUnder(db: Database, rel: string): void { for (const fn of rawReadUnderHooks.get(db) ?? []) fn(rel) }
+const rawReadUnderHooks = new WeakMap<Database, ((rel: string) => string[])[]>()
+export function onBeforeRawReadUnder(db: Database, fn: (rel: string) => string[]): void { rawReadUnderHooks.set(db, [...(rawReadUnderHooks.get(db) ?? []), fn]) }
+/** the files to leave out of this bulk read (sheet dashboards still being prepared) */
+export function beforeRawReadUnder(db: Database, rel: string): string[] { return (rawReadUnderHooks.get(db) ?? []).flatMap((fn) => fn(rel)) }
+/** What a bulk read's answer says of the dashboards it left out. */
+export const preparingNote = (n: number) => `${n} sheet dashboard${n === 1 ? ' was' : 's were'} left out while ${n === 1 ? 'it is' : 'they are'} being prepared; try again in a moment to include ${n === 1 ? 'it' : 'them'}`
 /** a sheet dashboard's file by its name, in any letter case */
 export const isTboardPath = (p: string) => p.toLowerCase().endsWith('.tboard')
 /** An AI tool's read of team bytes: a refusal of the re-seal (503 sealing) becomes the tool's "try again". */
@@ -253,7 +256,8 @@ function asToolBusy(e: unknown, what: string): never {
   throw e
 }
 export function sealForToolRead(db: Database, rel: string): void { try { beforeRawRead(db, rel) } catch (e) { asToolBusy(e, rel.split('/').pop() ?? rel) } }
-export function sealForToolReadUnder(db: Database, rel: string): void { try { beforeRawReadUnder(db, rel) } catch (e) { asToolBusy(e, rel.split('/').pop() || 'the folder') } }
+/** A bulk read (grep, a zip): the dashboards there that cannot be sealed now, to leave out (never a refusal of all). */
+export function sealForToolReadUnder(db: Database, rel: string): string[] { return beforeRawReadUnder(db, rel) }
 
 /** Bytes of a team file copied out of the team folder (a room's copy): artifacts/sheet-reseal.ts gives a sheet
  * dashboard's sealed bytes instead (null: keep the bytes). */

@@ -36,7 +36,9 @@
   `stream-checked.ts` streamChecked: a Files download, a file share's or a folder share's download, a room's or a chat's
   team file, a remote connector's download link, whose pin follows a seal of its very file), a history version's
   download (versionFile, by its version: no lookup by blob), and the AI's reads of team files: `read` (and `read
-  raw`, the versions' diff), `grep` (the dashboards under its path), `make_zip`, `make_file` sources and its reads
+  raw`, the versions' diff), `grep` and `make_zip` (the dashboards under their paths: sealed within a
+  50 ms budget, the active people loaded once; those that cannot be sealed now, backing off or past the budget, are
+  left out of that search or zip and the answer says so, never a refusal of the whole call), `make_file` sources and its reads
   through a share (a file link, a granted file, a shared folder's file). A stream that checked the file before the seal
   rewrote that very file answers 503 (`reason: sealing`, try again; the web app says "It's being prepared"); a seal of
   other bytes never does. It fails closed: a file that cannot be sealed then, or that waits for its next try (backing
@@ -86,11 +88,14 @@
 - **Rule, never on a guess (B2):** before deciding, every pin a version reads is checked as `open()` checks it
   (`FileShares.confirmPin`): a pin a rename left "needs its hash" is hashed, re-pinned when it is the same file, made
   dead when it is not (what the next open would do). A pin that cannot be checked now skips the file (tried again).
-- **Rule, never adopt (B3):** the newest file is sealed only while it is the artifact's own: pinned to it (`samePin`)
-  and holding the newest version's bytes. A file changed or replaced outside the app is never adopted (the app refuses
-  to open it as the artifact anyway; its pins are not moved), but it is never left holding values either: its bound
-  slots are sealed closed (stand-ins) in place. The dashboard's own share is re-pinned after a rewrite
+- **Rule, never adopt (B3):** the newest file is sealed only while it is the artifact's own by its content, as
+  store.ts openDoc decides: it holds the newest version's bytes (at any inode: after a backup restore, a move to a new
+  disk or a trash restore the same bytes are at a new inode, and the commit moves the artifact's pin to the file it
+  writes). Bytes changed outside the app are left as they are: never adopted, never rewritten, their pins not moved
+  (see "Left out"). The dashboard's own share is re-pinned after a rewrite
   only when, before it, it was that file (`stillPinned`: pin `same`, or its stored hash is the content there).
+- **Rule, an outside writer:** right before a file is written over, its inode, size and modification time are checked
+  again; a change meanwhile (another program) leaves it unwritten for now (tried again).
 - **Rule, how (H3):** all blobs are read and sealed first; then a journal row each (`artifact_reseal_journal`), the
   blobs written by a temp name and a rename, and in one transaction the hashes move (`file_versions`,
   `artifact_doc_versions`, the artifact's pin) and the journal rows go. A run that stopped in between is finished from
@@ -145,9 +150,16 @@
   - the dev environment's content store (devenv): its own copy of files for running code, not a Drive file or its
     history; it is outside what this change rewrites;
   - the trash's own copy of a trashed file: read by nobody; sealed when it is restored;
-  - nothing under `.system/` is sealed in place. A room's copy of a dashboard (`.system/rooms`, made when a team file
-    is sent to a room, rooms/files.ts fromTeamFile) is sealed when it is made: every bound slot a stand-in, since the
-    room's people are not asked about the sheet. Chat attachments of team files are references, not copies.
+  - a dashboard whose current bytes were changed outside the app (not the newest version's): left as it is, values
+    included. Sealing it in place would make it neither the artifact's nor openable (the earlier attempt did: a
+    restore at a new inode bricked every bound dashboard), and adopting it would take bytes nobody saved through the
+    app. Its kept versions are sealed as usual; the next save through the app (which refuses until the file is read
+    again) writes a sealed version. Who changed it outside the app had its bytes already;
+  - nothing under `.system/` is sealed in place. The copies made from a team file into `.system/` are sealed when
+    they are made, every bound slot a stand-in (their people are not asked about the sheet): a room's copy
+    (rooms/files.ts fromTeamFile), a chat's kept copy, a chat file's new version and a file the AI puts in a chat
+    (chat/chat-files.ts keepCopy, putVersion, createFromAi: a My files attachment in a shared chat, a chat shared with
+    people, a team file copied to chat:files). Chat attachments of team files otherwise are references, not copies.
 - **Also in this change:** a hidden chart (its stand-in, marked `hidden` by the server; the mark is stripped from what
   the AI or a person sends) is an empty box with a dash, not a 0–1 axis with a flat line (templates/chart.ts, the page,
   the phone page and the PDF); a board whose rows outgrow the 16:9 grid grows its page and puts the footer under the

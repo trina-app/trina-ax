@@ -11,7 +11,7 @@ import crypto from 'node:crypto'
 import { runArtifactDoc } from '../../server/src/artifacts/tool'
 import { docRow, openDoc, versionsOf } from '../../server/src/artifacts/store'
 import { resetSheetCache } from '../../server/src/artifacts/sheet-bind'
-import { flushReseal, indexTboards, indexTboardsNow, kickReseal, markReseal, missingResealTriggers, resealAll, resealPending, resealReads, resealTries, resetResealMemo, RETRIES_CLOSED, sealedCopy, setResealBudgetForTests, setResealFailAfterWritesForTests, setResealWalkChunkForTests, setResealWalkSyncForTests, setResealYieldHookForTests } from '../../server/src/artifacts/sheet-reseal'
+import { flushReseal, indexTboards, indexTboardsNow, kickReseal, markReseal, missingResealTriggers, resealAll, resealPending, resealReads, resealTries, resetResealMemo, RETRIES_CLOSED, sealedCopy, setResealBudgetForTests, setResealBulkBudgetForTests, setResealFailAfterWritesForTests, setResealWalkChunkForTests, setResealWalkSyncForTests, setResealYieldHookForTests } from '../../server/src/artifacts/sheet-reseal'
 import { artifactDocsForgotten } from '../../server/src/artifacts/file-life'
 import { stripServerMarks } from '../../server/src/artifacts/model'
 import { registerBuiltInTemplates } from '../../server/src/artifacts/templates'
@@ -23,6 +23,7 @@ import { addMember, harness, withOwner, type Client, type Harness } from './a-li
 import { addGuest } from './guest-lib'
 import { componentC } from '../../server/src/team-files/component'
 import { makeZip } from '../../server/src/tools/make-zip'
+import { chatFilesOf } from '../../server/src/chat/chat-files'
 
 setDefaultTimeout(60_000)
 
@@ -355,7 +356,7 @@ describe('what must not happen', () => {
     expect(JSON.stringify((await bob.try('GET', `/api/artifact-docs/${id}/pages`)).body)).toContain(CANARY)
   })
 
-  test('a file replaced outside the app is never adopted (its pins not moved), yet holds no value: sealed closed', async () => {
+  test('a file replaced outside the app is left as it is: not rewritten, its pins not moved (the decision, left out)', async () => {
     const id = await board('Replaced')
     expect((await put(alice, sheet, { add: [user(ids.carl)] })).status).toBe(200)
     expect((await put(alice, pathOf(id), { add: [user(ids.carl)] })).status).toBe(200)
@@ -369,11 +370,7 @@ describe('what must not happen', () => {
     const share0 = fileSharesOf(h.ctx).liveAt(p)!
     expect((await put(alice, p, { add: [user(ids.bob)] })).status).toBeLessThan(500)
     await flushReseal(h.ctx)
-    // every bound slot a stand-in (closed), its own words kept; never the artifact's own bytes again (still "outside")
-    const now = fs.readFileSync(abs(p), 'utf8')
-    for (const sec of SECRETS) expect(now).not.toContain(sec)
-    expect(now).toContain('"title":"Replaced outside"')
-    expect(versionsOf(h.ctx.db, id).at(-1)!.sha256).not.toBe(sha(Buffer.from(now)))
+    expect(fs.readFileSync(abs(p), 'utf8')).toBe(outside)
     const doc1 = docRow(h.ctx.db, id)!
     expect([doc1.ino, doc1.dev]).toEqual([doc0.ino, doc0.dev])
     const share1 = fileSharesOf(h.ctx).row(share0.id)!
@@ -381,6 +378,44 @@ describe('what must not happen', () => {
     expect(share1.ino).toBe(share0.ino)
     expect((await put(alice, sheet, { remove: [user(ids.carl)] })).status).toBe(200)
     await flushReseal(h.ctx)
+  })
+
+  test('the same bytes at a new inode (a restore, a new disk) are the artifact still: sealed normally, it opens, its pins follow', async () => {
+    const id = await board('New inode')
+    const p = pathOf(id)
+    expect((await put(alice, sheet, { add: [user(ids.carl)] })).status).toBe(200)
+    expect((await put(alice, p, { add: [user(ids.carl)] })).status).toBe(200)
+    await flushReseal(h.ctx)
+    holdsValues(id)
+    // the same bytes written again as a new file (another inode)
+    const bytes = fs.readFileSync(abs(p))
+    fs.writeFileSync(abs(p) + '.swap', bytes)
+    fs.renameSync(abs(p) + '.swap', abs(p))
+    expect(fs.statSync(abs(p)).ino).not.toBe(docRow(h.ctx.db, id)!.ino)
+    // carl no longer opens the sheet: sealed for him
+    expect((await put(alice, sheet, { remove: [user(ids.carl)] })).status).toBe(200)
+    await flushReseal(h.ctx)
+    sealed(id)
+    const o = openDoc(h.ctx, tc(ids.alice), id)
+    expect(o.outside).toBe(false)
+    expect(docRow(h.ctx.db, id)!.ino).toBe(fs.statSync(abs(p)).ino)
+    const share = fileSharesOf(h.ctx).liveAt(p)!
+    expect(share.state).toBe('live')
+  })
+
+  test('an edit outside the app in place: left as it is, the dashboard still opens, its share is not made dead by the run', async () => {
+    const id = await board('In place')
+    const p = pathOf(id)
+    expect((await put(alice, p, { add: [user(ids.carl)] })).status).toBe(200)
+    await flushReseal(h.ctx)
+    const share = fileSharesOf(h.ctx).liveAt(p)!
+    const edited = fs.readFileSync(abs(p), 'utf8').replace('"title":"In place"', '"title":"In placE"')
+    fs.writeFileSync(abs(p), edited)
+    markReseal(h.ctx, p)
+    await flushReseal(h.ctx)
+    expect(fs.readFileSync(abs(p), 'utf8')).toBe(edited)
+    expect(openDoc(h.ctx, tc(ids.alice), id).outside).toBe(true)
+    expect(fileSharesOf(h.ctx).row(share.id)!.state).toBe('live')
   })
 
   test('a Files copy (no artifact row) is sealed for where it is', async () => {
@@ -877,9 +912,10 @@ describe('the run itself', () => {
     await flushReseal(h.ctx)
   })
 
-  test('the AI\'s read, grep and make_zip of a dashboard backing off get "try again"', async () => {
+  test('the AI\'s read of a dashboard backing off gets "try again"; grep and make_zip leave it out and say so', async () => {
     const dir = `users/${ids.alice}/AI reads`
     fs.mkdirSync(abs(dir), { recursive: true })
+    fs.writeFileSync(abs(`${dir}/notes.txt`), 'People notes')
     const id = await board('AI read', { to: dir })
     const p = pathOf(id)
     await pinUnsure(id, async () => {
@@ -891,13 +927,43 @@ describe('the run itself', () => {
       expect(read.isError).toBe(true)
       expect(read.text).toContain('try again')
       const grep = await h.ctx.files.call('grep', { pattern: 'People', path: dir }, c as never)
-      expect(grep.isError).toBe(true)
-      expect(grep.text).toContain('try again')
-      let zipErr: unknown = null
-      try { await makeZip(h.ctx, componentC(h.ctx).files, c as never, { paths: [dir], output: `${dir}.zip` } as never) } catch (e) { zipErr = e }
-      expect(String((zipErr as Error)?.message)).toContain('try again')
+      expect(grep.isError).toBeFalsy()
+      expect(grep.text).toContain('notes.txt')
+      expect(grep.text).not.toContain('AI read.tboard')
+      expect(grep.text).toContain('left out while it is being prepared')
+      const zip = await makeZip(h.ctx, componentC(h.ctx).files, c as never, { paths: [dir], output: `${dir}.zip` } as never)
+      expect(zip.skipped.some((x) => x.path === p && /being prepared/.test(x.why))).toBe(true)
+      expect(fs.existsSync(abs(`${dir}.zip`))).toBe(true)
+      let only: unknown = null
+      try { await makeZip(h.ctx, componentC(h.ctx).files, c as never, { paths: [p], output: `${dir}-only.zip` } as never) } catch (e) { only = e }
+      expect(String((only as Error)?.message)).toContain('try again')
     })
     await flushReseal(h.ctx)
+  })
+
+  test('a grep over many waiting dashboards seals what its budget allows and leaves out the rest (never fails)', async () => {
+    const dir = `users/${ids.alice}/Many waiting`
+    fs.mkdirSync(abs(dir), { recursive: true })
+    for (const n of ['W1', 'W2', 'W3']) await board(n, { to: dir })
+    h.ctx.db.query('DELETE FROM artifact_reseal_dirty').run()
+    markReseal(h.ctx, dir)
+    setResealBulkBudgetForTests(0)
+    try {
+      const g = await h.ctx.files.call('grep', { pattern: 'People', path: dir }, tc(ids.alice) as never)
+      expect(g.isError).toBeFalsy()
+      expect(g.text).toMatch(/\d sheet dashboards? (was|were) left out/)
+    } finally { setResealBulkBudgetForTests(null) }
+    await flushReseal(h.ctx)
+  })
+
+  test('a dashboard copied into a chat (an attachment kept with it) is sealed', async () => {
+    const id = await board('Into a chat')
+    const raw = fs.readFileSync(abs(pathOf(id)))
+    const chat = await alice.call('POST', '/api/chats', {})
+    const row = await chatFilesOf(h.ctx).keepCopy(ids.alice, chat.id, 'Into a chat.tboard', { bytes: raw }, 'file' as never)
+    const stored = fs.readFileSync(chatFilesOf(h.ctx).open(ids.alice, chat.id, row.id, false).abs, 'utf8')
+    for (const sec of SECRETS) expect(stored).not.toContain(sec)
+    expect(stored).toContain('—')
   })
 
   test('a read seals only what it serves: one file, never 500 versions at once', async () => {
