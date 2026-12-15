@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-15
 - Branch: `feat/chat-any-folder`
-- Status: in progress
+- Status: done
 - Where: desktop app (`desktop/src/main/terminal.ts`, `desktop/src/ui/terminal.ts`, `desktop/src/common/terminal-rules.ts`),
   server prompt (`server/src/chat/prompt.ts`). Why: the owner's decision of 2026-12-15 (see docs/REPOSITORY-RULES.md)
 - Version impact: minor (a new behaviour for every desktop user; no protocol or data change)
@@ -55,4 +55,6 @@ the cheap desktop e2e spec `terminal-ai.spec.ts` if it runs here.
 
 ## Result
 
-Filled in at the end.
+Built as planned in PR #1514. Also: `autoCheck` uses only a folder that is there (a gone folder's stale path was used),
+and the unused `pickFolder` host option went with the folder question. Left out, as decided: Auto mode keeps its
+`no-folder` floor in the home folder; PowerShell `-Recurse` stays asked on Windows.
