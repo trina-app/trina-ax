@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-15 10:49
 - Branch: `fix/share-in-open-chat`
-- Status: in progress
+- Status: done
 - Where: web/ (the share sheet and the room page). Why: the sheet and the room live in the web app, which the phone
   apps and the Mac and Windows apps all show (see docs/REPOSITORY-RULES.md)
 - Version impact: patch: a fix to where one action lands; no API, protocol or app-bridge change
@@ -50,4 +50,8 @@ the server's web bundle carries it, so no store build is needed.
 
 ## Result
 
-(filled in at the end)
+Built as planned. ShareInSheet opens `/rooms/<id>` after a successful send (in place of the entry when that room is
+already on screen) and shows no toast. store/rooms.ts gained `freshSend` and `openingPlace`; pages/Room.tsx sticks
+the list to the bottom for a fresh send of mine and skips a kept place when one started after the room was left.
+Decision: docs/decisions/20261215-share-in-open-chat.md. No string changes; mobile/ and desktop/ unchanged, so the
+server's web bundle carries it (no store build). PR: see the branch's PR into dev.
