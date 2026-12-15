@@ -29,7 +29,7 @@ import { PRODUCT } from '@mycel/shared'
 import { api, API, errorText } from '../../lib/api'
 import { canGoogleCheck } from '../../lib/googleCheck'
 import { formatTime } from '../../lib/format'
-import { firstStepUpView, firstWays, lastStepUpMethod, needsRecoveryCodes, rememberStepUpMethod, stepUpMethods, type FirstWay, type StepUpMethod, type StepUpState } from '../../lib/stepUp'
+import { firstStepUpView, firstWays, lastStepUpMethod, needsRecoveryCodes, passkeyOnlyWay, rememberStepUpMethod, stepUpMethods, type FirstWay, type StepUpMethod, type StepUpState } from '../../lib/stepUp'
 import { useLocale, useT } from '../../i18n'
 import { readMeForStepUp, useMe, useSession } from '../../store/session'
 import { RecoveryCodes, useShownRecoveryCodes } from '../RecoveryCodes'
@@ -303,7 +303,7 @@ function Confirm({ s, userId }: { s: StepUpState; userId: string }) {
   // passkey the desktop app made is not in Chrome on the same Mac, so the screen opens on the next way there, the passkey
   // staying under "Other ways" with one line on why (docs/AGENTS/plan/20261215-1303-desktop-passkey-stepup.md)
   const [reach] = useState(() => ({ synced: !!s.methods.passkeySynced, roaming: !!s.methods.passkeyRoaming, lastWasPasskey: lastStepUpMethod(userId) === 'passkey' }))
-  const [view, setView] = useState<View>(() => firstStepUpView(s, lastStepUpMethod(userId), passkeyHereFor({ userId, ...reach })))
+  const [view, setView] = useState<View>(() => firstStepUpView(s, lastStepUpMethod(userId), true, passkeyHereFor({ userId, ...reach })))
   // this browser can't use a passkey after all: open on the next way the person has (the passkey stays in the list,
   // saying why)
   useEffect(() => {
@@ -329,7 +329,7 @@ function Confirm({ s, userId }: { s: StepUpState; userId: string }) {
   return (
     <div className="space-y-4" data-testid="step-up-confirm" data-method={view}>
       {s.broken && <p className="rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn" role="note" data-testid="step-up-broken">{t('stepUp.broken')}</p>}
-      {view === 'passkey' && <PasskeyStepUp supported={passkey} userId={userId} reach={reach} onDone={done('passkey')} />}
+      {view === 'passkey' && <PasskeyStepUp supported={passkey} userId={userId} reach={reach} only={passkeyOnlyWay(s)} onDone={done('passkey')} />}
       {view === 'google' && <GoogleCheck google={google} testId="step-up-method-google" />}
       {view === 'totp' && locked && (
         <div className="space-y-3" data-testid="step-up-locked">

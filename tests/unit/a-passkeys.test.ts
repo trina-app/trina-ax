@@ -75,7 +75,11 @@ describe('adding a passkey', () => {
     await setup('reach')
     await addPasskey()
     const methods = async () => (await owner.call('GET', '/api/me')).session.stepUp.methods
-    // the soft authenticator says internal + hybrid (a phone can answer)
+    // the soft authenticator says internal + hybrid: hybrid alone is no sign it travels (a Touch ID or Windows Hello
+    // passkey may list it)
+    expect(await methods()).toEqual({ totp: false, google: false, sms: false, passkey: true })
+    // a security key
+    h.ctx.db.query(`UPDATE user_webauthn SET transports = '["usb","nfc"]'`).run()
     expect(await methods()).toMatchObject({ passkey: true, passkeyRoaming: true })
     expect((await methods()).passkeySynced).toBeUndefined()
     // the owner's case (qa.trina.app, 2026-12-15): Touch ID in the desktop app, transports internal, not backed up

@@ -5,7 +5,7 @@
 // (PR 6); the OS sheet's answer goes to the server in its
 // JSON form, base64url, and a closed sheet is "cancelled", not a wrong try.
 import { afterEach, describe, expect, test } from 'bun:test'
-import { firstStepUpView, hasStepUpMethod, stepUpMethods, type StepUpState } from '../../src/lib/stepUp'
+import { firstStepUpView, hasStepUpMethod, passkeyOnlyWay, stepUpMethods, type StepUpState } from '../../src/lib/stepUp'
 import { createPasskey, getPasskey, isAddressHost, PasskeyError, passkeyHereFor, passkeyLikelyHere, passkeyReach, passkeysHere, phonePasskeys, rememberPasskeyHere } from '../../src/lib/passkey'
 
 const state = (o: Partial<StepUpState> = {}): StepUpState => ({
@@ -28,6 +28,23 @@ describe('the order of the ways', () => {
     expect(firstStepUpView(s, 'passkey', false)).toBe('totp')
     // a passkey alone on a browser that can't use it: the recovery code
     expect(firstStepUpView(state({ methods: { totp: false, google: false, passkey: true } }), null, false)).toBe('recovery')
+  })
+
+  test('a passkey not known here: the next way; but a passkey that is the only way stays first (never a recovery code)', () => {
+    const both = state({ methods: { totp: true, google: false, passkey: true }, recoveryLeft: 10 })
+    expect(firstStepUpView(both, null, true, false)).toBe('totp')
+    expect(firstStepUpView(both, 'passkey', true, false)).toBe('totp')
+    expect(passkeyOnlyWay(both)).toBe(false)
+    // review of #1516: the passkey alone, a browser that can use passkeys, none known here: the passkey ("anyway")
+    const only = state({ methods: { totp: false, google: false, passkey: true }, recoveryLeft: 10 })
+    expect(firstStepUpView(only, null, true, false)).toBe('passkey')
+    expect(passkeyOnlyWay(only)).toBe(true)
+    // the browser can't use passkeys at all: the recovery code
+    expect(firstStepUpView(only, null, false, false)).toBe('recovery')
+    // a paused text number is no way to open on: the passkey stays the only one
+    const paused = state({ methods: { totp: false, google: false, passkey: true }, sms: { last4: '1234', paused: true }, recoveryLeft: 10 })
+    expect(firstStepUpView(paused, null, true, false)).toBe('passkey')
+    expect(passkeyOnlyWay(paused)).toBe(true)
   })
 })
 

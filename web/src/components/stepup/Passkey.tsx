@@ -63,9 +63,9 @@ export function usePasskeyAdd(o: { onCodes: (codes: string[]) => void | Promise<
       const { options } = await api.call(API.startPasskeyRegistration, { body: { ...(proof ?? {}) } })
       setAskPassword(false)
       const credential = await createPasskey(options)
-      // made here: the step-up asks for it here (and only where one of the person's passkeys can be)
-      if (userId && typeof credential.id === 'string') rememberPasskeyHere(userId, credential.id)
       const r = await api.call(API.finishPasskeyRegistration, { body: { credential: credential as never, device: deviceLabel(clientKind(), navigator.userAgent, t).slice(0, 60), ...(o.shared ? { trustDevice: false } : {}) } })
+      // kept by the server and made here: the step-up asks for it here (and only where one of the person's passkeys can be)
+      if (userId && typeof credential.id === 'string') rememberPasskeyHere(userId, credential.id)
       await o.onCodes(r.recoveryCodes)
       return null
     } catch (e) {
@@ -92,7 +92,13 @@ export function usePasskeyAdd(o: { onCodes: (codes: string[]) => void | Promise<
 
 /** Confirm it's you with a passkey. `reach`: what the server says of the person's passkeys (Me.session.stepUp.methods:
  * a synced one, a roaming one), for whether one can be here (lib/passkey.ts passkeyHereFor). */
-export function PasskeyStepUp({ supported, userId, reach, onDone }: { supported: boolean | null; userId: string; reach: { synced?: boolean; roaming?: boolean; lastWasPasskey?: boolean }; onDone: () => void | Promise<void> }) {
+export function PasskeyStepUp({ supported, userId, reach, only = false, onDone }: {
+  supported: boolean | null; userId: string; reach: { synced?: boolean; roaming?: boolean; lastWasPasskey?: boolean }
+  /** the passkey is the person's only way besides recovery codes: "Use a passkey anyway" is the main button (a recovery
+   * code is the fallback, never where the screen pushes) */
+  only?: boolean
+  onDone: () => void | Promise<void>
+}) {
   const t = useT()
   const locale = useLocale()
   const [busy, setBusy] = useState(false)
@@ -128,7 +134,7 @@ export function PasskeyStepUp({ supported, userId, reach, onDone }: { supported:
     return (
       <div className="space-y-2" data-testid="step-up-method-passkey" data-here="false">
         <p className="text-sm text-muted" data-testid="step-up-passkey-not-here">{t('stepUp.passkey.notOnDevice')}</p>
-        <Button className="w-full gap-2" busy={busy} disabled={supported === null} onClick={() => void go(true)} data-testid="step-up-passkey-anyway">
+        <Button variant={only ? 'primary' : 'secondary'} className={only ? 'min-h-12 w-full gap-2' : 'w-full gap-2'} busy={busy} disabled={supported === null} onClick={() => void go(true)} data-testid="step-up-passkey-anyway">
           <Fingerprint size={16} aria-hidden />{t('stepUp.passkey.anyway')}
         </Button>
         {error && <p role="alert" className="text-sm text-danger" data-testid="step-up-passkey-error">{error}</p>}

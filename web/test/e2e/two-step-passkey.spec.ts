@@ -201,3 +201,21 @@ test('a passkey made here and removed since: at the press the server lists anoth
   await expect(page.getByTestId('step-up-passkey-not-here')).toBeVisible()
   expect(gets).toBe(0)
 })
+
+// review of #1516: the passkey is the person's only way (besides recovery codes) and none is known here: the screen
+// stays on the passkey with "Use a passkey anyway" as its main button, the recovery code only under it
+test('a passkey that is the only way, not known here: opens on it with "Use a passkey anyway" first, never on a recovery code', async ({ page }) => {
+  await reset(page, { teamLocale: 'en', usersFollowTeam: true })
+  await virtualAuthenticator(page)
+  await meWithStepUp(page, () => stepUp({ methods: { totp: false, google: false, passkey: true }, recoveryLeft: 10 }))
+  let starts = 0
+  await page.route(/\/api\/me\/mfa\/passkeys\/check\/start$/, (r) => { starts++; return r.fulfill({ status: 500, json: {} }) })
+  await signIn(page)
+  await page.goto('/admin')
+  await expect(page.getByTestId('step-up-confirm')).toHaveAttribute('data-method', 'passkey')
+  await expect(page.getByTestId('step-up-method-passkey')).toHaveAttribute('data-here', 'false')
+  await expect(page.getByTestId('step-up-passkey-anyway')).toHaveClass(/bg-accent/)
+  await expect(page.getByTestId('step-up-use-recovery')).toBeVisible()
+  await expect(page.getByTestId('step-up-recovery')).toHaveCount(0)
+  expect(starts).toBe(0)
+})

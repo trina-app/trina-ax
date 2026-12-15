@@ -546,7 +546,7 @@ export const es: Record<MessageKey, string> = {
   "stepUp.passkey.unsupportedHere": "Este navegador o esta aplicación aún no puede usar llaves de acceso. Use otra de las formas de abajo.",
   "stepUp.passkey.failed": "Este dispositivo no lo confirmó. Inténtelo de nuevo o elija otra forma.",
   "stepUp.passkey.notHere": "Sus llaves de acceso se crearon en otra dirección de este equipo. Aquí use otra forma.",
-  "stepUp.passkey.notOnDevice": "Su llave de acceso no está en este navegador ni en esta app. Confirme donde la creó o use otra forma abajo.",
+  "stepUp.passkey.notOnDevice": "Puede que su llave de acceso no esté en este navegador ni en esta app. Confirme dónde la creó o use otra forma abajo.",
   "stepUp.passkey.anyway": "Usar una llave de acceso de todos modos",
   "stepUp.passkey.addTitle": "Añadir una llave de acceso",
   "stepUp.passkey.reauthBody": "Para añadir su primera llave de acceso, vuelva a introducir su contraseña.",
