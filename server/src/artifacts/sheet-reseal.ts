@@ -11,11 +11,14 @@
 //               of who reads what (accounts, groups, guests, folder rules, folders, shares and their grants, the team's
 //               sharing switch), so nothing is missed and nothing waiting is lost when the server stops. A move, a
 //               trash restore and a write of a .tboard add their paths here (onFileEvent).
-//   When        at once after the change (a microtask: the step that changed it has returned, no other request ran
-//               yet) when a hook saw it; within POLL_MS for a change only the triggers saw (an account made); at start.
-//               A run of a few files is synchronous; a long one yields between files.
+//   When        the path scopes a hook named: at once and synchronously (a microtask: the step that changed it has
+//               returned and no other request ran yet), also while a whole-team run is between two files. A
+//               whole-team row ('': an account, a group, a setting, the start) runs a file at a time, yielding
+//               between files. Within POLL_MS for a change only the triggers saw (an account made).
 //   Which       a row's scope is a path: the dashboards at or under it and those bound to a sheet at or under it, and
-//               the .tboard files there with no artifact row (a Files copy, a conflict copy, an upload). '' : all.
+//               the .tboard files there with no artifact row (a Files copy, a conflict copy, an upload), found in
+//               artifact_reseal_files (kept by file-event triggers, by walks of a copied folder and, once, of the
+//               team folder: walks yield every WALK_CHUNK entries and go to the end). '' : all.
 //   What        the file and every kept file version (.system/history blobs) that hold a binding, sealed with
 //               hideNarrower against where the file is NOW and who it is shared with now; a slot it hides becomes its
 //               stand-in, everything else stays as it was. Written only when the bytes change (idempotent).
@@ -24,12 +27,15 @@
 //               (its pin, and the newest version's hash); its share is re-pinned only when it was that file. All bytes
 //               are planned first, then journalled, written (a temp name, then a rename), and the hashes moved in one
 //               transaction (file_versions, artifact_doc_versions, artifact_docs); a run that stopped in between is
-//               finished from the journal first, and a version row whose hash is not its blob's is repaired.
+//               finished from the journal first.
 //   Quietly     no audit row, no notice, no file event; shares are only looked at (a pin is checked as any open()
 //               would). The folder sync's history drops the replaced blobs at night (sync/purge-due.ts 'sealed').
 //   Failing     a reader error (an unreadable blob, a pin that cannot be checked, hideNarrower throwing) skips that
-//               file and tries again later (RETRY_MS); after RETRIES_CLOSED tries it seals every bound slot (closed).
-//               A history blob that is not JSON but names a binding leaves the history.
+//               file and tries it again at its next slot (RETRY_MS, per file: nothing else waits; a kick between two
+//               slots uses none); after RETRIES_CLOSED slots it seals every bound slot (closed). Too large for an
+//               artifact or not a regular file: final, logged once. A dashboard's own version (its bytes named by an
+//               artifact_doc_versions row) that is not JSON but names a binding leaves the history; any other file's
+//               history stays. A version row's hash is moved only by the run that wrote it (the journal).
 //
 // The values come back where they may: whoever can open the sheet sees it fresh on open (sheet-bind.ts freshAtOpen),
 // and their next save keeps them in the new version if all the dashboard's readers open the sheet then.
