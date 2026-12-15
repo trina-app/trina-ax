@@ -8,6 +8,7 @@ import { mfaOff, mfaOnForTests } from '../../server/src/auth/mfa'
 import { setStepUpDefaultsLiveForTests } from '../../server/src/auth/step-up-off'
 import { WELCOME_KEY } from '../../server/src/onboarding/welcome-open'
 import { harness, withOwner, type Harness } from './a-lib'
+import { setApiEnginePublicOnly } from '../../server/src/system/egress'
 
 setDefaultTimeout(120_000)
 const asked = (r: { status: number; body?: any }) => r.status === 403 && r.body?.error?.params?.reason === 'step_up_required'
@@ -57,6 +58,7 @@ describe('a new hosted owner: nothing asked until Admin', () => {
       setStepUpDefaultsLiveForTests(null)
       if (prev === undefined) delete process.env.MYCEL_ADMIN_STEP_UP; else process.env.MYCEL_ADMIN_STEP_UP = prev
       await h.close()
+      setApiEnginePublicOnly(false) // the hosted server turned the process-wide check on; later files run self-hosted
     }
   })
 })

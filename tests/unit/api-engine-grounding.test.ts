@@ -13,8 +13,12 @@ import { setMemberChoice } from '../../server/src/admin/engine-choice'
 import { conflictCopyName } from '../../server/src/files/store'
 import { startHarness, type Harness } from '../lib/b-harness'
 import { waitFor } from '../lib/wait'
+import { setApiEnginePublicOnly } from '../../server/src/system/egress'
 
 setDefaultTimeout(60_000)
+// a hosted server started earlier in the same test run turns the process-wide public-address check on
+// (routes/system.ts); these tests use a stand-in model address, as a self-hosted server allows
+beforeAll(() => setApiEnginePublicOnly(false))
 
 function sse(o: { text?: string[]; calls?: { id: string; name: string; args: string }[] }): string {
   const lines: string[] = []
