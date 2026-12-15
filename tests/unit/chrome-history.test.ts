@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from '
 import crypto from 'node:crypto'
 import { API, CHROME_WS_PATH, CHROME_WS_PROTOCOL, type ChromeServerFrame } from '@mycel/shared/api'
 import { startHarness, type Harness } from '../lib/b-harness'
-import { historyRange, historyText, keepUrl, shownTime } from '../../server/src/chrome/history'
+import { HISTORY_DESCRIPTION, historyRange, historyText, keepUrl, shownTime } from '../../server/src/chrome/history'
 import { historyOff } from '../../server/src/chat/browser-history'
 import { pageFromHistory } from '../../server/src/chat/auto-memory'
 import { buildTurnPrompt, HISTORY_RULE, sharedHistoryRule, type PromptInput } from '../../server/src/chat/prompt'
@@ -63,6 +63,9 @@ describe('the server\'s own filter and words', () => {
   test('the prompt rule: history first, then the memories', () => {
     expect(HISTORY_RULE).toContain('call search_browser_history first')
     expect(HISTORY_RULE).toContain('then look in the memories block')
+    // never for a file or an email on the computer (the owner, 2026-12-15: it searched the history for an email)
+    expect(HISTORY_RULE).toContain('never call search_browser_history')
+    expect(HISTORY_DESCRIPTION).toContain('Never use it to find files, documents, photos or emails')
   })
 })
 
@@ -224,9 +227,11 @@ describe('a search in the person\'s own chat', () => {
     try {
       const t = await turn('win-web-hist04', fakeLines({ tool: 'search_browser_history', args: { query: 'a' } }, { tool: 'search_browser_history', args: { query: 'b' } }))
       const said = await t.done()
-      expect(said).toContain('did not allow history search in the profile "Work"')
+      expect(said).toContain('The user did not allow history search.')
       expect(said).toContain('Do not ask again now')
       expect(e.searches().map((f) => f.ask)).toEqual([true, false])
+      // Trina's own AI: the window asks once for all the person's profiles
+      expect(e.searches().map((f) => f.all)).toEqual(['ask', 'ask'])
     } finally { stop() }
   })
 

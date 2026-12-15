@@ -31,7 +31,8 @@ export async function setHistoryAccess(on: boolean): Promise<void> {
 
 // The person's yes is per audience (client review E-2): Chrome's `history` permission is one for the whole profile, so
 // it is not enough by itself. A team's searches also need this team link's own yes (its linkId), as the AI apps on this
-// computer need theirs (local.ts historyAllowed). Unlinking or turning history off forgets it.
+// computer need theirs (local.ts historyAllowed). Unlinking or turning history off forgets it. Trina's own AI uses the
+// person's one yes for all their profiles instead, which the server keeps (the search's `all`).
 const TEAM_YES_KEY = 'historyTeamYes'
 /** set once: links that had Chrome's permission before this rule keep it, when no standalone yes could have given it */
 const TEAM_YES_MIGRATED = 'historyTeamYesMigrated'
@@ -70,7 +71,7 @@ export const hasHistory = () => chrome.permissions.contains({ permissions: ['his
 /** the window's answer: yes, no (its No, or closed), or none before the time ran out (not a no: the person may not have
  * seen it), or the window could not open */
 type AskAnswer = 'yes' | 'no' | 'none' | 'fail'
-interface Asking { windowId: number | undefined; answer: Promise<AskAnswer>; resolve(a: AskAnswer): void; ids: Set<string>; audience: string }
+interface Asking { windowId: number | undefined; answer: Promise<AskAnswer>; resolve(a: AskAnswer): void; ids: Set<string>; audience: string; mode: AskMode }
 let asking: Asking | null = null
 
 /** the ask window's buttons (history-page.ts through the worker): its answer, for the search it was opened for */
@@ -83,15 +84,22 @@ chrome.windows?.onRemoved?.addListener((windowId) => {
   if (asking && asking.windowId === windowId) asking.resolve('no')
 })
 
+/** What the window says (history-page.ts): `profile` this profile's own yes (the AI apps here, an MCP app); `all` one yes
+ * for every browser profile of the person, always (Trina's own AI); `chrome` that yes is given, only Chrome's own
+ * permission is missing in this profile (one button, Chrome's prompt). */
+export type AskMode = 'profile' | 'all' | 'chrome'
+
 /** Open the window that asks (once for every search waiting now): 'yes' when Chrome's permission is there after it,
  * 'no' when the person said no or closed it, 'none' when the time ran out first. */
-async function askPermission(id: string, untilMs: number, audience: string): Promise<AskAnswer> {
-  // one window answers for one audience only: a team's search waits while the window asks for the AI apps here (and
-  // the other way round), then gets its own window
-  while (asking && asking.audience !== audience) {
+async function askPermission(id: string, untilMs: number, audience: string, mode: AskMode): Promise<{ got: AskAnswer; shown?: AskMode; waited?: true }> {
+  // one window answers for one audience and one question only: a team's search waits while the window asks for the AI
+  // apps here (and the other way round), and a search that needs another yes on the same link (Trina's AI asking for
+  // every profile, an MCP app asking for this profile only) waits too, then gets its own window: a yes is only ever
+  // the one whose words the person read (review of #1511)
+  while (asking && (asking.audience !== audience || asking.mode !== mode)) {
     const other = asking
     await Promise.race([other.answer, new Promise((r) => setTimeout(r, Math.max(0, untilMs - Date.now())))])
-    if (Date.now() >= untilMs) return 'none'
+    if (Date.now() >= untilMs) return { got: 'none', waited: true }
     if (asking === other) await other.answer
   }
   // Chrome's permission already there (given for another audience): only the window's own Allow is a yes here
@@ -100,7 +108,7 @@ async function askPermission(id: string, untilMs: number, audience: string): Pro
   if (!a) {
     let resolve!: (x: AskAnswer) => void
     const answer = new Promise<AskAnswer>((r) => { resolve = r })
-    const me: Asking = { windowId: undefined, answer, resolve: (x: AskAnswer) => resolve(x), ids: new Set([id]), audience }
+    const me: Asking = { windowId: undefined, answer, resolve: (x: AskAnswer) => resolve(x), ids: new Set([id]), audience, mode }
     asking = a = me
     const timer = setTimeout(() => me.resolve('none'), Math.max(1000, untilMs - Date.now()))
     void answer.then(async () => {
@@ -109,7 +117,7 @@ async function askPermission(id: string, untilMs: number, audience: string): Pro
       if (me.windowId !== undefined) await chrome.windows.remove(me.windowId).catch(() => {})
     })
     try {
-      const w = await chrome.windows.create({ url: chrome.runtime.getURL(`history.html#id=${encodeURIComponent(id)}`), type: 'popup', width: 460, height: 420, focused: true })
+      const w = await chrome.windows.create({ url: chrome.runtime.getURL(`history.html#id=${encodeURIComponent(id)}&mode=${mode}`), type: 'popup', width: 460, height: 440, focused: true })
       me.windowId = w.id
       // Chrome may not be the app in front (the person asked from another app, an MCP app in a terminal): the Dock
       // icon or taskbar button calls for them
@@ -120,8 +128,8 @@ async function askPermission(id: string, untilMs: number, audience: string): Pro
   } else a.ids.add(id)
   const got = await a.answer
   // the permission came with this window (Chrome's own prompt), or the window's Allow with it there
-  if ((got === 'yes' || !before) && (await hasHistory())) return 'yes'
-  return got === 'yes' ? 'none' : got
+  if ((got === 'yes' || !before) && (await hasHistory())) return { got: 'yes', shown: a.mode }
+  return { got: got === 'yes' ? 'none' : got, shown: a.mode }
 }
 
 /** One search the server sent: the answer goes back on the same socket, once. `team`: a team link's search (its
@@ -131,17 +139,25 @@ export async function searchHistory(f: ChromeHistorySearch, teamHosts: readonly 
   const done = (r: Omit<ChromeHistoryResult, 'type' | 'id'>) => send({ type: 'history.result', id: f.id, ...r })
   try {
     if (await historyOff()) return done({ outcome: 'off' })
-    const ready = (await hasHistory()) && (o.team === undefined || (await teamHistoryYes(o.team)))
+    // Trina's own AI (a team's search with `all`): the person's one yes for every profile is kept on the server
+    // (docs/decisions/20261215-history-one-ask-all-profiles.md), never this link's own yes, so turning history off
+    // anywhere forgets it everywhere
+    const all = o.team !== undefined ? f.all : undefined
+    const permission = await hasHistory()
+    const ready = permission && (o.team === undefined || (all ? all === 'yes' : await teamHistoryYes(o.team)))
+    let allowedAll = false
     if (!ready) {
-      if (!f.ask) return done({ outcome: 'needed' })
+      if (!f.ask) return done({ outcome: 'needed', permission })
       send({ type: 'history.asking', id: f.id })
       // the server's deadline in this computer's clock, less a moment for the answer to travel
-      const got = await askPermission(f.id, f.deadline - clockOffset - 1500, o.team === undefined ? 'local' : `team:${o.team}`)
+      const { got, shown, waited } = await askPermission(f.id, f.deadline - clockOffset - 1500, o.team === undefined ? 'local' : `team:${o.team}`, all === 'yes' ? 'chrome' : all === 'ask' ? 'all' : 'profile')
       // no answer in time is not a no: 'needed' (the server says to look at the browser), never a no that holds
-      if (got === 'none') return done({ outcome: 'needed' })
+      if (got === 'none') return done({ outcome: 'needed', permission: await hasHistory(), ...(waited ? { waited: true as const } : {}) })
       if (got === 'fail') return done({ outcome: 'failed' })
       if (got === 'no') return done({ outcome: 'denied' })
-      if (o.team !== undefined) await rememberTeamHistoryYes(o.team)
+      // only a window that showed the all-profiles words gives that yes (askPermission joins only a window of the same mode)
+      if (all === 'ask' && shown === 'all') allowedAll = true
+      else if (o.team !== undefined && !all) await rememberTeamHistoryYes(o.team)
     }
     const max = Math.min(CHROME_HISTORY_MAX, Math.max(1, f.max))
     const start = f.startTime === undefined ? 0 : f.startTime - clockOffset
@@ -161,6 +177,7 @@ export async function searchHistory(f: ChromeHistorySearch, teamHosts: readonly 
       items: pages.items.map((p) => ({ ...p, lastVisitTime: at(p.lastVisitTime) })),
       ...(closed ? { closed: closed.closed.map((c) => ({ ...c, closedAt: at(c.closedAt) })) } : {}),
       hidden: pages.hidden + (closed?.hidden ?? 0),
+      ...(allowedAll ? { allowedAll: true as const } : {}),
     })
   } catch {
     return done({ outcome: 'failed' })

@@ -1,7 +1,10 @@
-// The window that asks before the AI first reads this profile's browsing history (history.ts askPermission;
-// docs/decisions/20261129-browser-history-search.md): chrome-extension://<id>/history.html#id=<search id>. It says what
-// the search is for and what is left out; Allow asks Chrome for the optional `history` and `sessions` permissions
-// (Chrome's own prompt needs this click), and the worker gets the answer. Closing the window is a no.
+// The window that asks before the AI first reads the browsing history (history.ts askPermission;
+// docs/decisions/20261129-browser-history-search.md, 20261215-history-one-ask-all-profiles.md):
+// chrome-extension://<id>/history.html#id=<search id>&mode=<profile|all|chrome>. It says what the search is for and what
+// is left out; Allow asks Chrome for the optional `history` and `sessions` permissions (Chrome's own prompt needs this
+// click; with the permission already there Chrome shows nothing), and the worker gets the answer. Closing the window is a
+// no. `all`: one yes for every browser profile of the person, always (Trina's AI); `chrome`: that yes is given, only
+// Chrome's own permission is missing in this profile; `profile`: this profile only (the AI apps here, an MCP app).
 import { HISTORY_PERMISSIONS } from './history-filter'
 import { t, uiLanguage, useLocale } from './i18n'
 import { loadLink, rememberedLocale } from './state'
@@ -25,9 +28,14 @@ async function answer(id: string, ok: boolean) {
 async function start() {
   useLocale((await loadLink().catch(() => null))?.locale ?? (await rememberedLocale()))
   document.documentElement.lang = uiLanguage()
-  document.title = t('historyTitle')
-  const id = new URLSearchParams(location.hash.replace(/^#/, '')).get('id') ?? ''
-  const allow = el('button', t('historyAllow'), 'primary')
+  const q = new URLSearchParams(location.hash.replace(/^#/, ''))
+  const id = q.get('id') ?? ''
+  const mode = q.get('mode') === 'all' ? 'all' : q.get('mode') === 'chrome' ? 'chrome' : 'profile'
+  const title = t(mode === 'all' ? 'historyAllTitle' : mode === 'chrome' ? 'historyChromeTitle' : 'historyTitle')
+  document.title = title
+  // Chrome asks too only when this profile has not given its permission yet
+  const chromeAsks = !(await chrome.permissions.contains(HISTORY_PERMISSIONS).catch(() => false))
+  const allow = el('button', t(mode === 'all' ? 'historyAllowAlways' : mode === 'chrome' ? 'historyContinue' : 'historyAllow'), 'primary')
   const no = el('button', t('historyNo'))
   allow.type = no.type = 'button'
   allow.dataset.testid = 'history-allow'
@@ -41,10 +49,13 @@ async function start() {
   no.onclick = () => { allow.disabled = no.disabled = true; void answer(id, false) }
   const actions = el('div', undefined, 'actions')
   actions.append(no, allow)
+  const body = t(mode === 'all' ? 'historyAllBody' : mode === 'chrome' ? 'historyChromeBody' : 'historyBody')
+  const note = mode === 'chrome' ? t('historyChromeNext') : chromeAsks ? `${t('historyLeftOut')} ${t('historyChrome')}` : t('historyLeftOut')
   app.replaceChildren(
-    el('h1', t('historyTitle')),
-    el('p', t('historyBody')),
-    el('p', `${t('historyLeftOut')} ${t('historyChrome')}`, 'note'),
+    el('h1', title),
+    el('p', body),
+    ...(mode === 'all' ? [el('p', t('historyAllOff'))] : []),
+    el('p', note, 'note'),
     actions,
   )
   // not Allow: someone typing in the browser when the window appears must not press it by Enter

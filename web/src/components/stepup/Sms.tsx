@@ -1,12 +1,14 @@
 // Text-message checks for the admin step-up (server/src/auth/sms.ts, docs/AGENTS/plan/20261213-0539-admin-mfa-passkey-sms.md
 // section 6), hosted servers only (Me.session.stepUp.smsAvailable / .smsCountries / .sms). Google sends and checks the
 // code on the hosting service's phone-check page, framed here (PhoneCheck); this app never sees a code.
-// - SmsSetup: add or change the number: the country (the hosting service's list, plus "Other country", which says at
-//   once that we can't text there yet), the number, the consent line (a required tick), Continue, then the check in the
-//   frame (the first method also brings the recovery codes). A person with no method yet gives the password again
-//   (ReauthDialog); one with a method needs a stepped-up sign-in first.
-// - SmsStepUp: "We'll text a code to •••• 1234" and "Send code" (never sent on its own, so opening Admin costs nothing
-//   until asked), then the check in the frame. Paused (the hosting service is off): says so, nobody is locked out.
+// - SmsSetup: add or change the number: one field with a compact "+82" country picker in it (the hosting service's
+//   list by name, plus "Other country", which says at once that we can't text there yet), the consent line (a required
+//   tick and the privacy policy link), "Send code", then the check in the frame (the first method also brings the
+//   recovery codes). The frame's Cancel goes back to the number. A person with no method yet gives the password again
+//   (ReauthDialog); one with a method needs a stepped-up sign-in first. No step bar and no hint lines: the owner found
+//   it wordy (docs/AGENTS/plan/20261215-1020-sms-check-lean.md).
+// - SmsStepUp: one button "Text a code to •••• 1234" (never sent on its own, so opening Admin costs nothing until
+//   asked), then the check in the frame. Paused (the hosting service is off): says so, nobody is locked out.
 // The number is never shown back beyond its last 4 digits.
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { APP_PRIVACY_PATH } from '@mycel/shared/cloud-protocol/owner-claim'
@@ -15,16 +17,13 @@ import { callingCodeOf, phoneE164 } from '@mycel/shared/phone-countries'
 import { SERVICE_HOSTS } from '@mycel/shared/service-hosts'
 import type { SmsCheck } from '@mycel/shared/api'
 import { api, API, errorText, isApiError } from '../../lib/api'
-import { formatResetTime } from '../../lib/format'
+import { retryAt } from '../../lib/format'
 import { useLocale, useT } from '../../i18n'
 import { readMeForStepUp, useSession } from '../../store/session'
 import { passwordRefusal, ReauthDialog, type ReauthProof } from '../../pages/admin/common'
-import { Button, Field, inputCls } from '../ui'
-import { SharedComputer } from './SharedComputer'
-import { StepFlow } from './StepFlow'
-import { FlowLink } from './FlowLink'
-import { CheckRow } from './SharedComputer'
-import { ChevronLeft } from 'lucide-react'
+import { Button } from '../ui'
+import { CheckRow, SharedComputer } from './SharedComputer'
+import { ChevronDown } from 'lucide-react'
 import { phoneCheckListener, sendTicket } from './phone-check-frame'
 
 /** the hosting service's privacy policy (the console's page: its SMS section names the processors) */
@@ -53,9 +52,16 @@ function countryOptions(countries: readonly string[], locale: string): { code: s
 
 /** A start or a finish refused, in plain words: the limit with the time it lifts, a refused number, paused, or the
  * server's words. */
+/** A limit with its end: within today "too many tries, again at 3:21 PM" (the minute and hour limits); tomorrow or later
+ * the daily wording with the day (docs/decisions/20261215-sms-check-lean.md). */
+function limitText(iso: string, locale: ReturnType<typeof useLocale>, t: ReturnType<typeof useT>): string {
+  const r = retryAt(iso, locale)
+  return r.day === 0 ? t('sms.tooManySoon', { time: r.time }) : r.day === 1 ? t('sms.tooMany', { time: r.time }) : t('sms.tooManyOn', { date: r.date, time: r.time })
+}
+
 function sendError(e: unknown, locale: ReturnType<typeof useLocale>, t: ReturnType<typeof useT>): string {
   const reason = isApiError(e) ? e.body.params?.reason : undefined
-  if (isApiError(e, 'rate_limited') && reason === 'sms_limit' && typeof e.body.params?.until === 'string') return t('sms.tooMany', { time: formatResetTime(e.body.params.until, locale) })
+  if (isApiError(e, 'rate_limited') && reason === 'sms_limit' && typeof e.body.params?.until === 'string') return limitText(e.body.params.until, locale, t)
   if (reason === 'refused_number') return t('sms.refused')
   if (reason === 'bad_number') return t('sms.numberProblem')
   if (reason === 'sms_paused' || reason === 'sms_unavailable') return t('sms.paused')
@@ -76,7 +82,8 @@ export const PHONE_CHECK_READY_MS = 20_000
 export function PhoneCheck({ check, finish, onClosed, onFailed, onTimeout, testId = 'sms-check' }: {
   check: SmsCheck
   finish: (nonce: string) => Promise<void>
-  onClosed: (reason: PhoneCheckCloseReason) => void
+  /** `retryAfterSec`: with `rate_limited`, the seconds until the limit lifts (a newer page sends it) */
+  onClosed: (reason: PhoneCheckCloseReason, retryAfterSec?: number) => void
   onFailed: (e: unknown) => void
   /** the page did not say ready within PHONE_CHECK_READY_MS */
   onTimeout: () => void
@@ -100,7 +107,7 @@ export function PhoneCheck({ check, finish, onClosed, onFailed, onTimeout, testI
         setBusy(true)
         on.current.finish(check.nonce).catch((err: unknown) => on.current.onFailed(err)).finally(() => setBusy(false))
       },
-      closed: (reason) => on.current.onClosed(reason),
+      closed: (reason, retryAfterSec) => on.current.onClosed(reason, retryAfterSec),
     })
     window.addEventListener('message', listen)
     return () => window.removeEventListener('message', listen)
@@ -118,7 +125,7 @@ export function PhoneCheck({ check, finish, onClosed, onFailed, onTimeout, testI
       <iframe ref={frame} src={check.frameUrl} title={t('sms.frameTitle')} referrerPolicy="origin" style={{ height }}
         // no top navigation: the page (and reCAPTCHA in it) may run, keep its own origin, send forms and open popups
         sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox"
-        className={`block w-full rounded-lg border border-line bg-surface ${ready && !busy ? '' : 'invisible absolute h-0'}`} data-testid={`${testId}-frame`} />
+        className={`block w-full border-0 bg-transparent ${ready && !busy ? '' : 'invisible absolute h-0'}`} data-testid={`${testId}-frame`} />
     </div>
   )
 }
@@ -131,8 +138,10 @@ function useCheckFlow(o: { restart: () => Promise<void>; onRefused?: () => void 
   const [check, setCheck] = useState<SmsCheck | null>(null)
   const [error, setError] = useState<string | null>(null)
   const restarts = useRef(0)
-  const closed = (reason: PhoneCheckCloseReason) => {
+  const closed = (reason: PhoneCheckCloseReason, retryAfterSec?: number) => {
     setCheck(null)
+    // the limit says when it lifts: that time, in this viewer's time zone (an older page sends no time: the short line)
+    if (reason === 'rate_limited' && retryAfterSec) { setError(limitText(new Date(Date.now() + retryAfterSec * 1000).toISOString(), locale, t)); return }
     if (reason === 'cancel') return
     if (reason === 'bad_ticket' && restarts.current < 1) { restarts.current++; void o.restart(); return }
     if (reason === 'cant_text' && o.onRefused) { o.onRefused(); return }
@@ -150,28 +159,37 @@ function useCheckFlow(o: { restart: () => Promise<void>; onRefused?: () => void 
   return { check, setCheck, started, error, setError, closed, failed, timedOut }
 }
 
-/** The consent line and its required tick: what the number is for, how long it is kept and that it is optional, with the
- * privacy policy link; the processors (where each text goes) behind "Learn more", in the page, one tap away. The
- * meaning is the plan's privacy-reviewed text (docs/AGENTS/plan/20261205-1319-admin-step-up-sms.md "Privacy"), in the
- * app's plain tone. */
+/** The consent line and its required tick: what the number is for, with the privacy policy link (which has the
+ * rest: how long it is kept, who sends the text, the transfer abroad). The plan's longer privacy-reviewed text
+ * (docs/AGENTS/plan/20261205-1319-admin-step-up-sms.md "Privacy") repeated the policy on screen; the owner found it too
+ * long, so one line (docs/decisions/20261215-sms-check-lean.md). */
 function Consent({ checked, onChange }: { checked: boolean; onChange: (v: boolean) => void }) {
   const t = useT()
-  const [more, setMore] = useState(false)
   return (
-    <div className="space-y-1">
-      <CheckRow checked={checked} onChange={onChange} testId="sms-consent">
-        <span className="text-muted">
-          {t('sms.consent')}{' '}
-          {SMS_PRIVACY_URL && <a href={SMS_PRIVACY_URL} target="_blank" rel="noopener noreferrer" className="text-accent-text underline" data-testid="sms-privacy">{t('sms.privacy')}</a>}
-        </span>
-      </CheckRow>
-      <div className="pl-6.5">
-        <button type="button" aria-expanded={more} aria-controls="sms-processors" onClick={() => setMore(!more)} className="touch-hit text-xs font-medium text-muted underline-offset-2 hover:text-ink hover:underline" data-testid="sms-consent-more">
-          {t(more ? 'common.less' : 'teamSettings.learnMore')}
-        </button>
-        <p id="sms-processors" hidden={!more} className="mt-1 text-xs text-muted" data-testid="sms-processors">{t('sms.consentProcessors')}</p>
-      </div>
-    </div>
+    <CheckRow checked={checked} onChange={onChange} testId="sms-consent">
+      <span className="text-muted">
+        {t('sms.consent')}
+        {SMS_PRIVACY_URL && <>{' · '}<a href={SMS_PRIVACY_URL} target="_blank" rel="noopener noreferrer" className="text-accent-text underline underline-offset-2" data-testid="sms-privacy">{t('sms.privacy')}</a></>}
+      </span>
+    </CheckRow>
+  )
+}
+
+/** The country as "+82" inside the number field: a native picker over it (its list has the names), so it is one
+ * field on a phone too, as Google's and Slack's. */
+function CountryPicker({ country, options, onChange }: { country: string; options: { code: string; label: string }[]; onChange: (c: string) => void }) {
+  const t = useT()
+  const code = country && country !== OTHER ? callingCodeOf(country) : null
+  return (
+    <span className="relative flex shrink-0 items-center gap-1 border-r border-line pr-2 pl-3 text-sm text-ink focus-within:text-accent-text">
+      <span aria-hidden data-testid="sms-country-code">{code ? `+${code}` : country === OTHER ? '…' : t('sms.countryShort')}</span>
+      <ChevronDown size={14} aria-hidden className="text-faint" />
+      <select className="absolute inset-0 cursor-pointer opacity-0" name="country" aria-label={code ? `${t('sms.country')}, +${code}` : t('sms.country')} value={country} data-testid="sms-country" onChange={(e) => onChange(e.target.value)}>
+        {!country && <option value="" disabled>{t('sms.countryPick')}</option>}
+        {options.map((o) => <option key={o.code} value={o.code}>{o.label}</option>)}
+        <option value={OTHER}>{t('sms.otherCountry')}</option>
+      </select>
+    </span>
   )
 }
 
@@ -233,31 +251,25 @@ export function SmsSetup({ onCodes, onStepUpNeeded, onRefused, testId = 'sms-set
     await onCodes(r.recoveryCodes)
   }
 
-  const steps = <StepFlow steps={[t('sms.stepNumber'), t('sms.stepCode')]} at={flow.check ? 1 : 0} testId={`${testId}-steps`} />
   if (!flow.check) {
     return (
-      <form className="space-y-3" data-testid={testId} data-step="number" noValidate onSubmit={(e) => { e.preventDefault(); void start() }}>
-        <div className="pb-2">{steps}</div>
-        <p className="text-xs text-muted" data-testid="sms-warning">{t('settings.twoStep.smsWarning')}</p>
-        <Field label={t('sms.country')}>
-          <select className={inputCls} name="country" value={country} data-testid="sms-country" onChange={(e) => {
-            setCountry(e.target.value)
-            setError(null)
-            // texts do not go there yet: said at once, before a number is typed
-            if (e.target.value === OTHER) { if (onRefused) onRefused(); else setError(t('sms.refused')) }
-          }}>
-            {!country && <option value="" disabled>{t('sms.countryPick')}</option>}
-            {options.map((o) => <option key={o.code} value={o.code}>{o.label}</option>)}
-            <option value={OTHER}>{t('sms.otherCountry')}</option>
-          </select>
-        </Field>
-        <Field label={t('sms.number')} hint={t('sms.numberHint')}>
-          <input className={inputCls} name="phone" type="tel" inputMode="tel" autoComplete="tel" value={phone} onChange={(e) => setPhone(e.target.value)}
-            placeholder={country === 'KR' ? '010 1234 5678' : country && country !== OTHER ? `+${callingCodeOf(country) ?? ''}` : ''} maxLength={24} data-testid="sms-phone" />
-        </Field>
+      <form className="space-y-4" data-testid={testId} data-step="number" noValidate onSubmit={(e) => { e.preventDefault(); void start() }}>
+        <div>
+          <label htmlFor={`${testId}-phone`} className="mb-1.5 block text-label font-medium text-ink">{t('sms.number')}</label>
+          <div className="flex h-9 w-full items-stretch rounded-lg border border-field-border bg-surface text-sm transition focus-within:border-accent focus-within:ring-1 focus-within:ring-accent max-md:min-h-11">
+            <CountryPicker country={country} options={options} onChange={(c) => {
+              setCountry(c)
+              setError(null)
+              // texts do not go there yet: said at once, before a number is typed
+              if (c === OTHER) { if (onRefused) onRefused(); else setError(t('sms.refused')) }
+            }} />
+            <input className="min-w-0 flex-1 rounded-r-lg bg-transparent px-3 text-ink outline-none placeholder:text-faint" name="phone" type="tel" inputMode="tel" autoComplete="tel-national" value={phone} onChange={(e) => setPhone(e.target.value)}
+              placeholder={country === 'KR' ? '010 1234 5678' : ''} maxLength={24} id={`${testId}-phone`} data-testid="sms-phone" />
+          </div>
+        </div>
         <Consent checked={consent} onChange={setConsent} />
         {error && <p role="alert" className="text-sm text-danger" data-testid={`${testId}-error`}>{error}</p>}
-        <Button type="submit" variant="primary" className="w-full" busy={busy} data-testid="sms-send">{t('mfa.continue')}</Button>
+        <Button type="submit" variant="primary" className="w-full" busy={busy} data-testid="sms-send">{t('sms.sendCode')}</Button>
         {askPassword && (
           <ReauthDialog title={t('sms.enrolTitle')} body={t('sms.setUpBody')} confirm={t('mfa.continue')} onClose={() => setAskPassword(false)} onConfirm={(proof) => start(proof)} />
         )}
@@ -265,12 +277,9 @@ export function SmsSetup({ onCodes, onStepUpNeeded, onRefused, testId = 'sms-set
     )
   }
   return (
-    <div className="space-y-3" data-testid={testId} data-step="code">
-      <div className="pb-2">{steps}</div>
-      <p className="text-sm text-muted" data-testid="sms-sent">{t('sms.checkFor', { number: masked(flow.check.last4) })}</p>
+    <div className="space-y-3" data-testid={testId} data-step="code" data-last4={flow.check.last4}>
       <PhoneCheck check={flow.check} finish={finish} onClosed={flow.closed} onFailed={flow.failed} onTimeout={flow.timedOut} testId={`${testId}-check`} />
       <SharedComputer checked={shared} onChange={setShared} />
-      <FlowLink icon={<ChevronLeft size={15} aria-hidden />} label={t('stepUp.setup.prev')} onClick={() => { flow.setCheck(null); setError(null) }} testId={`${testId}-prev`} />
     </div>
   )
 }
@@ -308,15 +317,13 @@ export function SmsStepUp({ sms, onDone }: {
   if (!flow.check) {
     return (
       <div className="space-y-3" data-testid="sms-step-up" data-step="ask">
-        <p className="text-sm text-muted">{t('sms.willText', { number: masked(sms.last4) })}</p>
         {flow.error && <p role="alert" className="text-sm text-danger" data-testid="sms-error">{flow.error}</p>}
-        <Button variant="primary" className="w-full" busy={busy} onClick={() => void open(true)} data-testid="sms-send">{t('sms.sendCode')}</Button>
+        <Button variant="primary" className="min-h-12 w-full" busy={busy} onClick={() => void open(true)} data-testid="sms-send">{t('stepUp.useSms', { number: masked(sms.last4) })}</Button>
       </div>
     )
   }
   return (
-    <div className="space-y-3" data-testid="sms-step-up" data-step="code">
-      <p className="text-sm text-muted" data-testid="sms-sent">{t('sms.checkFor', { number: masked(flow.check.last4) })}</p>
+    <div className="space-y-3" data-testid="sms-step-up" data-step="code" data-last4={flow.check.last4}>
       <PhoneCheck check={flow.check} finish={finish} onClosed={flow.closed} onFailed={flow.failed} onTimeout={flow.timedOut} testId="step-up-sms-check" />
       <SharedComputer checked={shared} onChange={setShared} />
     </div>

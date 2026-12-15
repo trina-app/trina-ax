@@ -5,7 +5,7 @@ import { parsePhoneCheckMessage, PHONE_CHECK_MESSAGE, type PhoneCheckCloseReason
 /** What one window message means for the check in the frame `frame` (at `origin`): only a message from that very
  * window, at that origin, about this check counts; anything else (another window or frame, another origin, another
  * check's nonce, not a phone-check message) is null. */
-export type PhoneCheckAction = { do: 'ticket' } | { do: 'height'; px: number } | { do: 'done' } | { do: 'closed'; reason: PhoneCheckCloseReason }
+export type PhoneCheckAction = { do: 'ticket' } | { do: 'height'; px: number } | { do: 'done' } | { do: 'closed'; reason: PhoneCheckCloseReason; retryAfterSec?: number }
 export function phoneCheckAction(e: { source: unknown; origin: string; data: unknown }, frame: unknown, origin: string, nonce: string): PhoneCheckAction | null {
   if (!frame || e.source !== frame || e.origin !== origin) return null
   const m = parsePhoneCheckMessage(e.data)
@@ -13,7 +13,7 @@ export function phoneCheckAction(e: { source: unknown; origin: string; data: unk
   if (m.event === 'ready') return { do: 'ticket' }
   if (m.event === 'height') return { do: 'height', px: Math.min(900, Math.max(160, m.px)) }
   if (m.event === 'done') return m.nonce === nonce ? { do: 'done' } : null
-  if (m.event === 'closed') return m.nonce === null || m.nonce === nonce ? { do: 'closed', reason: m.reason } : null
+  if (m.event === 'closed') return m.nonce === null || m.nonce === nonce ? { do: 'closed', reason: m.reason, ...(m.retryAfterSec ? { retryAfterSec: m.retryAfterSec } : {}) } : null
   return null
 }
 
@@ -32,7 +32,8 @@ export function phoneCheckListener(o: {
   ticket: (win: Pick<Window, 'postMessage'>) => void
   height: (px: number) => void
   done: () => void
-  closed: (reason: PhoneCheckCloseReason) => void
+  /** `retryAfterSec`: with `rate_limited`, when the limit lifts (a newer page) */
+  closed: (reason: PhoneCheckCloseReason, retryAfterSec?: number) => void
 }): (e: { source: unknown; origin: string; data: unknown }) => void {
   let finished = false
   return (e) => {
@@ -43,6 +44,6 @@ export function phoneCheckListener(o: {
     else if (act.do === 'height') o.height(act.px)
     else if (finished) return
     else if (act.do === 'done') { finished = true; o.done() }
-    else { finished = true; o.closed(act.reason) }
+    else { finished = true; o.closed(act.reason, act.retryAfterSec) }
   }
 }

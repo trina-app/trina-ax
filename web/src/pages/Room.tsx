@@ -46,7 +46,7 @@ import { useOverlayEntry } from '../lib/backCloses'
 import { holdPlace, listPlace, restorePlace, ROOM_ROW, useStickToBottom } from '../lib/stickToBottom'
 import { useT } from '../i18n'
 import { usePeople, usePeopleList, useReadPeopleFor } from '../store/people'
-import { findMessage, keptFor, keptPlace, placeKey, useRooms, type PendingSend, type RoomPlace } from '../store/rooms'
+import { findMessage, freshSend, keptFor, openingPlace, placeKey, useRooms, type PendingSend, type RoomPlace } from '../store/rooms'
 import { useMe } from '../store/session'
 import { useUi } from '../store/ui'
 import { sideChatOf, useSideChats } from '../store/sideChats'
@@ -505,16 +505,25 @@ function RoomView({ roomId, threadId, badThread }: { roomId: string; threadId: s
   })
   const { scroller, content, stick } = list
 
-  // follow new messages while the reader is at the bottom (and always after my own send)
-  useLayoutEffect(() => {
-    list.follow()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [last?.id, messages.length, pending.length])
   // my send or "최근 메시지로" from a window around an older message: the list lands at the bottom once the newest page
   // has taken the window's place. The scroll events on the way (the box clearing, the window's own place) come while the
   // window is still there and the list may not stick to it (onListScroll's canStick), so `stick` alone was lost and the
   // reply stayed below the list with "최근 메시지로" gone (QA TC-155)
   const toBottom = useRef(false)
+  // a send of mine that shows here, from the room's box or from outside (the share sheet sends, then opens this room,
+  // which may be the one behind it: components/ShareInSheet.tsx): the list goes to the bottom with it, once
+  const sending = freshSend(pending)?.clientMessageId ?? null
+  const followedSend = useRef<string | null>(null)
+  // follow new messages while the reader is at the bottom (and always after my own send)
+  useLayoutEffect(() => {
+    if (sending && sending !== followedSend.current) {
+      followedSend.current = sending
+      stick.current = true
+      if (detachedNow.current) toBottom.current = true
+    }
+    list.follow()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [last?.id, messages.length, pending.length, sending])
   // (not after a failed read: the old window stays on screen, and a retry lands)
   const landing = !!timeline && !detached && !timeline.loading && !timeline.error
   useLayoutEffect(() => {
@@ -534,7 +543,8 @@ function RoomView({ roomId, threadId, badThread }: { roomId: string; threadId: s
   // back in a room left a moment ago with the reader part way up: the same message in the same place (at the bottom
   // when it was there, or when something came since: the newest, as on any open; not for a link to a message, which
   // goes to it). After the follow above, before the first frame shows
-  const [place] = useState(() => (roomTarget ? null : keptPlace(keptFor(useRooms.getState(), roomId))))
+  // (a send of mine since it was left, as the share sheet's: at the bottom, with it in sight)
+  const [place] = useState(() => (roomTarget ? null : openingPlace(keptFor(useRooms.getState(), roomId), pending)))
   useLayoutEffect(() => {
     const el = scroller.current
     // (its own row: a thread beside it shows its root too; out of sight, a phone's thread over it, it opens at the bottom)
