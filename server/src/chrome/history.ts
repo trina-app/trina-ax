@@ -314,6 +314,11 @@ export async function runHistorySearch(run: HistoryRun, raw: unknown): Promise<{
     askIn = (all === 'ask' ? pick.find((p) => early.get(p.linkId)?.permission === true) : undefined) ?? pick[0]
   }
   let gaveYes = false
+  // the person's profiles with history off before the window opened: one turned off while it was open (Settings ›
+  // AI browser, which forgets the yes) means a later Allow there must not bring the yes back (review of #1511)
+  const offIds = () => new Set((run.db.query('SELECT id FROM chrome_links WHERE user_id = ? AND history_off = 1').all(run.userId) as { id: string }[]).map((x) => x.id))
+  const offBefore = offIds()
+  let offDuringAsk = false
   /** not searched: no window now (another one asked, or something was found); `chrome`: only Chrome's own permission is missing */
   const notAsked: { label: string; chrome: boolean }[] = []
   const saidNoNames: string[] = []
@@ -325,7 +330,14 @@ export async function runHistorySearch(run: HistoryRun, raw: unknown): Promise<{
     let r = ask ? await search(p, true) : had ? early.get(p.linkId) ?? null : await search(p, false)
     if (run.signal?.aborted) return fail('Cancelled.', 'cancelled')
     if (ask && r && all === 'ask') {
-      if (r.allowedAll) {
+      const turnedOff = [...offIds()].some((id) => !offBefore.has(id))
+      if (r.allowedAll && turnedOff) {
+        // their Allow came after they turned history off somewhere: not kept, and this answer searches no further
+        notes.push('The user turned history search off in Settings while the window was open: nothing more is searched now.')
+        for (const q of usable) run.denied?.add(q.linkId)
+        offDuringAsk = true
+        continue
+      } else if (r.allowedAll) {
         // their Allow on the one window: kept for every profile of theirs, until they turn history off for one
         if (setHistoryYesAll(run.db, run.userId, true)) audit(run.db, { actor: run.userId, action: 'ai.always_allow', target: run.userId, detail: { kind: 'chrome_history_all_profiles', on: true } })
         all = 'yes'
@@ -346,6 +358,7 @@ export async function runHistorySearch(run: HistoryRun, raw: unknown): Promise<{
     switch (r.outcome) {
       case 'ok': results.push({ label: p.label, r }); searched.push(p.linkId); break
       case 'needed':
+        if (offDuringAsk) break
         if (saidNo || (!ask && run.denied?.has(p.linkId))) { saidNoNames.push(p.label); break }
         // the window was open and nobody answered it before the time ran out (an extension since 0.8.0 says so): not a no
         if (ask) { unanswered.push(p.linkId); notes.push(`The user did not answer the window in their browser profile "${p.label}" in time. Tell them to look at that browser and press Allow there, then ask again.`); break }

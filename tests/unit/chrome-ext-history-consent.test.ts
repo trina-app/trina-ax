@@ -169,4 +169,37 @@ describe('history search: one yes for all profiles (`all`)', () => {
     await search({ team: 'link-1' })
     expect(urls[0]).toContain('mode=profile')
   })
+
+  // review of #1511: a yes is only the one whose words the person read
+  for (const first of ['profile', 'all'] as const) {
+    test(`a search that needs another yes on the same link waits for its own window (${first} first)`, async () => {
+      permission = true
+      store.set('historyTeamYesMigrated', true)
+      const frames: Frame[] = []
+      const until = async (cond: () => boolean) => { for (let i = 0; i < 200 && !cond(); i++) await new Promise((r) => setTimeout(r, 5)) }
+      const base = { type: 'history.search' as const, text: '', max: 5, closed: false, ask: true, deadline: Date.now() + 60_000 }
+      const second = first === 'all' ? 'profile' : 'all'
+      const run = (id: string, mode: 'profile' | 'all') => mod.searchHistory({ ...base, id, ...(mode === 'all' ? { all: 'ask' as const } : {}) }, [], 0, (x) => frames.push(x as Frame), { team: 'link-1' })
+      const a = run('A', first)
+      await until(() => opened === 1)
+      const b = run('B', second)
+      await new Promise((r) => setTimeout(r, 30))
+      // B did not join A's window
+      expect(opened).toBe(1)
+      expect(urls[0]).toContain(`mode=${first}`)
+      mod.answerAsk('B', true) // not this window's search: ignored
+      mod.answerAsk('A', true)
+      await a
+      await until(() => opened === 2)
+      expect(urls[1]).toContain(`mode=${second}`)
+      mod.answerAsk('B', true)
+      await b
+      const res = Object.fromEntries(frames.filter((f) => f.type === 'history.result').map((f) => [f.id, f]))
+      // only the search whose window showed the all-profiles words says allowedAll
+      expect(res.A).toMatchObject({ outcome: 'ok' })
+      expect(res.B).toMatchObject({ outcome: 'ok' })
+      expect(res[first === 'all' ? 'A' : 'B']!.allowedAll).toBe(true)
+      expect(res[first === 'all' ? 'B' : 'A']!.allowedAll).toBeUndefined()
+    })
+  }
 })

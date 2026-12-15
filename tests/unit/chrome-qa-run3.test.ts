@@ -376,4 +376,30 @@ describe('history: one yes for all the person\'s profiles (Trina\'s own AI)', ()
     expect(b.calls.every((c) => c.all === undefined)).toBe(true)
     expect(b.calls.filter((c) => c.ask)).toHaveLength(1)
   })
+
+  test('history turned off in Settings while the window was open: a later Allow does not keep the yes', async () => {
+    const ps = await three()
+    const b = browser({ Work: true, Home: true, Side: true }, 'yes')
+    for (const p of ps) b.byId.set(p.linkId, p.label)
+    const inner = b.chrome.searchHistory
+    b.chrome.searchHistory = async (u: string, linkId: string, q: Q) => {
+      // the person turns history off for Side while the window is open, then presses Allow
+      if (q.ask) await h.api('alice').call(API.chromeUpdateLink, { params: { id: ps[2]!.linkId }, body: { history: false } })
+      return inner(u, linkId, q)
+    }
+    const r = await run(ps, b.chrome)
+    expect(yes()).toBe(false)
+    expect(r.hits).toHaveLength(0)
+    expect(r.text).toContain('turned history search off in Settings while the window was open')
+  })
+
+  test('the yes goes with the person\'s last linked profile', async () => {
+    const ps = await three()
+    h.ctx.db.query("INSERT INTO user_chrome_history_yes (user_id, created_at) VALUES ('alice', '2026-12-15')").run()
+    await h.api('alice').call(API.chromeUnlink, { params: { id: ps[0]!.linkId } })
+    await h.api('alice').call(API.chromeUnlink, { params: { id: ps[1]!.linkId } })
+    expect(yes()).toBe(true)
+    await h.api('alice').call(API.chromeUnlink, { params: { id: ps[2]!.linkId } })
+    expect(yes()).toBe(false)
+  })
 })

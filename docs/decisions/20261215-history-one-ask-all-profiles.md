@@ -28,7 +28,14 @@
   searched, or the AI names such a profile, one short window opens there that only leads to Chrome's prompt ("Chrome
   needs your OK in this profile too", one button). Never the full ask again.
 - **Rule, off:** turning history search off for any profile in Settings › AI browser deletes the person's yes (and drops
-  Chrome's permission in that profile, as before). The next search asks once again.
+  Chrome's permission in that profile, as before). The next search asks once again. An Allow pressed on a window that
+  was open while they turned it off is not kept (the server checks the switches again before keeping the yes).
+- **Rule, the last profile:** the yes goes when the person's last linked profile is unlinked (Disconnect, revoked,
+  signed out everywhere, or unused too long): a profile linked later, perhaps holding Chrome's permission from long ago,
+  asks again instead of being searched without a word.
+- **Rule, one yes per window:** a window answers only searches that need the same yes (the same link and the same
+  words). A search for Trina's AI (all profiles) and one of an MCP app (this profile only) on the same profile never
+  share a window: the second waits and gets its own. Only an Allow on the all-profiles window is kept as that yes.
 - **Rule, who:** only Trina's own AI, only the person's own profiles. The person's MCP apps keep each profile's own yes
   (`all` absent), now also with at most one window per search; the AI apps on this computer keep theirs (local.ts). The
   yes is not gated on the team's "Always allow" switch: it is the person's consent to read their own history, not an
