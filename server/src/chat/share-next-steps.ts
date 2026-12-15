@@ -2,11 +2,10 @@
 // docs/decisions/20261116-ai-share-who-can-open.md). One place, so post_to_room and share_with_person each need one
 // call and never build an offer themselves:
 //
-//   fixesAfterPost      after a post went to a room: the people there who cannot open a linked file that did not go as
-//                       a copy, or a file the text came from. "Let them view" when the sender may share it, else
-//                       "Ask <owner>". Sources that are not files (a room, a connected service, an earlier
-//                       conversation) get nothing (docs/decisions/20261210-answer-share-just-sends.md: the send is the
-//                       person's own). When post_to_room's card was shown,
+//   fixesAfterPost      after a post went to a room: the people there who cannot open a file the post links that did
+//                       not go as a copy. "Let them view" when the sender may share it, else "Ask <owner>". What the
+//                       chat only read to write the text gets nothing, a file too
+//                       (docs/decisions/20261215-post-offers-only-linked-files.md). When post_to_room's card was shown,
 //                       its yes already gave "Let them view" (fileGapsOf + ShareFixes.viewPlan before the card,
 //                       docs/decisions/20261117-post-to-room-one-card.md): what is left here is "Ask <owner>" and
 //                       people that grant could not reach.
@@ -28,20 +27,14 @@ import type { TurnExec } from './turn'
 
 type Exec = Pick<TurnExec, 'rt' | 'spec'>
 
-/** The files of a post that some people in the room cannot open, each with those people: by path (a file the sender
- * reads by the folder rules) or by link id (one they have only through a share). What fixesAfterPost offers after the
- * post, and what post_to_room's card works out before it (ShareFixes.viewPlan). */
-export async function fileGapsOf(exec: Exec, p: PreparedShare, attached: ReadonlySet<string>, roomId: string, o: { sources?: boolean } = {}): Promise<({ path: string; people: string[] } | { share: string; people: string[] })[]> {
+/** The files a post links that did not go as copies and some people in the room cannot open, each with those people: by
+ * path (a file the sender reads by the folder rules) or by link id (one they have only through a share). What
+ * fixesAfterPost offers after the post, and what post_to_room's card works out before it (ShareFixes.viewPlan). */
+export function fileGapsOf(exec: Exec, p: PreparedShare, attached: ReadonlySet<string>, roomId: string): ({ path: string; people: string[] } | { share: string; people: string[] })[] {
   const by = new Map<string, Set<string>>()
   const add = (path: string, people: readonly string[]) => { const s = by.get(path) ?? by.set(path, new Set()).get(path)!; for (const id of people) s.add(id) }
   // a linked file that did not go as a copy and some member cannot open
   for (const r of p.check.rows) if (r.rel && !attached.has(r.rel) && r.unable.length) add(r.rel, r.unable)
-  // a file the text came from that some member cannot open (not covered by a copy everyone can open); `sources: false`
-  // leaves them out (post_to_room's Send that carries copies: see fileGapsOf's caller there)
-  if (o.sources !== false) {
-    const prov = await p.check.provenance(attached)
-    for (const c of prov.counted ?? []) for (const f of c.files) if (!attached.has(f)) add(f, c.missing)
-  }
   // a file someone shared with the sender, linked as /f/<id> (shared_with_me gives those links): the members of the room
   // who cannot open it (the room check reads only team-path links; docs/decisions/20261116-ai-sharing-integration.md)
   const byLink = new Map<string, string[]>()
@@ -55,9 +48,9 @@ export async function fileGapsOf(exec: Exec, p: PreparedShare, attached: Readonl
 }
 
 /** The offers after a post, and what the tool's result says about them (English, for the AI). */
-export async function fixesAfterPost(exec: Exec, p: PreparedShare, attached: ReadonlySet<string>, o: { roomId: string; place: string }): Promise<{ fixes: StepFix[]; note: string }> {
+export function fixesAfterPost(exec: Exec, p: PreparedShare, attached: ReadonlySet<string>, o: { roomId: string; place: string }): { fixes: StepFix[]; note: string } {
   const ctx = exec.rt.ctx
-  const gaps = await fileGapsOf(exec, p, attached, o.roomId)
+  const gaps = fileGapsOf(exec, p, attached, o.roomId)
   if (!gaps.length) return { fixes: [], note: '' }
   const fixes = shareFixesOf(ctx).forFiles(exec.spec.userId, exec.spec.chatId, gaps, o)
   if (!fixes.length) return { fixes, note: '' }
