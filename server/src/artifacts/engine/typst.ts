@@ -77,11 +77,11 @@ export function buildTypst(deck: Rendered, o: TypstOptions): TypstDoc {
   }
   const place = (x: number, y: number, body: string) => `#place(top + left, dx: ${pt(x)}, dy: ${pt(y)}, ${body})`
   /** a run of paths and patterns: one SVG file the slide's size, laid over the whole page */
-  const vectors = (run: Item[], id: string): string => {
+  const vectors = (run: Item[], id: string, h = SLIDE_H): string => {
     const inner = vectorSvg(run, id)
     if (!inner) return ''
-    const name = file(`svg|${inner}`, Buffer.from(svgDoc(inner, SLIDE_W, SLIDE_H), 'utf8'), 'svg')
-    return place(0, 0, `image(${lit(name)}, width: ${pt(SLIDE_W)}, height: ${pt(SLIDE_H)})`)
+    const name = file(`svg|${inner}|${h}`, Buffer.from(svgDoc(inner, SLIDE_W, h), 'utf8'), 'svg')
+    return place(0, 0, `image(${lit(name)}, width: ${pt(SLIDE_W)}, height: ${pt(h)})`)
   }
   const one = (it: Drawn): string => {
     if (it.t === 'rect') {
@@ -123,10 +123,10 @@ export function buildTypst(deck: Rendered, o: TypstOptions): TypstDoc {
       return place(it.x, y, body)
     }).join('\n')
   }
-  const body = (items: Drawn[], k: number): string[] => {
+  const body = (items: Drawn[], k: number, h = SLIDE_H): string[] => {
     const out: string[] = []
     let run: Item[] = [], n = 0
-    const flush = () => { if (run.length) out.push(vectors(run, `s${k}v${n++}`)); run = [] }
+    const flush = () => { if (run.length) out.push(vectors(run, `s${k}v${n++}`, h)); run = [] }
     for (const it of items) {
       if (it.t === 'path' || it.t === 'pattern') run.push(it)
       else { flush(); out.push(one(it)) }
@@ -134,7 +134,8 @@ export function buildTypst(deck: Rendered, o: TypstOptions): TypstDoc {
     flush()
     return out.filter(Boolean)
   }
-  const pages = deck.slides.map((s, k) => `#page(fill: ${col(s.ground)})[\n${body(flat(s.items), k + 1).join('\n')}\n]`).join('\n')
+  // a page taller than a slide (a dashboard whose rows outgrow the grid: templates/b1.ts) keeps its own height
+  const pages = deck.slides.map((s, k) => `#page(fill: ${col(s.ground)}${s.size && s.size.h !== SLIDE_H ? `, height: ${pt(s.size.h)}` : ''})[\n${body(flat(s.items), k + 1, s.size?.h ?? SLIDE_H).join('\n')}\n]`).join('\n')
   const source = `#set document(title: ${lit(o.title)}, author: (), date: none)
 #set page(width: ${pt(SLIDE_W)}, height: ${pt(SLIDE_H)}, margin: 0pt)
 #set text(font: ${fontsOf(o.lang, deck.font)}, lang: ${lit(o.lang)}, top-edge: "baseline", bottom-edge: "baseline", hyphenate: false, cjk-latin-spacing: none)

@@ -51,7 +51,7 @@ import { ToolError } from '../policy/errors'
 import { atLeast, loadPrincipal, type Principal } from '../policy/access'
 import { embedNarrowerFor } from '../team-files/embed'
 import { fmt } from './templates/chart'
-import { BIND_EXT, BIND_MAX, BindShape, LIMITS, boundSlotOf, layoutSchema, type ArtifactContent, type ArtifactTemplate, type ChartSlot, type ChartValue, type DashboardContent, type DashboardTile, type NumberSlot, type NumberValue, type SheetBind, type TableSlot, type TableValue } from './model'
+import { BIND_EXT, BIND_MAX, BindShape, LIMITS, STAND_IN, boundSlotOf, layoutSchema, type ArtifactContent, type ArtifactTemplate, type ChartSlot, type ChartValue, type DashboardContent, type DashboardTile, type NumberSlot, type NumberValue, type SheetBind, type TableSlot, type TableValue } from './model'
 import { checkFit, type Problem } from './validate'
 import type { BrandTokens } from './engine/template'
 import { measuredIn } from './engine/text'
@@ -74,8 +74,8 @@ export const hiddenSheet = (n: number) => `.artifact-hidden/sheet-${n + 1}.xlsx`
 const HIDDEN_RE = /^\.artifact-hidden\/sheet(?:-(\d{1,3}))?\.xlsx$/
 /** the binding (index into the version's bindings) a placeholder stands for; -1: a placeholder naming none; null: a file */
 const hiddenIndex = (file: string): number | null => { const m = HIDDEN_RE.exec(file); return m ? (m[1] ? Number(m[1]) - 1 : -1) : null }
-/** the value a stand-in shows in every cell */
-export const STAND_IN = '—'
+/** the value a stand-in shows in every cell (model.ts) */
+export { STAND_IN }
 
 const extOf = (p: string) => (/\.([^./]+)$/.exec(p)?.[1] ?? '').toLowerCase()
 const baseName = (p: string) => p.split('/').pop() ?? p

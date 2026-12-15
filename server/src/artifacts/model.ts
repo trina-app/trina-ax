@@ -224,6 +224,12 @@ export interface DocumentContent { meta: { title: string; date: string; author: 
  * `link`: set by the server only (the file's file_shares id, its pin), never taken from the AI. `labelFromSheet`: set by
  * the server only (sheet-bind.ts fillAtSave): the KPI's label is a cell of the sheet, so a stand-in never shows it. */
 export interface SheetBind { slot?: string; file: string; sheet?: string; range: string; link?: string; labelFromSheet?: true }
+/** The value a sheet dashboard's stand-in shows in every cell (artifacts/sheet-bind.ts standIn) */
+export const STAND_IN = '—'
+/** A chart slot's stand-in (sheet-bind.ts standIn: every label and series name a dash, every value 0): drawn as an empty
+ * box with a dash, never as an axis with a flat line (templates/chart.ts). */
+export const isStandInChart = (v: { labels: unknown[]; series: { name: unknown; values: unknown[] }[] }): boolean =>
+  v.labels.length > 0 && v.labels.every((l) => l === STAND_IN) && v.series.length > 0 && v.series.every((s) => s.name === STAND_IN && s.values.every((x) => x === 0))
 export interface DashboardTile { layout: string; slots: SlotValues; w: number; bind?: SheetBind }
 export interface DashboardContent { filters?: string[]; tiles: DashboardTile[] }
 /** the slot kinds a binding fills */

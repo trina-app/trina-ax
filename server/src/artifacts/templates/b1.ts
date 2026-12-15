@@ -142,9 +142,21 @@ function boardWide(c: DashboardContent, o: { tokens?: BrandTokens; title?: strin
     y += h + GAP
   }
 
-  items.push(...footer(d, 1, { rule: true }))
-  const page: Page = { kind: 'dashboard', variant: p.look, ground: b.ground, dark: p.dark, label: title || 'dashboard', items, notes: [] }
+  // rows taller than the grid (a layout a save refuses, drawn anyway: an older version, a brand face that is wider now)
+  // grow the page and push the footer under them, so nothing is cut at the bottom and the footer's rule never runs
+  // through a tile (it drew a line across a table's row)
+  const grow = Math.max(0, Math.ceil(y - GAP - GRID_BOTTOM))
+  items.push(...footer(d, 1, { rule: true }).map((it) => shiftDown(it, grow)))
+  const page: Page = { kind: 'dashboard', variant: p.look, ground: b.ground, dark: p.dark, label: title || 'dashboard', items, notes: [], ...(grow ? { size: { w: SLIDE_W, h: SLIDE_H + grow } } : {}) }
   return { slides: [page], font: p.font, issues: d.issues }
+}
+
+/** a footer item moved `dy` down (the footer holds lines and texts) */
+function shiftDown(it: Item, dy: number): Item {
+  if (!dy) return it
+  if (it.t === 'line') return { ...it, y1: it.y1 + dy, y2: it.y2 + dy }
+  if ('y' in it) return { ...it, y: it.y + dy }
+  return it
 }
 
 /** One tile (its card, then its content) in the box: the wide page's and the narrow page's code. */
@@ -304,7 +316,7 @@ export function boardHtml(c: DashboardContent, o: PrintOptions, spec: BoardSpec 
   const n = narrow.slides[0]!
   const fontLink = o.fontCss ? `<link rel="stylesheet" href="${esc(o.fontCss)}">` : ''
   const html = `<!doctype html><html lang="${esc(o.lang)}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(o.title)}</title>${fontLink}<style>${STYLE}${fontStyle(out.font)}${PAGE_CSS}</style></head>`
-    + `<body><main class="bd" aria-label="${esc(o.title)}"><div class="one w">${slideMarkup(s, 'b')}</div>`
+    + `<body><main class="bd" aria-label="${esc(o.title)}"><div class="one w"${s.size ? ` style="aspect-ratio:${s.size.w}/${s.size.h}"` : ''}>${slideMarkup(s, 'b')}</div>`
     + `<div class="one n" style="aspect-ratio:${NARROW_W}/${narrow.h}">${slideMarkup(n, 'n')}</div></main></body></html>`
   const pics = [...s.items, ...n.items].flatMap((it) => (it.t === 'image' ? [it.src] : []))
   return inlinePictures(html, pics, o.read)
