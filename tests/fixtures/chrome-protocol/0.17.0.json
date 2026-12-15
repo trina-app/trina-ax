@@ -908,6 +908,10 @@
             },
             "permission": {
               "type": "boolean"
+            },
+            "waited": {
+              "type": "boolean",
+              "const": true
             }
           },
           "required": [

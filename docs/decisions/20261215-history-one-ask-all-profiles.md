@@ -35,7 +35,12 @@
   asks again instead of being searched without a word.
 - **Rule, one yes per window:** a window answers only searches that need the same yes (the same link and the same
   words). A search for Trina's AI (all profiles) and one of an MCP app (this profile only) on the same profile never
-  share a window: the second waits and gets its own. Only an Allow on the all-profiles window is kept as that yes.
+  share a window: the second waits and gets its own. Only an Allow on the all-profiles window is kept as that yes. When the
+  time runs out while it waits, the extension says so (`waited`) and the AI is told another question was open there,
+  not that the person left its window unanswered.
+- **Rule, which profiles count:** every linked Chrome profile counts for "the last profile", also one the desktop app
+  linked (`app_profile`: a real Chrome profile with the extension, searched like any other). The desktop app's own
+  browser next to the chat is never a link row and never counts.
 - **Rule, who:** only Trina's own AI, only the person's own profiles. The person's MCP apps keep each profile's own yes
   (`all` absent), now also with at most one window per search; the AI apps on this computer keep theirs (local.ts). The
   yes is not gated on the team's "Always allow" switch: it is the person's consent to read their own history, not an

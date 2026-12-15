@@ -361,6 +361,8 @@ export async function runHistorySearch(run: HistoryRun, raw: unknown): Promise<{
         if (offDuringAsk) break
         if (saidNo || (!ask && run.denied?.has(p.linkId))) { saidNoNames.push(p.label); break }
         // the window was open and nobody answered it before the time ran out (an extension since 0.8.0 says so): not a no
+        // its window never opened: another one was still open there (another app's question), not one left unanswered
+        if (ask && r.waited) { notes.push(`Another question was still open in the browser profile "${p.label}", so this search could not ask there. Ask the user to answer or close it, then search again.`); break }
         if (ask) { unanswered.push(p.linkId); notes.push(`The user did not answer the window in their browser profile "${p.label}" in time. Tell them to look at that browser and press Allow there, then ask again.`); break }
         if (run.ask) { notAsked.push({ label: p.label, chrome: all === 'yes' && r.permission === false }); break }
         notes.push(`History search is not allowed yet in the profile "${p.label}", and nobody can answer the browser's question during this run. Tell the user: ask for it once in a chat (the browser asks them there), and it works from then on.`); break

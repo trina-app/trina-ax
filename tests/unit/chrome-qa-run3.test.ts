@@ -402,4 +402,25 @@ describe('history: one yes for all the person\'s profiles (Trina\'s own AI)', ()
     await h.api('alice').call(API.chromeUnlink, { params: { id: ps[2]!.linkId } })
     expect(yes()).toBe(false)
   })
+
+  test('a Chrome profile the desktop app linked (app_profile) is a real profile: the yes stays while it is linked', async () => {
+    // (the app's own browser next to the chat is never a chrome_links row: chat/turn.ts adds it as APP_PROFILE_ID)
+    const ps = await three()
+    const viaApp = await link('alice', { label: 'Mac Chrome', appProfile: chromeDefault })
+    expect(h.ctx.db.query('SELECT app_profile FROM chrome_links WHERE id = ?').get(viaApp.body.linkId)).toEqual({ app_profile: chromeDefault })
+    h.ctx.db.query("INSERT INTO user_chrome_history_yes (user_id, created_at) VALUES ('alice', '2026-12-15')").run()
+    for (const p of ps) await h.api('alice').call(API.chromeUnlink, { params: { id: p.linkId } })
+    expect(yes()).toBe(true)
+    await h.api('alice').call(API.chromeUnlink, { params: { id: viaApp.body.linkId } })
+    expect(yes()).toBe(false)
+  })
+
+  test('its window never opened (another app\'s window was open there): not "did not answer"', async () => {
+    const ps = await three()
+    const chrome = { online: () => true, historyReady: () => true, searchHistory: async (_u: string, _l: string, q: Q) => ({ outcome: 'needed', permission: true, ...(q.ask ? { waited: true } : {}) }) as ChromeHistoryResult }
+    const r = await run([ps[0]!], chrome)
+    expect(r.text).toContain('Another question was still open in the browser profile "Work"')
+    expect(r.text).not.toContain('did not answer the window')
+    expect(r.unanswered).toEqual([])
+  })
 })

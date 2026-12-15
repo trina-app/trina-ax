@@ -175,6 +175,9 @@ export const ChromeHistoryResult = z.object({
   allowedAll: z.literal(true).optional(),
   /** on `needed`: Chrome's own `history` permission is there in this profile (only the person's yes is missing) */
   permission: z.boolean().optional(),
+  /** on `needed` after `ask`: the time ran out while another window that asks was still open in this profile, so this
+   * search's own window never opened (not a window the person left unanswered) */
+  waited: z.literal(true).optional(),
 })
 export type ChromeHistoryResult = z.infer<typeof ChromeHistoryResult>
 /** what one extension version can do beyond the browser tools (the auth frame says it; an older one says nothing) */

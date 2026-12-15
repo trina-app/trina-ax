@@ -3,7 +3,7 @@
 // that link only (chrome-extension/src/history.ts searchHistory with { team }). A small chrome.* stands in here.
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
 
-type Frame = { type: string; id: string; outcome?: string; allowedAll?: true; permission?: boolean }
+type Frame = { type: string; id: string; outcome?: string; allowedAll?: true; permission?: boolean; waited?: true }
 const store = new Map<string, unknown>()
 let permission = false
 let searches = 0
@@ -202,4 +202,18 @@ describe('history search: one yes for all profiles (`all`)', () => {
       expect(res[first === 'all' ? 'B' : 'A']!.allowedAll).toBeUndefined()
     })
   }
+
+  test('the time runs out while another window is open: `waited`, not a window left unanswered', async () => {
+    permission = true
+    store.set('historyTeamYesMigrated', true)
+    const frames: Frame[] = []
+    const base = { type: 'history.search' as const, text: '', max: 5, closed: false, ask: true }
+    const first = mod.searchHistory({ ...base, id: 'P', deadline: Date.now() + 60_000 }, [], 0, (x) => frames.push(x as Frame), { team: 'link-1' })
+    for (let i = 0; i < 200 && opened < 1; i++) await new Promise((r) => setTimeout(r, 5))
+    await mod.searchHistory({ ...base, id: 'W', all: 'ask', deadline: Date.now() + 1600 }, [], 0, (x) => frames.push(x as Frame), { team: 'link-1' })
+    expect(frames.find((f) => f.id === 'W' && f.type === 'history.result')).toMatchObject({ outcome: 'needed', waited: true })
+    expect(opened).toBe(1)
+    mod.answerAsk('P', false)
+    await first
+  })
 })
