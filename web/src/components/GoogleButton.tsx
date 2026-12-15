@@ -34,8 +34,8 @@ export function GoogleButton({ busy, children, className, disabled, ...props }: 
       aria-busy={busy || undefined}
       className={clsx(
         'flex h-9 w-full items-center justify-center gap-2.5 rounded-lg border px-3 text-sm font-medium whitespace-nowrap transition max-md:min-h-11',
-        'border-[#747775] bg-white text-[#1F1F1F] hover:bg-[#F8F9FA]',
-        'dark:border-[#8E918F] dark:bg-[#131314] dark:text-[#E3E3E3] dark:hover:bg-[#1F1F21]',
+        'border-[#747775] bg-white text-[#1F1F1F] enabled:hover:bg-[#F8F9FA]',
+        'dark:border-[#8E918F] dark:bg-[#131314] dark:text-[#E3E3E3] dark:enabled:hover:bg-[#1F1F21]',
         busy ? 'disabled:cursor-wait' : 'disabled:cursor-not-allowed disabled:opacity-60',
         className,
       )}

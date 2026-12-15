@@ -163,7 +163,8 @@ function Frame({ embedded, title, sub, children }: { embedded: boolean; title: s
   )
 }
 
-/** Confirm with Google: Google's own button (GoogleButton.tsx, as on the sign-in page), what happens, or, in the desktop and phone apps, that it needs the browser. */
+/** Confirm with Google: Google's own button (GoogleButton.tsx, as on the sign-in page) with one of Google's own texts
+ * ("Continue with Google"; the words under it say what it confirms), what happens, or, in the desktop and phone apps, that it needs the browser. */
 function GoogleCheck({ google, testId }: { google: ReturnType<typeof useGoogleStepUp>; testId: string }) {
   const t = useT()
   return (

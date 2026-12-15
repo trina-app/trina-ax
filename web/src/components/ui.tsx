@@ -38,7 +38,8 @@ export function buttonClass({ variant = 'secondary', size = 'md', busy, classNam
     size === 'sm' ? 'h-8 px-2.5 text-label' : 'h-9 px-3.5 text-sm',
     PHONE_TARGET,
     'max-md:min-w-11',
-    variant === 'primary' && 'bg-accent text-accent-ink hover:bg-accent-hover',
+    // a busy main button keeps its colour under the pointer too (it is working, nothing to press)
+    variant === 'primary' && (busy ? 'bg-accent text-accent-ink' : 'bg-accent text-accent-ink hover:bg-accent-hover'),
     // dark mode: the half-transparent accent turned a muddy brown with dim text; a disabled main button is neutral
     // (a busy one, with its spinner, keeps the accent: it is working, not off)
     // with a quiet edge, so it still reads as a button that is off (and not as one to press) (QA: "Create link" vanished on a dialog)

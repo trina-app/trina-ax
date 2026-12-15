@@ -302,6 +302,8 @@ input:-webkit-autofill, input:-webkit-autofill:hover {
   box-shadow: 0 0 0 1000px var(--c-surface) inset;
 }
 input:-webkit-autofill:focus { -webkit-text-fill-color: var(--c-ink); box-shadow: 0 0 0 1000px var(--c-surface) inset, 0 0 0 1px var(--c-accent); }
+/* a filled-in field with an error (aria-invalid, Field) keeps the red ring of an error, not the accent one */
+input:-webkit-autofill:focus[aria-invalid="true"] { box-shadow: 0 0 0 1000px var(--c-surface) inset, 0 0 0 1px var(--c-danger); }
 /* components/TokenTextarea.tsx: while the box has text, its own letters are not drawn. The layer over it draws them,
    its tokens in colour, and the one under it only the tokens' backgrounds; the box's caret, selection (see-through, so a
    token's background shows under it), an IME's background, spell check and placeholder are in between. */

@@ -439,7 +439,7 @@ export const zh: Record<MessageKey, string> = {
   "stepUp.title": "确认是你本人",
   "stepUp.why": "更改团队设置前需要确认。",
   "stepUp.back": "返回应用",
-  "stepUp.google": "通过 Google 确认",
+  "stepUp.google": "使用 Google 继续",
   "stepUp.googleHint": "Google 会在新窗口中打开并要求你登录。只有当你的 Google 账号使用两步验证时才算数。",
   "stepUp.googleWaiting": "请在 Google 窗口中完成。此页面会自动继续。",
   "stepUp.googleNotCounted": "未能确认。只有当你的 Google 账号使用两步验证时，Google 才会确认：请在 Google 账号中开启，或使用其他方式。",

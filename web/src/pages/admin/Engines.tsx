@@ -27,6 +27,7 @@ import { API_PRESETS, apiSaveKey, ownerOnlyAddress, presetLabel } from './apiEng
 export { API_PRESETS }
 import { Badge, Button, Field, Switch, inputCls, useMediaQuery } from '../../components/ui'
 import { AdminPageHeader, Loadable, ReauthInput, useAction, useLoad, useReauth } from './common'
+import { PasswordField, usePasswordReveal } from '../../components/PasswordField'
 import { ENGINE_FAMILY, ProviderAccounts, ProviderLogo, accountsNeedLook, addAccountBelow, useTeamCredentials, type ProviderMark } from './Credentials'
 import { ExtLink } from '../../components/integrations/AppDetail'
 import { useEngines } from '../../store/engines'
@@ -297,6 +298,7 @@ function ApiEngineForm({ onSaved }: { onSaved: () => void }) {
   const [form, setForm] = useState<{ baseUrl: string; model: string; label: string; key: string; vision: 'auto' | 'on' | 'off' } | null>(null)
   // my password again, or without one a Google check (common.tsx useReauth)
   const r = useReauth()
+  const reveal = usePasswordReveal()
   useEffect(() => {
     if (state.data && !form) setForm({ baseUrl: state.data.baseUrl ?? '', model: state.data.model ?? '', label: state.data.label ?? '', key: '', vision: state.data.vision?.choice ?? 'auto' })
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -363,9 +365,7 @@ function ApiEngineForm({ onSaved }: { onSaved: () => void }) {
           {r.google ? (
             <div className="sm:col-span-2"><ReauthInput r={r} autoFocus={false} /></div>
           ) : (
-            <Field label={t('credentials.reauth')}>
-              <input type="password" autoComplete="current-password" className={inputCls} value={r.pw} onChange={(e) => r.setPw(e.target.value)} data-testid="api-engine-password" />
-            </Field>
+            <PasswordField label={t('credentials.reauth')} reveal={reveal} eyeTestId="api-engine-password-eye" autoComplete="current-password" value={r.pw} onChange={(e) => r.setPw(e.target.value)} data-testid="api-engine-password" />
           )}
           <div className="flex items-end gap-2">
             <Button disabled={!form.baseUrl.trim() || !form.model.trim() || !r.ready || r.waiting} onClick={() => void save(apiSaveKey({ typed: form.key, savedBaseUrl: state.data?.baseUrl ?? null, baseUrl: form.baseUrl, hasKey: !!state.data?.hasKey }))}>{t('engines.api.save')}</Button>

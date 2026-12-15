@@ -34,13 +34,18 @@ export function createScreen(v: CreateView, ctx: Ctx): HTMLElement {
   }
 }
 
+/** the last input was a key press (not a click or a tap): a button the app focuses then shows its ring */
+let byKey = false
+document.addEventListener('keydown', () => { byKey = true }, true)
+document.addEventListener('pointerdown', () => { byKey = false }, true)
+
 /** the keyboard to the new screen's first control; a button the app picked itself (Continue with Google, Back) without
- * the focus ring, as welcome.ts quietFocus: the person did not press a key, and the thick ring around Google's button
- * read as an error. Tab from there shows the ring as usual. */
+ * the focus ring after a click, as welcome.ts quietFocus: the thick ring around Google's button read as an error. After
+ * a key press (Enter on the screen before) the ring shows, so a keyboard user sees where they are. */
 export function focusCreate(v: CreateView) {
   const id = v.screen === 'name' ? (v.slugError ? 'team-slug' : 'team-name') : v.screen === 'signin' && v.step === 'code' ? 'signin-code' : null
   const el = id ? document.getElementById(id) : document.querySelector<HTMLElement>('.create [data-autofocus]')
-  el?.focus(el instanceof HTMLButtonElement ? ({ focusVisible: false } as FocusOptions) : undefined)
+  el?.focus(el instanceof HTMLButtonElement ? ({ focusVisible: byKey } as FocusOptions) : undefined)
 }
 
 const card = (testid: string, title: string, ...children: (Node | string | null)[]) =>

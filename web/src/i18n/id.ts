@@ -443,7 +443,7 @@ export const id: Record<MessageKey, string> = {
   "stepUp.title": "Konfirmasi bahwa ini Anda",
   "stepUp.why": "Diperlukan untuk mengubah pengaturan tim.",
   "stepUp.back": "Kembali ke aplikasi",
-  "stepUp.google": "Konfirmasi dengan Google",
+  "stepUp.google": "Lanjutkan dengan Google",
   "stepUp.googleHint": "Google terbuka di jendela baru dan meminta Anda masuk. Ini dihitung jika akun Google Anda memakai Verifikasi 2 Langkah.",
   "stepUp.googleWaiting": "Selesaikan di jendela Google. Halaman ini lanjut sendiri.",
   "stepUp.googleNotCounted": "Belum terkonfirmasi. Google hanya mengonfirmasi jika akun Google Anda memakai Verifikasi 2 Langkah: aktifkan di akun Google Anda, atau gunakan cara lain.",
