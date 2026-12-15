@@ -282,7 +282,8 @@ describe('robustness', () => {
     // the newer database with 321 applied, without those
     const newer = path.join(app.data, 'newer-migrations')
     fs.mkdirSync(newer, { recursive: true })
-    for (const x of readMigrations()) if (x.minCompatibleReader <= 4) fs.writeFileSync(path.join(newer, x.name), x.sql)
+    // (up to 321: a later migration may build on tables of the left-out ones, as 380's triggers on guests do)
+    for (const x of readMigrations()) if (x.version <= 321 && x.minCompatibleReader <= 4) fs.writeFileSync(path.join(newer, x.name), x.sql)
     // a database of its own (one left by an earlier run would have every migration applied)
     const file = path.join(app.data, 'rollback.db')
     for (const f of [file, `${file}-wal`, `${file}-shm`]) fs.rmSync(f, { force: true })
