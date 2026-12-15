@@ -2567,7 +2567,7 @@ export const en: Record<MessageKey, string> = {
   "settings.chrome.allByEvery": "Follows \"Don't ask for sites in any profile\" above.",
   "settings.chrome.allOffByTeam": "Your team does not allow \"Allow all sites\".",
   "settings.chrome.history": "Search browsing history",
-  "settings.chrome.historyDesc": "When you ask, the AI looks up pages you visited in this profile (\"the page I saw last week\"). The browser asks you once the first time.",
+  "settings.chrome.historyDesc": "When you ask, the AI looks up pages you visited (\"the page I saw last week\"). You allow it once for all your profiles. Off: not in this profile, and the AI asks again next time.",
   "settings.chrome.usesBoth": "The AI uses these browsers and the browser in this app, picking one for each step. To choose, say it in the chat (\"in my Work Chrome\", \"in the app's browser\").",
   "settings.chrome.connectedTitle": "Connected browsers",
   "settings.chrome.onlyCount": "{n, plural, one {# site} other {# sites}}",

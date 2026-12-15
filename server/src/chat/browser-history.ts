@@ -61,6 +61,8 @@ export function historyTool(exec: TurnExec): Tool {
         denied: exec.historyDenied,
         // one yes of the person covers all their profiles (docs/decisions/20261215-history-one-ask-all-profiles.md)
         everyProfile: true,
+        // at most one window per answer, across all its calls
+        window: exec.historyWindow,
         // a closed profile it needs opens by itself, as for a browser call (chat/tools.ts)
         wake: async (id) => {
           const w = await rt.computers.wake(spec.userId, id, () => rt.chrome.online(id), { via: { kind: 'chat', chatId: spec.chatId }, signal: exec.abort.signal })

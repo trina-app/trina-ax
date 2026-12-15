@@ -2566,7 +2566,7 @@ export const ko = {
   "settings.chrome.allByEvery": "위의 '모든 프로필에서 사이트 묻지 않기'를 따라요.",
   "settings.chrome.allOffByTeam": "팀 설정에서 '모든 사이트 허용'을 꺼 두었어요.",
   "settings.chrome.history": "방문 기록에서 페이지 찾기",
-  "settings.chrome.historyDesc": "요청하면 AI가 이 프로필의 방문 기록에서 전에 본 페이지를 찾아요. 처음 한 번은 브라우저가 물어봐요.",
+  "settings.chrome.historyDesc": "요청하면 AI가 방문 기록에서 전에 본 페이지를 찾아요. 한 번 허용하면 모든 프로필에 적용돼요. 끄면 이 프로필에서는 찾지 않고, 다음에 다시 물어봐요.",
   "settings.chrome.usesBoth": "AI는 이 브라우저들과 이 앱 안 브라우저를 함께 써요. 단계마다 알맞은 걸 골라요. 정하고 싶으면 채팅에서 말하면 돼요(\"업무 Chrome에서\", \"앱 브라우저에서\").",
   "settings.chrome.connectedTitle": "연결된 브라우저",
   "settings.chrome.onlyCount": "{n}개",
