@@ -352,10 +352,17 @@ function commit(ctx: AppContext, tgt: Target, writes0: Write[], drops: Drop[], s
   return fileOk
 }
 
-/** A blob's hash moved from `oldSha` to `newSha`: its file_versions row, and the artifact's versions of those bytes. */
+/** A blob's hash moved from `oldSha` to `newSha`: its file_versions row, and the artifact's versions of those bytes,
+ * version by version: the file itself (`fvId` null) is the newest version's bytes, so only the newest version moves
+ * with it; a kept blob is an older version's, so only older versions move with it, never the newest (after a restore
+ * the newest has the same bytes as an older one: sealing that older one's blob must leave the newest pointing at the
+ * file, which keeps it the artifact's own and editable). */
 function applyHash(ctx: AppContext, docId: string | null, fvId: string | null, oldSha: string, newSha: string, size: number): void {
   if (fvId) ctx.db.query('UPDATE file_versions SET sha256 = ?, size = ? WHERE id = ?').run(newSha, size, fvId)
-  if (docId) ctx.db.query('UPDATE artifact_doc_versions SET sha256 = ?, size = ? WHERE doc_id = ? AND sha256 = ?').run(newSha, size, docId, oldSha)
+  if (!docId) return
+  const newest = `(SELECT MAX(version) FROM artifact_doc_versions WHERE doc_id = ?)`
+  if (fvId) ctx.db.query(`UPDATE artifact_doc_versions SET sha256 = ?, size = ? WHERE doc_id = ? AND sha256 = ? AND version < ${newest}`).run(newSha, size, docId, oldSha, docId)
+  else ctx.db.query(`UPDATE artifact_doc_versions SET sha256 = ?, size = ? WHERE doc_id = ? AND sha256 = ? AND version = ${newest}`).run(newSha, size, docId, oldSha, docId)
 }
 /** The artifact's pin follows its file rewritten in place (a new inode). */
 function pinDoc(ctx: AppContext, docId: string, rel: string): void {
@@ -824,14 +831,38 @@ export function sealedViewOf(ctx: AppContext, rel: string): { abs: string; st: f
         const dir = path.join(ctx.config.dataDir, 'reseal-views')
         fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
         view = path.join(dir, `${sha(s.bytes)}.tboard`)
-        if (!fs.existsSync(view)) { const tmp = `${view}.${process.pid}.tmp`; fs.writeFileSync(tmp, s.bytes, { mode: 0o600 }); fs.renameSync(tmp, view) }
+        if (!fs.existsSync(view)) { const tmp = `${view}.${process.pid}.tmp`; fs.writeFileSync(tmp, s.bytes, { mode: 0o600 }); fs.renameSync(tmp, view); pruneViews(dir) }
       }
     }
     if (st.views.size > 10_000) st.views.clear()
     st.views.set(rel, { id, view })
   }
   if (!view) return null
-  try { return { abs: view, st: fs.lstatSync(view) } } catch { st.views.delete(rel); return null }
+  try {
+    // (in use: kept from the pruning, pruneViews)
+    const now = new Date()
+    try { fs.utimesSync(view, now, now) } catch { /* read only now: served all the same */ }
+    return { abs: view, st: fs.lstatSync(view) }
+  } catch { st.views.delete(rel); return sealedViewOf(ctx, rel) }
+}
+/** sealed copies not served for this long are removed (at most once an hour, when a copy is made) */
+const VIEW_KEEP_MS = 7 * 24 * 3600_000
+let viewsPrunedAt = 0
+function pruneViews(dir: string): void {
+  if (Date.now() - viewsPrunedAt < 3600_000) return
+  viewsPrunedAt = Date.now()
+  try {
+    for (const n of fs.readdirSync(dir)) {
+      const f = path.join(dir, n)
+      try { if (Date.now() - fs.lstatSync(f).mtimeMs > VIEW_KEEP_MS) fs.rmSync(f, { force: true }) } catch { /* gone */ }
+    }
+  } catch { /* no folder */ }
+}
+/** Tests only: prune now, with copies older than `keepMs` (null: VIEW_KEEP_MS). */
+export function pruneViewsForTests(ctx: AppContext, keepMs: number): void {
+  const dir = path.join(ctx.config.dataDir, 'reseal-views')
+  for (const n of fs.existsSync(dir) ? fs.readdirSync(dir) : []) { const f = path.join(dir, n); if (Date.now() - fs.lstatSync(f).mtimeMs > keepMs) fs.rmSync(f, { force: true }) }
+  stateOf(ctx).views.clear()
 }
 
 /** The teams by their root (a stream knows only the absolute path it serves). */

@@ -15,7 +15,7 @@ import { forgetLiveViewers, resetEngineSessions } from '../chat/runtime'
 import { projectsRestored } from '../chat/project-restore'
 import { newId } from '../db'
 import { ext, isOffice } from '../files/extract'
-import { atomicWrite, beforeRawRead, conflictCopyName, fileEvent, readRegular, recordConflictCopy, saveVersion, sha256 } from '../files/store'
+import { atomicWrite, beforeRawRead, conflictCopyName, fileEvent, readRegular, recordConflictCopy, saveVersion, sealedView, sha256 } from '../files/store'
 import { CONTENT_KINDS, fileTimeline, placeNow } from '../files/timeline'
 import { movedFact } from '../files/moved'
 import { HttpError } from '../http/errors'
@@ -384,6 +384,12 @@ export class TeamFiles {
       const cur = readRegular(r.abs, undefined, r.st).bytes
       const csha = sha256(cur)
       if (csha === ndata) return { path: r.rel, conflict: false, entry: this.entry(user, rules, r.segs) }
+      // a sheet dashboard written outside artifact_doc is shown as its sealed copy (artifacts/sheet-reseal.ts
+      // sealedViewOf): an edit of what was shown is an edit of this file, not a conflict
+      if (baseSha !== null && baseSha !== csha && r.rel.toLowerCase().endsWith('.tboard')) {
+        const v = sealedView(this.ctx.db, r.rel)
+        if (v && sha256(readRegular(v.abs).bytes) === baseSha) baseSha = csha
+      }
       if (baseSha === null || baseSha !== csha) return this.conflictCopy(user, rules, r, data, o)
       saveVersion(this.ctx.db, this.root, r.rel, cur, { userId, turnId })
       atomicWrite(this.root, r.segs, data)

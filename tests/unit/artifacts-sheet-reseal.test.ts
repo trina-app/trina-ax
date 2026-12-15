@@ -11,7 +11,7 @@ import crypto from 'node:crypto'
 import { runArtifactDoc } from '../../server/src/artifacts/tool'
 import { docRow, openDoc, versionsOf } from '../../server/src/artifacts/store'
 import { resetSheetCache } from '../../server/src/artifacts/sheet-bind'
-import { flushReseal, indexTboards, indexTboardsNow, kickReseal, markReseal, missingResealTriggers, resealAll, resealPending, resealReads, resealTries, resetResealMemo, RETRIES_CLOSED, sealedCopy, setResealBudgetForTests, setResealBulkBudgetForTests, setResealFailAfterWritesForTests, setResealWalkChunkForTests, setResealWalkSyncForTests, setResealYieldHookForTests } from '../../server/src/artifacts/sheet-reseal'
+import { flushReseal, indexTboards, indexTboardsNow, kickReseal, markReseal, missingResealTriggers, resealAll, resealPending, resealReads, resealTries, resetResealMemo, RETRIES_CLOSED, pruneViewsForTests, sealedCopy, setResealBudgetForTests, setResealBulkBudgetForTests, setResealFailAfterWritesForTests, setResealWalkChunkForTests, setResealWalkSyncForTests, setResealYieldHookForTests } from '../../server/src/artifacts/sheet-reseal'
 import { artifactDocsForgotten } from '../../server/src/artifacts/file-life'
 import { stripServerMarks } from '../../server/src/artifacts/model'
 import { registerBuiltInTemplates } from '../../server/src/artifacts/templates'
@@ -1090,10 +1090,74 @@ describe('the run itself', () => {
     const r = await h.ctx.files.call('read', { file_path: q }, tc(ids.carl) as never)
     expect(r.isError).toBeFalsy()
     for (const sec of SECRETS) expect(r.text).not.toContain(sec)
+    // the Files content search never shows a dashboard's lines (its bytes on disk may hold the sheet's values)
+    const found = await carl.try('GET', `/api/files/search?q=${encodeURIComponent(CANARY)}&path=shared`)
+    expect(found.status).toBe(200)
+    // (carl opens shared/fin/Pay.csv, the sheet itself: its lines are his to find; no dashboard's are)
+    expect((found.body.items as { path: string }[]).filter((i) => i.path.toLowerCase().endsWith('.tboard'))).toEqual([])
+    // an edit in the Files text editor of what it showed (the sealed copy) is saved, not a conflict copy
+    const shown = await alice.raw('GET', `/api/files/download?path=${encodeURIComponent(q)}`)
+    const shownText = await shown.text()
+    const saved = componentC(h.ctx).files.save(ids.alice, q, shownText.replace('"title":"Pushed by a computer"', '"title":"Edited in Files"'), sha(Buffer.from(shownText)))
+    expect(saved.conflict).toBe(false)
+    for (const sec of SECRETS) expect(fs.readFileSync(abs(q), 'utf8')).not.toContain(sec)
     // the artifact's row and its pin are as the writes left them: the run moved nothing (a file saved outside
     // artifact_doc is what store.ts openDoc decides about, as before)
     const rowAfter = docRow(h.ctx.db, id)!
     expect([rowAfter.ino, rowAfter.dev]).toEqual([rowBefore.ino, rowBefore.dev])
+  })
+
+  /** a dashboard whose newest version has the same bytes as v1 (v1 restored) */
+  async function restoredToV1(title: string, to?: string): Promise<string> {
+    const id = await board(title, to ? { to } : {})
+    const r = await runArtifactDoc(h.ctx, { action: 'restore', id, version: 1 } as never, tc(ids.alice))
+    if (r.isError) throw new Error(r.text)
+    await flushReseal(h.ctx)
+    const vs = versionsOf(h.ctx.db, id)
+    expect(vs.at(-1)!.sha256).toBe(vs[0]!.sha256)
+    return id
+  }
+  const editable = async (id: string) => {
+    const o = openDoc(h.ctx, tc(ids.alice), id)
+    expect(o.outside).toBe(false)
+    const e = await runArtifactDoc(h.ctx, { action: 'edit', id, base: o.latest, patch: [{ op: 'set', path: '/tiles/2/slots/title', value: `Edited ${o.latest}` }] } as never, tc(ids.alice))
+    expect(e.isError).toBeFalsy()
+  }
+
+  test('sealing v1\'s kept blob never moves the newest version\'s hash (v1 restored: the same bytes)', async () => {
+    const id = await restoredToV1('Restored v1')
+    const p = pathOf(id)
+    grantQuietly(id, ids.bob)
+    const fv1 = h.ctx.db.query('SELECT id FROM file_versions WHERE path = ? ORDER BY version LIMIT 1').get(p) as { id: string }
+    componentC(h.ctx).files.versionFile(ids.alice, fv1.id)
+    // the newest still names the file's bytes: its own, not "outside"
+    expect(versionsOf(h.ctx.db, id).at(-1)!.sha256).toBe(sha(fs.readFileSync(abs(p))))
+    await flushReseal(h.ctx)
+    for (const b of rawBytes(p)) for (const sec of SECRETS) expect(b).not.toContain(sec)
+    hashesTrue(p)
+    await editable(id)
+  })
+
+  test('the same through the trash: sealed in the trash, restored, it opens and takes edits', async () => {
+    const dir = `users/${ids.alice}/Restored trash`
+    fs.mkdirSync(abs(dir), { recursive: true })
+    const id = await restoredToV1('Restored trash', dir)
+    const del = await alice.call('DELETE', `/api/files?path=${encodeURIComponent(pathOf(id))}`)
+    expect((await put(alice, dir, { add: [user(ids.bob)] })).status).toBe(200)
+    await flushReseal(h.ctx)
+    const back = await alice.try('POST', `/api/files/trash/${del.trashId}/restore?confirm=1`, {})
+    expect(back.status).toBe(200)
+    await flushReseal(h.ctx)
+    for (const b of rawBytes(pathOf(id))) for (const sec of SECRETS) expect(b).not.toContain(sec)
+    await editable(id)
+  })
+
+  test('sealed copies not served for a while are pruned, and made again when needed', async () => {
+    const dir = path.join(h.ctx.config.dataDir, 'reseal-views')
+    const before = fs.existsSync(dir) ? fs.readdirSync(dir).length : 0
+    expect(before).toBeGreaterThan(0)
+    pruneViewsForTests(h.ctx, -1)
+    expect(fs.readdirSync(dir).length).toBe(0)
   })
 
   test('a seal that fails before a read refuses the read (never served as it is)', async () => {

@@ -9,6 +9,7 @@
 // bad regular expression. Limits: results (FileContentHits.items), lines per file, time (office extraction included),
 // file size (RG_BASE), line length (RG_MAX_RECORD_CHARS) and a rate limit per person. A line of an HTML file is shown
 // as its text, not its markup (QA TC-260), and a match inside encoded data is not shown at all (inEncodedBlob); the screen finds files by name with GET /api/files/find (team-files/find.ts).
+import { isTboardPath } from '../files/store'
 import type { FileContentHits } from '@mycel/shared/api'
 import { grepFiles } from '../files/search'
 import { decodeEntities, htmlToText } from '../tools/web-fetch'
@@ -220,6 +221,10 @@ export async function searchFileContents(files: TeamFiles, userId: string, q: st
     // (a client that still waits, e.g. in a second tab, tries again after retryAfter)
     if (mine.aborted) throw new HttpError('rate_limited', undefined, { retryAfter: 1 })
     const items = res.hits
+      // a sheet dashboard's file is never searched by its content here: its bytes on disk may hold a sheet's values that
+      // the searcher may not open (artifacts/sheet-reseal.ts: a file waiting for its seal, or written outside
+      // artifact_doc and served only as a sealed copy); it is found by its name (find.ts)
+      .filter((h) => !isTboardPath(h.path))
       .flatMap((h) => {
         const name = h.path.slice(h.path.lastIndexOf('/') + 1)
         // a match inside encoded data (a picture, a key) is no line to show (QA 12-03 #27)
