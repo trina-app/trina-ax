@@ -11,7 +11,34 @@ import { reset, signIn } from './helpers'
 const SHOTS = process.env.ARTIFACT_SHOTS
 const PAGES: Record<string, string> | null = process.env.ARTIFACT_PAGES ? JSON.parse(fs.readFileSync(process.env.ARTIFACT_PAGES, 'utf8')) : null
 const post = (page: Page, url: string, data: unknown = {}) => page.request.post(url, { headers: { [CSRF_HEADER]: '1' }, data })
-const shot = async (page: Page, name: string) => { if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}.png` }) }
+/** the screen as it opens, and the whole page: the viewport made as tall as the frame's page, so nothing is cut */
+const shot = async (page: Page, name: string) => {
+  if (!SHOTS) return
+  await page.screenshot({ path: `${SHOTS}/${name}.png` })
+  const frame = page.frameLocator('[data-testid="artifact-page-frame"] iframe')
+  const inner = await frame.locator('html').evaluate((el) => el.scrollHeight)
+  const box = await page.getByTestId('artifact-page-frame').boundingBox()
+  const vp = page.viewportSize()!
+  if (box && inner > box.height) {
+    await page.setViewportSize({ width: vp.width, height: Math.ceil(vp.height + inner - box.height) })
+    await page.waitForTimeout(300)
+  }
+  await page.screenshot({ path: `${SHOTS}/${name}-full.png` })
+  await page.setViewportSize(vp)
+}
+/** the frame's page scrolls to its end: its last tile is on screen, above anything laid over the bottom */
+async function scrollsToEnd(page: Page) {
+  const frame = page.frameLocator('[data-testid="artifact-page-frame"] iframe')
+  const html = frame.locator('html')
+  await html.evaluate((el) => { el.scrollTop = el.scrollHeight })
+  const scrolled = await html.evaluate((el) => ({ top: el.scrollTop, max: el.scrollHeight - el.clientHeight }))
+  expect(scrolled.top).toBeGreaterThanOrEqual(scrolled.max - 1)
+  const fb = (await page.getByTestId('artifact-page-frame').boundingBox())!
+  // the frame's bottom edge is on screen (no bar or panel covers the page's end)
+  const covered = await page.evaluate(({ x, y }) => { const el = document.elementFromPoint(x, y); return !!el && el.tagName !== 'IFRAME' }, { x: fb.x + fb.width / 2, y: fb.y + fb.height - 4 })
+  expect(covered).toBe(false)
+  await html.evaluate((el) => { el.scrollTop = 0 })
+}
 const framed = (page: Page) => expect(page.frameLocator('[data-testid="artifact-page-frame"] iframe').locator('body')).toBeVisible()
 const FILE = '매출 2026.xlsx'
 
@@ -35,6 +62,7 @@ for (const size of [{ w: 1280, h: 860, name: 'desktop' }, { w: 390, h: 844, name
       await expect(page.getByTestId('artifact-sheet-note')).toHaveCount(0)
       const before = await line.textContent()
       await page.waitForTimeout(400)
+      await scrollsToEnd(page)
       await shot(page, `sheet-fresh-${size.name}`)
       const asked = page.waitForRequest((r) => r.url().includes('/pages') && r.url().includes('refresh=1'))
       await page.getByTestId('artifact-sheet-refresh').click()
@@ -59,6 +87,7 @@ for (const size of [{ w: 1280, h: 860, name: 'desktop' }, { w: 390, h: 844, name
       await expect(page.getByTestId('artifact-sheet-data')).not.toContainText('.xlsx')
       await expect(page.getByTestId('artifact-sheet-refresh')).toHaveCount(0)
       await page.waitForTimeout(400)
+      await scrollsToEnd(page)
       await shot(page, `sheet-no-access-${size.name}`)
     })
   })
