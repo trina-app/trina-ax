@@ -156,6 +156,6 @@ describe('wiring', () => {
     expect(main).toMatch(/const UI_CSP = "default-src 'none'; script-src 'self'; style-src 'self';/)
   })
   test('the strings are in every language', () => {
-    for (const s of Object.values(STRINGS) as Record<string, string>[]) for (const k of ['term.askRun', 'term.askDeny', 'term.askAlways', 'folder.ask', 'folder.pick', 'folder.new', 'run.details', 'run.otherChat']) expect(s[k]).toBeTruthy()
+    for (const s of Object.values(STRINGS) as Record<string, string>[]) for (const k of ['term.askRun', 'term.askDeny', 'term.askAlways', 'run.details', 'run.otherChat']) expect(s[k]).toBeTruthy()
   })
 })

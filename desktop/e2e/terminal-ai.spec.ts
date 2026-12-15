@@ -1,12 +1,12 @@
 // The AI's terminal tools (docs/decisions/20261130-desktop-terminal-ai.md) with no terminal pane
 // (docs/decisions/20261206-terminal-pane-removed.md), through the browser tools' channel: the fake team server sends
 // browser.call { tool: 'terminal_*', chatId } to the team page, which relays it to the app. The runs happen in headless
-// shells; the person answers on the app's own run card (terminal.html over the bottom of the team page): the folder
-// question first in a chat with no folder, then the run's question in the app's own words. terminal_read needs no
+// shells; the person answers on the app's own run card (terminal.html over the bottom of the team page): the run's
+// question in the app's own words (a chat with no folder runs in the home folder, with no folder question first). terminal_read needs no
 // approval and marks the text as data; the injection guard refuses before anything is asked or typed; the folder panel
 // lists the programs still running, each with Stop; the page's bridge (terminalChat) gives the chip and a run's output.
 import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { homedir, tmpdir } from 'node:os'
+import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
 import { ACME, addTeam, bindWindow, call, close, launch, newUserData, result, run, signIn, stopLeftoverApps, teamPage, text, uuid7, view } from './helpers'
@@ -47,10 +47,11 @@ function savedApp(projects: Record<string, string> = {}): string {
 const chatLink = (chat: string) => `${TEAM}/chat-${chat}`
 const openTeam = async (app: ElectronApplication) => signIn(await bindWindow(await teamPage(app, ACME), ACME))
 
-test('read, folder question, run with approval; the guard; decline; Running list + Stop; chip and output through the bridge', async () => {
+test('read, no folder question, run with approval; the guard; decline; Running list + Stop; chip and output through the bridge', async () => {
   const folder = tempFolder('pick')
+  const home = tempFolder('home')
   const userData = newUserData()
-  const app = await launch(userData, SHELL)
+  const app = await launch(userData, { ...SHELL, HOME: home, USERPROFILE: home })
   try {
     const page = await signIn(await addTeam(app, 'acme.localhost:19151', ACME))
     // the app tells the page it has the terminal, shared chats, terminal_files, the folder sync and Auto mode (pane version 6), and
@@ -82,36 +83,36 @@ test('read, folder question, run with approval; the guard; decline; Running list
     }
     await expect(term.getByTestId('term-ask')).toHaveCount(0)
 
-    // the first run of a chat with no folder: which folder first (the system picker here); then the run's own question
-    // (printf: echo is in the read-only set and would run with no question in a linked folder)
-    await stubPicker(app, folder)
+    // the first run of a chat with no folder: no folder question, the run's own question at once, in the home folder
+    // (docs/decisions/20261215-chat-any-folder.md; HOME is a temporary folder here)
+    // (printf: echo is in the read-only set and would run with no question)
     const declined = await call(ACME, 'terminal_run', { command: 'printf nope' }, { chatId: chat })
-    await expect(term.getByTestId('term-ask')).toHaveAttribute('data-kind', 'folder')
-    await expect(term.getByTestId('term-ask-title')).toHaveText('어느 폴더에서 할까요?')
-    await expect(term.getByTestId('term-ask-deny')).toHaveText('취소')
+    await expect(term.getByTestId('term-ask')).toHaveAttribute('data-kind', 'run')
     expect(await cardShown(app)).toBe(true)
-    // the first focus is Cancel, never a folder (review M2: an Enter meant for something else picks nothing)
-    await expect(term.getByTestId('term-ask-deny')).toBeFocused()
+    await expect(term.getByTestId('term-ask-full')).toHaveText('printf nope')
+    // the app's own words, the home folder by name; Don't run first
+    await expect(term.getByTestId('term-ask-title')).toHaveText('파일을 살펴봐요')
+    await expect(term.getByTestId('term-ask-where')).toHaveText('홈 폴더에서')
+    await expect(term.getByTestId('term-ask').locator('.rc-actions button').first()).toHaveAttribute('data-testid', 'term-ask-deny')
     // while a question shows, the page cannot open the folder panel over it (review M2)
     await page.evaluate(() => (window as any).mycelDesktop.terminalChat.openFolder({ x: 10, y: 10, width: 80, height: 24 }))
     await term.waitForTimeout(300)
     await expect(term.getByTestId('term-panel')).toHaveCount(0)
-    await expect(term.getByTestId('term-ask')).toHaveAttribute('data-kind', 'folder')
-    await press(term, 'term-folder-pick')
-    // the chat's folder is kept (this chat links a folder of its own)
-    await expect(term.getByTestId('term-ask')).toHaveAttribute('data-kind', 'run')
-    expect(Object.values(JSON.parse(readFileSync(join(userData, 'terminal.json'), 'utf8')).projects)).toEqual([folder])
-    await expect(term.getByTestId('term-ask-full')).toHaveText('printf nope')
-    // the app's own words, the folder by name; Don't run first
-    await expect(term.getByTestId('term-ask-title')).toHaveText('파일을 살펴봐요')
-    await expect(term.getByTestId('term-ask-where')).toHaveText(`${basename(folder)} 폴더에서`)
-    await expect(term.getByTestId('term-ask').locator('.rc-actions button').first()).toHaveAttribute('data-testid', 'term-ask-deny')
     await press(term, 'term-ask-deny')
     const no = await result(ACME, declined.callId)
     expect(no.result.ok).toBe(false)
     expect(text(no)).toContain('did not approve')
     expect(outcome(no)?.outcome).toBe('declined')
     await expect(term.getByTestId('term-ask')).toHaveCount(0)
+    // nothing was linked by the run
+    expect(Object.values(JSON.parse(readFileSync(join(userData, 'terminal.json'), 'utf8')).projects ?? {})).toEqual([])
+
+    // the chat's folder button links a folder (the system picker here); runs start there from now on
+    await stubPicker(app, folder)
+    await page.evaluate(() => (window as any).mycelDesktop.terminalChat.openFolder({ x: 10, y: 10, width: 80, height: 24 }))
+    await press(term, 'term-folder-change')
+    await expect.poll(() => Object.values(JSON.parse(readFileSync(join(userData, 'terminal.json'), 'utf8')).projects ?? {})).toEqual([folder])
+    await term.keyboard.press('Escape')
 
     // a run the person approves: no folder question now; the AI's description is the headline, as in Claude Code and
     // Codex, and the line is under Details (plan 20261207-0239); `$` in the line: it cannot get a rule, so no Always
@@ -190,7 +191,7 @@ test('read, folder question, run with approval; the guard; decline; Running list
     expect(text(stopped)).toContain('did not stop on Ctrl-C')
   } finally {
     await close(app)
-    cleanup(folder)
+    cleanup(folder, home)
   }
 })
 
@@ -351,17 +352,18 @@ test('a call for another person is refused; another person signing in ends the r
 // docs/decisions/20261201-terminal-shared-heavy-jobs.md: a shared chat's question names the chat; terminal_files copies
 // team files into the chat's linked folder (asked every time, never over a file that is there, never a hidden name) and
 // sends files of that folder to the team (asked; a symlink or hard link out of the folder or a hidden file is refused
-// before the question). The home folder is never linked: picked through the system picker it holds for one run only,
-// and files are refused there (security review of #919). The out file goes with the page's window id.
-test('shared chat label; terminal_files in and out only in a linked folder; the home folder for one run only', async () => {
+// before the question). A chat with no folder runs and copies in the home folder, never linked, and never a secret
+// place out of it (docs/decisions/20261215-chat-any-folder.md). The out file goes with the page's window id.
+test('shared chat label; terminal_files in and out of a linked folder; a chat with no folder works in the home folder', async () => {
   const folder = tempFolder('files')
   const outside = tempFolder('outside')
+  const tempHome = tempFolder('home')
   const userData = savedApp({ [`${TEAM}/${PROJECT}`]: folder })
-  const app = await launch(userData, SHELL)
+  const app = await launch(userData, { ...SHELL, HOME: tempHome, USERPROFILE: tempHome })
   try {
     const page = await openTeam(app)
     const up = async (name: string, body: string) => (await fetch('http://127.0.0.1:19151/test/upload', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name, base64: Buffer.from(body).toString('base64') }) })).json()
-    const home = realpathSync(homedir())
+    const home = tempHome
 
     // a chat with no folder: a read needs none (docs/decisions/20261210-free-reads-like-claude-code.md): it runs in the
     // home folder at once, with no question and nothing linked
@@ -373,12 +375,9 @@ test('shared chat label; terminal_files in and out only in a linked folder; the 
     expect(text(read)).toContain('(in ~)')
     expect(text(read)).toContain('without a question')
     await expect(term.getByTestId('term-ask')).toHaveCount(0)
-    // other work: the folder question; the home folder through the picker is for this run only
-    await stubPicker(app, home)
+    // other work: no folder question either (docs/decisions/20261215-chat-any-folder.md): the run's own question, in the
+    // home folder
     const once = await call(ACME, 'terminal_run', { command: 'printf once' }, { chatId: loose })
-    await expect(term.getByTestId('term-ask')).toHaveAttribute('data-kind', 'folder')
-    await press(term, 'term-folder-pick')
-    // a run in the home folder that is not a read: asked
     await expect(term.getByTestId('term-ask')).toHaveAttribute('data-kind', 'run')
     await expect(term.getByTestId('term-ask-where')).toHaveText('홈 폴더에서')
     // Always is offered there too, for the home folder only (asks audit #9)
@@ -387,21 +386,23 @@ test('shared chat label; terminal_files in and out only in a linked folder; the 
     const onceR = await result(ACME, once.callId)
     expect(onceR.result.ok).toBe(true)
     expect(text(onceR)).toContain('(in ~)')
-    // never kept: the next call asks for a folder again; files are refused in the home folder even when picked
+    // nothing linked; files copy into the home folder (asked), never a secret place out of it
     expect(JSON.parse(readFileSync(join(userData, 'terminal.json'), 'utf8')).projects).toEqual({ [`${TEAM}/${PROJECT}`]: folder })
     const homeIn = await call(ACME, 'terminal_files', { in: [await up('a.txt', 'x')] }, { chatId: loose })
-    await expect(term.getByTestId('term-ask')).toHaveAttribute('data-kind', 'folder')
-    await press(term, 'term-folder-pick')
+    await expect(term.getByTestId('term-ask')).toHaveAttribute('data-kind', 'in')
+    await press(term, 'term-ask-run-confirm')
     const homeInR = await result(ACME, homeIn.callId)
-    expect(outcome(homeInR)?.outcome).toBe('guard')
-    expect(text(homeInR)).toContain('never the home folder')
-    // Cancel on the folder question: nothing runs
-    const cancelled = await call(ACME, 'terminal_files', { out: [{ path: 'Library/Keychains/login.keychain-db', ticket: 'K'.repeat(43) }] }, { chatId: loose })
-    await expect(term.getByTestId('term-ask')).toHaveAttribute('data-kind', 'folder')
-    await press(term, 'term-ask-deny')
-    const cancelledR = await result(ACME, cancelled.callId)
-    expect(outcome(cancelledR)?.outcome).toBe('declined')
-    expect(text(cancelledR)).toContain('did not choose a folder')
+    expect(outcome(homeInR)?.outcome).toBe('copied')
+    expect(readFileSync(join(home, 'a.txt'), 'utf8')).toBe('x')
+    mkdirSync(join(home, 'Documents'), { recursive: true })
+    writeFileSync(join(home, 'Documents', 'server.pem'), 'key')
+    // (made, so the refusal is the secret check's, not a missing file's)
+    mkdirSync(join(home, 'Library', 'Keychains'), { recursive: true })
+    writeFileSync(join(home, 'Library', 'Keychains', 'login.keychain-db'), 'k')
+    for (const path of ['Library/Keychains/login.keychain-db', 'Documents/server.pem']) {
+      const secret = await run(ACME, 'terminal_files', { out: [{ path, ticket: 'K'.repeat(43) }] }, { chatId: loose })
+      expect(outcome(secret)?.outcome, path).toBe('guard')
+    }
     await expect(term.getByTestId('term-ask')).toHaveCount(0)
 
     // the project's chat: its linked folder
@@ -457,11 +458,12 @@ test('shared chat label; terminal_files in and out only in a linked folder; the 
     await expect(term.getByTestId('term-ask')).toHaveCount(0)
   } finally {
     await close(app)
-    cleanup(folder, outside)
+    cleanup(folder, outside, tempHome)
   }
 })
 
-// review B7: a walk through the whole home folder is said in the app's own words and as a risk, and never gets Always;
+// review B7: a walk through the whole home folder that reads what it finds is said in the app's own words and as a
+// risk, and never gets Always (a walk that lists names runs at once: docs/decisions/20261215-chat-any-folder.md);
 // a question from a chat that is not the one shown says so (with a way to open it); a long line is cut in the middle on
 // the card and whole under Details; more questions wait behind the first; Escape is Don't run
 test('a whole-home walk; a question for another chat; a long line; queued questions; Escape is Don\'t run', async () => {
@@ -474,7 +476,7 @@ test('a whole-home walk; a question for another chat; a long line; queued questi
     await goChat(page, shown)
     const term = await card(app)
 
-    const walk = await call(ACME, 'terminal_run', { command: 'find ~ -name x' }, { chatId: shown })
+    const walk = await call(ACME, 'terminal_run', { command: 'grep -rl x ~' }, { chatId: shown })
     await expect(term.getByTestId('term-ask-title')).toHaveText('홈 폴더 전체를 살펴봐요')
     await expect(term.getByTestId('term-ask-risk')).toHaveAttribute('data-risk', 'home')
     await expect(term.getByTestId('term-ask-always')).toHaveCount(0)
@@ -604,49 +606,29 @@ test('a run step\'s output ends at the run: no next prompt, no "%" mark (zsh)', 
   }
 })
 
-// final QA 12-07: a chat kept forgetting its folder when the one picked was already another project's (Windows); the
-// card stayed over Home after the person left the chat (Linux F4)
-test('a folder linked to another project is said on the card and asked again; the card waits hidden off a chat', async () => {
-  const taken = tempFolder('taken')
-  const mine = tempFolder('mine')
-  const userData = savedApp({ [`${TEAM}/${PROJECT}`]: taken })
-  const app = await launch(userData, SHELL)
+// final QA 12-07: the card stayed over Home after the person left the chat (Linux F4)
+test('the card waits hidden off a chat', async () => {
+  const home = tempFolder('home')
+  const userData = savedApp()
+  const app = await launch(userData, { ...SHELL, HOME: home, USERPROFILE: home })
   try {
     const page = await openTeam(app)
     const chat = uuid7()
     await goChat(page, chat)
     const term = await card(app)
-    // the other project's folder is never offered as a choice
-    await stubPicker(app, taken)
     const first = await call(ACME, 'terminal_run', { command: 'printf one' }, { chatId: chat })
-    await expect(term.getByTestId('term-ask')).toHaveAttribute('data-kind', 'folder')
-    await expect(term.getByTestId('term-folder-choice')).toHaveCount(0)
-    // picked anyway through the system picker: said, and asked again; nothing linked
-    await press(term, 'term-folder-pick')
-    await expect(term.getByTestId('term-folder-overlap')).toBeVisible()
-    await expect(term.getByTestId('term-ask')).toHaveAttribute('data-kind', 'folder')
-    expect(JSON.parse(readFileSync(join(userData, 'terminal.json'), 'utf8')).projects).toEqual({ [`${TEAM}/${PROJECT}`]: taken })
+    await expect(term.getByTestId('term-ask')).toHaveAttribute('data-kind', 'run')
     // off the chat (Home): the question waits hidden; back in the chat it shows again
     await page.evaluate(() => history.pushState(null, '', '/'))
     await expect.poll(() => cardShown(app)).toBe(false)
     await goChat(page, chat)
     await expect.poll(() => cardShown(app)).toBe(true)
-    await expect(term.getByTestId('term-folder-overlap')).toBeVisible()
-    // a folder of its own: linked for good, and the run's own question follows
-    await stubPicker(app, mine)
-    await press(term, 'term-folder-pick')
-    await expect(term.getByTestId('term-ask')).toHaveAttribute('data-kind', 'run')
-    expect(JSON.parse(readFileSync(join(userData, 'terminal.json'), 'utf8')).projects).toEqual({ [`${TEAM}/${PROJECT}`]: taken, [chatLink(chat)]: mine })
+    await expect(term.getByTestId('term-ask-full')).toHaveText('printf one')
     await press(term, 'term-ask-deny')
     expect(outcome(await result(ACME, first.callId))?.outcome).toBe('declined')
-    // the next run: no folder question
-    const next = await call(ACME, 'terminal_run', { command: 'printf two' }, { chatId: chat })
-    await expect(term.getByTestId('term-ask')).toHaveAttribute('data-kind', 'run')
-    await press(term, 'term-ask-deny')
-    expect(outcome(await result(ACME, next.callId))?.outcome).toBe('declined')
   } finally {
     await close(app)
-    cleanup(taken, mine)
+    cleanup(home)
   }
 })
 

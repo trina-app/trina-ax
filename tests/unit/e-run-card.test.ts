@@ -1,8 +1,7 @@
 // The run card's own words and place (docs/AGENTS/plan/20261206-0939-terminal-pane-run-ui.md "Plan review"): the app
 // names what a line does and how risky it is (never the AI's words, B1), a whole-home walk is said and never auto (B7),
 // the card is pinned near the column's bottom whatever box the page says (B2), a run's output for its step is plain
-// text without our setup lines (B8), a run waiting for keyboard input is seen (B5), and folder suggestions look only at
-// names in the usual places.
+// text without our setup lines (B8), and a run waiting for keyboard input is seen (B5).
 import { afterAll, describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -12,8 +11,7 @@ import { runRisks } from '../../desktop/src/common/run-risk'
 
 const runRisk = (c: string, o: { home: string; folderIsHome: boolean; outside?: boolean }) => runRisks(c, o)[0]?.kind ?? null
 import { anchoredRect, CARD_LIFT, CARD_MIN_WIDTH, cardRect, cardResized, PANEL_WIDTH, panelRect } from '../../desktop/src/common/run-card-place'
-import { clearFolderSuggestions, linuxUserDirs, nameScore, suggestFolders } from '../../desktop/src/main/folder-suggest'
-import { newFolderName, newFolderSource, pickedFolder, safeFolderName } from '../../desktop/src/main/terminal'
+import { pickedFolder } from '../../desktop/src/main/terminal'
 
 const home = '/Users/me'
 const at = (folderIsHome = false) => ({ home, folderIsHome })
@@ -215,74 +213,6 @@ describe('the card\'s place (B2)', () => {
       expect(a.y).toBeGreaterThanOrEqual(col.y)
       expect(a.y + a.height).toBeLessThanOrEqual(col.y + col.height)
     }
-  })
-})
-
-describe('folder suggestions', () => {
-  const base = realpathSync(mkdtempSync(join(tmpdir(), 'folder-suggest-')))
-  afterAll(() => rmSync(base, { recursive: true, force: true }))
-  test('names in the usual places only, two levels deep, never through a link, hidden or node_modules', async () => {
-    mkdirSync(join(base, 'Projects', 'Trina-ax'), { recursive: true })
-    mkdirSync(join(base, 'code', 'clients', 'trina'), { recursive: true })
-    mkdirSync(join(base, 'code', 'a', 'b', 'trina-deep'), { recursive: true })
-    mkdirSync(join(base, 'code', 'node_modules', 'trina'), { recursive: true })
-    mkdirSync(join(base, 'code', '.hidden', 'trina'), { recursive: true })
-    mkdirSync(join(base, 'Elsewhere', 'trina'), { recursive: true })
-    mkdirSync(join(base, 'outside-target', 'trina'), { recursive: true })
-    symlinkSync(join(base, 'outside-target'), join(base, 'Projects', 'link'))
-    writeFileSync(join(base, 'Projects', 'trina.txt'), '')
-    clearFolderSuggestions()
-    const found = await suggestFolders(['Trina AX'], base, { platform: 'darwin' })
-    expect(found[0]).toBe(join(base, 'Projects', 'Trina-ax'))
-    expect(found).toContain(join(base, 'code', 'clients', 'trina'))
-    for (const no of ['trina-deep', 'node_modules', '.hidden', 'Elsewhere', 'outside-target']) expect(found.some((f) => f.includes(no)), no).toBe(false)
-  })
-  test('a place that leaves the home folder or is skipped (a cloud folder) is not looked at (review L7)', async () => {
-    const home = join(base, 'h2')
-    const away = join(base, 'away-disk')
-    mkdirSync(join(away, 'trina-x'), { recursive: true })
-    mkdirSync(join(home, 'dev', 'trina-dev'), { recursive: true })
-    mkdirSync(join(home, 'work', 'trina-cloud'), { recursive: true })
-    // ~/Projects is a link to another place: never looked at
-    symlinkSync(away, join(home, 'Projects'))
-    clearFolderSuggestions()
-    const found = await suggestFolders(['trina'], home, { platform: 'darwin', skip: (p) => p.endsWith(`${'/'}work`) })
-    expect(found).toEqual([join(home, 'dev', 'trina-dev')])
-  })
-  test('scores and names', () => {
-    expect(nameScore('Trina-ax', ['Trina AX'])).toBe(2)
-    expect(nameScore('trina-site', ['Trina AX'])).toBe(1)
-    expect(nameScore('ax', ['Trina AX'])).toBe(0)
-    expect(linuxUserDirs('/h', 'XDG_DESKTOP_DIR="$HOME/바탕화면"\nXDG_DOCUMENTS_DIR="$HOME/문서"\n')).toEqual(['바탕화면', '문서'])
-    expect(linuxUserDirs('/h', 'XDG_DESKTOP_DIR="$HOME/../x"\n')).toEqual(['Desktop', 'Documents'])
-    expect(safeFolderName(' a/b:c*?"<>| ')).toBe('a b c')
-    expect(safeFolderName('..')).toBe('')
-  })
-})
-
-describe('"New folder" names (final QA 12-07 F2)', () => {
-  test('the title cleaned and short, no ellipsis; nothing left: empty (the app then says "New work folder 1")', () => {
-    expect(newFolderName('Use the terminal tool to run exactly…')).toBe('Use the terminal tool to run')
-    expect(newFolderName('Use the terminal tool to run exactly this command and show the output')).toBe('Use the terminal tool to run')
-    expect(newFolderName('Launch video')).toBe('Launch video')
-    expect(newFolderName('터미널에서 s.txt 만들기...')).toBe('터미널에서 s.txt 만들기')
-    expect(newFolderName('a'.repeat(50))).toBe('a'.repeat(30))
-    expect(newFolderName('…')).toBe('')
-    expect(newFolderName('')).toBe('')
-    expect(newFolderName('Q3 plan: budget / review?')).toBe('Q3 plan budget review')
-  })
-})
-
-describe('what "New folder" is named after (re-check of #1184, item 8)', () => {
-  test("a project's name; a chat's title only when the person named it; else nothing (the plain numbered name)", () => {
-    expect(newFolderSource({ id: 'p1', name: 'Launch' }, 'Use the terminal tool to run', false)).toBe('Launch')
-    // a chat with no project: its title is the prompt's opening words until the person names it
-    expect(newFolderSource({ id: 'chat-1', name: 'Use the terminal tool to run', chat: true }, null, false)).toBe('')
-    expect(newFolderSource({ id: 'chat-1', name: 'Q3 budget', chat: true, named: true }, null, false)).toBe('Q3 budget')
-    // nothing known of a project: the chat's title only when named
-    expect(newFolderSource(null, 'Use the terminal tool to run', false)).toBe('')
-    expect(newFolderSource(null, 'Q3 budget', true)).toBe('Q3 budget')
-    expect(newFolderSource(undefined, null, true)).toBe('')
   })
 })
 

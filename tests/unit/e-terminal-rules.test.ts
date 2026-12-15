@@ -687,16 +687,17 @@ describe('security review of #1141: pipes into runners and shell escapes, paths 
 // docs/decisions/20261206-terminal-discard-redirects.md: a redirect that only throws output away changes nothing
 describe('redirects that only throw output away', () => {
   const owner = 'find ~ -maxdepth 5 -type d -name ".git" -path "*trina*" 2>/dev/null | head -20'
-  test("the owner's find line asks in the home folder; a discard redirect keeps a ` *` rule covering in a project folder", () => {
-    // a chat without a project (the home folder): a walk of it asks; only exact rules there, and the exact line holds a
-    // quoted `*` (final security review of #1345: no ` *` rule in the home folder)
-    expect(d(owner, [], { folder: home })).toEqual({ kind: 'ask', offer: [], why: 'unshowable' })
-    expect(d(owner, [rule('find *', home)], { folder: home }).kind).toBe('ask')
+  test("the owner's find line runs in the home folder; a discard redirect keeps a ` *` rule covering in a project folder", () => {
+    // a walk that lists names runs with no click from the home folder (docs/decisions/20261215-chat-any-folder.md: a chat
+    // with no folder runs there and finds files)
+    expect(d(owner, [], { folder: home })).toEqual({ kind: 'allow', rules: [] })
     const rules = [rule('ffmpeg *')]
     for (const c of ['ffmpeg -version 2>/dev/null', 'ffmpeg -version >/dev/null 2>&1', 'ffmpeg -version &>/dev/null', 'ffmpeg -version 2>&1 >/dev/null', 'ffmpeg -version'])
       expect(d(c, rules).kind, c).toBe('allow')
-    // in a project folder `~` is outside it, as before
-    expect(d(owner)).toEqual({ kind: 'ask', offer: [], why: 'outside' })
+    // and from a project folder too (a free read anywhere in the home folder)
+    expect(d(owner)).toEqual({ kind: 'allow', rules: [] })
+    // a walk that reads what it finds still asks there, with no ` *` rule in the home folder
+    expect(d('grep -rl x ~ 2>/dev/null', [rule('grep *', home)], { folder: home }).kind).toBe('ask')
     // in the folder: a read (docs/decisions/20261210-free-reads-like-claude-code.md)
     expect(d('find . -maxdepth 5 -type d -name ".git" 2>/dev/null | head -20')).toEqual({ kind: 'allow', rules: [] })
   })

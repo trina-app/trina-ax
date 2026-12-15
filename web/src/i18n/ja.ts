@@ -2537,7 +2537,7 @@ export const ja: Record<MessageKey, string> = {
   "settings.chrome.allByEvery": "上の「どのプロフィールでもサイトを確認しない」に従います。",
   "settings.chrome.allOffByTeam": "チームの設定で「すべてのサイトを許可」がオフになっています。",
   "settings.chrome.history": "閲覧履歴を検索",
-  "settings.chrome.historyDesc": "頼むと、AIがこのプロフィールの閲覧履歴から以前に見たページを探します。最初の1回はブラウザーが確認します。",
+  "settings.chrome.historyDesc": "頼むと、AIが閲覧履歴から以前に見たページを探します。一度許可するとすべてのプロフィールに適用されます。オフにすると、このプロフィールでは探さず、次回もう一度確認します。",
   "settings.chrome.usesBoth": "AIはこれらのブラウザーとこのアプリ内のブラウザーを使い、手順ごとに1つを選びます。指定したいときはチャットで伝えてください（「仕事用のChromeで」「アプリのブラウザーで」）。",
   "settings.chrome.connectedTitle": "接続済みのブラウザ",
   "settings.chrome.onlyCount": "{n, plural, one {#件} other {#件}}",

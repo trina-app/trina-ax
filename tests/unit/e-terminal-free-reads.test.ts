@@ -126,8 +126,11 @@ describe('what still asks', () => {
     expect(d('cat /etc/hosts').kind).toBe('ask')
     expect(d('ls ~/treesoop/out').kind).toBe('ask')
   })
-  test('walks of the home folder or of a folder that holds a secret place', () => {
-    for (const c of ['find ~ -name x', 'grep -r x ~', 'du -sh ~', 'ls -R ~', 'rg x', 'find . -name x', 'du -sh ~/Library', 'rg token ~/.config', 'grep -r x ~/Library'])
+  test('walks of the home folder or of a folder that holds a secret place: listing names is free, reading contents asks', () => {
+    // (docs/decisions/20261215-chat-any-folder.md: a chat with no folder runs in the home folder and finds files there)
+    for (const c of ['find ~ -name x', 'du -sh ~', 'ls -R ~', 'find . -name x', 'du -sh ~/Library', 'rg --files ~', 'find ~ -maxdepth 5 -type d -name .git'])
+      expect([c, free(c)]).toEqual([c, true])
+    for (const c of ['grep -r x ~', 'rg x', 'rg token ~/.config', 'grep -r x ~/Library', 'find ~/.ssh -name x', 'ls -R ~/.ssh', 'find / -name x', 'find ~ -name x -exec cat {} ;', 'find -L ~ -name x'])
       expect([c, free(c)]).toEqual([c, false])
     // the same walk from a folder in the home folder is fine
     expect(free('cd ~/work/Site && rg x')).toBe(true)
@@ -272,6 +275,17 @@ describe('final security review of #1345 (scratchpad/atk)', () => {
     // listing walks stay free
     for (const c of ['rg --files', 'find . -name .env -print', 'ls -R .'])
       expect([c, free(c, { folder: ts })]).toEqual([c, true])
+    // `--files` as a pattern (`-e --files`) or after `--` is not a listing: rg reads the files (review of #1514)
+    for (const c of ['rg --hidden -e --files -e key ~', 'rg -uuu -e --files -e key ~', 'rg -e --files -e SECRET ~', 'rg -- --files ~', 'rg -e --files -e key ~/treesoop', 'rg --regexp --files -e key ~/treesoop'])
+      expect([c, d(c).kind]).toEqual([c, 'ask'])
+    // a search-mode flag beside --files switches rg back to reading (the last mode wins): asked (re-review of #1514)
+    for (const c of ['rg --files --hidden --json -e . ~', 'rg --files --json -e . ~', "rg --files --hidden -l -e '^key=AKIAS' ~", 'rg --files -c -e . ~',
+      'rg --files --count -e . ~', 'rg --files --count-matches -e . ~', 'rg --files --files-with-matches -e . ~', 'rg --files --files-without-match -e . ~',
+      'rg --files -lc -e . ~', 'rg --files -ul -e . ~', 'rg --files --json ~/treesoop', 'rg --files -l ~/treesoop', 'rg --files --json=x ~/treesoop'])
+      expect([c, d(c).kind]).toEqual([c, 'ask'])
+    // listings stay free: globs, types, depth, hidden, -uu, null, sorting
+    for (const c of ['rg --files -g "*.md" ~/treesoop', 'rg --files ~', 'rg --hidden --files -uu ~', 'rg --files -g "*.md" --max-depth=3 ~', 'rg --files -tmd ~/treesoop', 'rg --files -0 --sort=path ~/treesoop'])
+      expect([c, free(c)]).toEqual([c, true])
   })
   test('a rule never covers a part that names a secret; the home folder gets exact rules only', () => {
     expect(d('cat *', { folder: home })).toEqual({ kind: 'ask', offer: [], why: 'unshowable' })

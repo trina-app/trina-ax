@@ -2534,7 +2534,7 @@ export const zh: Record<MessageKey, string> = {
   "settings.chrome.allByEvery": "遵循上面的“在任何配置文件中都不询问网站”。",
   "settings.chrome.allOffByTeam": "你的团队不允许“允许所有网站”。",
   "settings.chrome.history": "搜索浏览记录",
-  "settings.chrome.historyDesc": "你提出请求时，AI 会在此配置文件的浏览记录中查找你以前看过的网页。第一次浏览器会询问你一次。",
+  "settings.chrome.historyDesc": "你提出请求时，AI 会在浏览记录中查找你以前看过的网页。允许一次即适用于你的所有配置文件。关闭后不会在此配置文件中查找，下次会再问你。",
   "settings.chrome.usesBoth": "AI 会使用这些浏览器和此应用内的浏览器，每一步选择其中一个。想指定时，在聊天中说明即可（“在我的工作 Chrome 里”“在应用内浏览器里”）。",
   "settings.chrome.connectedTitle": "已连接的浏览器",
   "settings.chrome.onlyCount": "{n, plural, one {# 个} other {# 个}}",

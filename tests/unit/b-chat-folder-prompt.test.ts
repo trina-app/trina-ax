@@ -15,11 +15,15 @@ describe("the chat's folder on the person's computer in the prompt", () => {
     expect(line).toContain('say yes and give its name')
   })
 
-  test('not linked: said plainly; gone: the next run asks', () => {
+  test('not linked: said plainly, runs start in the home folder; gone: the same until it is linked again', () => {
     const none = environmentSection('selfhost', false, true, false, null, { state: 'none' })
-    expect(none).toContain("This chat has no folder linked on the user's computer yet")
-    expect(none).toContain('say plainly that none is linked yet')
-    expect(environmentSection('selfhost', false, true, false, null, { state: 'missing' })).toContain("The folder linked to this chat on the user's computer is gone")
+    expect(none).toContain("This chat has no folder linked on the user's computer: terminal_run starts in the home folder")
+    expect(none).toContain('say plainly that none is linked')
+    // (docs/decisions/20261215-chat-any-folder.md: no folder question any more)
+    expect(none).not.toContain('asks the user which folder')
+    const gone = environmentSection('selfhost', false, true, false, null, { state: 'missing' })
+    expect(gone).toContain("The folder linked to this chat on the user's computer is gone")
+    expect(gone).toContain('terminal_run starts in the home folder until the user links a folder again')
   })
 
   test('no desktop app (no terminal tools), a sub-agent, or the app did not say: no line', () => {
