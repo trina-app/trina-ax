@@ -21,6 +21,7 @@ import { coversTeam, teamHosts } from '../chrome/team-hosts'
 import { keepAsk, remoteBrowserOf } from '../connectors/remote-mcp/browser'
 import { teamAllowsAlways } from '../chat/always-allow'
 import { allProfilesOn, setAllProfiles, teamAllowsProfileAll } from '../chrome/all-sites'
+import { setHistoryYesAll } from '../chrome/history-yes'
 import { mintPanelSession } from '../chrome/panel'
 
 interface WsData {
@@ -86,7 +87,10 @@ export const chromeRoutes: RouteModule = {
       if (body.history !== undefined) rt.chrome.tellHistory(params.id, body.history)
       // ...and on again: an MCP app's earlier no or unanswered window in that profile is forgotten (a chat's grant does the same)
       if (body.history === true) remoteBrowserOf(ctx).historyAllowed(auth.user.id, params.id)
-      audit(ctx.db, { actor: auth.user.id, action: 'chrome.link_update', target: params.id, detail: { ...(body.label !== undefined ? { label: true } : {}), ...(body.onlyListed !== undefined ? { onlyListed: body.onlyListed } : {}), ...(body.allSites !== undefined ? { allSites: body.allSites } : {}), ...(body.history !== undefined ? { history: body.history } : {}), ...(body.addSite ? { addSite: body.addSite } : {}), ...(body.removeSite ? { removeSite: body.removeSite } : {}), ...(body.appProfile ? { appProfile: true } : {}) } })
+      // off in any profile forgets the person's one yes for all their profiles: the next search asks once again
+      // (docs/decisions/20261215-history-one-ask-all-profiles.md)
+      const forgotYes = body.history === false && setHistoryYesAll(ctx.db, auth.user.id, false)
+      audit(ctx.db, { actor: auth.user.id, action: 'chrome.link_update', target: params.id, detail: { ...(body.label !== undefined ? { label: true } : {}), ...(body.onlyListed !== undefined ? { onlyListed: body.onlyListed } : {}), ...(body.allSites !== undefined ? { allSites: body.allSites } : {}), ...(body.history !== undefined ? { history: body.history } : {}), ...(forgotYes ? { historyYesAll: false } : {}), ...(body.addSite ? { addSite: body.addSite } : {}), ...(body.removeSite ? { removeSite: body.removeSite } : {}), ...(body.appProfile ? { appProfile: true } : {}) } })
       return view(linkOf(ctx.db, auth.user.id, params.id)!)
     })
 

@@ -59,6 +59,8 @@ export function historyTool(exec: TurnExec): Tool {
         db: rt.db, chrome: rt.chrome, userId: spec.userId, profiles: exec.chromeProfiles, tz: exec.shownZone, now: Date.now(),
         teamHosts: teamHosts(rt.ctx), ask: true, timeoutMs: HISTORY_WAIT, signal: exec.abort.signal,
         denied: exec.historyDenied,
+        // one yes of the person covers all their profiles (docs/decisions/20261215-history-one-ask-all-profiles.md)
+        everyProfile: true,
         // a closed profile it needs opens by itself, as for a browser call (chat/tools.ts)
         wake: async (id) => {
           const w = await rt.computers.wake(spec.userId, id, () => rt.chrome.online(id), { via: { kind: 'chat', chatId: spec.chatId }, signal: exec.abort.signal })
