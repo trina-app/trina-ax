@@ -10,7 +10,8 @@ import type { Database } from 'bun:sqlite'
 import { atLeast, loadPrincipal, type Principal, type RuleSet } from '../policy/access'
 import { readerCheck } from '../files/share-readers'
 
-function activePeople(db: Database): Principal[] {
+/** the active accounts as principals (embedNarrowerFor; artifacts/sheet-reseal.ts loads them once a run) */
+export function activePeople(db: Database): Principal[] {
   const ids = db.query("SELECT id FROM users WHERE status = 'active' AND deleted_at IS NULL").all() as { id: string }[]
   return ids.map((r) => loadPrincipal(db, r.id)).filter((p): p is Principal => !!p)
 }
@@ -23,10 +24,10 @@ export function embedNarrower(db: Database, rules: RuleSet, pageSegs: readonly s
 /** embedNarrower for many files of one page: the people and the reader check are loaded once, the page's readers found
  * once, and each file then asks only whether one of them cannot read it (an artifact's thumbnail checks every picture
  * it draws: artifacts/thumb.ts). Use it within one request: the people and the rules are as they were when it was made. */
-export function embedNarrowerFor(db: Database, rules: RuleSet, pageSegs: readonly string[], also: ReadonlySet<string> = new Set(), file: { unpaused?: boolean; also?: (fileSegs: readonly string[]) => ReadonlySet<string> } = {}): (fileSegs: readonly string[], o?: { noFolderShares?: boolean }) => boolean {
+export function embedNarrowerFor(db: Database, rules: RuleSet, pageSegs: readonly string[], also: ReadonlySet<string> = new Set(), file: { unpaused?: boolean; also?: (fileSegs: readonly string[]) => ReadonlySet<string>; /** the active people, loaded once by a caller that asks for many pages (artifacts/sheet-reseal.ts) */ people?: readonly Principal[] } = {}): (fileSegs: readonly string[], o?: { noFolderShares?: boolean }) => boolean {
   const reads = readerCheck(db, rules)
   // `also`: people the page's own file share lets in besides (a dashboard bound to a sheet: artifacts/sheet-bind.ts)
-  const readers = activePeople(db).filter((p) => reads(p, pageSegs) || also.has(p.id))
+  const readers = (file.people ?? activePeople(db)).filter((p) => reads(p, pageSegs) || also.has(p.id))
   // `file`: on the file's side, a paused folder share lets nobody in (`unpaused`: it opens nothing now), and `also` adds
   // the people the file's own share lets in (a sheet behind a dashboard)
   const fileReads = file.unpaused ? readerCheck(db, rules, { unpaused: true }) : reads

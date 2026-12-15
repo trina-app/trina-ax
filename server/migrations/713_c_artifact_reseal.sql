@@ -1,0 +1,64 @@
+-- min_compatible_reader: 1
+-- A sheet dashboard's file and history are sealed again when who reads it may widen (server/src/artifacts/sheet-reseal.ts,
+-- docs/decisions/20261215-sheet-dashboard-reseal.md).
+--
+-- artifact_reseal_dirty: what waits for a run, written by the triggers below in the same transaction as the change, so
+-- no path that changes who reads what (an account made, switched on, made a guest or given a role, a group's people, a
+-- folder rule, a project's people, a share and its grants, the team's sharing switch) can be missed, and nothing waiting
+-- is lost when the server stops. `scope`: a team path (the dashboards at or under it, and those bound to a sheet at or
+-- under it), or '' (every dashboard). The server deletes the rows a run handled.
+CREATE TABLE artifact_reseal_dirty (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  scope TEXT NOT NULL,
+  at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+-- artifact_reseal_journal: a run's rewrites, written before any blob is replaced and deleted in the transaction that
+-- moves the hashes (file_versions, artifact_doc_versions, artifact_docs). A run that stopped between the two finishes
+-- (or forgets) them first: the blob's bytes say which hash is right.
+CREATE TABLE artifact_reseal_journal (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  doc_id TEXT,
+  path TEXT NOT NULL,
+  fv_id TEXT,
+  old_sha TEXT NOT NULL,
+  new_sha TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+
+-- every dashboard: the people themselves
+CREATE TRIGGER artifact_reseal_users_ins AFTER INSERT ON users BEGIN INSERT INTO artifact_reseal_dirty (scope) VALUES (''); END;
+CREATE TRIGGER artifact_reseal_users_upd AFTER UPDATE OF role, status, guest, deleted_at ON users BEGIN INSERT INTO artifact_reseal_dirty (scope) VALUES (''); END;
+CREATE TRIGGER artifact_reseal_users_del AFTER DELETE ON users BEGIN INSERT INTO artifact_reseal_dirty (scope) VALUES (''); END;
+CREATE TRIGGER artifact_reseal_gm_ins AFTER INSERT ON group_members BEGIN INSERT INTO artifact_reseal_dirty (scope) VALUES (''); END;
+CREATE TRIGGER artifact_reseal_gm_upd AFTER UPDATE ON group_members BEGIN INSERT INTO artifact_reseal_dirty (scope) VALUES (''); END;
+CREATE TRIGGER artifact_reseal_gm_del AFTER DELETE ON group_members BEGIN INSERT INTO artifact_reseal_dirty (scope) VALUES (''); END;
+CREATE TRIGGER artifact_reseal_guests_ins AFTER INSERT ON guests BEGIN INSERT INTO artifact_reseal_dirty (scope) VALUES (''); END;
+CREATE TRIGGER artifact_reseal_guests_upd AFTER UPDATE ON guests BEGIN INSERT INTO artifact_reseal_dirty (scope) VALUES (''); END;
+CREATE TRIGGER artifact_reseal_guests_del AFTER DELETE ON guests BEGIN INSERT INTO artifact_reseal_dirty (scope) VALUES (''); END;
+CREATE TRIGGER artifact_reseal_settings_ins AFTER INSERT ON settings WHEN NEW.key IN ('folder_access_model', 'memberFileShares') BEGIN INSERT INTO artifact_reseal_dirty (scope) VALUES (''); END;
+CREATE TRIGGER artifact_reseal_settings_upd AFTER UPDATE ON settings WHEN NEW.key IN ('folder_access_model', 'memberFileShares') BEGIN INSERT INTO artifact_reseal_dirty (scope) VALUES (''); END;
+
+-- a folder's rules (a project's people too): what is at or under that folder
+CREATE TRIGGER artifact_reseal_rules_ins AFTER INSERT ON folder_rules BEGIN INSERT INTO artifact_reseal_dirty (scope) VALUES (COALESCE((SELECT path FROM folders WHERE id = NEW.folder_id), '')); END;
+CREATE TRIGGER artifact_reseal_rules_upd AFTER UPDATE ON folder_rules BEGIN INSERT INTO artifact_reseal_dirty (scope) VALUES (COALESCE((SELECT path FROM folders WHERE id = NEW.folder_id), '')); END;
+CREATE TRIGGER artifact_reseal_rules_del AFTER DELETE ON folder_rules BEGIN INSERT INTO artifact_reseal_dirty (scope) VALUES (COALESCE((SELECT path FROM folders WHERE id = OLD.folder_id), '')); END;
+CREATE TRIGGER artifact_reseal_folders_upd AFTER UPDATE OF path, limited ON folders BEGIN
+  INSERT INTO artifact_reseal_dirty (scope) VALUES (OLD.path);
+  INSERT INTO artifact_reseal_dirty (scope) SELECT NEW.path WHERE NEW.path IS NOT OLD.path;
+END;
+CREATE TRIGGER artifact_reseal_folders_del AFTER DELETE ON folders BEGIN INSERT INTO artifact_reseal_dirty (scope) VALUES (OLD.path); END;
+
+-- shares: what is at or under the shared path (the dashboards there, and those bound to a sheet there)
+CREATE TRIGGER artifact_reseal_shares_ins AFTER INSERT ON file_shares BEGIN INSERT INTO artifact_reseal_dirty (scope) VALUES (NEW.path); END;
+CREATE TRIGGER artifact_reseal_shares_upd AFTER UPDATE OF state, path, paused_at, owner_id, kind ON file_shares BEGIN
+  INSERT INTO artifact_reseal_dirty (scope) VALUES (OLD.path);
+  INSERT INTO artifact_reseal_dirty (scope) SELECT NEW.path WHERE NEW.path IS NOT OLD.path;
+END;
+CREATE TRIGGER artifact_reseal_shares_del AFTER DELETE ON file_shares BEGIN INSERT INTO artifact_reseal_dirty (scope) VALUES (OLD.path); END;
+CREATE TRIGGER artifact_reseal_grants_ins AFTER INSERT ON file_share_grants BEGIN INSERT INTO artifact_reseal_dirty (scope) VALUES (COALESCE((SELECT path FROM file_shares WHERE id = NEW.share_id), '')); END;
+CREATE TRIGGER artifact_reseal_grants_upd AFTER UPDATE ON file_share_grants BEGIN INSERT INTO artifact_reseal_dirty (scope) VALUES (COALESCE((SELECT path FROM file_shares WHERE id = NEW.share_id), '')); END;
+CREATE TRIGGER artifact_reseal_grants_del AFTER DELETE ON file_share_grants BEGIN INSERT INTO artifact_reseal_dirty (scope) VALUES (COALESCE((SELECT path FROM file_shares WHERE id = OLD.share_id), '')); END;
+CREATE TRIGGER artifact_reseal_stops_ins AFTER INSERT ON file_share_stops BEGIN INSERT INTO artifact_reseal_dirty (scope) VALUES (COALESCE((SELECT path FROM file_shares WHERE id = NEW.share_id), '')); END;
+CREATE TRIGGER artifact_reseal_stops_del AFTER DELETE ON file_share_stops BEGIN INSERT INTO artifact_reseal_dirty (scope) VALUES (COALESCE((SELECT path FROM file_shares WHERE id = OLD.share_id), '')); END;
+-- Additive only (reader 1): two new tables and triggers that write only to them; an older build ignores both.

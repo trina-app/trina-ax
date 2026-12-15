@@ -115,10 +115,10 @@ function freeName(ctx: AppContext, c: ToolCtx, folder: string, title: string, ex
 }
 
 /** A file's birth time in ms, or null where the file system keeps none (it then reads as 0 or the epoch). */
-const birthOf = (st: { birthtimeMs?: number }) => (st.birthtimeMs && st.birthtimeMs > 0 ? Math.round(st.birthtimeMs * 1000) / 1000 : null)
+export const birthOf = (st: { birthtimeMs?: number }) => (st.birthtimeMs && st.birthtimeMs > 0 ? Math.round(st.birthtimeMs * 1000) / 1000 : null)
 /** Is the file at the path the one this row was last pinned to? Same inode and device, and the same birth time when
  * both sides know one (an inode number the file system reused after a delete has a new birth). */
-const samePin = (doc: Pick<DocRow, 'ino' | 'dev' | 'birth_ms'>, st: { ino: number; dev: number; birthtimeMs?: number }) => {
+export const samePin = (doc: Pick<DocRow, 'ino' | 'dev' | 'birth_ms'>, st: { ino: number; dev: number; birthtimeMs?: number }) => {
   if (Number(st.ino) !== Number(doc.ino) || Number(st.dev) !== Number(doc.dev)) return false
   const b = birthOf(st)
   return doc.birth_ms === null || b === null || Math.abs(b - doc.birth_ms) < 1

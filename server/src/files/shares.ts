@@ -522,12 +522,33 @@ export class FileShares {
     return p === 'same' ? 'same' : p === 'needs_hash' ? 'unsure' : 'no'
   }
 
-  /** The live row at `rel` (if any) is still its file after the app rewrote it in place without a file event (a sheet
-   * dashboard sealed again: artifacts/sheet-reseal.ts). `sha`: the new content's hash. */
-  rewritten(rel: string, sha: string): void {
-    const row = this.db.query("SELECT id FROM file_shares WHERE state = 'live' AND kind = 'file' AND path = ?").get(rel) as { id: string } | null
-    if (row) this.repin(row.id, rel, sha)
+  /** pinCheck, and a row that would need its hash checked ('unsure') checked now, as open() does: the same content
+   * re-pins it ('same'), another makes it dead ('no'); an error reading it leaves it 'unsure'. A sheet dashboard's
+   * re-seal (artifacts/sheet-reseal.ts) asks it so that it never decides on a pin open() would still accept. */
+  confirmPin(id: string): 'same' | 'unsure' | 'no' {
+    const p = this.pinCheck(id)
+    if (p !== 'unsure') return p
+    const s = this.row(id)!
+    const r = this.resolve(s.path, this.rules())
+    if (!r) return 'no'
+    let h: string
+    try { h = sha256File(r.abs) } catch { return 'unsure' }
+    if (h !== s.sha256) { markDead(this.db, s.id); return 'no' }
+    this.db.query('UPDATE file_shares SET ino = ?, dev = ?, size = ?, mtime_ms = ?, ctime_ms = ? WHERE id = ?').run(r.st!.ino, r.st!.dev, r.st!.size, r.st!.mtimeMs, r.st!.ctimeMs, s.id)
+    return 'same'
   }
+  /** The live file row at `rel`, if it is still that file now (pinCheck 'same', or its stored hash is `sha`, the content
+   * there now): asked before the app rewrites the file in place without a file event (artifacts/sheet-reseal.ts), so
+   * only a row that is that file is re-pinned after (`rewritten`); a row pinned to something else is never adopted. */
+  stillPinned(rel: string, sha: string): string | null {
+    const row = this.db.query("SELECT id, sha256 FROM file_shares WHERE state = 'live' AND kind = 'file' AND path = ?").get(rel) as { id: string; sha256: string | null } | null
+    if (!row) return null
+    const p = this.pinCheck(row.id)
+    return p === 'same' || (p === 'unsure' && row.sha256 === sha) ? row.id : null
+  }
+  /** The row `id` (stillPinned before the write) is its file again after the app rewrote it in place. `sha`: the new
+   * content's hash. */
+  rewritten(id: string, rel: string, sha: string): void { this.repin(id, rel, sha) }
   /** The row is this file again: what is at the path now (the same file, written by the app). */
   private repin(id: string, rel: string, sha: string | null) {
     const set = () => {

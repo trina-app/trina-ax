@@ -330,6 +330,8 @@ function boundTiles(t: ArtifactTemplate, content: unknown): Bound[] {
   }
   return out
 }
+/** The pins (`link`) of the content's well-formed bindings (artifacts/sheet-reseal.ts: which sheets a version reads). */
+export const bindLinks = (t: ArtifactTemplate, content: unknown): string[] => boundTiles(t, content).flatMap((b) => (b.bind.link ? [b.bind.link] : []))
 /** Does the content have a tile bound to a sheet? */
 export const hasBindings = (t: ArtifactTemplate, content: unknown) => boundTiles(t, content).length > 0
 
@@ -383,7 +385,7 @@ export function standIn(slot: NumberSlot | ChartSlot | TableSlot, saved: unknown
   }
   const type = typeof s.type === 'string' && (slot.types as string[]).includes(s.type) ? s.type as ChartValue['type'] : slot.types[0]!
   const points = Math.max(1, slot.points[0]), series = type === 'donut' ? 1 : Math.max(1, slot.series[0])
-  return { type, ...words('title'), labels: Array<string>(points).fill(STAND_IN), series: Array.from({ length: series }, () => ({ name: STAND_IN, values: Array<number>(points).fill(0) })) }
+  return { type, ...words('title'), labels: Array<string>(points).fill(STAND_IN), series: Array.from({ length: series }, () => ({ name: STAND_IN, values: Array<number>(points).fill(0) })), hidden: true as const }
 }
 
 /** The content with every bound slot as its stand-in, whoever reads it: for what is kept apart from the version and
@@ -401,10 +403,10 @@ export function standInAll(t: ArtifactTemplate, content: ArtifactContent): Artif
  * one counts: more readers is the safe side) and the people of the dashboard's own file share (a grant reaches only the
  * viewer routes, which show what this allows). The sheet's readers, as mayOpen lets them open it: the folder rules, a
  * live unpaused folder share above it (a paused one opens nothing now) and the people of the sheet's own share. */
-function audienceNarrower(ctx: AppContext, docPath: string): (sheetSegs: readonly string[], grantees: ReadonlySet<string>, o?: { noFolderShares?: boolean }) => boolean {
+function audienceNarrower(ctx: AppContext, docPath: string, people?: readonly Principal[]): (sheetSegs: readonly string[], grantees: ReadonlySet<string>, o?: { noFolderShares?: boolean }) => boolean {
   const share = ctx.db.query("SELECT id FROM file_shares WHERE state = 'live' AND kind = 'file' AND path = ?").get(docPath) as { id: string } | null
   let now: ReadonlySet<string> = new Set()
-  const narrower = embedNarrowerFor(ctx.db, ctx.files.rules(), docPath.split('/'), share ? shareGrantees(ctx.db, share.id) : new Set(), { unpaused: true, also: () => now })
+  const narrower = embedNarrowerFor(ctx.db, ctx.files.rules(), docPath.split('/'), share ? shareGrantees(ctx.db, share.id) : new Set(), { unpaused: true, also: () => now, ...(people ? { people } : {}) })
   return (segs, grantees, o) => { now = grantees; try { return narrower(segs, o) } finally { now = new Set() } }
 }
 
@@ -482,11 +484,11 @@ function bindNarrower(ctx: AppContext, narrower: ReturnType<typeof audienceNarro
  * read shown as its stand-in (see the header, "Never wider"). At every save (the file never keeps them) and every page,
  * export and copy (where the dashboard is now, who it is shared with now). `hidden`: the tiles shown so.
  */
-export function hideNarrower(ctx: AppContext, t: ArtifactTemplate, content: ArtifactContent, docPath: string): { content: ArtifactContent; hidden: Set<number> } {
+export function hideNarrower(ctx: AppContext, t: ArtifactTemplate, content: ArtifactContent, docPath: string, o: { people?: readonly Principal[] } = {}): { content: ArtifactContent; hidden: Set<number> } {
   const bound = boundTiles(t, content)
   const hidden = new Set<number>()
   if (!bound.length) return { content, hidden }
-  const narrower = audienceNarrower(ctx, docPath)
+  const narrower = audienceNarrower(ctx, docPath, o.people)
   const out = structuredClone(content) as DashboardContent
   for (const b of bound) {
     if (!bindNarrower(ctx, narrower, b.bind)) continue
@@ -512,7 +514,7 @@ export function keptValues(slot: NumberSlot | ChartSlot | TableSlot, sent: unkno
     if (!w || !Array.isArray(w.columns) || !Array.isArray(w.rows)) return standIn(slot, sent)
     return { ...words('caption'), columns: w.columns, rows: w.rows }
   }
-  if (!w || !Array.isArray(w.labels) || !Array.isArray(w.series)) return standIn(slot, sent)
+  if (!w || !Array.isArray(w.labels) || !Array.isArray(w.series) || w.hidden === true) return standIn(slot, sent)
   const type = typeof s.type === 'string' && (slot.types as string[]).includes(s.type) ? s.type : w.type
   return { ...(type !== undefined ? { type } : {}), ...words('title'), labels: w.labels, series: w.series }
 }

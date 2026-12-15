@@ -183,7 +183,7 @@ export function makePlan(items: readonly PurgeItem[], liveAt: Map<string, string
   const at = typeof liveAt === 'function' ? liveAt : (p: string) => liveAt.get(p) ?? undefined
   const live = new Set<string>()
   if (typeof liveAt !== 'function') for (const v of liveAt.values()) if (v) live.add(v)
-  const rules = items.filter((i) => i.why !== 'account').map((i) => ({ path: i.path, ...(i.why === 'deleted' && i.oids ? { oids: new Set(i.oids) } : {}) }))
+  const rules = items.filter((i) => i.why !== 'account' && i.why !== 'sealed').map((i) => ({ path: i.path, ...(i.why === 'deleted' && i.oids ? { oids: new Set(i.oids) } : {}) }))
   return { oids: purgeOids(items), rules, live, liveAt: at }
 }
 
