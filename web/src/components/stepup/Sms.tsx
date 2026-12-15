@@ -17,7 +17,7 @@ import { callingCodeOf, phoneE164 } from '@mycel/shared/phone-countries'
 import { SERVICE_HOSTS } from '@mycel/shared/service-hosts'
 import type { SmsCheck } from '@mycel/shared/api'
 import { api, API, errorText, isApiError } from '../../lib/api'
-import { formatRetryAt } from '../../lib/format'
+import { retryAt } from '../../lib/format'
 import { useLocale, useT } from '../../i18n'
 import { readMeForStepUp, useSession } from '../../store/session'
 import { passwordRefusal, ReauthDialog, type ReauthProof } from '../../pages/admin/common'
@@ -52,9 +52,16 @@ function countryOptions(countries: readonly string[], locale: string): { code: s
 
 /** A start or a finish refused, in plain words: the limit with the time it lifts, a refused number, paused, or the
  * server's words. */
+/** A limit with its end: within today "too many tries, again at 3:21 PM" (the minute and hour limits); tomorrow or later
+ * the daily wording with the day (docs/decisions/20261215-sms-check-lean.md). */
+function limitText(iso: string, locale: ReturnType<typeof useLocale>, t: ReturnType<typeof useT>): string {
+  const r = retryAt(iso, locale)
+  return r.day === 0 ? t('sms.tooManySoon', { time: r.time }) : r.day === 1 ? t('sms.tooMany', { time: r.time }) : t('sms.tooManyOn', { date: r.date, time: r.time })
+}
+
 function sendError(e: unknown, locale: ReturnType<typeof useLocale>, t: ReturnType<typeof useT>): string {
   const reason = isApiError(e) ? e.body.params?.reason : undefined
-  if (isApiError(e, 'rate_limited') && reason === 'sms_limit' && typeof e.body.params?.until === 'string') return t('sms.tooMany', { time: formatRetryAt(e.body.params.until, locale) })
+  if (isApiError(e, 'rate_limited') && reason === 'sms_limit' && typeof e.body.params?.until === 'string') return limitText(e.body.params.until, locale, t)
   if (reason === 'refused_number') return t('sms.refused')
   if (reason === 'bad_number') return t('sms.numberProblem')
   if (reason === 'sms_paused' || reason === 'sms_unavailable') return t('sms.paused')
@@ -134,7 +141,7 @@ function useCheckFlow(o: { restart: () => Promise<void>; onRefused?: () => void 
   const closed = (reason: PhoneCheckCloseReason, retryAfterSec?: number) => {
     setCheck(null)
     // the limit says when it lifts: that time, in this viewer's time zone (an older page sends no time: the short line)
-    if (reason === 'rate_limited' && retryAfterSec) { setError(t('sms.tooMany', { time: formatRetryAt(new Date(Date.now() + retryAfterSec * 1000).toISOString(), locale) })); return }
+    if (reason === 'rate_limited' && retryAfterSec) { setError(limitText(new Date(Date.now() + retryAfterSec * 1000).toISOString(), locale, t)); return }
     if (reason === 'cancel') return
     if (reason === 'bad_ticket' && restarts.current < 1) { restarts.current++; void o.restart(); return }
     if (reason === 'cant_text' && o.onRefused) { o.onRefused(); return }
@@ -177,7 +184,7 @@ function CountryPicker({ country, options, onChange }: { country: string; option
     <span className="relative flex shrink-0 items-center gap-1 border-r border-line pr-2 pl-3 text-sm text-ink focus-within:text-accent-text">
       <span aria-hidden data-testid="sms-country-code">{code ? `+${code}` : country === OTHER ? '…' : t('sms.countryShort')}</span>
       <ChevronDown size={14} aria-hidden className="text-faint" />
-      <select className="absolute inset-0 cursor-pointer opacity-0" name="country" aria-label={t('sms.country')} value={country} data-testid="sms-country" onChange={(e) => onChange(e.target.value)}>
+      <select className="absolute inset-0 cursor-pointer opacity-0" name="country" aria-label={code ? `${t('sms.country')}, +${code}` : t('sms.country')} value={country} data-testid="sms-country" onChange={(e) => onChange(e.target.value)}>
         {!country && <option value="" disabled>{t('sms.countryPick')}</option>}
         {options.map((o) => <option key={o.code} value={o.code}>{o.label}</option>)}
         <option value={OTHER}>{t('sms.otherCountry')}</option>
@@ -248,7 +255,7 @@ export function SmsSetup({ onCodes, onStepUpNeeded, onRefused, testId = 'sms-set
     return (
       <form className="space-y-4" data-testid={testId} data-step="number" noValidate onSubmit={(e) => { e.preventDefault(); void start() }}>
         <div>
-          <span id={`${testId}-number-label`} className="mb-1.5 block text-label font-medium text-ink">{t('sms.number')}</span>
+          <label htmlFor={`${testId}-phone`} className="mb-1.5 block text-label font-medium text-ink">{t('sms.number')}</label>
           <div className="flex h-9 w-full items-stretch rounded-lg border border-field-border bg-surface text-sm transition focus-within:border-accent focus-within:ring-1 focus-within:ring-accent max-md:min-h-11">
             <CountryPicker country={country} options={options} onChange={(c) => {
               setCountry(c)
@@ -257,7 +264,7 @@ export function SmsSetup({ onCodes, onStepUpNeeded, onRefused, testId = 'sms-set
               if (c === OTHER) { if (onRefused) onRefused(); else setError(t('sms.refused')) }
             }} />
             <input className="min-w-0 flex-1 rounded-r-lg bg-transparent px-3 text-ink outline-none placeholder:text-faint" name="phone" type="tel" inputMode="tel" autoComplete="tel-national" value={phone} onChange={(e) => setPhone(e.target.value)}
-              placeholder={country === 'KR' ? '010 1234 5678' : ''} maxLength={24} aria-labelledby={`${testId}-number-label`} data-testid="sms-phone" />
+              placeholder={country === 'KR' ? '010 1234 5678' : ''} maxLength={24} id={`${testId}-phone`} data-testid="sms-phone" />
           </div>
         </div>
         <Consent checked={consent} onChange={setConsent} />

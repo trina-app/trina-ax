@@ -64,15 +64,17 @@ export function formatResetTime(iso: string, locale: Locale): string {
   return new Intl.DateTimeFormat(TAG[locale], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(new Date(iso))
 }
 
-/** When a limit lifts, short and in this viewer's time zone: "오늘 오후 3:20", "내일 오전 9:00" tomorrow, else
- * formatResetTime's date and time (the text check's limit: components/stepup/Sms.tsx). */
-export function formatRetryAt(iso: string, locale: Locale, now = new Date()): string {
-  const d = new Date(iso)
+/** When a limit lifts, in this viewer's time zone (the text check's limit: components/stepup/Sms.tsx): the day relative
+ * to `now` (0 today, 1 tomorrow, 2 later), the time ("오후 3:20", "9:00 AM") and the date ("12월 18일", "Dec 18"). The
+ * moment is rounded up to the next whole minute, so a reset at 9:00 never shows as 8:59 from a little clock skew. The
+ * words around them are each language's own (sms.tooManySoon / sms.tooMany / sms.tooManyOn). */
+export function retryAt(iso: string, locale: Locale, now = new Date()): { day: 0 | 1 | 2; time: string; date: string } {
+  const d = new Date(Math.ceil(new Date(iso).getTime() / 60_000) * 60_000)
   const time = new Intl.DateTimeFormat(TAG[locale], { hour: 'numeric', minute: '2-digit' }).format(d)
+  const date = new Intl.DateTimeFormat(TAG[locale], { month: 'short', day: 'numeric' }).format(d)
   const dayOf = (x: Date) => Date.UTC(x.getFullYear(), x.getMonth(), x.getDate())
   const days = Math.round((dayOf(d) - dayOf(now)) / 86_400_000)
-  if (days === 0 || days === 1) return `${new Intl.RelativeTimeFormat(TAG[locale], { numeric: 'auto' }).format(days, 'day')} ${time}`
-  return formatResetTime(iso, locale)
+  return { day: days <= 0 ? 0 : days === 1 ? 1 : 2, time, date }
 }
 
 export function formatMonthDay(iso: string | null | undefined, locale: Locale): string {

@@ -337,8 +337,8 @@ test('the step-up by text: the limit says when it lifts (retryAfterSec); an olde
   await page.goto('/admin')
   await page.getByTestId('sms-send').click()
   await page.frameLocator('[data-testid="step-up-sms-check-frame"]').locator('#limit').click()
-  // "… You can try again today 3:20 PM." (or tomorrow): the time in this browser's zone
-  await expect(page.getByTestId('sms-error')).toHaveText(/^You've used up your text checks\. You can try again (today|tomorrow) \d{1,2}:\d{2}\s?[AP]M\.$/)
+  // an hour away: "Too many tries. You can try again at 3:20 PM." (after 11 PM: tomorrow's daily wording), this browser's zone
+  await expect(page.getByTestId('sms-error')).toHaveText(/^(Too many tries\. You can try again at|You've used up today's text checks\. You can try again tomorrow at) \d{1,2}:\d{2}\s?[AP]M\.$/)
   await page.getByTestId('sms-send').click()
   await page.frameLocator('[data-testid="step-up-sms-check-frame"]').locator('#limitOld').click()
   await expect(page.getByTestId('sms-error')).toHaveText(t['sms.tooManyLater'])

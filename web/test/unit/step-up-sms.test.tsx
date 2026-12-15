@@ -9,7 +9,7 @@ import { callingCodeOf, onlyCountryOf, phoneE164, PHONE_COUNTRY_CODES } from '@m
 import { DICTS } from '../../src/i18n'
 import { parsePhoneCheckMessage, PHONE_CHECK_MESSAGE } from '@mycel/shared/cloud-protocol/sms'
 import { phoneCheckListener } from '../../src/components/stepup/phone-check-frame'
-import { formatRetryAt } from '../../src/lib/format'
+import { retryAt } from '../../src/lib/format'
 
 const state = (o: Partial<StepUpState> = {}): StepUpState => ({
   verified: false, methods: { totp: false, google: false }, googleLinked: false, recoveryLeft: 0, ...o,
@@ -36,14 +36,15 @@ describe('text messages among the ways', () => {
 })
 
 describe('the words', () => {
-  test('the consent line is one short line with the privacy policy link (the policy has the rest)', () => {
-    // docs/decisions/20261215-sms-check-lean.md: the purpose on the required tick; how long the number is kept, who
-    // sends the text (Google, Firebase Authentication) and the transfer abroad are in the privacy policy behind the link
-    expect(DICTS.en!['sms.consent']).toBe('I agree my number is used only for these codes')
-    expect(DICTS.ko!['sms.consent']).toBe('번호를 인증 문자에만 쓰는 데 동의해요')
+  test('the consent line is one short line: purpose, kept until removed, optional; the privacy policy link has the rest', () => {
+    // docs/decisions/20261215-sms-check-lean.md (PIPA Art. 15(2)): the purpose, how long it is kept and that it is
+    // optional on the required tick; who sends the text (Google) and the transfer abroad are in the privacy policy
+    expect(DICTS.en!['sms.consent']).toBe('Used only for these codes; deleted when you remove this method (optional)')
+    expect(DICTS.ko!['sms.consent']).toBe('번호를 인증 문자에만 쓰고, 이 방법을 지우면 삭제해요 (선택)')
     for (const d of Object.values(DICTS)) {
-      // one line: no processors, no paragraph
-      expect(String(d!['sms.consent']).length).toBeLessThan(60)
+      // one line: no processors, no paragraph; it says it is optional
+      expect(String(d!['sms.consent']).length).toBeLessThan(80)
+      expect(String(d!['sms.consent'])).toMatch(/optional|선택|任意|可选|opcional|opsional/)
       expect(d!['sms.consent']).not.toContain('Plivo')
     }
     expect(DICTS.en!['sms.privacy']).toBe('Privacy policy')
@@ -119,11 +120,18 @@ describe('the limit says when it lifts (docs/decisions/20261215-sms-check-lean.m
     msg(base)
     expect(got).toEqual([['rate_limited', 120]])
   })
-  test('the time: today or tomorrow with the hour, in the viewer\'s zone; later, the date', () => {
+  test('the time: rounded up to the minute, in the viewer\'s zone; today, tomorrow or a date', () => {
     const now = new Date(2026, 11, 15, 14, 0)
-    expect(formatRetryAt(new Date(2026, 11, 16, 9, 0).toISOString(), 'ko', now)).toBe('내일 오전 9:00')
-    expect(formatRetryAt(new Date(2026, 11, 15, 15, 20).toISOString(), 'en', now)).toBe('today 3:20 PM')
-    expect(formatRetryAt(new Date(2026, 11, 18, 9, 0).toISOString(), 'en', now)).toMatch(/Dec 18/)
-    expect(DICTS.ko!['sms.tooMany'].replace('{time}', '내일 오전 9:00')).toBe('문자 확인 횟수를 다 썼어요. 내일 오전 9:00부터 다시 할 수 있어요.')
+    // a reset at 9:00 seen a few seconds early (clock skew) still says 9:00
+    expect(retryAt(new Date(2026, 11, 16, 8, 59, 57).toISOString(), 'ko', now)).toEqual({ day: 1, time: '오전 9:00', date: '12월 16일' })
+    expect(retryAt(new Date(2026, 11, 15, 15, 19, 1).toISOString(), 'en', now)).toMatchObject({ day: 0, time: '3:20 PM' })
+    expect(retryAt(new Date(2026, 11, 18, 9, 0).toISOString(), 'en', now)).toMatchObject({ day: 2, date: 'Dec 18', time: '9:00 AM' })
+    const say = (k: string, v: Record<string, string>) => Object.entries(v).reduce((s, [n, x]) => s.replace(`{${n}}`, x), String(DICTS[k.split(':')[0] as 'en']![k.split(':')[1] as 'sms.tooMany']))
+    // the daily wording only for tomorrow or later; the minute and hour limits say only the time
+    expect(say('ko:sms.tooMany', { time: '오전 9:00' })).toBe('오늘 문자 확인 횟수를 다 썼어요. 내일 오전 9:00부터 다시 할 수 있어요.')
+    expect(say('ko:sms.tooManySoon', { time: '오후 3:20' })).toBe('너무 많이 시도했어요. 오후 3:20부터 다시 할 수 있어요.')
+    expect(say('en:sms.tooManyOn', { date: 'Dec 18', time: '9:00 AM' })).toBe('You\'ve used up your text checks. You can try again on Dec 18 at 9:00 AM.')
+    expect(say('es:sms.tooMany', { time: '9:00' })).toContain('mañana a las 9:00')
   })
+
 })
