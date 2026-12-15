@@ -524,6 +524,7 @@ export const ja: Record<MessageKey, string> = {
   "sms.checking": "確認しています…",
   "sms.frameTitle": "テキストメッセージでの確認",
   "sms.tooManyLater": "テキストメッセージでの確認が多すぎます。しばらくしてからもう一度試すか、別の方法を使ってください。",
+  "sms.botCheck": "Google の自動セキュリティ確認でテキストメッセージが止められました。数分後にもう一度試すか、別の方法を使ってください。",
   "sms.countryNeeded": "先に国を選んでください。",
   "sms.country": "国/地域",
   "sms.countryPick": "国を選択",

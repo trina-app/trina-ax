@@ -528,6 +528,7 @@ export const ko = {
   "sms.checking": "확인하는 중…",
   "sms.frameTitle": "문자 확인",
   "sms.tooManyLater": "문자 인증을 너무 많이 요청했어요. 잠시 뒤에 다시 하거나 다른 방법을 써 주세요.",
+  "sms.botCheck": "Google 자동 보안 확인에서 문자가 막혔어요. 몇 분 뒤에 다시 하거나 다른 방법을 써 주세요.",
   "sms.countryNeeded": "나라를 먼저 골라 주세요.",
   "sms.country": "국가/지역",
   "sms.countryPick": "나라 고르기",

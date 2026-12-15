@@ -528,6 +528,7 @@ export const en: Record<MessageKey, string> = {
   "sms.checking": "Checking…",
   "sms.frameTitle": "Text message check",
   "sms.tooManyLater": "Too many text checks for now. Try again later, or use another way.",
+  "sms.botCheck": "Google's automatic safety check stopped the text. Try again in a few minutes, or use another way.",
   "sms.countryNeeded": "Pick your country first.",
   "sms.country": "Country or region",
   "sms.countryPick": "Pick a country",

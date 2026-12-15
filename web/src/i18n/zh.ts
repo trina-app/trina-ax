@@ -524,6 +524,7 @@ export const zh: Record<MessageKey, string> = {
   "sms.checking": "正在验证…",
   "sms.frameTitle": "短信验证",
   "sms.tooManyLater": "短信验证请求太多。请稍后再试，或使用其他方式。",
+  "sms.botCheck": "Google 的自动安全检查拦下了这条短信。请几分钟后再试，或使用其他方式。",
   "sms.countryNeeded": "请先选择国家/地区。",
   "sms.country": "国家/地区",
   "sms.countryPick": "选择国家/地区",
