@@ -326,7 +326,8 @@ describe('history: one yes for all the person\'s profiles (Trina\'s own AI)', ()
     // Side (permission, no yes before) is searched again quietly with the yes; Home (no Chrome permission) is named
     expect(r.hits.map((x) => x.title).sort()).toEqual(['Side', 'Work'])
     expect(r.text).toContain('Not searched: "Home"')
-    expect(r.text).toContain('the browser has not given its own permission there yet')
+    expect(r.text).toContain('Chrome has not allowed history in that profile yet')
+    expect(r.text).toContain('Do not call search_browser_history again for it in this answer unless the user asks')
     // the next search: no window anywhere
     b.calls.length = 0
     const again = await run(ps, b.chrome)
@@ -422,5 +423,45 @@ describe('history: one yes for all the person\'s profiles (Trina\'s own AI)', ()
     expect(r.text).toContain('Another question was still open in the browser profile "Work"')
     expect(r.text).not.toContain('did not answer the window')
     expect(r.unanswered).toEqual([])
+  })
+
+  // QA after #1511 (3 profiles, none with Chrome's permission): the AI named each remaining profile in a new call and
+  // each opened Chrome's short window. At most one window per answer, across all its calls.
+  test('one window per answer: later calls in the same answer, even naming a profile, open none', async () => {
+    const ps = await three()
+    const perm: Record<string, boolean> = { Work: false, Home: false, Side: false }
+    const byId = new Map(ps.map((p) => [p.linkId, p.label]))
+    const asks: string[] = []
+    const chrome = {
+      online: () => true, historyReady: () => true,
+      searchHistory: async (_u: string, linkId: string, q: Q, o: { asking?: () => void }): Promise<ChromeHistoryResult> => {
+        const label = byId.get(linkId)!
+        const page = { outcome: 'ok', items: [{ url: `https://${label.toLowerCase()}.example/`, title: label, lastVisitTime: Date.now() - 1000, visitCount: 1 }] }
+        if (q.all === 'yes' && perm[label]) return page as unknown as ChromeHistoryResult
+        if (!q.ask) return { outcome: 'needed', permission: perm[label] } as ChromeHistoryResult
+        // a window opens there (the extension says history.asking), the person allows it, Chrome allows it there
+        asks.push(label)
+        o.asking?.()
+        perm[label] = true
+        return { ...page, ...(q.all === 'ask' ? { allowedAll: true } : {}) } as unknown as ChromeHistoryResult
+      },
+    }
+    const window = { shown: false }
+    const call = (args: Record<string, unknown>) => runHistorySearch({ db: h.ctx.db, chrome: chrome as never, userId: 'alice', profiles: ps, tz: 'Asia/Seoul', now: Date.now(), teamHosts: [], ask: true, timeoutMs: { ask: 1000, quiet: 500 }, everyProfile: true, denied: new Set(), window }, args)
+    const first = await call({ query: 'x' })
+    expect(asks).toEqual(['Home'])
+    expect(window.shown).toBe(true)
+    expect(first.text).toContain('Not searched: "Work", "Side": Chrome has not allowed history in those profiles yet')
+    expect(first.text).toContain('Do not call search_browser_history again for them in this answer unless the user asks')
+    // the AI names each remaining profile: no window, the same why
+    for (const profile of ['Work', 'Side']) {
+      const r = await call({ query: 'x', profile })
+      expect(r.text).toContain(`Not searched: "${profile}": Chrome has not allowed history in that profile yet, and only one question is shown per answer`)
+    }
+    expect(asks).toEqual(['Home'])
+    // the next answer (a new turn) may ask once again
+    const next = await runHistorySearch({ db: h.ctx.db, chrome: chrome as never, userId: 'alice', profiles: ps, tz: 'Asia/Seoul', now: Date.now(), teamHosts: [], ask: true, timeoutMs: { ask: 1000, quiet: 500 }, everyProfile: true, denied: new Set(), window: { shown: false } }, { query: 'x', profile: 'Work' })
+    expect(asks).toEqual(['Home', 'Work'])
+    expect(next.hits.map((x) => x.title)).toEqual(['Work'])
   })
 })

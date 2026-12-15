@@ -50,7 +50,8 @@ async function start() {
   const actions = el('div', undefined, 'actions')
   actions.append(no, allow)
   const body = t(mode === 'all' ? 'historyAllBody' : mode === 'chrome' ? 'historyChromeBody' : 'historyBody')
-  const note = mode === 'chrome' ? t('historyChromeNext') : chromeAsks ? `${t('historyLeftOut')} ${t('historyChrome')}` : t('historyLeftOut')
+  // Chrome's own prompt is said once per window: in `all` one line covers this profile and the others
+  const note = mode === 'chrome' ? t('historyChromeNext') : mode === 'all' ? `${t('historyLeftOut')} ${t('historyAllChrome')}` : chromeAsks ? `${t('historyLeftOut')} ${t('historyChrome')}` : t('historyLeftOut')
   app.replaceChildren(
     el('h1', title),
     el('p', body),

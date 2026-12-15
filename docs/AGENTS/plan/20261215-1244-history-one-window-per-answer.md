@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-15 12:44
 - Branch: `fix/history-one-window-per-answer`
-- Status: in progress
+- Status: done
 - Where: server/src/chrome/history.ts, server/src/chat/browser-history.ts, server/src/chat/turn.ts, chrome-extension/src/messages.ts, web/src/i18n.
   Why: QA on qa.trina.app after #1511 (3 profiles, none with Chrome's permission): one all-profiles window, then the AI
   named each remaining profile in a new call and each opened the short Chrome window: 3 windows for one question.
@@ -40,4 +40,6 @@ MCP apps have no turn: their per-call rule stays. No migration.
 
 ## Result
 
-(at the end)
+Built as planned. The window is counted when the extension says it opened (`history.asking`), so a call that asks but
+finds the profile ready opens none and counts none. Extension 0.17.0 was never released: 0.17.1 replaces it.
+Decision: [20261215-history-one-window-per-answer](../../decisions/20261215-history-one-window-per-answer.md).

@@ -2537,7 +2537,7 @@ export const es: Record<MessageKey, string> = {
   "settings.chrome.allByEvery": "Sigue «No preguntar por sitios en ningún perfil», arriba.",
   "settings.chrome.allOffByTeam": "Su equipo no permite \"Permitir todos los sitios\".",
   "settings.chrome.history": "Buscar en el historial",
-  "settings.chrome.historyDesc": "Cuando lo pida, la IA busca páginas que visitó en este perfil. La primera vez el navegador le pregunta.",
+  "settings.chrome.historyDesc": "Cuando lo pida, la IA busca páginas que visitó. Lo permite una vez para todos sus perfiles. Si lo desactiva, no busca en este perfil y le preguntará de nuevo la próxima vez.",
   "settings.chrome.usesBoth": "La IA usa estos navegadores y el navegador de esta aplicación, y elige uno en cada paso. Para elegir, dígalo en el chat (\"en mi Chrome del trabajo\", \"en el navegador de la app\").",
   "settings.chrome.connectedTitle": "Navegadores conectados",
   "settings.chrome.onlyCount": "{n, plural, one {# sitio} other {# sitios}}",

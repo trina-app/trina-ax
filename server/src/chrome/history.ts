@@ -197,6 +197,10 @@ export interface HistoryRun {
   /** Trina's own AI: the person's one yes covers every profile of theirs (history-yes.ts); the window asks for all. Not
    * for the person's MCP apps (they keep each profile's own yes). */
   everyProfile?: boolean
+  /** Trina's own AI: the answer (turn) this call is in. At most ONE window of any kind per answer, across all its calls
+   * (QA after #1511: the AI named each remaining profile in a new call, and each opened Chrome's short window): once
+   * one opened, later calls search only what can be searched quietly. Absent (an MCP app): per call. */
+  window?: { shown: boolean }
 }
 
 /** after the first profile answered with its history, the others get this long: a silent profile (asleep, slow, a
@@ -273,7 +277,7 @@ export async function runHistorySearch(run: HistoryRun, raw: unknown): Promise<{
   // all-profiles.md). `ask`: not given yet (the one window asks for all, always); `yes`: given (no window asks for it).
   let all: 'ask' | 'yes' | undefined = run.everyProfile ? (historyYesAll(run.db, run.userId) ? 'yes' : 'ask') : undefined
   const search = (p: ChromeProfile, ask: boolean, signal = run.signal) => run.chrome.searchHistory(run.userId, p.linkId, { text: query, startTime: range.start, ...(range.end !== undefined ? { endTime: range.end } : {}), max, closed: a.data.recently_closed === true, ask, ...(all ? { all } : {}) }, {
-    timeoutMs: ask ? run.timeoutMs.ask : run.timeoutMs.quiet, ...(signal ? { signal } : {}), asking: () => run.asking?.(p.label),
+    timeoutMs: ask ? run.timeoutMs.ask : run.timeoutMs.quiet, ...(signal ? { signal } : {}), asking: () => { if (run.window) run.window.shown = true; run.asking?.(p.label) },
   })
   // no profile named and several open: first all of them quietly (no window). All at once, and once one has answered
   // with its history the others get a moment more (QUIET_GRACE_MS), never their whole wait each.
@@ -303,7 +307,9 @@ export async function runHistorySearch(run: HistoryRun, raw: unknown): Promise<{
   // person is at (the side panel's, `here`). Where they said no: none.
   const order = [...usable].sort((x, y) => Number(y.here === true) - Number(x.here === true))
   let askIn: ChromeProfile | undefined
-  if (run.ask) {
+  // a window already shown in this answer: none more (QA after #1511)
+  const windowShown = run.window?.shown === true
+  if (run.ask && !windowShown) {
     const open = order.filter((p) => !run.denied?.has(p.linkId) && (!quietFirst || early.get(p.linkId)?.outcome === 'needed'))
     // the person's yes for all profiles not given yet: asked once even when a profile could be searched (an extension
     // that knows it says `permission` with its `needed`; an older one asks per profile, so not then). Else (the yes kept,
@@ -364,7 +370,7 @@ export async function runHistorySearch(run: HistoryRun, raw: unknown): Promise<{
         // its window never opened: another one was still open there (another app's question), not one left unanswered
         if (ask && r.waited) { notes.push(`Another question was still open in the browser profile "${p.label}", so this search could not ask there. Ask the user to answer or close it, then search again.`); break }
         if (ask) { unanswered.push(p.linkId); notes.push(`The user did not answer the window in their browser profile "${p.label}" in time. Tell them to look at that browser and press Allow there, then ask again.`); break }
-        if (run.ask) { notAsked.push({ label: p.label, chrome: all === 'yes' && r.permission === false }); break }
+        if (run.ask) { notAsked.push({ label: p.label, chrome: r.permission === false }); break }
         notes.push(`History search is not allowed yet in the profile "${p.label}", and nobody can answer the browser's question during this run. Tell the user: ask for it once in a chat (the browser asks them there), and it works from then on.`); break
       case 'denied': run.denied?.add(p.linkId); notes.push(`The user did not allow history search${all === 'ask' ? '' : ` in the profile "${p.label}"`}. Do not call it again unless they ask; they can allow it the next time they ask.`); break
       case 'off': notes.push(`History search is off in the profile "${p.label}" (Settings › AI browser).`); break
@@ -374,8 +380,10 @@ export async function runHistorySearch(run: HistoryRun, raw: unknown): Promise<{
   if (saidNoNames.length) notes.push(`History search is not allowed in ${saidNoNames.map((n) => `"${n}"`).join(', ')}: the user said no or did not answer its window a moment ago. Do not ask again now; they can allow it the next time they ask.`)
   const chromeOnly = notAsked.filter((x) => x.chrome).map((x) => `"${x.label}"`)
   const other = notAsked.filter((x) => !x.chrome).map((x) => `"${x.label}"`)
-  if (chromeOnly.length) notes.push(`Not searched: ${chromeOnly.join(', ')}. The user allowed history search for all their profiles, but the browser has not given its own permission there yet. If the page is not found, search one of them by \`profile\`; the browser asks the user once there.`)
-  if (other.length) notes.push(`Not searched (history search not allowed there yet, so not asked now): ${other.join(', ')}. If the page is not found, search one of them by \`profile\`; the browser asks the user there.`)
+  // why each was skipped, and no call per profile to get it asked (QA after #1511: one window per answer, never more)
+  const again = `Do not call ${HISTORY_TOOL} again for ${notAsked.length > 1 ? 'them' : 'it'} in this answer unless the user asks; the user can allow it there later (the browser asks in that profile the next time they ask for history).`
+  if (chromeOnly.length) notes.push(`Not searched: ${chromeOnly.join(', ')}: Chrome has not allowed history in ${chromeOnly.length > 1 ? 'those profiles' : 'that profile'} yet${windowShown ? ', and only one question is shown per answer' : ''}. ${again}`)
+  if (other.length) notes.push(`Not searched: ${other.join(', ')}: history search is not allowed there yet${windowShown ? ', and only one question is shown per answer' : ''}. ${again}`)
   const { text, hits } = historyText({ results, notes, range, query, tz: run.tz, teamHosts: run.teamHosts, max })
   const isError = !results.length
   return { text: text || 'No profile could be searched.', isError, summary: `${HISTORY_TOOL} -> ${isError ? 'no search' : `${hits.length} found in ${results.length} profile${results.length === 1 ? '' : 's'}`}`, hits, searched, unanswered }
