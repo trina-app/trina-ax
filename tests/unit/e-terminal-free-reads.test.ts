@@ -275,6 +275,10 @@ describe('final security review of #1345 (scratchpad/atk)', () => {
     // listing walks stay free
     for (const c of ['rg --files', 'find . -name .env -print', 'ls -R .'])
       expect([c, free(c, { folder: ts })]).toEqual([c, true])
+    // `--files` as a pattern (`-e --files`) or after `--` is not a listing: rg reads the files (review of #1514)
+    for (const c of ['rg --hidden -e --files -e key ~', 'rg -uuu -e --files -e key ~', 'rg -e --files -e SECRET ~', 'rg -- --files ~', 'rg -e --files -e key ~/treesoop', 'rg --regexp --files -e key ~/treesoop'])
+      expect([c, d(c).kind]).toEqual([c, 'ask'])
+    expect(free('rg --files -g "*.md" ~/treesoop')).toBe(true)
   })
   test('a rule never covers a part that names a secret; the home folder gets exact rules only', () => {
     expect(d('cat *', { folder: home })).toEqual({ kind: 'ask', offer: [], why: 'unshowable' })

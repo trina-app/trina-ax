@@ -63,7 +63,7 @@ export const TERMINAL_TOOLS: Record<TerminalToolName, TerminalToolSpec> = {
       "Run ONE command line on the user's own computer through their desktop app, in this chat's folder (the home folder when none is linked). The user sees it as a step " +
       'in the chat and approves it there first, unless a rule they made with "Always allow" covers it or Auto mode is on, which run it ' +
       'without asking. A line that only reads (ls, cat, grep, rg, find, git log and the like, also with &&, ;, pipes or a for loop) runs at ' +
-      'once anywhere in the user\'s home folder (find, ls -R and rg --files list the whole home folder too); secret places (keys, passwords, browser data, .env files) ask, and a ' +
+      'once anywhere in the user\'s home folder (to find a file, search the likely folders first, e.g. find ~/Desktop ~/Documents ~/Downloads -name …, before the whole home folder, and prune app data such as ~/Library or AppData); secret places (keys, passwords, browser data, .env files) ask, and a ' +
       'recursive search (grep -r, rg) of a folder that holds such files runs at once only when it leaves them out (grep --exclude=.env*, rg -g \'!.env*\'; ' +
       'put a pattern with ! in single quotes). ' +
       'Give a short plain `description`. Nothing can be typed into it later: use non-interactive flags (--yes, -y), never sudo without -n, ' +

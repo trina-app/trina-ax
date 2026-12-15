@@ -51,6 +51,15 @@ describe('out: one handle, one link', () => {
     expect(appDataRoots('/home/x', { APPDATA: 'C:\\Users\\x\\AppData\\Roaming', LOCALAPPDATA: 'C:\\Users\\x\\AppData\\Local' }, 'win32')).toContain('C:\\Users\\x\\AppData\\Roaming')
     expect(appDataRoots('/home/x', {}, 'linux')).toContain('/home/x/.config')
   })
+  test('another letter case reaches the same app data on Mac and Windows (node keeps the case given: review of #1514)', () => {
+    // node's realpathSync returns `library/Preferences` as written on a Mac disk that ignores case: compared folded
+    const mac = ['/Users/me/Library']
+    for (const p of ['/Users/me/library/Preferences', '/Users/me/LIBRARY/Cookies/c', '/users/ME/Library']) expect([p, underAppData(p, mac, 'darwin')]).toEqual([p, true])
+    expect(underAppData('/Users/me/library-notes/a.txt', mac, 'darwin')).toBe(false)
+    // Linux disks tell case apart: another folder there
+    expect(underAppData('/home/me/.Config/x', ['/home/me/.config'], 'linux')).toBe(false)
+    expect(underAppData('/home/me/.config/x', ['/home/me/.config'], 'linux')).toBe(true)
+  })
 })
 
 describe('in: names and never over a file', () => {

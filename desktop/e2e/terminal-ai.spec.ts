@@ -51,7 +51,7 @@ test('read, no folder question, run with approval; the guard; decline; Running l
   const folder = tempFolder('pick')
   const home = tempFolder('home')
   const userData = newUserData()
-  const app = await launch(userData, { ...SHELL, HOME: home })
+  const app = await launch(userData, { ...SHELL, HOME: home, USERPROFILE: home })
   try {
     const page = await signIn(await addTeam(app, 'acme.localhost:19151', ACME))
     // the app tells the page it has the terminal, shared chats, terminal_files, the folder sync and Auto mode (pane version 6), and
@@ -359,7 +359,7 @@ test('shared chat label; terminal_files in and out of a linked folder; a chat wi
   const outside = tempFolder('outside')
   const tempHome = tempFolder('home')
   const userData = savedApp({ [`${TEAM}/${PROJECT}`]: folder })
-  const app = await launch(userData, { ...SHELL, HOME: tempHome })
+  const app = await launch(userData, { ...SHELL, HOME: tempHome, USERPROFILE: tempHome })
   try {
     const page = await openTeam(app)
     const up = async (name: string, body: string) => (await fetch('http://127.0.0.1:19151/test/upload', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name, base64: Buffer.from(body).toString('base64') }) })).json()
@@ -396,6 +396,9 @@ test('shared chat label; terminal_files in and out of a linked folder; a chat wi
     expect(readFileSync(join(home, 'a.txt'), 'utf8')).toBe('x')
     mkdirSync(join(home, 'Documents'), { recursive: true })
     writeFileSync(join(home, 'Documents', 'server.pem'), 'key')
+    // (made, so the refusal is the secret check's, not a missing file's)
+    mkdirSync(join(home, 'Library', 'Keychains'), { recursive: true })
+    writeFileSync(join(home, 'Library', 'Keychains', 'login.keychain-db'), 'k')
     for (const path of ['Library/Keychains/login.keychain-db', 'Documents/server.pem']) {
       const secret = await run(ACME, 'terminal_files', { out: [{ path, ticket: 'K'.repeat(43) }] }, { chatId: loose })
       expect(outcome(secret)?.outcome, path).toBe('guard')
@@ -607,7 +610,7 @@ test('a run step\'s output ends at the run: no next prompt, no "%" mark (zsh)', 
 test('the card waits hidden off a chat', async () => {
   const home = tempFolder('home')
   const userData = savedApp()
-  const app = await launch(userData, { ...SHELL, HOME: home })
+  const app = await launch(userData, { ...SHELL, HOME: home, USERPROFILE: home })
   try {
     const page = await openTeam(app)
     const chat = uuid7()

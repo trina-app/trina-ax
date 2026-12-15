@@ -23,7 +23,7 @@ test('a folder linked from the folder button holds the runs; Send in the folder 
   writeFileSync(join(userData, 'teams.json'), JSON.stringify({ version: 1, lastTeamId: TEAM, teams: [{ id: TEAM, origin: ACME, label: 'acme', addedAt: new Date().toISOString(), lastOpenedAt: null, direct: null }] }))
   // the first run before the team server answers the sync (it is not linked then: a sync that failed once)
   await fake('/test/sync-off', {})
-  const app = await launch(userData, { HOME: home, MYCEL_DESKTOP_TEST_SHELL: '/bin/sh', MYCEL_DESKTOP_TEST_SYNC_STABLE_MS: '0', MYCEL_DESKTOP_TEST_NO_TRASH: '1' })
+  const app = await launch(userData, { HOME: home, USERPROFILE: home, MYCEL_DESKTOP_TEST_SHELL: '/bin/sh', MYCEL_DESKTOP_TEST_SYNC_STABLE_MS: '0', MYCEL_DESKTOP_TEST_NO_TRASH: '1' })
   try {
     const page = await signIn(await bindWindow(await teamPage(app, ACME), ACME))
     // the chat opens with its placeholder title (the first message's opening words: no name)

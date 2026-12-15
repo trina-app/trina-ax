@@ -1396,7 +1396,7 @@ function readTargets(cmd: string, words: Word[]): { paths: string[]; walk: boole
   const operands: string[] = []
   let names = false
   // grep and rg: the first operand is the pattern, unless it was given with -e / -f / --regexp (or rg --files)
-  const patternGiven = (cmd === 'grep' || cmd === 'egrep' || cmd === 'fgrep' || cmd === 'rg') && rest.some((w) => /^(-[a-zA-Z]*[ef]|--regexp(=|$)|--file(=|$)|--files$)/.test(w.value))
+  const patternGiven = (cmd === 'grep' || cmd === 'egrep' || cmd === 'fgrep' || cmd === 'rg') && (rest.some((w) => /^(-[a-zA-Z]*[ef]|--regexp(=|$)|--file(=|$))/.test(w.value)) || (cmd === 'rg' && rgListsFiles(words)))
   let skipPattern = (cmd === 'grep' || cmd === 'egrep' || cmd === 'fgrep' || cmd === 'rg') && !patternGiven
   if (cmd === 'find') {
     // start points first, then the expression
@@ -1601,7 +1601,27 @@ function freeRead(n: Normal, p: Part, cwd: string, at: FreeReadAt): string | nul
 function readsWhatItFinds(w: readonly Word[]): boolean {
   const cmd = w[0]?.value ?? ''
   const grep = cmd === 'grep' || cmd === 'egrep' || cmd === 'fgrep'
-  return (grep && w.slice(1).some((x) => /^-[a-zA-Z]*[rR]/.test(x.value) || /^--(recursive|dereference-recursive)$/.test(x.value))) || (cmd === 'rg' && !w.some((x) => x.value === '--files'))
+  return (grep && w.slice(1).some((x) => /^-[a-zA-Z]*[rR]/.test(x.value) || /^--(recursive|dereference-recursive)$/.test(x.value))) || (cmd === 'rg' && !rgListsFiles(w))
+}
+
+/** rg's long options that take the next word as their value when written without `=` */
+const RG_VALUED_LONG = /^--(regexp|file|glob|iglob|type|type-not|type-add|type-clear|max-count|max-depth|max-columns|max-filesize|context|after-context|before-context|threads|sort|sortr|replace|colors|color|encoding|engine|pre|pre-glob|path-separator|ignore-file|field-context-separator|field-match-separator|context-separator|dfa-size-limit|regex-size-limit|hostname-bin|hyperlink-format)$/
+/** Does `rg` list file names only: `--files` as a real flag, before `--` and never the value of a valued flag
+ * (`rg -e --files -e key ~` searches for the pattern `--files`: review of #1514) */
+function rgListsFiles(w: readonly Word[]): boolean {
+  const valued = FREE_FLAGS.rg!.valued ?? ''
+  for (let k = 1; k < w.length; k++) {
+    const v = w[k]!.value
+    if (v === '--') return false
+    if (v === '--files') return true
+    if (v.startsWith('--')) { if (!v.includes('=') && RG_VALUED_LONG.test(v)) k++; continue }
+    if (v.startsWith('-') && v.length > 1) {
+      // a short cluster: the first valued letter takes the rest of the word, or the next word when nothing is left
+      const at = [...v.slice(1)].findIndex((ch) => valued.includes(ch))
+      if (at >= 0 && v.slice(at + 2) === '') k++
+    }
+  }
+  return false
 }
 
 /** A walk that reads what it finds (`grep -r`, `rg` but `rg --files`): every secret file under each start left out

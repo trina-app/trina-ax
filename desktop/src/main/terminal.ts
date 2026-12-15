@@ -1645,11 +1645,12 @@ export class TerminalHost {
         if (size > TERMINAL_FILES_OUT_MAX_BYTES) return result(`Not copied: "${f.path}" is larger than ${Math.round(TERMINAL_FILES_OUT_MAX_BYTES / 1e6)} MB. Nothing was copied.`, false, 'guard')
         files.push({ path: f.path, abs, size })
       }
-      // asked once per chat and direction (asks audit #9), except into a shared chat, where others see what is sent:
-      // every time there
+      // asked once per chat and direction (asks audit #9), except into a shared chat, where others see what is sent, and
+      // out of the home folder (a chat with no folder: the whole home folder is in reach): every time there
       const onceKey = `${key}\u0000out`
-      const said = !shared && this.filesAllowed.has(onceKey) ? 'ran' : await this.ask({ ...base, kind: 'out', command: files.map((f) => f.path).join('\n') } as Ask)
-      if (said === 'ran' && !shared) this.filesAllowed.add(onceKey)
+      const everyTime = !!shared || folder === home
+      const said = !everyTime && this.filesAllowed.has(onceKey) ? 'ran' : await this.ask({ ...base, kind: 'out', command: files.map((f) => f.path).join('\n') } as Ask)
+      if (said === 'ran' && !everyTime) this.filesAllowed.add(onceKey)
       if (said !== 'ran') return result(said === 'timeout' ? 'The user did not answer within 3 minutes, so nothing was copied.' : said === 'cancelled' ? 'The answer was stopped, so nothing was copied.' : 'The user did not allow sending these files, so nothing was copied.', false, said === 'timeout' ? 'timeout' : said === 'cancelled' ? 'cancelled' : 'declined')
       const sent: string[] = []
       for (let i = 0; i < files.length; i++) {
@@ -2013,8 +2014,12 @@ export function appDataRoots(home: string = homedir(), env: Record<string, strin
 }
 
 /** Is this real path one of the app-data folders, or inside one? */
-export function underAppData(real: string, roots: readonly string[] = appDataRoots()): boolean {
-  return roots.some((r) => real === r || real.startsWith(r.endsWith(sep) ? r : r + sep))
+export function underAppData(real: string, roots: readonly string[] = appDataRoots(), platform: NodeJS.Platform = process.platform): boolean {
+  // Mac and Windows disks ignore letter case, and node's realpath keeps the case as given (`library/Preferences`,
+  // `appdata/Roaming`): compared case-folded there (review of #1514)
+  const fold = platform === 'darwin' || platform === 'win32' ? (p: string) => p.toLowerCase() : (p: string) => p
+  const at = fold(real)
+  return roots.some((root) => { const r = fold(root); return at === r || at.startsWith(r.endsWith(sep) ? r : r + sep) })
 }
 
 /** A folder the folder sync never keeps in step (plan "Never the home fallback"): a drive root or `/`, the home

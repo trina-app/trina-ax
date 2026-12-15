@@ -17,19 +17,23 @@
 - **Rule, finding files:** a walk that only lists names (`find`, `ls -R`, `du`, `rg --files`) runs with no card from the
   home folder too, and from a folder that holds a secret place (it opens no file). A walk that starts in a secret place,
   above the home folder or outside it still asks. A walk that reads what it finds (`grep -r`, `rg`) keeps the secret scan
-  of 20261210-free-reads-like-claude-code (it never runs with no click from the home folder itself). Windows: PowerShell's
+  of 20261210-free-reads-like-claude-code (it never runs with no click from the home folder itself). rg lists only with
+  `--files` as a real flag: not the value of `-e`/`--regexp` nor after `--` (review of #1514). Windows: PowerShell's
   `-Recurse` was never a free read and stays asked.
 - **Rule, what still asks:** everything else as before: writes, deletes, installs and network on the run card, Always
   allow (in the home folder: exact lines only, never a ` *` rule), Auto mode with its floors (its `no-folder` floor
   stays: in the home folder Auto mode asks), a walk of the home folder that is not a free read ("Look through your whole
   home folder", no Always), a run above the home folder (no Always). No new guard.
 - **Rule, terminal_files with no folder:** copies into the home folder (a new name, never over a file, asked once per
-  chat and direction as before) and out of it, never a hidden file, the apps' data, a secret place or a secret's file
-  (the free reads' deny list, by the path and its real path). Above the home folder: refused.
+  chat as before) and out of it (asked every time, as out of a shared chat: the whole home folder is in reach), never a
+  hidden file, the apps' data (compared case-folded on Mac and Windows), a secret place or a secret's file (the free
+  reads' deny list, by the path and its real path). Above the home folder: refused.
 - **Rule, folder sync:** unchanged; only a linked folder syncs, and the home folder, a folder above it, the apps' data
   and a cloud app's folder are refused as a sync folder. A run in the home folder links nothing, so it never starts a sync.
 - **Rule, the AI's instructions (`chat/prompt.ts`, `shared/src/terminal-tools.ts`):** terminal_run starts in the chat's
-  folder or the home folder; the AI may list the whole home folder to find something; "never search the home folder"
+  folder or the home folder; to find a file the AI looks in the likely folders first (the ones named, Desktop,
+  Documents, Downloads) and walks the whole home folder only then, pruning app data (a whole-home walk is slow and on a
+  Mac brings the system's folder-access questions); "never search the home folder"
   and "the first run asks which folder" are gone.
 - **Why:** the owner prefers Claude Code's feel with no extra card; the folder question stopped the first run of every
   new chat, and reads already ran anywhere in the home folder (20261210).
