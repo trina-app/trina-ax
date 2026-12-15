@@ -231,6 +231,11 @@ export const STAND_IN = '—'
  * axis with a flat line (templates/chart.ts). */
 export const isStandInChart = (v: { hidden?: unknown }): boolean => v.hidden === true
 
+/** A chart value that shows nothing: every label and series name a dash, every value 0. */
+const isBareStandIn = (o: Record<string, unknown>): boolean =>
+  Array.isArray(o.labels) && o.labels.every((l) => l === STAND_IN) && Array.isArray(o.series) && o.series.length > 0
+  && o.series.every((x) => !!x && typeof x === 'object' && (x as { name?: unknown }).name === STAND_IN && Array.isArray((x as { values?: unknown }).values) && ((x as { values: unknown[] }).values).every((v) => v === 0))
+
 /** The content without the server's own marks (a chart's `hidden`): what the AI or a person sends never sets one
  * (validate.ts validateArtifact); the server marks a stand-in again where it hides a slot (sheet-bind.ts hideNarrower). */
 export function stripServerMarks(raw: unknown): unknown {
@@ -240,7 +245,9 @@ export function stripServerMarks(raw: unknown): unknown {
     if (Array.isArray(v)) { const out = v.map((x) => walk(x, depth + 1)); return out.some((x, i) => x !== v[i]) ? out : v }
     const o = v as Record<string, unknown>
     let out: Record<string, unknown> | null = null
-    if ('hidden' in o && Array.isArray(o.series)) { out = { ...o }; delete out.hidden; changed = true }
+    // kept on a chart that is exactly a stand-in (every label and series name a dash, every value 0: nothing to hide,
+    // e.g. a copy's binding dropped), so an edit keeps it an empty box; stripped from any chart with something in it
+    if ('hidden' in o && Array.isArray(o.series) && !isBareStandIn(o)) { out = { ...o }; delete out.hidden; changed = true }
     for (const [k, x] of Object.entries(out ?? o)) { const y = walk(x, depth + 1); if (y !== x) { out ??= { ...o }; out[k] = y } }
     return out ?? o
   }

@@ -7,11 +7,21 @@
 -- folder rule, a project's people, a share and its grants, the team's sharing switch) can be missed, and nothing waiting
 -- is lost when the server stops. `scope`: a team path (the dashboards at or under it, and those bound to a sheet at or
 -- under it), or '' (every dashboard). The server deletes the rows a run handled.
+-- `file_only`: a write of the .tboard itself (a save, an upload): its audience did not change, so only the file and its
+-- newest kept version are sealed (the older versions were sealed for this audience already).
 CREATE TABLE artifact_reseal_dirty (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   scope TEXT NOT NULL,
+  file_only INTEGER NOT NULL DEFAULT 0,
   at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
+-- artifact_reseal_links: the sheet pins (file_shares ids) each dashboard's versions read, so a run for a sheet's path
+-- finds the dashboards bound to it without reading every dashboard (also right after a start).
+CREATE TABLE artifact_reseal_links (doc_id TEXT NOT NULL, link TEXT NOT NULL, PRIMARY KEY (doc_id, link));
+CREATE INDEX artifact_reseal_links_link ON artifact_reseal_links(link);
+-- artifact_reseal_tries: a file a run skipped (a reader error): the retry slots it used and its next one, kept across
+-- restarts, so a server that keeps restarting still reaches the closed seal.
+CREATE TABLE artifact_reseal_tries (path TEXT PRIMARY KEY, n INTEGER NOT NULL, not_before INTEGER NOT NULL);
 -- artifact_reseal_journal: a run's rewrites, written before any blob is replaced and deleted in the transaction that
 -- moves the hashes (file_versions, artifact_doc_versions, artifact_docs). A run that stopped between the two finishes
 -- (or forgets) them first: the blob's bytes say which hash is right.
@@ -84,4 +94,4 @@ BEGIN
   UPDATE OR IGNORE artifact_reseal_files SET path = NEW.path || substr(path, length(json_extract(NEW.detail, '$.movedFrom')) + 1)
     WHERE substr(path, 1, length(json_extract(NEW.detail, '$.movedFrom')) + 1) = json_extract(NEW.detail, '$.movedFrom') || '/';
 END;
--- Additive only (reader 1): three new tables and triggers that write only to them; an older build ignores them.
+-- Additive only (reader 1): new tables and triggers that write only to them; an older build ignores them.

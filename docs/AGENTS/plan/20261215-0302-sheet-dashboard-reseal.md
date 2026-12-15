@@ -5,8 +5,8 @@
 - Status: done
 - Where: public repo, `server/src/artifacts/` (sheet-bind.ts, a hook in files/shares.ts) and the B1/B2 dashboard
   templates. Why: it closes a trade-off of the sheet-bound dashboards of #1501, which live there.
-- Version impact: patch. It fixes how an unreleased feature keeps a sheet's values and how its page is drawn; no API,
-  setting or migration changes.
+- Version impact: patch. It fixes how an unreleased feature keeps a sheet's values and how its page is drawn; no API
+  or setting change. One additive migration (380, reader 1: the re-seal's tables and triggers).
 
 ## Goal
 
@@ -29,8 +29,9 @@ In:
 3. The dashboard page scrolls to its end (desktop and phone).
 4. The table seam on a row ("베이직 요금제").
 
-Out: copies outside the server (a synced or downloaded copy made before the change), conflict copies, the trash's own
-copy of a trashed dashboard (it is sealed when it comes back).
+Out: copies outside the server (a synced or downloaded copy made before the change), the trash's own copy of a
+trashed dashboard (it is sealed when it comes back), a .tboard copied to another extension. (Conflict copies, Files
+copies and uploads are in: the review of #1509 asked for them; the decision file lists what stays out and why.)
 
 ## Steps
 
@@ -75,4 +76,7 @@ Tests: `tests/unit/artifacts-sheet-reseal.test.ts` (12) and two in `tests/unit/a
 After the security review of #1509: durable triggers (migration 380) and a poll, pins checked before deciding, no
 adopting of files replaced outside the app, a journal, `.tboard` files without an artifact row, the folder sync's
 history ('sealed' purge items), retries with a closed fallback, scoped runs; the decision file lists each and what is
-left out. `tests/unit/artifacts-sheet-reseal.test.ts` now has 24 tests.
+left out. Third review: a save seals its file and newest version only, path-scope runs keep a 50 ms budget and seal
+a file's versions in slices, the extension in any letter case, a walk of the team folder at every start, copied
+folders walked in their own step, tries and links kept in the database. `tests/unit/artifacts-sheet-reseal.test.ts`
+now has 37 tests.

@@ -20,21 +20,37 @@
   and nothing waiting is lost when the server stops. A row's scope is a path (the dashboards at or under it, and those
   bound to a sheet at or under it) or '' (all). A move, a trash restore, a folder made and every write of a `.tboard`
   (a save, a copy, an upload) add their paths from the file events.
-- **Rule, when:** the path scopes a hook named (the file events, `onSharesChanged`, `onAccessChange`) run at once and
-  synchronously, in a microtask: when the change's step has returned and before any other request or the content-free
-  `file_shares_changed` notice. They run first, and also while a whole-team run is between two files (they never wait
-  for it). A whole-team row ('': an account, a group, a guest, a setting, the start) runs a file at a time and yields
+- **Rule, when:** the path scopes a hook named (the file events, `onSharesChanged`, `onAccessChange`) run first, in a
+  microtask: when the change's step has returned and before the content-free `file_shares_changed` notice. The files a
+  hook named itself (a scope that is the file's own path: its write, its move, its share) are sealed at once, before
+  any other request runs: the file itself and a first slice of its versions. The other files of a folder scope (a
+  moved folder, a folder share, a sheet's readers) are sealed at once while a 50 ms budget lasts, then a file at a
+  time with a yield between; a file's kept versions are sealed in slices of about 25 ms with a yield between. **The
+  window:** while such a run is between two files or slices, another request may read a file or a version of it that
+  is not sealed yet (a Files download, a history download, a computer's sync); for a folder of 200 dashboards this was
+  about a second on a loaded test machine. Refusing those reads while a path waits was not done: it would touch every
+  raw read path (Files, history, shares, the folder sync) for a window that closes within the run. Scoped runs also
+  run while a whole-team run is between two files (they never wait for it). A whole-team row ('': an account, a group, a guest, a setting, the start) runs a file at a time and yields
   between files, so it does not hold other requests up; its files are sealed within that run, not before the next
   request. A change only the triggers see (an account made) is picked up within one second (a poll of the table).
+- **Rule, links and tries in the database:** the sheet pins each dashboard's versions read (`artifact_reseal_links`)
+  are recorded by the runs, so a run for a sheet's path finds its dashboards without reading any (also right after a
+  start). A skipped file's tries (`artifact_reseal_tries`) outlive a restart, so a server that keeps restarting still
+  reaches the closed seal.
 - **Rule, back-off (per file):** a skipped file waits for its own next slot (1 s, 5 s, 30 s, 2 min, 10 min after its
   last try); nothing else waits for it: every fresh row runs at once, and a run that meets a waiting file passes it by.
   A kick between two slots (a hook, another change) uses no slot. After the fifth slot the file is sealed closed. A file
   too large to be an artifact (over 2 MB) or not a regular file is final: logged once, never retried.
+- **Rule, a save:** a write of a `.tboard` (a save, an upload; not a move or a restore) does not change who reads it, so
+  its row is `file_only`: the file and its newest kept version are sealed, not the whole history (measured: a save of a
+  dashboard with 202 kept versions read 2 blobs, 16–33 ms with the save). Every change of readers still seals all.
 - **Rule, which:** the live dashboards in scope and the `.tboard` files there with no artifact row (a Files copy, a
   conflict copy, an upload, a copied folder), found in `artifact_reseal_files`: an index of every `.tboard` path, kept
   by triggers on `file_events` (a create, upload, update, restore or conflict of a `.tboard`; a folder's move moves its
-  paths), by a walk of each copied or restored folder and, at the first start, one walk of the whole team folder (it
-  holds the files whose events the retention pruned). Walks yield every 500 entries and go to the end: no cap. No run
+  paths), by a walk of each copied or restored folder (up to 2,000 entries in the copy's own step, so its run seals them
+  before the next request; the rest in chunks after) and a walk of the whole team folder at every start, in chunks (it
+  finds files no event named: copied onto the disk, a partial restore, events the retention pruned). Walks yield every
+  500 entries and go to the end: no cap. The extension is compared in any letter case (`.TBOARD`). No run
   walks folders or scans `file_events`. Their file and every kept version (`file_versions` blobs in
   `.system/history/`). Nested scopes are merged.
 - **Rule, what:** each blob that holds a binding is sealed with `hideNarrower` against where the file is now and who
@@ -79,18 +95,21 @@
 - **Checked, nothing to do (L2):** chat and room references to a team file (`team_file_refs`, `room_file_refs`) follow
   by path (a file saved in place keeps its path even with a new inode: uploads/ref-follow.ts) and show the file as it
   is now, sealed.
-- **Rule, the hidden mark:** the AI's or a person's content loses any `hidden` mark before the save looks at it
-  (`checkWithSheets`, the direct edit); the stand-ins the save itself makes (a copy's dropped binding, a kept value
-  that was a stand-in) keep theirs. A restore's and a copy's content is a saved version's own and keeps its marks.
+- **Rule, the hidden mark:** the AI's or a person's content loses any `hidden` mark on a chart that shows something
+  before the save looks at it (`checkWithSheets`, the direct edit); a chart that is exactly a stand-in (every label and
+  series name a dash, every value 0) keeps it, so a copy's chart whose binding was dropped stays an empty box at the next
+  edit. The stand-ins the save itself makes keep theirs. A restore's and a copy's content is a saved version's own and keeps its marks.
 - **Rule, the triggers are checked:** `RESEAL_TRIGGERS` lists the migration's 29 triggers; a start logs an error when
   one is missing (a table rebuilt later without them), and a test fails.
 - **Not done, with reason (cost, M-A):** a whole-team run reads every bound dashboard's blobs and runs `hideNarrower`
-  on each; there is no memo of "sealed for this audience". Such a run follows a change (an account, a group, a guest, a
+  on each (in slices); there is no memo of "sealed for this audience". Such a run follows a change (an account, a group, a guest, a
   setting) that may change any decision, so an audience fingerprint would cost what the decision costs (who reads the
   dashboard and who opens each sheet). The run yields between files instead, and the synchronous part before its
   first yield is a few database reads (measured: 0 ms on a team folder of 4,920 entries; the walk of those entries 12 ms
   with its longest block 6 ms; tests/unit/artifacts-sheet-reseal.test.ts "timing").
 - **Left out:**
+  - a `.tboard` copied or renamed to another extension (it is no longer a dashboard to anything that opens it: Files
+    and the app treat it as a text file; its bytes keep what they held);
   - file versions the retention removed (`file_versions` pruned) before a run: their bytes are gone from the server
     but may still be in a synced folder's git history, which only learns of the blobs a run replaces;
   - copies outside the server: downloads, a computer's synced copy or its git clone, an export already downloaded;

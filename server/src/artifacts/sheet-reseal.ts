@@ -64,8 +64,14 @@ export const POLL_MS = 1000
 /** a skipped file is tried again after these waits; past them it is sealed closed */
 const RETRY_MS = [1000, 5000, 30_000, 120_000, 600_000]
 export const RETRIES_CLOSED = RETRY_MS.length
-/** entries a walk of a folder (a copied folder; once, the whole team folder) looks at before it yields */
+/** entries a walk of a folder (a copied folder; the team folder at every start) looks at before it yields */
 const WALK_CHUNK = 500
+/** entries a copied or restored folder is walked at once, in the step's microtask (the rest yields) */
+const WALK_SYNC = 2000
+/** a run of path scopes seals the files a hook named itself at once, others while this budget lasts, then yields */
+const SYNC_BUDGET_MS = 50
+/** a .tboard by its name, in any letter case (.TBOARD opens as one too) */
+export const isTboard = (p: string) => p.toLowerCase().endsWith(EXT)
 
 const under = (p: string, scope: string) => scope === '' || p === scope || p.startsWith(`${scope}/`)
 /** The principal that reads a file to seal it: a personal file's person (also one switched off or deleted: the rules
@@ -86,13 +92,20 @@ interface State {
   told: Set<string>
   /** a whole-team run is between two files (a hook's scope runs at once then) */
   yielding: boolean
-  /** the pins each dashboard's versions read (by artifact id, with the newest version when it was read) */
-  links: Map<string, { version: number; links: Set<string> }>
+  /** path-scope rows a run took and has not settled yet (a second run leaves them) */
+  taken: Set<number>
+  /** tests: blobs (and files) read by sealing */
+  reads: number
 }
 const states = new WeakMap<AppContext, State>()
 const stateOf = (ctx: AppContext): State => {
   let s = states.get(ctx)
-  if (!s) { s = { running: null, again: false, poll: null, tries: new Map(), told: new Set(), yielding: false, links: new Map() }; states.set(ctx, s) }
+  if (!s) {
+    s = { running: null, again: false, poll: null, tries: new Map(), told: new Set(), yielding: false, taken: new Set(), reads: 0 }
+    // a skipped file's tries outlive a restart (a server that keeps restarting still reaches the closed seal)
+    try { for (const r of ctx.db.query('SELECT path, n, not_before FROM artifact_reseal_tries').all() as { path: string; n: number; not_before: number }[]) s.tries.set(r.path, { n: r.n, notBefore: r.not_before }) } catch { /* no table */ }
+    states.set(ctx, s)
+  }
   return s
 }
 /** Blobs known to hold no binding (by hash: a blob's bytes never change under the same hash). */
@@ -100,8 +113,8 @@ const unbound = new Set<string>()
 const remember = (key: string) => { if (unbound.size > 100_000) unbound.clear(); unbound.add(key) }
 
 /** Something at or under `scope` ('' everything) waits for a run (in the caller's transaction, if any). */
-export function markReseal(ctx: AppContext, scope: string): void {
-  ctx.db.query('INSERT INTO artifact_reseal_dirty (scope) VALUES (?)').run(scope)
+export function markReseal(ctx: AppContext, scope: string, o: { fileOnly?: boolean } = {}): void {
+  ctx.db.query('INSERT INTO artifact_reseal_dirty (scope, file_only) VALUES (?, ?)').run(scope, o.fileOnly ? 1 : 0)
 }
 
 // ── sealing bytes ─────────────────────────────────────────────────────────────────────────────────────────────────
@@ -159,7 +172,8 @@ function sealBytes(ctx: AppContext, raw: Buffer, place: string, people: readonly
 }
 
 // ── one file ──────────────────────────────────────────────────────────────────────────────────────────────────────
-interface Target { path: string; doc: { id: string; ino: number | null; dev: number | null; birth_ms: number | null } | null }
+/** `fileOnly`: the .tboard was written (its readers did not change): the file and its newest kept version only */
+interface Target { path: string; doc: { id: string; ino: number | null; dev: number | null; birth_ms: number | null } | null; fileOnly?: boolean }
 /** `keepRow`: a blob whose bytes are not its row's hash (changed outside the app): sealed, its row left as it is */
 interface Write { fvId: string | null; segs: string[]; oldSha: string; newSha: string; bytes: Buffer; old: Buffer; keepRow?: boolean }
 interface Drop { fvId: string; storage: string }
@@ -172,32 +186,71 @@ function tellOnce(ctx: AppContext, rel: string, why: string): void {
   ctx.log.warn('sheet dashboard reseal: a file left as it is', { path: rel, why })
 }
 
-/** Seal one dashboard (or a .tboard with no artifact row) and its kept versions. 'retry': (some of it) skipped for
- * now; 'final': nothing to do for good (gone, a folder, a link, too large for an artifact). */
-function resealTarget(ctx: AppContext, tgt: Target, people: readonly Principal[], closed: boolean): 'done' | 'retry' | 'final' {
+/** Where a file's sealing goes on: the versions older than `after` are left (null: the file itself first), and
+ * whether a part of it was skipped. */
+interface Cursor { after: number | null; retry: boolean }
+/** a file's kept versions are sealed in slices of about this long, with a yield between (a dashboard with hundreds of
+ * versions never holds the server up); the file itself is always in the first slice */
+const SLICE_MS = 25
+
+/** Seal one dashboard (or a .tboard with no artifact row) and its kept versions, a slice at a time: 'more' when
+ * versions are left (`cur.after`). 'retry': (some of it) skipped for now; 'final': nothing to do for good (gone, a
+ * folder, a link, too large for an artifact). */
+function resealTarget(ctx: AppContext, tgt: Target, people: readonly Principal[], closed: boolean, cursor: Cursor = { after: null, retry: false }): 'done' | 'retry' | 'final' | 'more' {
   const root = ctx.files.fx.root
+  const t0 = Date.now()
   let r
   try { r = authorize(ctx.files.fx, ctx.files.rules(), keeperOf(tgt.path), tgt.path, 'read') } catch { return 'final' }
   if (!r.exists) { ctx.db.query('DELETE FROM artifact_reseal_files WHERE path = ?').run(tgt.path); return 'final' }
   if (!r.st!.isFile()) { tellOnce(ctx, tgt.path, 'not a regular file'); return 'final' }
-  const seenLinks = tgt.doc ? linksOf(ctx, { id: tgt.doc.id, path: tgt.path }) : new Set<string>()
-  const onLinks = (links: string[]) => { for (const l of links) seenLinks.add(l) }
+  // the sheets this dashboard's versions read (a run for a sheet's path finds the dashboard by them)
+  const addLink = ctx.db.query('INSERT OR IGNORE INTO artifact_reseal_links (doc_id, link) VALUES (?, ?)')
+  const onLinks = (links: string[]) => { if (tgt.doc) for (const l of links) addLink.run(tgt.doc.id, l) }
+  const st = stateOf(ctx)
   const writes: Write[] = []
   const drops: Drop[] = []
-  let retry = false
-  // the kept versions (.system/history blobs of this path)
-  const fvs = ctx.db.query('SELECT id, sha256, storage_path FROM file_versions WHERE path = ? AND storage_path IS NOT NULL').all(tgt.path) as { id: string; sha256: string; storage_path: string }[]
-  for (const v of fvs) {
+  let shareId: string | null = null
+  // the file itself first: only while it is the artifact's own (pinned to it, and the newest version's bytes); a file
+  // changed or replaced outside the app is never adopted (store.ts openDoc refuses it too)
+  if (cursor.after === null) {
+    let cur: Buffer | null = null
+    if (r.st!.size > ARTIFACT_MAX_BYTES) tellOnce(ctx, tgt.path, 'larger than an artifact')
+    else try { st.reads++; cur = readRegular(r.abs, ARTIFACT_MAX_BYTES + 1, r.st).bytes } catch { cursor.retry = true }
+    if (cur) {
+      const curSha = sha(cur)
+      let mine = true
+      if (tgt.doc) {
+        const latest = ctx.db.query('SELECT sha256 FROM artifact_doc_versions WHERE doc_id = ? ORDER BY version DESC LIMIT 1').get(tgt.doc.id) as { sha256: string } | null
+        mine = !!latest && latest.sha256 === curSha && samePin(tgt.doc, r.st!)
+      }
+      if (mine) {
+        const s = sealBytes(ctx, cur, tgt.path, people, { closed, droppable: false, onLinks })
+        if (s.kind === 'retry') cursor.retry = true
+        else if (s.kind === 'sealed') {
+          // the file's own share is re-pinned after only when it is this file now
+          shareId = fileSharesOf(ctx).stillPinned(tgt.path, curSha)
+          writes.push({ fvId: null, segs: r.segs, oldSha: curSha, newSha: sha(s.bytes), bytes: s.bytes, old: cur })
+        }
+      }
+    }
+  }
+  // the kept versions (.system/history blobs of this path), newest first; a write of the file: its newest one only
+  const fvs = ctx.db.query(`SELECT id, version, sha256, storage_path FROM file_versions WHERE path = ? AND storage_path IS NOT NULL${cursor.after !== null ? ' AND version < ?' : ''} ORDER BY version DESC${tgt.fileOnly ? ' LIMIT 1' : ''}`)
+    .all(...(cursor.after !== null ? [tgt.path, cursor.after] : [tgt.path])) as { id: string; version: number; sha256: string; storage_path: string }[]
+  let more = false
+  for (const [k, v] of fvs.entries()) {
+    if (Date.now() - t0 >= (sliceForTests ?? SLICE_MS) && k > 0) { cursor.after = fvs[k - 1]!.version; more = true; break }
     if (!v.storage_path.startsWith(`${PRODUCT.systemDir}/history/`)) continue
     const blob = path.join(root, ...v.storage_path.split('/'))
     let size: number
-    try { size = fs.lstatSync(blob).size } catch (e) { if ((e as NodeJS.ErrnoException)?.code !== 'ENOENT') retry = true; continue }
+    try { size = fs.lstatSync(blob).size } catch (e) { if ((e as NodeJS.ErrnoException)?.code !== 'ENOENT') cursor.retry = true; continue }
     // larger than any artifact: not a version artifact_doc wrote (an upload over the path); never read again
     if (size > ARTIFACT_MAX_BYTES) { tellOnce(ctx, v.storage_path, 'larger than an artifact'); continue }
     let raw: Buffer
+    st.reads++
     try { raw = readRegular(blob, ARTIFACT_MAX_BYTES + 1).bytes } catch (e) {
       if ((e as NodeJS.ErrnoException)?.code === 'ENOENT') continue
-      retry = true
+      cursor.retry = true
       continue
     }
     const h = sha(raw)
@@ -208,36 +261,21 @@ function resealTarget(ctx: AppContext, tgt: Target, people: readonly Principal[]
     // when it is broken; any other file's history (a text renamed to .tboard) never does
     const droppable = !!tgt.doc && !!ctx.db.query('SELECT 1 FROM artifact_doc_versions WHERE doc_id = ? AND sha256 = ?').get(tgt.doc.id, v.sha256)
     const s = sealBytes(ctx, raw, tgt.path, people, { closed, droppable, onLinks })
-    if (s.kind === 'retry') { retry = true; continue }
+    if (s.kind === 'retry') { cursor.retry = true; continue }
     if (s.kind === 'drop') { drops.push({ fvId: v.id, storage: v.storage_path }); continue }
     if (s.kind === 'sealed') writes.push({ fvId: v.id, segs: v.storage_path.split('/'), oldSha: h, newSha: sha(s.bytes), bytes: s.bytes, old: raw, keepRow })
   }
-  // the file itself: only while it is the artifact's own (pinned to it, and the newest version's bytes); a file changed
-  // or replaced outside the app is never adopted (store.ts openDoc refuses it too)
-  let cur: Buffer | null = null
-  if (r.st!.size > ARTIFACT_MAX_BYTES) tellOnce(ctx, tgt.path, 'larger than an artifact')
-  else try { cur = readRegular(r.abs, ARTIFACT_MAX_BYTES + 1, r.st).bytes } catch { retry = true }
-  let shareId: string | null = null
-  if (cur) {
-    const curSha = sha(cur)
-    let mine = true
-    if (tgt.doc) {
-      const latest = ctx.db.query('SELECT sha256 FROM artifact_doc_versions WHERE doc_id = ? ORDER BY version DESC LIMIT 1').get(tgt.doc.id) as { sha256: string } | null
-      mine = !!latest && latest.sha256 === curSha && samePin(tgt.doc, r.st!)
-    }
-    if (mine) {
-      const s = sealBytes(ctx, cur, tgt.path, people, { closed, droppable: false, onLinks })
-      if (s.kind === 'retry') retry = true
-      else if (s.kind === 'sealed') {
-        // the file's own share is re-pinned after only when it is this file now
-        shareId = fileSharesOf(ctx).stillPinned(tgt.path, curSha)
-        writes.push({ fvId: null, segs: r.segs, oldSha: curSha, newSha: sha(s.bytes), bytes: s.bytes, old: cur })
-      }
-    }
-  }
   if (writes.length || drops.length) commit(ctx, tgt, writes, drops, shareId)
-  return retry ? 'retry' : 'done'
+  if (more) return 'more'
+  return cursor.retry ? 'retry' : 'done'
 }
+
+/** Tests only: entries a copied folder is walked at once (null: WALK_SYNC). */
+let walkSyncForTests: number | null = null
+export const setResealWalkSyncForTests = (n: number | null) => { walkSyncForTests = n }
+/** Tests only: a slice's length (null: SLICE_MS). */
+let sliceForTests: number | null = null
+export const setResealSliceForTests = (ms: number | null) => { sliceForTests = ms }
 
 /** Tests only: what fails between a run's writes and its hashes (a server stopped there). */
 let failAfterWritesForTests: (() => void) | null = null
@@ -348,30 +386,31 @@ export async function indexTboards(ctx: AppContext, scope: string): Promise<{ en
       const p = rel ? `${rel}/${n.name}` : n.name
       if (!rel && n.name === PRODUCT.systemDir) continue
       if (n.isDirectory()) stack.push(p)
-      else if (n.isFile() && n.name.endsWith(EXT)) { add.run(p); found++ }
+      else if (n.isFile() && isTboard(n.name)) { add.run(p); found++ }
       if (++entries % chunk === 0) await yieldNow()
     }
   }
   return { entries, found }
 }
-
-/** The pins a dashboard's versions read: remembered from its runs, and its newest version's added when it changed. */
-function linksOf(ctx: AppContext, d: { id: string; path: string }): Set<string> {
-  const st = stateOf(ctx)
-  const v = (ctx.db.query('SELECT MAX(version) AS v FROM artifact_doc_versions WHERE doc_id = ?').get(d.id) as { v: number | null }).v ?? 0
-  const have = st.links.get(d.id)
-  if (have && have.version === v) return have.links
-  const links = new Set(have?.links ?? [])
-  try {
-    const r = authorize(ctx.files.fx, ctx.files.rules(), keeperOf(d.path), d.path, 'read')
-    if (r.st && r.st.size <= ARTIFACT_MAX_BYTES) {
-      const j = JSON.parse(readRegular(r.abs, ARTIFACT_MAX_BYTES + 1, r.st).bytes.toString('utf8')) as { template?: { id?: string; version?: number }; content?: unknown }
-      const t = j.template?.id ? resolveTemplate(ctx.db, j.template.id, j.template.version) : null
-      if (t) for (const l of bindLinks(t, j.content)) links.add(l)
+/** indexTboards at once, at most `max` entries: complete, or the folders left for an async walk. */
+export function indexTboardsNow(ctx: AppContext, scope: string, max: number): { found: number; left: string[] } {
+  const root = ctx.files.fx.root
+  const add = ctx.db.query('INSERT OR IGNORE INTO artifact_reseal_files (path) VALUES (?)')
+  let entries = 0, found = 0
+  const stack: string[] = [scope]
+  while (stack.length && entries < max) {
+    const rel = stack.pop()!
+    let names: fs.Dirent[]
+    try { names = fs.readdirSync(rel ? path.join(root, ...rel.split('/')) : root, { withFileTypes: true }) } catch { continue }
+    for (const n of names) {
+      const p = rel ? `${rel}/${n.name}` : n.name
+      if (!rel && n.name === PRODUCT.systemDir) continue
+      if (n.isDirectory()) stack.push(p)
+      else if (n.isFile() && isTboard(n.name)) { add.run(p); found++ }
+      entries++
     }
-  } catch { /* unreadable now: what was seen before */ }
-  st.links.set(d.id, { version: v, links })
-  return links
+  }
+  return { found, left: stack }
 }
 
 /** Scopes without those inside another of them. */
@@ -388,11 +427,16 @@ function targetsOf(ctx: AppContext, scopes: string[]): Target[] {
   const all = scopes.includes('')
   const docs = ctx.db.query("SELECT id, path, ino, dev, birth_ms FROM artifact_docs WHERE state = 'live' AND kind = 'dashboard'").all() as { id: string; path: string; ino: number | null; dev: number | null; birth_ms: number | null }[]
   const live = new Set(docs.map((d) => d.path))
-  // the sheets at or under a scope (their pins' rows, wherever each row is now)
-  const sheetLinks = all ? null : new Set((ctx.db.query("SELECT id, path FROM file_shares WHERE kind = 'file'").all() as { id: string; path: string }[]).filter((s) => scopes.some((sc) => under(s.path, sc))).map((s) => s.id))
+  // the dashboards bound to a sheet at or under a scope (its pin's row, wherever it is now), by the links runs recorded
+  // (artifact_reseal_links: no dashboard is read to find them; a dashboard no run saw yet is in the start's run)
+  const bound = new Set<string>()
+  if (!all) {
+    const q = ctx.db.query("SELECT DISTINCT l.doc_id AS id FROM artifact_reseal_links l JOIN file_shares s ON s.id = l.link WHERE s.kind = 'file' AND (s.path = ? OR substr(s.path, 1, length(?) + 1) = ? || '/')")
+    for (const sc of scopes) for (const r of q.all(sc, sc, sc) as { id: string }[]) bound.add(r.id)
+  }
   const out: Target[] = []
   for (const d of docs) {
-    const hit = all || scopes.some((sc) => under(d.path, sc)) || [...linksOf(ctx, d)].some((l) => sheetLinks!.has(l))
+    const hit = all || bound.has(d.id) || scopes.some((sc) => under(d.path, sc))
     if (hit) out.push({ path: d.path, doc: { id: d.id, ino: d.ino, dev: d.dev, birth_ms: d.birth_ms } })
   }
   const loose: string[] = all
@@ -406,18 +450,32 @@ function targetsOf(ctx: AppContext, scopes: string[]): Target[] {
 /** Is this path backing off now (a skipped file waits for its next slot; nothing else waits for it)? */
 const waiting = (st: State, p: string, now: number) => { const t = st.tries.get(p); return !!t && now < t.notBefore }
 
-/** One file, counted: a skip uses a retry slot only when its slot was due (a kick between slots never counts). */
-function attempt(ctx: AppContext, t: Target, people: readonly Principal[], force: boolean, failed: Set<string>): void {
+/** One file, counted: a skip uses a retry slot only when its slot was due (a kick between slots never counts). Its
+ * first slice (the file itself) runs at once; its older versions slice by slice, with a yield between. */
+async function attempt(ctx: AppContext, t: Target, people: readonly Principal[], force: boolean, failed: Set<string>): Promise<void> {
   const st = stateOf(ctx)
   if (!force && waiting(st, t.path, Date.now())) { failed.add(t.path); return }
   const entry = st.tries.get(t.path)
-  let r: 'done' | 'retry' | 'final'
-  try { r = resealTarget(ctx, t, people, (entry?.n ?? 0) >= RETRIES_CLOSED) } catch (err) { ctx.log.warn('sheet dashboard reseal failed', { path: t.path, err }); r = 'retry' }
+  let r: 'done' | 'retry' | 'final' | 'more'
+  const cursor: Cursor = { after: null, retry: false }
+  try {
+    for (;;) {
+      r = resealTarget(ctx, t, people, (entry?.n ?? 0) >= RETRIES_CLOSED, cursor)
+      if (r !== 'more') break
+      await yieldNow()
+    }
+    if (r === 'done' && cursor.retry) r = 'retry'
+  } catch (err) { ctx.log.warn('sheet dashboard reseal failed', { path: t.path, err }); r = 'retry' }
   if (r === 'retry') {
     const n = (entry?.n ?? 0) + 1
-    st.tries.set(t.path, { n, notBefore: Date.now() + RETRY_MS[Math.min(n, RETRY_MS.length) - 1]! })
+    const notBefore = Date.now() + RETRY_MS[Math.min(n, RETRY_MS.length) - 1]!
+    st.tries.set(t.path, { n, notBefore })
+    ctx.db.query('INSERT OR REPLACE INTO artifact_reseal_tries (path, n, not_before) VALUES (?, ?, ?)').run(t.path, n, notBefore)
     failed.add(t.path)
-  } else st.tries.delete(t.path)
+  } else if (entry) {
+    st.tries.delete(t.path)
+    ctx.db.query('DELETE FROM artifact_reseal_tries WHERE path = ?').run(t.path)
+  }
 }
 
 /** The rows that wait: taken (deleted) and the skipped paths put back, once each, in one transaction. */
@@ -430,25 +488,49 @@ function settle(ctx: AppContext, ids: number[], failed: Set<string>): void {
   })()
 }
 
-/** The path scopes waiting (not a whole-team row), at once and in one go: synchronous, so a change a hook saw is
- * sealed before any other request runs, also while a whole-team run is between two files. */
-function runScoped(ctx: AppContext, force: boolean): void {
+/** The path scopes waiting (not a whole-team row). The files a hook named itself (its write, its move: a scope that is
+ * the file's own path) are sealed at once, in the step's microtask, before any other request runs; the others while
+ * SYNC_BUDGET_MS lasts, then a file at a time with a yield between (a folder of hundreds of dashboards never holds the
+ * server up). Also while a whole-team run is between two files. */
+async function runScoped(ctx: AppContext, force: boolean): Promise<void> {
   const st = stateOf(ctx)
   const now = Date.now()
-  const rows = (ctx.db.query("SELECT id, scope FROM artifact_reseal_dirty WHERE scope != '' ORDER BY id").all() as { id: number; scope: string }[]).filter((r) => force || !waiting(st, r.scope, now))
+  const rows = (ctx.db.query("SELECT id, scope, file_only FROM artifact_reseal_dirty WHERE scope != '' ORDER BY id").all() as { id: number; scope: string; file_only: number }[])
+    .filter((r) => !st.taken.has(r.id) && (force || !waiting(st, r.scope, now)))
   if (!rows.length) return
+  for (const r of rows) st.taken.add(r.id)
   const failed = new Set<string>()
-  const people = activePeople(ctx.db)
-  const done = new Set<string>()
-  for (const t of targetsOf(ctx, outermost(rows.map((r) => r.scope)))) { if (done.has(t.path)) continue; done.add(t.path); attempt(ctx, t, people, force, failed) }
-  settle(ctx, rows.map((r) => r.id), failed)
+  try {
+    const people = activePeople(ctx.db)
+    const full = outermost(rows.filter((r) => !r.file_only).map((r) => r.scope))
+    // a write of a .tboard (its readers unchanged): that file and its newest kept version, unless a full scope covers it
+    const writes = [...new Set(rows.filter((r) => r.file_only && !full.some((sc) => under(r.scope, sc))).map((r) => r.scope))]
+    const targets: Target[] = [...targetsOf(ctx, full)]
+    if (writes.length) for (const t of targetsOf(ctx, writes)) if (writes.includes(t.path)) targets.push({ ...t, fileOnly: true })
+    const own = new Set(rows.map((r) => r.scope))
+    // the files a hook named first
+    targets.sort((a, b) => Number(own.has(b.path)) - Number(own.has(a.path)))
+    const done = new Set<string>()
+    const t0 = Date.now()
+    for (const t of targets) {
+      if (done.has(t.path)) continue
+      done.add(t.path)
+      if (!own.has(t.path) && Date.now() - t0 >= (budgetForTests ?? SYNC_BUDGET_MS)) await yieldNow()
+      await attempt(ctx, t, people, force, failed)
+    }
+    settle(ctx, rows.map((r) => r.id), failed)
+  } finally { for (const r of rows) st.taken.delete(r.id) }
 }
+
+/** Tests only: the synchronous budget of a path-scope run (null: SYNC_BUDGET_MS). */
+let budgetForTests: number | null = null
+export const setResealBudgetForTests = (ms: number | null) => { budgetForTests = ms }
 
 async function runOnce(ctx: AppContext, force: boolean): Promise<void> {
   const st = stateOf(ctx)
   repairJournal(ctx)
-  // 1. what a hook named: at once
-  runScoped(ctx, force)
+  // 1. what a hook named: its own files at once
+  await runScoped(ctx, force)
   // 2. a whole-team run (an account, a group, a setting, the start): a file at a time, yielding between files
   const all = ctx.db.query("SELECT id FROM artifact_reseal_dirty WHERE scope = '' ORDER BY id").all() as { id: number }[]
   if (!all.length) return
@@ -458,7 +540,7 @@ async function runOnce(ctx: AppContext, force: boolean): Promise<void> {
   try {
     for (const t of targetsOf(ctx, [''])) {
       await yieldNow()
-      attempt(ctx, t, people, force, failed)
+      await attempt(ctx, t, people, force, failed)
     }
   } finally { st.yielding = false }
   settle(ctx, all.map((r) => r.id), failed)
@@ -470,7 +552,7 @@ export function kickReseal(ctx: AppContext, o: { force?: boolean } = {}): Promis
   if (st.running) {
     st.again = true
     // a whole-team run between two files: the scopes a hook named do not wait for it
-    if (st.yielding) { try { runScoped(ctx, !!o.force) } catch (err) { ctx.log.warn('sheet dashboard reseal failed', { err }) } }
+    if (st.yielding) void runScoped(ctx, !!o.force).catch((err) => ctx.log.warn('sheet dashboard reseal failed', { err }))
     return st.running
   }
   st.running = (async () => {
@@ -499,12 +581,12 @@ export const resealPending = (ctx: AppContext) => !!ctx.db.query('SELECT 1 FROM 
 /** Every dashboard now (tests; a start does the same). */
 export async function resealAll(ctx: AppContext): Promise<void> { markReseal(ctx, ''); await flushReseal(ctx) }
 /** Tests only: forget the blobs known to hold no binding, the tries and the pins seen. */
-export const resetResealMemo = (ctx?: AppContext) => { unbound.clear(); if (ctx) { stateOf(ctx).tries.clear(); stateOf(ctx).links.clear(); stateOf(ctx).told.clear() } }
+export const resetResealMemo = (ctx?: AppContext) => { unbound.clear(); if (ctx) { stateOf(ctx).tries.clear(); stateOf(ctx).told.clear(); ctx.db.query('DELETE FROM artifact_reseal_tries').run() } }
+/** Tests: blobs and files read by sealing so far. */
+export const resealReads = (ctx: AppContext) => stateOf(ctx).reads
 /** Tests: how many retry slots a file used. */
 export const resealTries = (ctx: AppContext, rel: string) => stateOf(ctx).tries.get(rel)?.n ?? 0
 
-/** The settings key set once the whole team folder was walked for .tboard files (indexTboards). */
-const INDEX_WALKED = 'artifact_reseal_index_walked'
 
 const registered = new WeakSet<AppContext>()
 /** The triggers (see the header). Once per server: everything at start, the hooks, and the poll. */
@@ -521,21 +603,28 @@ export function registerSheetReseal(ctx: AppContext): void {
       try { if (r.found) { markReseal(ctx, scope); soon() } } catch { /* closing */ }
     }, (err) => ctx.log.warn('sheet dashboard reseal: a folder walk failed', { scope, err }))
   }
+  /** a copied or restored folder: up to WALK_SYNC entries at once (in this step: its run seals them at once), the rest
+   * walked in chunks after */
+  const walkNow = (scope: string) => {
+    try { const r = indexTboardsNow(ctx, scope, walkSyncForTests ?? WALK_SYNC); for (const left of r.left) walk(left) } catch (err) { ctx.log.warn('sheet dashboard reseal: a folder walk failed', { scope, err }) }
+  }
   onSharesChanged(ctx.db, soon)
   onAccessChange((c) => { if (c === ctx) soon() })
   onFileEvent(ctx.db, (e) => {
     const d = (e.detail ?? {}) as Record<string, unknown>
     const moved = typeof d.movedFrom === 'string'
     const restored = e.action === 'restore'
-    const tboard = e.path.endsWith(EXT) && (e.action === 'create' || e.action === 'upload' || e.action === 'update' || e.action === 'conflict')
+    const tboard = isTboard(e.path) && (e.action === 'create' || e.action === 'upload' || e.action === 'update' || e.action === 'conflict')
     const folderMade = d.folder === true && (e.action === 'create' || e.action === 'restore')
     if (!moved && !restored && !tboard && !folderMade) return
     try {
-      markReseal(ctx, e.path)
+      // a write of the .tboard itself (no move, no restore): its readers did not change
+      markReseal(ctx, e.path, { fileOnly: tboard && !moved && !restored })
       if (moved) markReseal(ctx, d.movedFrom as string)
     } catch (err) { ctx.log.warn('sheet dashboard reseal: could not mark', { err }); return }
-    // a copied or restored folder: its .tboard files are not in the index yet
-    if (folderMade && !moved) queueMicrotask(() => walk(e.path))
+    // a copied or restored folder: its .tboard files are not in the index yet (the folder is in place once the step
+    // returns: the walk runs in the microtask before the run)
+    if (folderMade && !moved) queueMicrotask(() => walkNow(e.path))
     soon()
   })
   const st = stateOf(ctx)
@@ -545,19 +634,16 @@ export function registerSheetReseal(ctx: AppContext): void {
   }, POLL_MS)
   ;(st.poll as { unref?: () => void }).unref?.()
   ctx.onClose(() => { if (st.poll) clearInterval(st.poll); st.poll = null })
-  // at start: everything once (a run that stopped, rows from before, a server that ran without this); the first start
-  // also walks the whole team folder once for .tboard files the events never named (or the retention pruned)
+  // at start: everything once (a run that stopped, rows from before, a server that ran without this), and a walk of the
+  // whole team folder in chunks for .tboard files no event named (copied onto the disk, a partial restore, pruned events)
   try {
     markReseal(ctx, '')
-    if (!ctx.db.query('SELECT 1 FROM settings WHERE key = ?').get(INDEX_WALKED)) {
-      void indexTboards(ctx, '').then((r) => {
-        try {
-          ctx.db.query('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(INDEX_WALKED, new Date().toISOString())
-          ctx.log.info('sheet dashboard reseal: the team folder was walked for .tboard files', r)
-          if (r.found) { markReseal(ctx, ''); soon() }
-        } catch { /* closing */ }
-      }, (err) => ctx.log.warn('sheet dashboard reseal: the team folder walk failed (tried again at the next start)', { err }))
-    }
+    void indexTboards(ctx, '').then((r) => {
+      try {
+        ctx.log.info('sheet dashboard reseal: the team folder was walked for .tboard files', r)
+        if (r.found) { markReseal(ctx, ''); soon() }
+      } catch { /* closing */ }
+    }, (err) => ctx.log.warn('sheet dashboard reseal: the team folder walk failed (tried again at the next start)', { err }))
   } catch { /* no table: an old database copy */ }
   soon()
 }

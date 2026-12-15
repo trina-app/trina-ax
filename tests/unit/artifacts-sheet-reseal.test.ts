@@ -11,7 +11,7 @@ import crypto from 'node:crypto'
 import { runArtifactDoc } from '../../server/src/artifacts/tool'
 import { docRow, openDoc, versionsOf } from '../../server/src/artifacts/store'
 import { resetSheetCache } from '../../server/src/artifacts/sheet-bind'
-import { flushReseal, indexTboards, kickReseal, markReseal, missingResealTriggers, resealAll, resealPending, resealTries, resetResealMemo, RETRIES_CLOSED, setResealFailAfterWritesForTests, setResealWalkChunkForTests } from '../../server/src/artifacts/sheet-reseal'
+import { flushReseal, indexTboards, kickReseal, markReseal, missingResealTriggers, resealAll, resealPending, resealReads, resealTries, resetResealMemo, RETRIES_CLOSED, setResealBudgetForTests, setResealFailAfterWritesForTests, setResealWalkChunkForTests, setResealWalkSyncForTests } from '../../server/src/artifacts/sheet-reseal'
 import { registerBuiltInTemplates } from '../../server/src/artifacts/templates'
 import { fileSharesOf, newLinkId } from '../../server/src/files/shares'
 import { TurnFiles } from '../../server/src/files/service'
@@ -171,6 +171,11 @@ describe('each trigger seals the file and every version', () => {
     expect(cp.status).toBe(200)
     const copied = openDoc(h.ctx, tc(ids.bob), cp.body.id).file.content as DashboardContent
     expect((copied.tiles[3]!.slots.chart as { hidden?: boolean }).hidden).toBe(true)
+    // and keeps it at bob's next edit of his copy (a bare stand-in keeps its mark; its binding is gone)
+    expect(copied.tiles[3]!.bind).toBeUndefined()
+    const ed = await runArtifactDoc(h.ctx, { action: 'edit', id: cp.body.id, base: 1, patch: [{ op: 'set', path: '/tiles/3/slots/title', value: 'Trend again' }] } as never, tc(ids.bob))
+    expect(ed.isError).toBeFalsy()
+    expect(((openDoc(h.ctx, tc(ids.bob), cp.body.id).file.content as DashboardContent).tiles[3]!.slots.chart as { hidden?: boolean }).hidden).toBe(true)
     for (const q of ['', '?version=1']) {
       const p = await bob.try('GET', `/api/artifact-docs/${id}/pages${q}`)
       expect(p.status).toBe(200)
@@ -554,23 +559,129 @@ describe('the run itself', () => {
     for (const x of rawBytes(pa)) expect(x).not.toContain(CANARY)
   })
 
-  test('a copied folder is walked to its end (in chunks) and the .tboard in it sealed', async () => {
+  test('a copied folder is walked in the copy\'s own step and the .tboard in it sealed before the next request', async () => {
     const dir = `users/${ids.alice}/Pack`
     fs.mkdirSync(abs(`${dir}/deep/er`), { recursive: true })
     for (let i = 0; i < 300; i++) fs.writeFileSync(abs(`${dir}/f${i}.txt`), 'x')
     const id = await board('Packed', { to: `${dir}/deep/er` })
     holdsValues(id)
+    const made = await componentC(h.ctx).files.copyFolderTree(ids.alice, dir, 'shared', { confirm: true }) as { path: string }
+    const copy = `${made.path}/deep/er/Packed.tboard`
+    // no flush, no wait: the walk and the run ran in the copy's microtasks
+    expect(h.ctx.db.query('SELECT 1 FROM artifact_reseal_files WHERE path = ?').get(copy)).toBeTruthy()
+    const text = fs.readFileSync(abs(copy), 'utf8')
+    for (const sec of SECRETS) expect(text).not.toContain(sec)
+    holdsValues(id)
+  })
+
+  test('a larger copied folder: the rest is walked in chunks to its end', async () => {
+    const dir = `users/${ids.alice}/Big pack`
+    fs.mkdirSync(abs(`${dir}/z`), { recursive: true })
+    for (let i = 0; i < 300; i++) fs.writeFileSync(abs(`${dir}/f${i}.txt`), 'x')
+    const id = await board('Big packed', { to: `${dir}/z` })
+    // (a copy larger than what is walked at once: here 40 entries at once, then chunks of 50)
     setResealWalkChunkForTests(50)
+    setResealWalkSyncForTests(40)
     try {
       const made = await componentC(h.ctx).files.copyFolderTree(ids.alice, dir, 'shared', { confirm: true }) as { path: string }
-      const copy = `${made.path}/deep/er/Packed.tboard`
-      for (let i = 0; i < 50 && !h.ctx.db.query('SELECT 1 FROM artifact_reseal_files WHERE path = ?').get(copy); i++) await Bun.sleep(50)
+      const copy = `${made.path}/z/Big packed.tboard`
+      for (let i = 0; i < 300 && !h.ctx.db.query('SELECT 1 FROM artifact_reseal_files WHERE path = ?').get(copy); i++) await Bun.sleep(50)
       expect(h.ctx.db.query('SELECT 1 FROM artifact_reseal_files WHERE path = ?').get(copy)).toBeTruthy()
       await flushReseal(h.ctx)
-      const text = fs.readFileSync(abs(copy), 'utf8')
-      for (const sec of SECRETS) expect(text).not.toContain(sec)
-    } finally { setResealWalkChunkForTests(null) }
+      for (const sec of SECRETS) expect(fs.readFileSync(abs(copy), 'utf8')).not.toContain(sec)
+    } finally { setResealWalkChunkForTests(null); setResealWalkSyncForTests(null) }
     holdsValues(id)
+  })
+
+  test('a .TBOARD in another letter case is indexed and sealed like any .tboard', async () => {
+    const id = await board('Upper')
+    const r = await alice.call('POST', '/api/files/copy', { from: pathOf(id), to: 'shared/Upper copy.TBOARD', confirm: true })
+    const to = (r.path ?? r.entry?.path ?? 'shared/Upper copy.TBOARD') as string
+    expect(h.ctx.db.query('SELECT 1 FROM artifact_reseal_files WHERE path = ?').get(to)).toBeTruthy()
+    await flushReseal(h.ctx)
+    for (const sec of SECRETS) expect(fs.readFileSync(abs(to), 'utf8')).not.toContain(sec)
+  })
+
+  test('a .tboard put on the disk without the app is found by the start\'s walk of the team folder', async () => {
+    const id = await board('On disk')
+    fs.copyFileSync(abs(pathOf(id)), abs('shared/finder.tboard'))
+    expect(h.ctx.db.query('SELECT 1 FROM artifact_reseal_files WHERE path = ?').get('shared/finder.tboard')).toBeNull()
+    await indexTboards(h.ctx, '')
+    markReseal(h.ctx, '')
+    await flushReseal(h.ctx)
+    for (const sec of SECRETS) expect(fs.readFileSync(abs('shared/finder.tboard'), 'utf8')).not.toContain(sec)
+  })
+
+  test('timing: a save seals its file and newest version only, however long its history', async () => {
+    const id = await board('Long history')
+    const p = pathOf(id)
+    const v1 = h.ctx.db.query('SELECT storage_path FROM file_versions WHERE path = ? ORDER BY version LIMIT 1').get(p) as { storage_path: string }
+    // 200 more kept versions (copies of v1's bytes, each with its row)
+    for (let i = 0; i < 200; i++) {
+      const sp = `${v1.storage_path}-copy${i}`
+      fs.copyFileSync(abs(v1.storage_path), abs(sp))
+      const bytes = fs.readFileSync(abs(sp))
+      h.ctx.db.query("INSERT INTO file_versions (id, path, version, sha256, size, author_id, kind, storage_path) VALUES (?,?,?,?,?,?,'edit',?)").run(`fv-long-${i}`, p, 100 + i, sha(bytes), bytes.length, ids.alice, sp)
+    }
+    await flushReseal(h.ctx)
+    const o = openDoc(h.ctx, tc(ids.alice), id)
+    const before = resealReads(h.ctx)
+    const t0 = performance.now()
+    const e = await runArtifactDoc(h.ctx, { action: 'edit', id, base: o.latest, patch: [{ op: 'set', path: '/tiles/2/slots/title', value: 'Saved again' }] } as never, tc(ids.alice))
+    expect(e.isError).toBeFalsy()
+    await flushReseal(h.ctx)
+    const ms = performance.now() - t0
+    const read = resealReads(h.ctx) - before
+    console.log(`reseal timing: a save with 202 kept versions read ${read} blobs in ${Math.round(ms)} ms (save included)`)
+    expect(read).toBeLessThanOrEqual(3)
+    // a change of its readers still seals all of them
+    const all0 = resealReads(h.ctx)
+    expect((await put(alice, p, { add: [user(ids.bob)] })).status).toBe(200)
+    await flushReseal(h.ctx)
+    expect(resealReads(h.ctx) - all0).toBeGreaterThan(200)
+    for (const b of rawBytes(p)) for (const sec of SECRETS) expect(b).not.toContain(sec)
+  })
+
+  test('a folder run seals the files a hook named at once and yields for the rest (its budget)', async () => {
+    const dir = `users/${ids.alice}/Budget`
+    fs.mkdirSync(abs(dir), { recursive: true })
+    const a = await board('Budget a', { to: dir })
+    const b = await board('Budget b', { to: dir })
+    setResealBudgetForTests(0)
+    try {
+      // the folder (no file of its own): nothing at once, all after yields
+      h.ctx.db.query('DELETE FROM artifact_reseal_dirty').run()
+      expect((await put(alice, pathOf(a), { add: [user(ids.carl)] })).status).toBe(200)
+      await flushReseal(h.ctx)
+      markReseal(h.ctx, dir)
+      const r0 = resealReads(h.ctx)
+      const run = kickReseal(h.ctx)
+      const atOnce = resealReads(h.ctx) - r0
+      await run
+      expect(atOnce).toBe(0)
+      expect(resealReads(h.ctx) - r0).toBeGreaterThan(0)
+      // a file a hook named itself: at once, before the call returns
+      grantQuietly(b, ids.bob)
+      h.ctx.db.query('DELETE FROM artifact_reseal_dirty').run()
+      markReseal(h.ctx, pathOf(b))
+      const run2 = kickReseal(h.ctx)
+      for (const x of rawBytes(pathOf(b))) for (const sec of SECRETS) expect(x).not.toContain(sec)
+      await run2
+    } finally { setResealBudgetForTests(null) }
+  })
+
+  test('a skipped file\'s tries are kept in the database (a restart keeps counting)', async () => {
+    const id = await board('Persisted tries')
+    const shares = fileSharesOf(h.ctx)
+    const orig = shares.pinCheck
+    shares.pinCheck = () => { throw new Error('boom') }
+    try {
+      markReseal(h.ctx, pathOf(id))
+      await kickReseal(h.ctx)
+      expect(h.ctx.db.query('SELECT n FROM artifact_reseal_tries WHERE path = ?').get(pathOf(id))).toEqual({ n: 1 })
+    } finally { shares.pinCheck = orig }
+    await flushReseal(h.ctx)
+    expect(h.ctx.db.query('SELECT 1 FROM artifact_reseal_tries WHERE path = ?').get(pathOf(id))).toBeNull()
   })
 
   test('every trigger of migration 380 is there; a project\'s folder moved notes its paths', () => {
@@ -606,7 +717,7 @@ describe('the run itself', () => {
     expect(fs.readFileSync(abs(pathOf(id)), 'utf8')).not.toContain(CANARY)
   })
 
-  test('timing: a whole-team run does its first part fast, and a walk of 4,800 files never blocks for long', async () => {
+  test('timing: a whole-team run does its first part fast, never blocks for long, and a walk of 4,800 files neither', async () => {
     for (let f = 0; f < 60; f++) {
       fs.mkdirSync(abs(`shared/bench/f${f}/g`), { recursive: true })
       for (let i = 0; i < 80; i++) fs.writeFileSync(abs(`shared/bench/f${f}/g/${i}.txt`), 'x')
@@ -629,6 +740,8 @@ describe('the run itself', () => {
       // (logged for the record: the walk's whole time and the synchronous part of a whole-team run)
       console.log(`reseal timing: walk ${Math.round(walkMs)} ms over ${r.entries} entries, longest block ${Math.round(gap)} ms; whole-team run before its first yield ${Math.round(syncMs)} ms`)
       expect(syncMs).toBeLessThan(100)
+      // and the whole run (a dashboard with 202 kept versions among the files) is sealed in slices: no long block
+      expect(gap).toBeLessThan(300)
     } finally { clearInterval(tick) }
   })
 
