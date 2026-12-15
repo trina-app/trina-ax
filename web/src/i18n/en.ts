@@ -1124,6 +1124,7 @@ export const en: Record<MessageKey, string> = {
   "steps.terminalElsewhere": "Ran on a computer through the desktop app. Its output is shown there.",
   "steps.terminalElsewhereBy": "Ran on {name}'s computer. Its output is shown in the app there.",
   "chat.folder.tip": "This chat's folder: {name}",
+  "chat.folder.link": "Link folder",
   "chat.folder.tipNone": "This chat has no folder yet",
   "chat.folder.runningCount": "{n, plural, one {# program running} other {# programs running}}",
   "chat.folder.attention": "Something needs you",

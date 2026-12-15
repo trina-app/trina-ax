@@ -1124,6 +1124,7 @@ export const ko = {
   "steps.terminalElsewhere": "데스크톱 앱이 있는 컴퓨터에서 실행됐어요. 결과는 그 앱에서 볼 수 있어요.",
   "steps.terminalElsewhereBy": "{name}님의 컴퓨터에서 실행됐어요. 결과는 그 컴퓨터의 앱에서 볼 수 있어요.",
   "chat.folder.tip": "이 채팅의 폴더: {name}",
+  "chat.folder.link": "폴더 연결",
   "chat.folder.tipNone": "이 채팅에는 아직 폴더가 없어요",
   "chat.folder.runningCount": "실행 중인 프로그램 {n}개",
   "chat.folder.attention": "확인할 것이 있어요",

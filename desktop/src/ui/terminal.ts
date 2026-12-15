@@ -316,8 +316,9 @@ function panel(p: FolderPanelView): HTMLElement {
   if (!p.all || p.project !== null) {
     if (p.chosen && p.folder) out.push(h('div', { class: 'rc-path', 'data-testid': 'term-folder' }, p.folder))
     else if (p.missing) out.push(h('div', { class: 'rc-risk', 'data-testid': 'term-folder-missing' }, icon('warn', 'rc-risk-icon'), h('span', {}, tr('panel.missing'))))
-    // no folder yet: one plain line on what linking does (the owner, 12-09: the panel said only "No folder yet"); a
-    // project chat's folder syncs with the project's team folder, a chat of its own with the chat's own folder
+    // no folder yet: one plain line on what linking does (the owner, 12-09: the panel said only "No folder yet"): the AI
+    // works across the computer now (20261215-chat-any-folder.md); a linked folder keeps the work in one place and is
+    // shared with the project's members or the chat's people
     if (p.project !== null && !p.chosen && !p.missing) out.push(h('div', { class: 'rc-sub', 'data-testid': 'term-folder-what' }, tr(p.chatFolder ? 'panel.whatChat' : 'panel.whatProject')))
     if (p.project !== null) {
       out.push(h('div', { class: 'rc-actions rc-actions-start' },
@@ -326,7 +327,9 @@ function panel(p: FolderPanelView): HTMLElement {
     }
   }
   if (p.linkAsk) out.push(linkQuestion(p.linkAsk))
-  if (p.sync) out.push(syncBlock(p))
+  // while the first link's question waits, it alone says what happens next: the sync's "syncs from the next run" line
+  // beside it read as already decided (QA 12-15)
+  if (p.sync && !(p.linkAsk && p.sync.state === 'waiting')) out.push(syncBlock(p))
   if (p.github) out.push(githubBlock(p))
   // Running shows only when the AI left programs running (the owner, 12-09: an empty "Nothing is running" in a chat with
   // no folder read as noise); the app menu's view, which is only about them, keeps its empty line

@@ -1124,6 +1124,7 @@ export const id: Record<MessageKey, string> = {
   "steps.terminalElsewhere": "Dijalankan di komputer lewat aplikasi desktop. Hasilnya tampil di sana.",
   "steps.terminalElsewhereBy": "Dijalankan di komputer {name}. Hasilnya tampil di aplikasi di sana.",
   "chat.folder.tip": "Folder chat ini: {name}",
+  "chat.folder.link": "Tautkan folder",
   "chat.folder.tipNone": "Chat ini belum punya folder",
   "chat.folder.runningCount": "{n} program berjalan",
   "chat.folder.attention": "Ada yang perlu Anda periksa",

@@ -58,6 +58,8 @@ test('first send asked in the folder panel; team changes received; pulled code a
     await expect(term.getByTestId('term-link-ask')).toContainText('1')
     await expect(term.getByTestId('term-link-ask')).not.toContainText('projects/')
     await expect(term.getByTestId('term-link-team')).toHaveCount(0)
+    // the question alone says what comes next: no "syncs from the next run" line beside it (QA 12-15)
+    await expect(term.getByTestId('term-sync')).toHaveCount(0)
     await term.getByTestId('term-link-yes').click()
     await expect.poll(async () => (await fake('/test/sync-state')).files['index.html']).toBe('<h1>Demo</h1>\n')
     await expect(term.getByTestId('term-link-ask')).toHaveCount(0)

@@ -1105,6 +1105,7 @@ export const zh: Record<MessageKey, string> = {
   "steps.terminalElsewhere": "已在装有桌面应用的电脑上运行，结果可在该应用中查看。",
   "steps.terminalElsewhereBy": "已在{name}的电脑上运行，结果可在那台电脑的应用中查看。",
   "chat.folder.tip": "此聊天的文件夹：{name}",
+  "chat.folder.link": "关联文件夹",
   "chat.folder.tipNone": "此聊天还没有文件夹",
   "chat.folder.runningCount": "{n, plural, one {# 个程序} other {# 个程序}}正在运行",
   "chat.folder.attention": "有需要你处理的事项",
