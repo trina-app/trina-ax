@@ -259,7 +259,9 @@ export const PHONE_CHECK_CLOSE_REASONS = [
   'texts_off',
   /** this number's country is not on the allow list, or Google refused the number */
   'cant_text',
-  /** a limit was reached (ours or Google's): try later */
+  /** a limit was reached (ours or Google's): try later. The control plane's own limit says when
+   * (PHONE_CHECK_RETRY_MAX_SEC): a page that knows sends `closed` `rate_limited` with `retryAfterSec` first, then the
+   * plain `closed` `rate_limited` for a team page whose contract has no such field (it rejects the first, `exactly`). */
   'rate_limited',
   /** the ticket expired, was used already, or failed its checks: the team page starts again with a new ticket */
   'bad_ticket',
@@ -278,8 +280,11 @@ export type PhoneCheckMessage =
   | { type: typeof PHONE_CHECK_MESSAGE; v: 1; event: 'ready' }
   | { type: typeof PHONE_CHECK_MESSAGE; v: 1; event: 'ticket'; ticket: string }
   | { type: typeof PHONE_CHECK_MESSAGE; v: 1; event: 'done'; nonce: string }
-  | { type: typeof PHONE_CHECK_MESSAGE; v: 1; event: 'closed'; nonce: string | null; reason: PhoneCheckCloseReason }
+  | { type: typeof PHONE_CHECK_MESSAGE; v: 1; event: 'closed'; nonce: string | null; reason: PhoneCheckCloseReason; retryAfterSec?: number }
   | { type: typeof PHONE_CHECK_MESSAGE; v: 1; event: 'height'; px: number }
+
+/** the most `retryAfterSec` a `closed` `rate_limited` may carry: a day (the control plane's caps reset each UTC day) */
+export const PHONE_CHECK_RETRY_MAX_SEC = 86_400
 
 const NONCE = /^[A-Za-z0-9_-]{22,64}$/
 const SID = /^[A-Za-z0-9_-]{16,128}$/
@@ -352,8 +357,16 @@ export function parsePhoneCheckMessage(raw: unknown): PhoneCheckMessage | null {
     case 'ready': return exactly(o, ['type', 'v', 'event']) ? { ...m, event: 'ready' } : null
     case 'ticket': return exactly(o, ['type', 'v', 'event', 'ticket']) && splitPhoneCheckTicket(o.ticket) ? { ...m, event: 'ticket', ticket: o.ticket as string } : null
     case 'done': return exactly(o, ['type', 'v', 'event', 'nonce']) && str(NONCE)(o.nonce) ? { ...m, event: 'done', nonce: o.nonce } : null
-    case 'closed': return exactly(o, ['type', 'v', 'event', 'nonce', 'reason']) && (o.nonce === null || str(NONCE)(o.nonce)) && oneOf(PHONE_CHECK_CLOSE_REASONS)(o.reason)
-      ? { ...m, event: 'closed', nonce: o.nonce as string | null, reason: o.reason } : null
+    case 'closed': {
+      // `retryAfterSec`: optional, only with `rate_limited`, whole seconds from 1 to a day
+      const retry = 'retryAfterSec' in o
+      if (!exactly(o, retry ? ['type', 'v', 'event', 'nonce', 'reason', 'retryAfterSec'] : ['type', 'v', 'event', 'nonce', 'reason'])) return null
+      if (!(o.nonce === null || str(NONCE)(o.nonce)) || !oneOf(PHONE_CHECK_CLOSE_REASONS)(o.reason)) return null
+      if (!retry) return { ...m, event: 'closed', nonce: o.nonce as string | null, reason: o.reason }
+      const sec = o.retryAfterSec
+      if (o.reason !== 'rate_limited' || typeof sec !== 'number' || !Number.isInteger(sec) || sec < 1 || sec > PHONE_CHECK_RETRY_MAX_SEC) return null
+      return { ...m, event: 'closed', nonce: o.nonce as string | null, reason: o.reason, retryAfterSec: sec }
+    }
     case 'height': return exactly(o, ['type', 'v', 'event', 'px']) && typeof o.px === 'number' && Number.isInteger(o.px) && o.px > 0 && o.px <= 4000 ? { ...m, event: 'height', px: o.px } : null
     default: return null
   }
