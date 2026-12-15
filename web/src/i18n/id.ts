@@ -2565,7 +2565,7 @@ export const id: Record<MessageKey, string> = {
   "settings.chrome.allByEvery": "Mengikuti \"Jangan tanya soal situs di profil mana pun\" di atas.",
   "settings.chrome.allOffByTeam": "Tim Anda tidak mengizinkan \"Izinkan semua situs\".",
   "settings.chrome.history": "Cari riwayat penjelajahan",
-  "settings.chrome.historyDesc": "Saat Anda minta, AI mencari halaman yang pernah Anda buka di profil ini. Pertama kali, browser akan bertanya sekali.",
+  "settings.chrome.historyDesc": "Saat Anda minta, AI mencari halaman yang pernah Anda buka. Cukup izinkan sekali untuk semua profil Anda. Jika dimatikan, AI tidak mencari di profil ini dan akan bertanya lagi lain kali.",
   "settings.chrome.usesBoth": "AI memakai browser-browser ini dan browser di aplikasi ini, dan memilih satu untuk tiap langkah. Untuk memilih, sebutkan di chat (\"di Chrome kerja saya\", \"di browser aplikasi\").",
   "settings.chrome.connectedTitle": "Browser yang terhubung",
   "settings.chrome.onlyCount": "{n} situs",

@@ -647,6 +647,8 @@ export class TurnExec {
   /** search_browser_history in this answer (chat/browser-history.ts): the profiles where the person said no (not asked
    * again in this answer), and the addresses it found (a "remember this page" for one of them goes to the memory card) */
   readonly historyDenied = new Set<string>()
+  /** a window that asks about history search opened in this answer: no other one (chrome/history.ts `window`) */
+  readonly historyWindow = { shown: false }
   readonly historyPages = new Set<string>()
   /** the person stopped this answer in their Chrome (the popup's Stop, the task's window or the debugging bar closed):
    * every further tool call of the answer is refused and the AI asks what to do next (chat/tools.ts CHROME_STOPPED) */
