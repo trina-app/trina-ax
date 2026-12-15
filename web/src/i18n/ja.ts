@@ -439,7 +439,7 @@ export const ja: Record<MessageKey, string> = {
   "stepUp.title": "本人確認",
   "stepUp.why": "チーム設定の変更に必要です。",
   "stepUp.back": "アプリに戻る",
-  "stepUp.google": "Googleで確認",
+  "stepUp.google": "Googleで続ける",
   "stepUp.googleHint": "新しいウィンドウでGoogleが開き、サインインを求められます。Googleアカウントで2段階認証プロセスを使っている場合に確認されます。",
   "stepUp.googleWaiting": "Googleのウィンドウで手続きを終えてください。この画面は自動で進みます。",
   "stepUp.googleNotCounted": "確認できませんでした。Googleアカウントで2段階認証プロセスを使っている場合にのみ確認されます。Googleアカウントで有効にするか、別の方法をお使いください。",

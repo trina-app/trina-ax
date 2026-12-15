@@ -443,7 +443,7 @@ export const ko = {
   "stepUp.title": "본인 확인",
   "stepUp.why": "팀 설정을 바꾸려면 필요해요.",
   "stepUp.back": "앱으로 돌아가기",
-  "stepUp.google": "Google로 확인",
+  "stepUp.google": "Google로 계속하기",
   "stepUp.googleHint": "새 창에서 Google이 열리고 로그인을 요청해요. Google 계정에 2단계 인증이 켜져 있어야 확인돼요.",
   "stepUp.googleWaiting": "Google 창에서 마무리해 주세요. 이 화면은 알아서 넘어가요.",
   "stepUp.googleNotCounted": "확인되지 않았어요. Google 계정에 2단계 인증이 켜져 있을 때만 확인돼요. Google 계정에서 켜거나 다른 방법을 써 주세요.",

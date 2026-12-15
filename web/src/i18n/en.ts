@@ -443,7 +443,7 @@ export const en: Record<MessageKey, string> = {
   "stepUp.title": "Confirm it's you",
   "stepUp.why": "Needed to change team settings.",
   "stepUp.back": "Back to the app",
-  "stepUp.google": "Confirm with Google",
+  "stepUp.google": "Continue with Google",
   "stepUp.googleHint": "Google opens in a new window and asks you to sign in. It counts when your Google account uses 2-Step Verification.",
   "stepUp.googleWaiting": "Finish in the Google window. This page goes on by itself.",
   "stepUp.googleNotCounted": "That didn't count. Google confirms it only when your Google account uses 2-Step Verification: turn it on in your Google account, or use another way.",

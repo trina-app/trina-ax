@@ -129,6 +129,9 @@ input[type='radio'] {
   border-radius: 16px;
   box-shadow: var(--shadow);
   padding: 24px;
+  /* Korean wraps between words, never inside one ("알 / 면"), as the web app (index.css :lang(ko) body) */
+  word-break: keep-all;
+  overflow-wrap: break-word;
   /* the web app's body text (text-sm 15/22): descriptions, fields, buttons */
   font-size: 15px;
   line-height: 22px;
@@ -698,6 +701,38 @@ button.inline {
 .create .choices {
   display: flex;
   flex-direction: column;
+}
+/* the sign-in has no line under its title: the Google button keeps the title's 16px step */
+.create h1 + .choices {
+  margin-top: 16px;
+}
+/* "Continue with Google": Google's own button (https://developers.google.com/identity/branding-guidelines), as the web
+   app's GoogleButton: the colour mark, 10px to the text, white with a #747775 edge and #1F1F1F text; dark, #131314 with
+   a #8E918F edge and #E3E3E3 text; the app's button height and radius. The selectors are the card buttons' own (above)
+   plus .google, so they win over that padding and hover fill. */
+.card :is(.actions, .field, .row, .choices) > button.google:not(.primary):not(.ghost):not(.inline) {
+  gap: 10px;
+  padding: 0 12px;
+  background: #ffffff;
+  border-color: #747775;
+  color: #1f1f1f;
+  font-weight: 500;
+}
+.card :is(.actions, .field, .row, .choices) > button.google:not(.primary):not(.ghost):not(.inline):not(:disabled):hover {
+  background: #f8f9fa;
+}
+.card :is(.actions, .field, .row, .choices) > button.google:not(.primary):not(.ghost):not(.inline) svg {
+  flex-shrink: 0;
+}
+@media (prefers-color-scheme: dark) {
+  .card :is(.actions, .field, .row, .choices) > button.google:not(.primary):not(.ghost):not(.inline) {
+    background: #131314;
+    border-color: #8e918f;
+    color: #e3e3e3;
+  }
+  .card :is(.actions, .field, .row, .choices) > button.google:not(.primary):not(.ghost):not(.inline):not(:disabled):hover {
+    background: #1f1f21;
+  }
 }
 .create input[type='text'] {
   width: 100%;

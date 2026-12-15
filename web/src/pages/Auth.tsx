@@ -1,7 +1,7 @@
 // Sign-in, first-run setup (/setup#token=… or /setup?token=), invite acceptance (/invite/:token), the team invite link
 // (/join#t=…) and the forced password change.
 import clsx from 'clsx'
-import { Eye, EyeOff, Loader2 } from 'lucide-react'
+import { Loader2 } from 'lucide-react'
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { APP_DOWNLOADS, PRODUCT } from '@mycel/shared'
@@ -31,7 +31,7 @@ import { copyInTap } from '../lib/copy-in-tap'
 import { APP_LINKS } from '@mycel/shared/app-links'
 import { SourceCodeLink } from '../components/SourceCodeLink'
 import { openStepUp } from '../components/stepup/StepUpDialog'
-import { Button, buttonClass, Field, IconButton, inputCls, TextAction } from '../components/ui'
+import { Button, buttonClass, Field, inputCls, TextAction } from '../components/ui'
 import { LanguageSelect } from '../components/LanguageSelect'
 import { isSignInPath } from '@mycel/shared/team-link'
 import { teamAddressHost } from '../lib/team-address'
@@ -44,6 +44,7 @@ import { FreeRoamStart } from '../components/demo/FreeRoam'
 import { freeRoamSignInLocales } from '../lib/freeRoam'
 import { useDemo, useFreeRoam } from '../store/demo'
 import { GoogleButton } from '../components/GoogleButton'
+import { PasswordField, usePasswordReveal } from '../components/PasswordField'
 
 /** The password rule's minimum (server: server/src/auth/passwords.ts, the same 8 everywhere). */
 export const PASSWORD_MIN = 8
@@ -273,36 +274,7 @@ function useSubmit() {
   return { busy, error, failure: shown && 'e' in shown ? shown.e : null, run, setError: (key: MessageKey) => setShown({ key }), setFailure: (e: unknown) => setShown({ e }) }
 }
 
-/**
- * Typing a new password once (invite, team link, setup) or twice (password change): the eye button shows what was
- * typed and Caps Lock is named, which catches a typo better than typing blind twice. `caps` goes on the password
- * inputs' onKeyDown and onKeyUp; the row goes under the last password field.
- */
-export function usePasswordReveal() {
-  const [show, setShow] = useState(false)
-  const [capsOn, setCapsOn] = useState(false)
-  const caps = (e: React.KeyboardEvent) => setCapsOn(e.getModifierState?.('CapsLock') ?? false)
-  return { show, capsOn, caps, toggle: () => setShow((v) => !v) }
-}
-
-/** A password field with its eye button inside, at the field's right edge (before, the button had a row of its own
- * under the field, which pushed a phone's button under the keyboard: QA TC-272). `reveal` is shared by the fields of
- * one form, so one tap shows both of a password change; `eye` is false on the second of them (one button is enough). */
-export function PasswordField({ label, hint, error, reveal, eyeTestId, eye = true, ...props }: Omit<React.InputHTMLAttributes<HTMLInputElement>, 'type' | 'className'> & { label: string; hint?: string; error?: string | null; reveal: ReturnType<typeof usePasswordReveal>; eyeTestId?: string; eye?: boolean; 'data-testid': string }) {
-  const t = useT()
-  const { show, caps, toggle } = reveal
-  const name = show ? t('auth.hidePassword') : t('auth.showPassword')
-  const button = eye ? (
-    <IconButton label={name} aria-pressed={show} onClick={toggle} className="mr-0.5 max-md:mr-0" data-testid={eyeTestId}>
-      {show ? <EyeOff size={16} /> : <Eye size={16} />}
-    </IconButton>
-  ) : undefined
-  return (
-    <Field label={label} hint={hint} error={error} aside={button}>
-      <input {...props} className={clsx(inputCls, eye && 'pr-11')} type={show ? 'text' : 'password'} onKeyDown={caps} onKeyUp={caps} autoCapitalize="none" />
-    </Field>
-  )
-}
+export { PasswordField, usePasswordReveal } from '../components/PasswordField'
 
 /** The Caps Lock note under the last password field (empty while it is off); with `hint`, on the field's hint line
  * instead: the input names `hint.id` in aria-describedby, and the text is left empty while the field shows an error
@@ -1451,6 +1423,7 @@ export function ResetPassword() {
   const navigate = useNavigate()
   const [info, setInfo] = useState<PasswordResetInfo | null | 'missing'>(null)
   const [form, setForm] = useState({ password: '', password2: '' })
+  const reveal = usePasswordReveal()
   const { busy, error, run, setError, setFailure } = useSubmit()
   useEffect(() => {
     let live = true
@@ -1495,12 +1468,10 @@ export function ResetPassword() {
     <AuthFrame title={t('reset.title')} sub={t('reset.sub', { name: info.name ?? '', username: info.username ?? '', date: info.expiresAt ? formatUntil(info.expiresAt, locale) : '' })}>
       <form onSubmit={submit} noValidate className="space-y-3">
         <input type="text" name="username" value={info.username ?? ''} autoComplete="username" readOnly hidden />
-        <Field label={t('auth.password')} hint={t('auth.passwordRule')} error={errorOf('password')}>
-          <input className={inputCls} name="password" type="password" value={form.password} onChange={set('password')} required autoComplete="new-password" data-testid="reset-password" />
-        </Field>
-        <Field label={t('auth.passwordAgain')} error={errorOf('password2')}>
-          <input className={inputCls} name="password2" type="password" value={form.password2} onChange={set('password2')} required autoComplete="new-password" data-testid="reset-password2" />
-        </Field>
+        <PasswordField label={t('auth.password')} hint={t('auth.passwordRule')} error={errorOf('password')} reveal={reveal} eyeTestId="reset-password-show" name="password" value={form.password} onChange={set('password')} required autoComplete="new-password" data-testid="reset-password" />
+        {/* the one eye button above shows both fields */}
+        <PasswordField label={t('auth.passwordAgain')} error={errorOf('password2')} reveal={reveal} eye={false} name="password2" value={form.password2} onChange={set('password2')} required autoComplete="new-password" data-testid="reset-password2" />
+        <CapsLockNote reveal={reveal} />
         {error && (
           <p role="alert" className="text-sm text-danger">
             {error}
@@ -1532,6 +1503,8 @@ export function ChangePasswordForm({ onDone, forced }: { onDone: () => void; for
   const [form, setForm] = useState({ current: '', next: '', next2: '' })
   // typing blind twice: let the person see what they typed, and say when Caps Lock is on
   const reveal = usePasswordReveal()
+  // the current (or temporary) password has its own eye: showing it is a separate choice from the new one
+  const currentReveal = usePasswordReveal()
   const { busy, error, failure, run, setError } = useSubmit()
   // an owner's or admin's password change needs this sign-in to have confirmed it's them (routes/auth.ts passwordStepUp):
   // said in the password's own words, with "Confirm it's you" right here; once confirmed the change is sent again
@@ -1578,9 +1551,7 @@ export function ChangePasswordForm({ onDone, forced }: { onDone: () => void; for
       {/* lets a password manager file the new password under the right account */}
       {me && <input type="text" name="username" value={me.user.username} autoComplete="username" readOnly hidden />}
       {!withoutCurrent && !firstPassword && (
-        <Field label={forced ? t('auth.temporaryPassword') : t('auth.currentPassword')} error={errorOf('current')}>
-          <input className={inputCls} name="current" type="password" value={form.current} onChange={set('current')} required autoComplete="current-password" data-testid="password-current" />
-        </Field>
+        <PasswordField label={forced ? t('auth.temporaryPassword') : t('auth.currentPassword')} error={errorOf('current')} reveal={currentReveal} eyeTestId="password-current-show" name="current" value={form.current} onChange={set('current')} required autoComplete="current-password" data-testid="password-current" />
       )}
       <PasswordField label={t('auth.newPassword')} hint={t('auth.passwordRule')} error={errorOf('next')} reveal={reveal} eyeTestId="password-show" name="next" value={form.next} onChange={set('next')} required autoComplete="new-password" autoFocus={withoutCurrent} data-testid="password-new" />
       {/* the one eye button above shows both fields */}

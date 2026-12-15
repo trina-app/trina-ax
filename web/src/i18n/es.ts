@@ -439,7 +439,7 @@ export const es: Record<MessageKey, string> = {
   "stepUp.title": "Confirme que es usted",
   "stepUp.why": "Hace falta para cambiar la configuración del equipo.",
   "stepUp.back": "Volver a la app",
-  "stepUp.google": "Confirmar con Google",
+  "stepUp.google": "Continuar con Google",
   "stepUp.googleHint": "Google se abre en una ventana nueva y le pide iniciar sesión. Cuenta si su cuenta de Google usa la verificación en dos pasos.",
   "stepUp.googleWaiting": "Termine en la ventana de Google. Esta página sigue sola.",
   "stepUp.googleNotCounted": "No se pudo confirmar. Google solo lo confirma si su cuenta de Google usa la verificación en dos pasos: actívela en su cuenta de Google o use otra forma.",
