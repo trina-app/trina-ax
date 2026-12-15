@@ -18,7 +18,9 @@
   home folder too, and from a folder that holds a secret place (it opens no file). A walk that starts in a secret place,
   above the home folder or outside it still asks. A walk that reads what it finds (`grep -r`, `rg`) keeps the secret scan
   of 20261210-free-reads-like-claude-code (it never runs with no click from the home folder itself). rg lists only with
-  `--files` as a real flag: not the value of `-e`/`--regexp` nor after `--` (review of #1514). Windows: PowerShell's
+  `--files` as a real flag (not the value of `-e`/`--regexp`, not after `--`) and only listing flags beside it (globs,
+  types, depth, hidden, `-u`, null, sorting): a search-mode flag (`--json`, `-l`, `-c`, `-e`, …) makes rg read again,
+  so it asks (review of #1514). Windows: PowerShell's
   `-Recurse` was never a free read and stays asked.
 - **Rule, what still asks:** everything else as before: writes, deletes, installs and network on the run card, Always
   allow (in the home folder: exact lines only, never a ` *` rule), Auto mode with its floors (its `no-folder` floor

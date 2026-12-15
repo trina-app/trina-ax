@@ -278,7 +278,14 @@ describe('final security review of #1345 (scratchpad/atk)', () => {
     // `--files` as a pattern (`-e --files`) or after `--` is not a listing: rg reads the files (review of #1514)
     for (const c of ['rg --hidden -e --files -e key ~', 'rg -uuu -e --files -e key ~', 'rg -e --files -e SECRET ~', 'rg -- --files ~', 'rg -e --files -e key ~/treesoop', 'rg --regexp --files -e key ~/treesoop'])
       expect([c, d(c).kind]).toEqual([c, 'ask'])
-    expect(free('rg --files -g "*.md" ~/treesoop')).toBe(true)
+    // a search-mode flag beside --files switches rg back to reading (the last mode wins): asked (re-review of #1514)
+    for (const c of ['rg --files --hidden --json -e . ~', 'rg --files --json -e . ~', "rg --files --hidden -l -e '^key=AKIAS' ~", 'rg --files -c -e . ~',
+      'rg --files --count -e . ~', 'rg --files --count-matches -e . ~', 'rg --files --files-with-matches -e . ~', 'rg --files --files-without-match -e . ~',
+      'rg --files -lc -e . ~', 'rg --files -ul -e . ~', 'rg --files --json ~/treesoop', 'rg --files -l ~/treesoop', 'rg --files --json=x ~/treesoop'])
+      expect([c, d(c).kind]).toEqual([c, 'ask'])
+    // listings stay free: globs, types, depth, hidden, -uu, null, sorting
+    for (const c of ['rg --files -g "*.md" ~/treesoop', 'rg --files ~', 'rg --hidden --files -uu ~', 'rg --files -g "*.md" --max-depth=3 ~', 'rg --files -tmd ~/treesoop', 'rg --files -0 --sort=path ~/treesoop'])
+      expect([c, free(c)]).toEqual([c, true])
   })
   test('a rule never covers a part that names a secret; the home folder gets exact rules only', () => {
     expect(d('cat *', { folder: home })).toEqual({ kind: 'ask', offer: [], why: 'unshowable' })

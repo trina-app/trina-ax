@@ -1604,24 +1604,37 @@ function readsWhatItFinds(w: readonly Word[]): boolean {
   return (grep && w.slice(1).some((x) => /^-[a-zA-Z]*[rR]/.test(x.value) || /^--(recursive|dereference-recursive)$/.test(x.value))) || (cmd === 'rg' && !rgListsFiles(w))
 }
 
-/** rg's long options that take the next word as their value when written without `=` */
-const RG_VALUED_LONG = /^--(regexp|file|glob|iglob|type|type-not|type-add|type-clear|max-count|max-depth|max-columns|max-filesize|context|after-context|before-context|threads|sort|sortr|replace|colors|color|encoding|engine|pre|pre-glob|path-separator|ignore-file|field-context-separator|field-match-separator|context-separator|dfa-size-limit|regex-size-limit|hostname-bin|hyperlink-format)$/
-/** Does `rg` list file names only: `--files` as a real flag, before `--` and never the value of a valued flag
- * (`rg -e --files -e key ~` searches for the pattern `--files`: review of #1514) */
+/** what may stand beside `rg --files` and keep it a listing (a search-mode flag after it, such as --json, -l, -c or
+ * -e, switches rg back to reading files: the last mode wins). Short ones, the valued short ones (a glob, a type, a
+ * depth), and the long ones (with their values after `=`, or the valued ones taking the next word) */
+const RG_LIST_SHORT = 'u0'
+const RG_LIST_SHORT_VALUED = 'gtTd'
+const RG_LIST_LONG = /^--(files|hidden|no-hidden|no-ignore|no-ignore-vcs|no-ignore-parent|no-ignore-dot|no-ignore-global|no-ignore-exclude|no-ignore-files|unrestricted|null|one-file-system|no-messages|no-config|(glob|iglob|type|type-not|max-depth|sort|sortr)=.*)$/
+const RG_LIST_LONG_VALUED = /^--(glob|iglob|type|type-not|max-depth|sort|sortr)$/
+/** Does `rg` list file names only: `--files` as a real flag (before `--`, never a valued flag's value), and nothing but
+ * the flags above beside it (review of #1514: `rg -e --files -e key ~` and `rg --files --json -e . ~` read files) */
 function rgListsFiles(w: readonly Word[]): boolean {
-  const valued = FREE_FLAGS.rg!.valued ?? ''
+  let files = false
   for (let k = 1; k < w.length; k++) {
     const v = w[k]!.value
-    if (v === '--') return false
-    if (v === '--files') return true
-    if (v.startsWith('--')) { if (!v.includes('=') && RG_VALUED_LONG.test(v)) k++; continue }
-    if (v.startsWith('-') && v.length > 1) {
-      // a short cluster: the first valued letter takes the rest of the word, or the next word when nothing is left
-      const at = [...v.slice(1)].findIndex((ch) => valued.includes(ch))
-      if (at >= 0 && v.slice(at + 2) === '') k++
+    if (v === '--') break
+    if (!v.startsWith('-') || v === '-') continue
+    if (v.startsWith('--')) {
+      if (!RG_LIST_LONG.test(v)) return false
+      if (v === '--files') files = true
+      else if (RG_LIST_LONG_VALUED.test(v)) k++
+      continue
+    }
+    // a short cluster (`-uu`, `-0`, `-g*.md`, `-g` then its glob): every letter allowed; a valued one takes the rest
+    // of the word, or the next word when nothing is left
+    const letters = v.slice(1)
+    for (let i = 0; i < letters.length; i++) {
+      const ch = letters[i]!
+      if (RG_LIST_SHORT_VALUED.includes(ch)) { if (i === letters.length - 1) k++; break }
+      if (!RG_LIST_SHORT.includes(ch)) return false
     }
   }
-  return false
+  return files
 }
 
 /** A walk that reads what it finds (`grep -r`, `rg` but `rg --files`): every secret file under each start left out
