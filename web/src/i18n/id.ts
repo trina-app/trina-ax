@@ -528,6 +528,7 @@ export const id: Record<MessageKey, string> = {
   "sms.checking": "Memeriksa…",
   "sms.frameTitle": "Pemeriksaan lewat pesan teks",
   "sms.tooManyLater": "Terlalu banyak pemeriksaan lewat pesan teks untuk saat ini. Coba lagi nanti, atau gunakan cara lain.",
+  "sms.botCheck": "Pemeriksaan keamanan otomatis Google menahan pesan teksnya. Coba lagi beberapa menit lagi, atau gunakan cara lain.",
   "sms.countryNeeded": "Pilih negara Anda dulu.",
   "sms.country": "Negara atau wilayah",
   "sms.countryPick": "Pilih negara",

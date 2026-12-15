@@ -524,6 +524,7 @@ export const es: Record<MessageKey, string> = {
   "sms.checking": "Comprobando…",
   "sms.frameTitle": "Comprobación por mensaje de texto",
   "sms.tooManyLater": "Demasiadas comprobaciones por mensaje de texto por ahora. Vuelva a intentarlo más tarde o use otra forma.",
+  "sms.botCheck": "La comprobación de seguridad automática de Google detuvo el mensaje de texto. Vuelva a intentarlo en unos minutos o use otra forma.",
   "sms.countryNeeded": "Elija primero su país.",
   "sms.country": "País o región",
   "sms.countryPick": "Elija un país",
