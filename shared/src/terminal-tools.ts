@@ -60,10 +60,10 @@ export const TERMINAL_TOOLS: Record<TerminalToolName, TerminalToolSpec> = {
   terminal_run: {
     input: TerminalRunInput,
     description:
-      "Run ONE command line on the user's own computer through their desktop app, in this chat's folder. The user sees it as a step " +
+      "Run ONE command line on the user's own computer through their desktop app, in this chat's folder (the home folder when none is linked). The user sees it as a step " +
       'in the chat and approves it there first, unless a rule they made with "Always allow" covers it or Auto mode is on, which run it ' +
       'without asking. A line that only reads (ls, cat, grep, rg, find, git log and the like, also with &&, ;, pipes or a for loop) runs at ' +
-      'once anywhere in the user\'s home folder, with no folder chosen; secret places (keys, passwords, browser data, .env files) ask, and a ' +
+      'once anywhere in the user\'s home folder (to find a file, search the likely folders first, e.g. find ~/Desktop ~/Documents ~/Downloads -name …, before the whole home folder, and prune app data such as ~/Library or AppData); secret places (keys, passwords, browser data, .env files) ask, and a ' +
       'recursive search (grep -r, rg) of a folder that holds such files runs at once only when it leaves them out (grep --exclude=.env*, rg -g \'!.env*\'; ' +
       'put a pattern with ! in single quotes). ' +
       'Give a short plain `description`. Nothing can be typed into it later: use non-interactive flags (--yes, -y), never sudo without -n, ' +
@@ -79,10 +79,10 @@ export const TERMINAL_TOOLS: Record<TerminalToolName, TerminalToolSpec> = {
     input: TerminalFilesInput,
     wire: TerminalFilesCall,
     description:
-      "Copy files between the team and this chat's folder on the user's computer (the folder terminal_run works in). Give exactly one of: " +
+      "Copy files between the team and this chat's folder on the user's computer (the folder terminal_run works in: the home folder when none is linked). Give exactly one of: " +
       '`in`, team files (or chat:files/<name>) copied into that folder, never over a file that is there (a taken name gets " (2)"); or `out`, files ' +
       'of that folder (paths relative to it) saved into the team where this chat saves files (in a shared chat, where everyone in it sees ' +
-      'them). The user approves every copy on their own computer. Hidden files, node_modules and .git are refused. At most 20 files, 100 MB a file. ' +
+      'them). The user approves every copy on their own computer. Hidden files, node_modules, .git and secret places are refused. At most 20 files, 100 MB a file. ' +
       'Returns the copied names, or the saved team paths for out: link them in your answer.',
   },
 }

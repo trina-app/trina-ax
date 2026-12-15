@@ -410,11 +410,6 @@ const terminal = new TerminalHost({
   chip: (c) => win?.sendChip(c),
   // another chat's project and title, through the team page's own session (the folder that chat's run starts in)
   projectOf: async (chatId) => (win ? win.chatInfo(chatId) : { project: null, title: null, named: false }),
-  pickFolder: async (title, at) => {
-    if (!win) return null
-    const r = await dialog.showOpenDialog(win.win, { title, message: title, buttonLabel: t(locale(), 'term.pickButton'), defaultPath: at, properties: ['openDirectory', 'createDirectory'] })
-    return !r.canceled && r.filePaths[0] ? r.filePaths[0] : null
-  },
   // the folder sync's received deletes: the system trash (a test run keeps them in the app's own trash folder)
   trash: async (abs) => {
     if (dev && process.env.MYCEL_DESKTOP_TEST_NO_TRASH === '1') return false
@@ -423,7 +418,7 @@ const terminal = new TerminalHost({
   },
   syncWords: () => {
     const L = locale()
-    return { teamCopy: t(L, 'sync.teamCopy'), yourCopy: t(L, 'sync.yourCopy'), beforeLinking: (name: string) => t(L, 'sync.beforeLinking', { name }), newFolder: t(L, 'term.newFolderName') }
+    return { teamCopy: t(L, 'sync.teamCopy'), yourCopy: t(L, 'sync.yourCopy'), beforeLinking: (name: string) => t(L, 'sync.beforeLinking', { name }) }
   },
   ...(dev && process.env.MYCEL_DESKTOP_TEST_SYNC_STABLE_MS ? { syncStableMs: Number(process.env.MYCEL_DESKTOP_TEST_SYNC_STABLE_MS) } : {}),
   // GitHub mode's Connect GitHub (Settings › Connectors › GitHub of the team shown) and GitHub's own page to let the app
@@ -672,14 +667,6 @@ function registerIpc() {
   // the person's answer to the AI's run, on the run card only
   ipcMain.on('ui:term-answer', (e, id: unknown, yes: unknown, shown: unknown, always?: unknown) => fromTerm(e) && typeof id === 'string' && terminal.answer(id, yes === true, shown, always))
   ipcMain.on('ui:term-escape', (e, id: unknown, shown: unknown) => fromTerm(e) && typeof id === 'string' && terminal.dismiss(id, shown))
-  // the folder question: a folder it offered, the system's picker, or a new folder under ~/Trina
-  ipcMain.on('ui:term-folder-choice', (e, id: unknown, shown: unknown, choice: unknown) => fromTerm(e) && typeof id === 'string' && terminal.answerFolder(id, shown, choice))
-  ipcMain.on('ui:term-folder-pick', (e, id: unknown, shown: unknown) => {
-    if (!fromTerm(e) || typeof id !== 'string' || folderPicking) return
-    folderPicking = true
-    void terminal.pickForFolder(id, shown, t(locale(), 'term.pickAny')).finally(() => { folderPicking = false })
-  })
-  ipcMain.on('ui:term-folder-new', (e, id: unknown, shown: unknown) => fromTerm(e) && typeof id === 'string' && terminal.newForFolder(id, shown))
   // the run card's "자동 모드로 바꾸기" (매번 묻기): the app's own mode sheet in front of the card
   ipcMain.on('ui:term-auto-mode', (e, id: unknown, shown: unknown) => fromTerm(e) && typeof id === 'string' && void terminal.autoFromCard(id, shown))
   // the card's page asks for its height (its content); the panel closes (Escape, its ✕)

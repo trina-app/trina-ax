@@ -4,7 +4,7 @@
 //   - the run card, just above the composer, while the AI asks: what it does in the app's own words (never the AI's),
 //     where (the folder's name; "your home folder"), the exact line in one mono row, one seal-coloured line for a risky
 //     line, the AI's note muted, Details with the whole line and the rule Always allow adds, and the buttons in Claude
-//     Code's order: Don't run · Always allow (when offered) · Run. Or the folder question first, or a copy / sync /
+//     Code's order: Don't run · Always allow (when offered) · Run. Or a copy / sync /
 //     GitHub question in the same form.
 //   - the folder panel, under the chat's folder chip or from the app menu: the chat's folder (change, unlink), the
 //     folder sync's line and its few buttons, the first link's question, GitHub mode's line, and the programs the AI
@@ -282,32 +282,6 @@ function queuedLabel(): HTMLElement | null {
   return n ? h('span', { class: 'rc-queued', 'data-testid': 'term-ask-queued' }, tr('run.more', { n: String(n) })) : null
 }
 
-/** the folder question: which folder first (recent and matching folders, the picker, a new folder) */
-function folderCard(q: RunQuestion): HTMLElement {
-  buttons.length = 0
-  const rows = (q.choices ?? []).map((c) => {
-    const b = h('button', { type: 'button', class: 'rc-choice', 'data-testid': 'term-folder-choice', 'data-choice': c.id }, icon('folder', 'rc-choice-icon'), h('span', { class: 'rc-choice-name' }, c.name), h('span', { class: 'rc-choice-path', title: c.path }, middle(c.path, 44))) as HTMLButtonElement
-    b.addEventListener('click', () => can(b) && ui.term.folderChoice(askId, askShown, c.id))
-    buttons.push(b)
-    return b
-  })
-  const pick = btn(tr('folder.pick'), 'term-folder-pick', (b) => can(b) && ui.term.folderPick(askId, askShown), { iconName: 'pick' })
-  const make = btn(tr('folder.new'), 'term-folder-new', (b) => can(b) && ui.term.folderNew(askId, askShown), { iconName: 'plus', title: tr('folder.newNote', { name: q.newName || q.name || 'Trina' }) })
-  // the first focus is Cancel (review M2): an Enter meant for something else never picks a folder
-  const cancel = btn(tr('folder.cancel'), 'term-ask-deny', (b) => can(b) && ui.term.answer(askId, false, askShown), { first: true })
-  return h('section', { class: 'rc-card', role: 'alertdialog', 'aria-labelledby': 'rc-title', 'data-testid': 'term-ask', 'data-kind': 'folder' },
-    h('div', { class: 'rc-head' },
-      icon('folder', 'rc-head-icon'),
-      h('div', { class: 'rc-titles' },
-        h('div', { class: 'rc-title', id: 'rc-title', 'data-testid': 'term-ask-title' }, tr('folder.ask')),
-        h('div', { class: 'rc-where', ...(q.overlap ? { 'data-testid': 'term-folder-overlap' } : {}) }, q.overlap ? tr('sync.offOverlap') : q.missing ? tr('folder.missing', { name: q.missing }) : q.once ? tr('folder.onceNote') : tr('folder.note'),
-          q.otherChat ? ` · ${q.otherChatTitle ? tr('run.otherChat', { chat: serverText(q.otherChatTitle) }) : tr('run.otherChatAny')}` : '')),
-      queuedLabel()),
-    rows.length ? h('div', { class: 'rc-choices', role: 'group', 'aria-label': tr('folder.ask') }, ...rows) : null,
-    h('div', { class: 'rc-foot rc-foot-split' }, h('div', { class: 'rc-actions rc-actions-start' }, pick, make), h('div', { class: 'rc-actions' }, cancel)),
-  )
-}
-
 /** GitHub mode's questions (main/terminal.ts useGitHub, resetGitHub), on the same card */
 function githubCard(q: RunQuestion): HTMLElement {
   buttons.length = 0
@@ -513,7 +487,7 @@ function render() {
     askId = q.id
     askShown = q.command
     askOffer = [...q.offer]
-    const card = q.kind === 'folder' ? folderCard(q) : q.kind === 'sync-github' ? githubCard(q) : q.kind === 'auto-mode' ? autoCard(q) : runCard(q)
+    const card = q.kind === 'sync-github' ? githubCard(q) : q.kind === 'auto-mode' ? autoCard(q) : runCard(q)
     root.replaceChildren(card)
     if (changed) lockAsk(card)
     else if (locked) { card.dataset.locked = 'true'; for (const b of buttons) b.disabled = true }
