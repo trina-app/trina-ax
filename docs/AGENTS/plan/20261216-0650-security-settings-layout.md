@@ -58,4 +58,4 @@ pictures at 1440, 1040, 1000 and 390 px in light and dark, Korean and Spanish, w
 
 ## Result
 
-Built as above.
+Built as above. PR: https://github.com/trina-app/trina-ax/pull/1526
