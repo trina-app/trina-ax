@@ -74,8 +74,9 @@ revised draft always shows, folding no longer depends on which event comes first
 the text, and the AI asks first only where no send card comes (the connection's line says so). The decision file has the
 final rules.
 
-Real Claude Code on a made-up mail service (no real mail), with the final description: 3 simple questions and 5 drafts, no
-call refused, no filler, every card and every draft shown. Codex with the final description is not verified: this Mac's
+Real Claude Code on a made-up mail service (no real mail), with the final description: 5 simple questions and 5 drafts, no
+call refused, no filler, every card and every draft shown. Where a send card does come and the person said "ask me first",
+2 of 4 runs still asked before it, both when the person left the wording of the reply to the AI. Codex with the final description is not verified: this Mac's
 Codex login was at its usage limit. With the first version's description it left `content` out of most first calls.
 
 Looked at in the web app at 390 px: To, Cc, Subject, body and signature keep their lines above the card, nothing overflows.

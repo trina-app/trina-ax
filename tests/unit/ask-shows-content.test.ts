@@ -38,7 +38,7 @@ describe('the argument', () => {
     expect(AskUserInput.safeParse({ question: 'Send it?', content: 'x'.repeat(ASK_CONTENT_MAX + 1) }).success).toBe(false)
   })
   test('a send is not asked twice: the description leaves it to the tool\'s own card, for no one service', () => {
-    expect(B_TOOL_DESCRIPTIONS.ask_user).toContain('A tool that sends or changes something asks on its own card: call it, even when told "ask me first"; ask here only where "Connected services" says no card comes.')
+    expect(B_TOOL_DESCRIPTIONS.ask_user).toContain('A tool that sends or changes something asks on its own card: call it, even when told "ask me first"; ask here only where your instructions say no card comes.')
     expect(B_TOOL_DESCRIPTIONS.ask_user + AskUserInput.shape.content.description).not.toMatch(/gmail|outlook|초안/i)
   })
   test('the description names content early, "" first; says when a question comes back skipped; fits the API engine', () => {
