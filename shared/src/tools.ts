@@ -479,7 +479,7 @@ export const ASK_CONTENT_MAX = 20_000
 export const AskUserInput = z.strictObject({
   content: z.string({ error: 'Missing: give the whole text the question is about (the user cannot see your thinking or tool results), or "" when the question and its options say everything by themselves.' })
     .max(ASK_CONTENT_MAX, `At most ${ASK_CONTENT_MAX} characters: save a longer text as a file, then ask with its link and a summary as content.`)
-    .describe('What the question is about, in full: the draft, plan, message or list they decide on, word for word, with all they need to decide (for something to send: to whom, the subject, the text). The server writes it into your answer above the card, where everyone who sees the answer sees it, so do not write it there yourself too. They never see your thinking or tool results. "" only when the question and its options say everything by themselves ("Friday or Monday?").'),
+    .describe('"" when the question and its options say everything by themselves ("Friday or Monday?"): never an introduction or the question again. Otherwise what they decide on, in full: the draft, plan, message or list, word for word, with all they need to decide (for something to send: to whom, the subject, the text). The server writes it into your answer above the card, where everyone who sees the answer sees it, so do not write it there yourself too. They never see your thinking or tool results.'),
   question: z.string().min(1).max(2000).optional().describe('One question alone (with options, multiple and allowText beside it); with questions, an optional short line above them.'),
   options: z.array(AskOption).max(20).optional(),
   multiple: z.boolean().optional(),

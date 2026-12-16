@@ -402,6 +402,7 @@ export function toolContent(out: string, links: string[]): string {
 export const apiToolsOf = (list: readonly { name: string; description: string; inputSchema: unknown }[]): ApiTool[] =>
   list.map((t) => ({ type: 'function', function: { name: t.name, description: t.description.slice(0, 1024), parameters: t.inputSchema } }))
 
+const ASK_TOOL = 'ask_user'
 /**
  * Run one turn: system prompt + the message, the turn's tools offered as functions, tool calls answered through `rpc`
  * (the MCP handler), until the model answers without tools (or maxSteps rounds, the team's limit in a chat turn: then a 'limit' event). Events go to `emit`
@@ -471,10 +472,12 @@ export async function runApiAgent(o: { conf: ApiEngineConf; systemPrompt: string
   const failed = new FailedSteps()
   // the last non-empty text of a round that called tools: the answer when the last round wrote none
   let lastText = ''
+  let shownBefore = false
   /** the answer's text out, in one piece: empty links as their label, team links no tool gave as plain text */
   const show = (raw: string): string => {
     const text = guard.clean(dropEmptyLinks(raw))
-    if (text) o.emit({ type: 'text', delta: text })
+    // (text of an earlier round is in view, above a question: this is a paragraph of its own)
+    if (text) { o.emit({ type: 'text', delta: shownBefore ? `\n\n${text.replace(/^\s+/, '')}` : text }); shownBefore = true }
     return text
   }
   /** the answer ends: its text, then the server's own line about a failed step when the text does not say so */
@@ -528,6 +531,9 @@ export async function runApiAgent(o: { conf: ApiEngineConf; systemPrompt: string
     if (!r) { showCut(); return }
     if (!r.calls.length) { finish(r.text); o.emit({ type: 'done' }); return }
     if (r.text.trim()) lastText = r.text
+    // a question to the person in this round: what the model wrote with it is what they decide on, so it is in view
+    // before the card opens, not held back (docs/decisions/20261216-ask-shows-content.md)
+    if (r.text.trim() && !o.signal.aborted && r.calls.some((c) => c.name === ASK_TOOL)) { show(r.text); lastText = '' }
     // stopped while this round answered (Stop, or the budget its usage used up): its tool calls are not run
     if (o.signal.aborted) return
     messages.push({ role: 'assistant', content: r.text || null, tool_calls: r.calls.map((c) => ({ id: c.id, type: 'function', function: { name: c.name, arguments: c.args || '{}' } })) })
@@ -538,6 +544,8 @@ export async function runApiAgent(o: { conf: ApiEngineConf; systemPrompt: string
     for (const c of r.calls) {
       let args: unknown = {}
       try { args = c.args ? JSON.parse(c.args) : {} } catch { args = null }
+      // what a question is about goes into the answer: its links are checked like the answer's own
+      if (c.name === ASK_TOOL && args && typeof (args as { content?: unknown }).content === 'string') args = { ...args, content: guard.clean(dropEmptyLinks((args as { content: string }).content)) }
       // load_tools: answered here, not a step the person sees (engine/api-tools-defer.ts)
       if (c.name === LOAD_TOOLS && onDemand) {
         const res = loadTools(args, all, loaded)

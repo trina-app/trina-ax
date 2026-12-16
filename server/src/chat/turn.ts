@@ -23,6 +23,7 @@ import { BROWSER_NOTICE, browserWarnSeen, keepBrowserWarnSeen, type NoticeKey, t
 import { isConfidentialChat } from '../safe-ops/confidential'
 import { approvalsFor, approved, clearApprovals, noteApproval } from './card-approvals'
 import { stampOutputOf } from '../tools/stamp-pdf'
+import { alreadyShown, askContentText } from './ask-content'
 import type { AutoKind, CardAlwaysKind } from '@mycel/shared/api'
 import { finalAnswerLead, includesPiece, languageSwitchNote, leadScript, NarrationHold, narrationScript, onlyNotes, quoteLanguageNote, type AnswerScript } from './narration'
 import { safeOpsEnabled } from "../safe-ops/runner"
@@ -1027,6 +1028,8 @@ export class TurnExec {
   private lead: { script: AnswerScript | null; said: string } = { script: null, said: '' }
   /** when the turn left the queue: how long its answer ran (ChatRuntime.longAnswerMs) */
   private readonly startedAt = performance.now()
+  /** this answer's one refusal of a question without `content` was given (chat/tools.ts): the next one opens its card */
+  askContentRefused = false
   /** finish() runs: the cards it closes send nothing on their own (the turn's end sends the chat once) */
   private finishing = false
 
@@ -3008,8 +3011,7 @@ export class TurnExec {
         // a status line in another script before the call is dropped here (chat/narration.ts); the main AI's calls only
         // a sub-agent's call leaves the main AI's piece undecided (only the redactor's end goes out)
         if (e.parentId) this.emitText(this.answerText.flush())
-        // (a piece copied into the call's arguments is content: a message it posts, a file it writes)
-        else if (!this.endPiece(e.name, e.input)) { this.emitText(this.answerText.push(this.fileLinks.push(this.narration.toolStart(deliveredArgs(e.name, e.input, this.narration.held))))); this.flushText() }
+        else this.decidePiece(e.name, e.input)
         this.attemptHadOutput = true
         this.attemptCalledTool = true
         this.producedOutput = true
@@ -3275,7 +3277,6 @@ export class TurnExec {
       if (!t.trim()) return
       t = '\n\n' + t.replace(/^\s+/, '')
     }
-    this.contentEnd = null
     if (this.interimDropped && !this.writtenText) { t = t.replace(/^\s+/, ''); if (!t) return }
     if (this.pieceStart === null && t) this.pieceStart = this.writtenText.length
     this.emitText(this.answerText.push(this.fileLinks.push(this.narration.push(t))))
@@ -3291,26 +3292,37 @@ export class TurnExec {
     if (this.connectAt && this.connectAt.text > this.leadStart) this.connectAt.text = this.leadStart
     return true
   }
-  /** where the text showAskContent wrote ends, while nothing was written after it */
+  /** where the text a question is about ends in the answer (showAskContent) */
   private contentEnd: number | null = null
-  /** What the AI's question is about (ask_user `content`) goes into the answer before its card opens, unless the answer
-   * shows it already (its text, or an interim piece at its place; compared by letters and digits, so a quote or bold
-   * around it does not count). It is content, never a piece a later call folds away (endPiece) or narration to hold.
-   * docs/decisions/20261216-ask-shows-content.md */
-  showAskContent(content: string) {
-    // (a scheduled run raises no card: nobody is asked, the AI goes on by itself)
-    if (!content.trim() || this.spec.clientKind === 'schedule' || this.stopReason) return
+  /** What the AI's question is about (ask_user `content`) goes into the answer before its card opens, unless it is
+   * already the last thing in view (chat/ask-content.ts alreadyShown: an earlier version further up does not count). It is
+   * content, never a piece a later call folds away (endPiece) or narration to hold. In a scheduled run too: no card opens
+   * there, and the result then holds the draft. docs/decisions/20261216-ask-shows-content.md */
+  showAskContent(input: { content: string }) {
+    if (this.stopReason) return
+    // the words before this call are decided here and now, as the engine's own event of the call does: the call can reach
+    // the server before that event does, and then finds nothing left to decide
+    this.decidePiece('ask_user', input)
+    if (!input.content.trim()) return
     this.flushText()
-    const letters = (s: string) => s.replace(/[^\p{L}\p{N}]+/gu, '')
-    const own = letters(content)
-    const shown = [this.content, ...this.steps.flatMap((st) => (st.interim && !st.parentId ? [st.detail ?? ''] : []))]
-    if (own && shown.some((s) => letters(s).includes(own))) { this.pieceStart = null; return }
+    const led = this.leadEnd !== null && this.leadEnd === this.content.length
+    const text = led ? this.content.slice(0, this.leadStart) : this.content
+    const step = this.steps.findLast((st) => st.interim && !st.parentId)
+    const inStep = !!step && !text.slice(step.textAt ?? 0).trim()
+    if (alreadyShown(inStep ? step.detail ?? '' : text, input.content)) { if (!inStep && !led) this.contentEnd = this.content.length; return }
     this.takeLead()
     const sep = !this.content.trim() || this.content.endsWith('\n\n') ? '' : this.content.endsWith('\n') ? '\n' : '\n\n'
-    this.emitText(this.answerText.push(this.fileLinks.push(sep + content.trim())))
+    this.emitText(this.answerText.push(this.fileLinks.push(sep + askContentText(input.content))))
     this.flushText()
-    this.pieceStart = null
     this.contentEnd = this.content.length
+  }
+  /** The main AI calls a tool: what it wrote right before is an interim piece (endPiece), a status line that goes, or
+   * text of the answer that goes out now. */
+  private decidePiece(name: string, input: unknown) {
+    // (a piece copied into the call's arguments is content: a message it posts, a file it writes)
+    if (this.endPiece(name, input)) return
+    this.emitText(this.answerText.push(this.fileLinks.push(this.narration.toolStart(deliveredArgs(name, input, this.narration.held)))))
+    this.flushText()
   }
   /** A call of the main AI ends the current text piece: it is interim narration, taken out of the answer (streamed and
    * saved: the apps get a reset) and kept as a step's detail under the thinking label; the last one is the fallback
@@ -3423,6 +3435,7 @@ export class TurnExec {
   /** Discard the answer text from `at` on (streamed and saved), the part still held back included. */
   private discardTextFrom(at: number) {
     if (this.pieceStart !== null && this.pieceStart >= at) this.pieceStart = null
+    if (this.contentEnd !== null && this.contentEnd > at) this.contentEnd = null
     // a card placed in the cut text sits where the text now ends (review)
     for (const st of this.steps) if (st.textAt !== undefined && st.textAt > at) st.textAt = at
     this.answerText.clear()

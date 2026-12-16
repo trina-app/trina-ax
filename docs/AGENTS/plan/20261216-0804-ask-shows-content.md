@@ -69,12 +69,13 @@ that raise a question. A try with the real Claude Code engine on made-up data.
 
 ## Result
 
-Built as planned. Real engines on a made-up mail service (no real mail), Korean requests:
+Built, then changed after an independent review of the first version: one refusal per answer for a missing `content`, a
+revised draft always shows, folding no longer depends on which event comes first, line breaks hold, scheduled runs show
+the text, and the AI asks first only where no send card comes (the connection's line says so). The decision file has the
+final rules.
 
-- Claude Code: "reply to this mail" went straight to the send card, with the text on it. "Ask me first" and "plan a
-  workshop and ask me" showed the whole text above the question. A simple question showed only the question.
-- Codex: the whole text was above the question whenever it asked. On a connection that sends without asking, it sometimes
-  sent at once although the person had said to ask first. It did so before this change too (2 of 4 runs with the old
-  description); point 4's second sentence came from that, and it is rarer now, not gone.
+Real Claude Code on a made-up mail service (no real mail), with the final description: 3 simple questions and 5 drafts, no
+call refused, no filler, every card and every draft shown. Codex with the final description is not verified: this Mac's
+Codex login was at its usage limit. With the first version's description it left `content` out of most first calls.
 
-Not looked at: the answer at 390 px (it is ordinary answer text; no web code changed).
+Looked at in the web app at 390 px: To, Cc, Subject, body and signature keep their lines above the card, nothing overflows.
