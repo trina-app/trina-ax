@@ -5,7 +5,7 @@
 - Status: done (PR into dev)
 - Where: desktop/src/main (main.ts, chrome-local.ts), tests. Why: `MYCEL_DESKTOP_USER_DATA` moves only the app's own data
   folder, so a test copy changed the tester's real AI app settings.
-- Version impact: none (the installed app does not change; only test copies and development runs)
+- Version impact: patch (a fix in desktop code; the installed app behaves as before)
 
 ## Goal
 
