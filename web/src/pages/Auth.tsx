@@ -1550,12 +1550,15 @@ export function ChangePasswordForm({ onDone, forced }: { onDone: () => void; for
     <form ref={submitRef} onSubmit={submit} noValidate className="space-y-3">
       {/* lets a password manager file the new password under the right account */}
       {me && <input type="text" name="username" value={me.user.username} autoComplete="username" readOnly hidden />}
+      {/* in Settings on a computer: a setting's text field width (SettingRow's `divided` control, 288px), not the column's */}
+      <div className={clsx('space-y-3', !forced && 'md:w-72')}>
       {!withoutCurrent && !firstPassword && (
         <PasswordField label={forced ? t('auth.temporaryPassword') : t('auth.currentPassword')} error={errorOf('current')} reveal={currentReveal} eyeTestId="password-current-show" name="current" value={form.current} onChange={set('current')} required autoComplete="current-password" data-testid="password-current" />
       )}
       <PasswordField label={t('auth.newPassword')} hint={t('auth.passwordRule')} error={errorOf('next')} reveal={reveal} eyeTestId="password-show" name="next" value={form.next} onChange={set('next')} required autoComplete="new-password" autoFocus={withoutCurrent} data-testid="password-new" />
       {/* the one eye button above shows both fields */}
       <PasswordField label={t('auth.passwordAgain')} error={errorOf('next2')} reveal={reveal} eye={false} name="next2" value={form.next2} onChange={set('next2')} required autoComplete="new-password" data-testid="password-new2" />
+      </div>
       <CapsLockNote reveal={reveal} />
       {firstPassword && <ReauthInput r={google} autoFocus={false} />}
       {/* the forced change is a sign-in style page: its button stays above a phone's keyboard; in Settings it is a plain row,

@@ -62,28 +62,24 @@ test('signing in asks nothing; Admin shows the first-time setup, then the codes 
   await expect(page.getByTestId('step-up-setup-use-sms')).toHaveAttribute('aria-disabled', 'true')
   await expect(page.getByTestId('step-up-setup-use-sms-desc')).toHaveText(/./)
   await page.getByTestId('step-up-card-app').click()
-  // the steps, all named, the first one current; the lead line only over the card
   await expect(page.getByTestId('step-up-sub')).toHaveCount(0)
-  await expect(page.getByTestId('step-up-setup-app-steps').locator('li')).toHaveText([t['stepUp.setup.step1'], t['stepUp.setup.step2'], t['stepUp.setup.step3']])
-  await expect(page.getByTestId('step-up-setup-app-steps').locator('li').first()).toHaveAttribute('aria-current', 'step')
-  // 1. get an app: both store links on a computer, as words
-  await expect(page.getByTestId('step-up-setup-app-appStore')).toHaveText(new RegExp(t['stepUp.setup.appStore']))
-  await expect(page.getByTestId('step-up-setup-app-googlePlay')).toHaveText(new RegExp(t['stepUp.setup.googlePlay']))
-  // 2. the password again (trust on first use), then the QR code and the key
-  await page.getByTestId('step-up-setup-app-have-app').click()
+  // 1. get an app on the phone: no store links on a computer, which would open the store on the computer
+  await expect(page.getByTestId('step-up-setup-app')).toContainText(t['stepUp.setup.getApp'])
+  await expect(page.getByTestId('step-up-setup-app').getByRole('link')).toHaveCount(0)
+  await expect(page.getByTestId('step-up-setup-back')).toBeVisible()
+  // 2. the password again (trust on first use), then the QR code and the code field on one screen; the key on request
+  await page.getByTestId('step-up-setup-app-next').click()
   await page.getByTestId('reauth-password').fill(OWNER.password)
   await page.getByTestId('reauth-confirm').click()
+  await expect(page.getByTestId('mfa-code')).toBeVisible()
+  await expect(page.getByTestId('mfa-secret')).toHaveCount(0)
+  await page.getByTestId('step-up-setup-app-copy-key').click()
   await expect(page.getByTestId('mfa-secret')).toBeVisible()
-  await expect(page.getByTestId('step-up-setup-app-steps')).toHaveAttribute('data-at', '1')
-  // "Previous step" back to the app, then on again
+  // "Previous step" back to the app, then on again to the same key, without the password
   await page.getByTestId('step-up-setup-app-prev').click()
-  await expect(page.getByTestId('step-up-setup-app-steps')).toHaveAttribute('data-at', '0')
-  await page.getByTestId('step-up-setup-app-have-app').click()
+  await expect(page.getByTestId('step-up-setup-app')).toHaveAttribute('data-step', 'app')
   await page.getByTestId('step-up-setup-app-next').click()
-  await expect(page.getByTestId('step-up-setup-app-steps')).toHaveAttribute('data-at', '2')
-  await page.getByTestId('step-up-setup-app-prev').click()
   await expect(page.getByTestId('mfa-secret')).toBeVisible()
-  await page.getByTestId('step-up-setup-app-next').click()
   // 3. a 5-digit code is answered here, in words, without asking the server
   await page.getByTestId('mfa-code').fill('12345')
   await page.getByTestId('mfa-submit').click()
@@ -224,4 +220,35 @@ test('#44: the sign-in card says which team address this is', async ({ page }) =
   await reset(page, { teamLocale: 'en', usersFollowTeam: true })
   await page.goto('/login')
   await expect(page.getByTestId('login-team-host')).toContainText('127.0.0.1')
+})
+
+test('Settings › Security on a computer: the password fields at a setting\'s width, every button of the two-step rows on one right edge, a dialog\'s buttons in its footer', async ({ page }) => {
+  await reset(page, { teamLocale: 'en', usersFollowTeam: true })
+  await meWithStepUp(page, () => stepUp({ verified: true, methods: { totp: false, google: false, passkey: true }, recoveryLeft: 10 }))
+  const passkey = { synced: false, here: true, suspect: false, createdAt: '2026-12-01T00:00:00.000Z', lastUsedAt: null }
+  await page.route(/\/api\/me\/mfa\/passkeys$/, (r) => r.fulfill({ json: { items: [{ ...passkey, id: 'p1', name: 'Chrome on macOS' }, { ...passkey, id: 'p2', name: 'A very long name of a security key kept in the drawer of the meeting room on the third floor' }] } }))
+  let wrong = 0
+  await page.route(/\/api\/me\/mfa\/enrol$/, (r) => r.fulfill({ json: { secret: 'JBSWY3DPEHPK3PXP', otpauthUrl: 'otpauth://totp/x?secret=JBSWY3DPEHPK3PXP' } }))
+  await page.route(/\/api\/me\/mfa\/enrol\/confirm$/, (r) => { wrong++; return r.fulfill({ status: 400, json: { error: { code: 'validation', message: 'The code is wrong.' } } }) })
+  await signIn(page)
+  await page.goto('/settings/security')
+  for (const id of ['password-current', 'password-new', 'password-new2']) await expect(page.getByTestId(id)).toHaveCSS('width', '288px')
+  await expect(page.getByTestId('two-step-passkey-remove')).toHaveCount(2)
+  const right = async (l: ReturnType<typeof page.getByTestId>) => { const b = (await l.boundingBox())!; return Math.round(b.x + b.width) }
+  const edge = await right(page.getByTestId('two-step-add'))
+  expect(await right(page.getByTestId('two-step-passkey-remove').first())).toBe(edge)
+  expect(await right(page.getByTestId('two-step-passkey-remove').last())).toBe(edge)
+  expect(await right(page.getByTestId('two-step-renew'))).toBe(edge)
+  // the footer's button is outside the form: Enter and a press both send the code
+  await page.getByTestId('two-step-add').click()
+  const footer = page.getByTestId('modal-footer')
+  await footer.getByTestId('two-step-setup-next').click()
+  await page.getByTestId('mfa-code').fill('123456')
+  await page.getByTestId('mfa-code').press('Enter')
+  await expect(page.getByTestId('mfa-error')).toHaveText('The code is wrong.')
+  await footer.getByTestId('mfa-submit').click()
+  await expect.poll(() => wrong).toBe(2)
+  await footer.getByTestId('two-step-setup-prev').click()
+  await footer.getByTestId('flow-cancel').click()
+  await expect(page.getByRole('dialog', { name: t['mfa.enrolTitle'] })).toHaveCount(0)
 })

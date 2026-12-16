@@ -362,7 +362,9 @@ export function useFocusTrap(ref: React.RefObject<HTMLElement | null>, open: boo
 /** The footer of the Modal around it, set by what is inside (a step of a dialog whose buttons change with it): its
  * buttons go to the Modal's footer row, which stays in sight under the scrolling body (the sheet's bottom padding and
  * the phone's safe area kept), the same row as Modal's `footer`. Outside a Modal: drawn where it is. */
-const ModalFooterSlot = createContext<{ slot: HTMLElement | null; use: (on: boolean) => void } | null>(null)
+const ModalFooterSlot = createContext<{ slot: HTMLElement | null; use: (on: boolean) => void; close: () => void } | null>(null)
+/** Closes the Modal around it; null outside one. */
+export const useModalClose = (): (() => void) | null => useContext(ModalFooterSlot)?.close ?? null
 export function ModalFooter({ children }: { children: ReactNode }) {
   const ctx = useContext(ModalFooterSlot)
   const use = ctx?.use
@@ -402,7 +404,9 @@ export function Modal({ open, onClose, title, children, width: widthIn = 480, si
   const [slot, setSlot] = useState<HTMLElement | null>(null)
   const [inner, setInner] = useState(0)
   const use = useCallback((on: boolean) => setInner((n) => n + (on ? 1 : -1)), [])
-  const slotCtx = useMemo(() => ({ slot, use }), [slot, use])
+  const closeRef = useRef(onClose)
+  closeRef.current = onClose
+  const slotCtx = useMemo(() => ({ slot, use, close: () => closeRef.current() }), [slot, use])
   const hasFooter = !!footer || inner > 0
   if (!open) return null
   return (

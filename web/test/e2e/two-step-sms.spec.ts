@@ -325,7 +325,7 @@ test('first-time setup: a number the hosting service will not text brings the ca
   await expect(page.getByTestId('step-up-setup-use-sms')).not.toHaveAttribute('aria-disabled', 'true')
   await expect(page.getByTestId('step-up-setup-use-app')).toHaveCount(0)
   await page.getByTestId('step-up-card-app').click()
-  await expect(page.getByTestId('step-up-setup-app-steps')).toBeVisible()
+  await expect(page.getByTestId('step-up-setup-app')).toBeVisible()
 })
 
 test('the step-up by text: the limit says when it lifts (retryAfterSec); an older page without it gets the short line', async ({ page }) => {

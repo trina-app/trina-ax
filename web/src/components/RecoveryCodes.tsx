@@ -14,6 +14,7 @@ import { useLocale, useT } from '../i18n'
 import { useMe } from '../store/session'
 import { Button, useCopy } from './ui'
 import { CheckRow } from './stepup/SharedComputer'
+import { FlowActions } from './stepup/FlowActions'
 
 type Kept = 'copied' | 'downloaded' | null
 
@@ -123,11 +124,11 @@ export function RecoveryCodes({ codes, onDone, doneLabel, keep, savedCheck }: { 
     if (leave()) onDone()
   }
   return (
-    <div data-testid="mfa-recovery">
-      <ul className="mb-3 grid grid-cols-2 gap-2 font-mono text-sm" aria-label={t('mfa.recoveryListLabel')} data-testid="mfa-recovery-codes">
-        {codes.map((c) => <li key={c} className="select-all rounded-md border border-line px-2 py-1.5 text-center tabular-nums">{c}</li>)}
+    <div className="space-y-3" data-testid="mfa-recovery">
+      <ul className="grid grid-cols-2 gap-x-2 gap-y-1.5 rounded-lg bg-subtle px-2 py-3 font-mono text-sm" aria-label={t('mfa.recoveryListLabel')} data-testid="mfa-recovery-codes">
+        {codes.map((c) => <li key={c} className="text-center tabular-nums select-all">{c}</li>)}
       </ul>
-      <div className={printable ? 'mb-1 grid grid-cols-2 gap-2 sm:grid-cols-3' : 'mb-1 grid grid-cols-2 gap-2'}>
+      <div className={printable ? 'grid grid-cols-2 gap-2 sm:grid-cols-3' : 'grid grid-cols-2 gap-2'}>
         <Button type="button" variant="secondary" onClick={() => void onCopy()} data-testid="mfa-recovery-copy">
           {copied ? <Check size={15} className="text-ok" aria-hidden /> : <Copy size={15} aria-hidden />}
           {t(copied ? 'common.copied' : 'mfa.recoveryCopy')}
@@ -143,16 +144,19 @@ export function RecoveryCodes({ codes, onDone, doneLabel, keep, savedCheck }: { 
           </Button>
         )}
       </div>
-      <p className="mb-4 min-h-5 text-xs text-muted" role="status" data-testid="mfa-recovery-kept">
+      {/* always there (a live region), no room of its own while empty */}
+      <p className="text-xs text-muted empty:sr-only" role="status" data-testid="mfa-recovery-kept">
         {kept === 'copied' ? t('mfa.recoveryCopied') : kept === 'downloaded' ? t('mfa.recoveryDownloaded') : ''}
       </p>
       {savedCheck && (
-        <CheckRow className="mb-3" checked={saved} onChange={setSaved} testId="mfa-recovery-saved">{t('mfa.recoverySaved')}</CheckRow>
+        <CheckRow checked={saved} onChange={setSaved} testId="mfa-recovery-saved">{t('mfa.recoverySaved')}</CheckRow>
       )}
-      {!savedCheck && warned && <p role="alert" className="mb-3 rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn" data-testid="mfa-recovery-unsaved">{t('mfa.recoveryUnsavedBody')}</p>}
-      <Button type="button" variant="primary" className="w-full" onClick={done} disabled={savedCheck && !saved} data-testid="mfa-recovery-done">
-        {savedCheck ? doneLabel ?? t('mfa.continue') : warned ? t('mfa.recoveryUnsavedGo') : doneLabel ?? t('mfa.recoveryDone')}
-      </Button>
+      {!savedCheck && warned && <p role="alert" className="rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn" data-testid="mfa-recovery-unsaved">{t('mfa.recoveryUnsavedBody')}</p>}
+      <FlowActions cancel={false}>
+        <Button type="button" variant="primary" onClick={done} disabled={savedCheck && !saved} data-testid="mfa-recovery-done">
+          {savedCheck ? doneLabel ?? t('mfa.continue') : warned ? t('mfa.recoveryUnsavedGo') : doneLabel ?? t('mfa.recoveryDone')}
+        </Button>
+      </FlowActions>
     </div>
   )
 }

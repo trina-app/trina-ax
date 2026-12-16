@@ -105,14 +105,11 @@ function LostRecoveryCodes({ userId }: { userId: string }) {
   if (!lost || codes) return null
   const close = () => { unmarkCodesOnScreen(); setLost(false) }
   return (
-    <Modal open onClose={close} title={t('mfa.recoveryLostTitle')}>
-      <div className="space-y-4" data-testid="recovery-lost">
-        <p className="text-sm text-ink">{t('mfa.recoveryLostBody')}</p>
-        <div className="flex flex-wrap justify-end gap-2">
-          <Button onClick={close} data-testid="recovery-lost-saved">{t('mfa.recoveryLostSaved')}</Button>
-          <Button variant="primary" onClick={() => { close(); navigate('/settings/security') }} data-testid="recovery-lost-renew">{t('settings.twoStep.renew')}</Button>
-        </div>
-      </div>
+    <Modal open onClose={close} title={t('mfa.recoveryLostTitle')} footer={<>
+      <Button variant="ghost" onClick={close} data-testid="recovery-lost-saved">{t('mfa.recoveryLostSaved')}</Button>
+      <Button variant="primary" onClick={() => { close(); navigate('/settings/security') }} data-testid="recovery-lost-renew">{t('settings.twoStep.renew')}</Button>
+    </>}>
+      <p className="text-sm text-muted" data-testid="recovery-lost">{t('mfa.recoveryLostBody')}</p>
     </Modal>
   )
 }

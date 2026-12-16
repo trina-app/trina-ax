@@ -85,8 +85,8 @@ test('the lock shows only while it lasts', () => {
 test('store links: a phone\'s own store, both on a computer', () => {
   expect(storesFor('ios')).toEqual(['appStore'])
   expect(storesFor('android')).toEqual(['googlePlay'])
-  expect(storesFor('mac')).toEqual(['appStore', 'googlePlay'])
-  expect(storesFor('windows')).toEqual(['appStore', 'googlePlay'])
+  expect(storesFor('mac')).toEqual([])
+  expect(storesFor('windows')).toEqual([])
 })
 
 describe('a refused admin request says it in plain words', () => {
