@@ -83,7 +83,7 @@ git push origin v0.3.0-beta.1
 | 2 | build-mac-whisper | Apple 실리콘 사무실 맥의 whisper-cli(`mac-whisper.yml`, build-office와 같은 러너): 고정한 whisper.cpp를 Metal·OpenMP 없이 빌드, 말한 문장을 받아쓰는지 확인, Developer ID 서명(hardened runtime), Apple 공증(아래 "whisper-cli for the office Mac") | 맥 서명 비밀값 5개 |
 | 2→3 | build-office | 사무실 zip(macos-15, 또는 `mac_runner` 입력·레포 변수 `RELEASE_MAC_RUNNER`, self-hosted 릴리스 맥은 13장; 두 맥 프로세서 universal, `bun run build:office -- --whisper …`). build-mac-whisper를 기다려 그 whisper-cli를 `app/bin/darwin-arm64/`에 넣는다 | 없음 |
 | 2 | build-windows | prepare가 윈도우를 넣는 릴리스에만(윈도우 앱이 바뀌었을 때, 많아야 약 일주일에 한 번, 11장). 윈도우 설치 파일 + `latest.yml`(windows-2025, `desktop dist:win`, 버전은 태그 것). 음성 입력 작업기(`desktop/native/whisper`)를 빌드하려고 `scripts/ci/windows-toolchain.ps1`이 CMake·llvm-mingw를 고정 버전과 sha256으로 받는다(없으면 `dist:win`이 실패한다). 레포 변수 `WINDOWS_SIGNING_PROVIDER`가 `sslcom`이면 SSL.com eSigner(CodeSignTool)로 서명하고 `signtool verify /pa`로 확인한다(11장), 비어 있으면 서명 없이 | environment `release`의 `SSLCOM_*` 넷(빌드 단계에만) |
-| 2 | build-mac-app | 맥 앱(`mac-app.yml`, build-office와 같은 러너): dmg + 업데이트 zip + `latest-mac.yml`. Developer ID로 서명, hardened runtime, Apple 공증, staple, Gatekeeper 확인(아래 "Mac app") | 맥 서명 비밀값 5개 |
+| 2 | build-mac-app | 맥 앱(`mac-app.yml`, build-office와 같은 러너): dmg + 업데이트 zip + `latest-mac.yml`. Developer ID로 서명, hardened runtime, Apple 공증, staple, Gatekeeper 확인(아래 "Mac app") | 맥 서명 비밀값 5개 + 패스키 프로파일 |
 | 2 | build-linux-desktop | 리눅스 데스크톱 앱(ubuntu-24.04, `desktop dist:linux`, 버전은 태그 것): x64·arm64의 `.deb`와 AppImage, `latest-linux.yml`·`latest-linux-arm64.yml`. 서명 없음. office_only에서도 돈다. 실패해도 릴리스를 막지 않는다(`docs/decisions/20261119-linux-desktop-app.md`) | 없음 |
 | 3 | publish | 리눅스 묶음 서명(manifest.sig) → 사무실 피드(`publish.ts`, 맥 앱이 있으면 `--mac`, 리눅스 데스크톱 앱이 있으면 `--linux`, 윈도우가 없는 릴리스는 `--keep-windows`) → 서버 피드(`publish-server.ts`) → `SHA256SUMS` + `.sig` | 키 + Cloudflare 토큰 |
 | 4 | github-release | 태그 이름으로 Release. 자산: 리눅스 kit 2개, 사무실 zip, 윈도우 설치 파일(넣는 릴리스만), 맥 dmg, 리눅스 `.deb`·AppImage 4개, `SHA256SUMS`, `SHA256SUMS.sig`. 윈도우가 없는 릴리스의 노트는 `**Windows:** no new Windows installer in this release …` 한 줄로 시작한다. beta는 prerelease | 없음(`contents: write`만) |
@@ -248,7 +248,7 @@ Apple 실리콘(M1 이상) 사무실 맥은 키 없이 음성 입력과 녹음·
 1. 이 job만의 키체인에 인증서를 넣는다(electron-builder의 `CSC_LINK` 임시 키체인은 지금 macOS에서 `set-key-partition-list`가 실패한다).
 2. `bun run --cwd desktop dist:mac:release`: `desktop/electron-builder.devid.config.ts`. hardened runtime, `build-resources/entitlements.mac*.plist`(JIT, 마이크), 샌드박스 없음. electron-builder가 앱을 공증하고 staple한 뒤 dmg(서명)와 업데이트 zip, `latest-mac.yml`을 만든다. appId는 기본 `com.treesoop.mycel`(Mac App Store판 `app.trina.ax`와 다르다).
    그 전에 `native/share-extension/build.sh`가 공유 메뉴 확장(Finder·사진·Safari의 공유 → Trina AX)을 만들고, 앱에 넣은 뒤 `afterPack`(universal 합치기 뒤, fuses와 서명 전)이 `native/share-extension/sign.sh`로 같은 Developer ID로 서명한다(샌드박스, hardened runtime, timestamp, App Group `YWW96288YY.com.treesoop.mycel`). electron-builder는 `Contents/PlugIns`를 서명하지 않고, @electron/universal은 모든 Info.plist를 고쳐 쓰며, fuses의 ad-hoc 재서명(`--deep`)은 확장의 서명을 지운다: 그래서 이 빌드는 `resetAdHocDarwinSignature: false`이고, 그 재서명이 해 주던 첫 서명은 `afterPack`이 `Contents/MacOS`의 도우미(dictation, chrome-host)에 ad hoc으로 준다(바로 뒤에 진짜로 다시 서명된다). 앱의 서명이 확장을 봉인하고 공증도 함께 받으며, `scripts/release/mac-app.ts`가 확인한다. App Group은 팀 id로 시작하므로 프로비저닝 프로파일도 developer.apple.com 등록도 필요 없다(docs/decisions/20261130-mac-share-extension.md). 서명 없는 dmg(`dist:mac`, 오피스 키트, PR의 dmg 검사)에는 확장이 없다.
-   Touch ID 패스키(관리자 확인, `desktop/src/common/passkeys.ts`): 비밀값 `MAC_DEVELOPER_ID_PROFILE_BASE64`(앱 id `com.treesoop.mycel`의 Developer ID 프로비저닝 프로파일)가 있으면 워크플로가 파일로 풀어 `MAC_DEVID_PROVISIONING_PROFILE`로 넘기고, 빌드는 그 프로파일을 `Contents/embedded.provisionprofile`로 넣고 `build-resources/entitlements.mac.passkeys.plist`(위 내용 + `keychain-access-groups` `YWW96288YY.com.treesoop.mycel.webauthn`, 앱 id)로 서명한다. `keychain-access-groups`는 제한된 권한이라 프로파일 없이 넣으면 macOS가 앱을 열지 않는다: 그래서 비밀값이 없으면 예전 그대로 만들고(경고 한 줄) 맥 앱은 패스키 대신 다음 방법(문자 등)을 연다. `scripts/release/mac-app.ts`는 둘 중 하나만 있는 앱(그룹만, 프로파일만)을 실패로 본다.
+   Touch ID 패스키(관리자 확인, `desktop/src/common/passkeys.ts`): 비밀값 `MAC_DEVELOPER_ID_PROFILE_BASE64`(앱 id `com.treesoop.mycel`의 Developer ID 프로비저닝 프로파일)가 있으면 워크플로가 파일로 풀어 `MAC_DEVID_PROVISIONING_PROFILE`로 넘기고, 빌드는 그 프로파일을 `Contents/embedded.provisionprofile`로 넣고 `build-resources/entitlements.mac.passkeys.plist`(위 내용 + `keychain-access-groups` `YWW96288YY.com.treesoop.mycel.webauthn`, 앱 id)로 서명한다. `keychain-access-groups`는 제한된 권한이라 프로파일 없이 넣으면 macOS가 앱을 열지 않는다: 그래서 프로파일 없이 만든 앱에는 그 권한이 없고, 패스키 대신 다음 방법(문자 등)을 연다. **공식 릴리스(이 레포의 `v*` 태그에서 release.yml)는 비밀값이 없으면 빌드 전에 실패한다.** Run workflow와 포크는 경고 한 줄을 남기고 패스키 없이 만든다. 프로파일이 있으면 어디서든 빌드 전에 `mac-app.ts --check-profile`이 만료, 팀, 앱 id, 키체인 그룹, 서명 인증서가 맞는지 보고 하나라도 틀리면 멈춘다. 다 만든 앱도 `scripts/release/mac-app.ts`가 같은 것을 다시 보고, 둘 중 하나만 있는 앱(그룹만, 프로파일만)을 실패로 본다. 이 job이 실패하면 릴리스의 나머지는 맥 앱 없이 나간다: 비밀값을 고치고 "Re-run failed jobs".
 3. `bun scripts/release/mac-app.ts desktop/release`: 앱과 zip 안의 앱을 검사(codesign --strict, 팀, hardened runtime, 샌드박스 아님, `spctl -a -vv`, `stapler validate`, 같은 cdhash), dmg를 `notarytool submit --wait`로 공증하고 staple, `spctl -a -vvv -t install`, `stapler validate`, 그리고 staple로 바뀐 dmg의 sha512·크기를 `latest-mac.yml`에 다시 쓴다.
 
 비밀값(레포 비밀값, build-mac-app과 build-mac-whisper만 본다). 값은 화면에 내지 않고 파일에서 바로 넣는다:
@@ -260,17 +260,18 @@ Apple 실리콘(M1 이상) 사무실 맥은 키 없이 음성 입력과 녹음·
 | `APPLE_API_KEY_ID` | App Store Connect API 키 id(notarytool) |
 | `APPLE_API_ISSUER_ID` | 그 키의 issuer id |
 | `APPLE_API_KEY_P8` | 그 키의 `.p8` 내용 |
-| `MAC_DEVELOPER_ID_PROFILE_BASE64` | (선택) `com.treesoop.mycel`의 Developer ID 프로비저닝 프로파일(.provisionprofile)의 base64. 없으면 맥 앱에 Touch ID 패스키가 없다 |
+| `MAC_DEVELOPER_ID_PROFILE_BASE64` | `com.treesoop.mycel`의 Developer ID 프로비저닝 프로파일(.provisionprofile)의 base64. Touch ID 패스키에 필요하다. 공식 릴리스에는 꼭 있어야 한다(build-mac-app만 본다) |
 
 ```sh
 base64 -i ~/.config/trina/devid/devid.p12 | gh secret set MAC_DEVELOPER_ID_P12_BASE64 --repo trina-app/trina-ax
 gh secret set MAC_DEVELOPER_ID_P12_PASSWORD --repo trina-app/trina-ax < ~/.config/trina/devid/p12.pw
+base64 -i ~/.config/trina/mac-devid/Trina_AX_Developer_ID_passkeys.provisionprofile | gh secret set MAC_DEVELOPER_ID_PROFILE_BASE64 --repo trina-app/trina-ax
 gh secret set APPLE_API_KEY_P8 --repo trina-app/trina-ax < ~/.config/trina/asc/AuthKey_<id>.p8
 gh secret set APPLE_API_KEY_ID --repo trina-app/trina-ax       # 물으면 붙여 넣는다
 gh secret set APPLE_API_ISSUER_ID --repo trina-app/trina-ax
 ```
 
-- 인증서는 2027-12-15에 끝난다(ASC id `YY28J76938`). 새 인증서는 Account Holder만 만들 수 있다(API는 403). 개발 맥의 키와 CSR은 `~/.config/trina/devid/`(600). 이미 서명·공증된 앱은 인증서가 끝나도 계속 열린다.
+- 인증서는 2027-12-15에 끝난다(ASC id `YY28J76938`). 새 인증서는 Account Holder만 만들 수 있다(API는 403). 개발 맥의 키와 CSR은 `~/.config/trina/devid/`(600). 이미 서명·공증된 앱은 인증서가 끝나도 계속 열린다. 프로비저닝 프로파일은 인증서 하나에 묶인다: 새 인증서로 바꿀 때 developer.apple.com에서 프로파일도 새로 만들어 두 비밀값을 함께 바꾼다.
 - 맥 앱 업데이트: 팀 서버가 업데이트 zip과 `latest-mac.yml`을 `/downloads/`에 둔다(위 "설치에 닿는 방법"). 0.5.5보다 오래된 팀 서버에서는 앱이 예전처럼 "새 버전이 있어요" 안내만 한다. 서명 전 dmg로 설치한 앱(0.5.4까지)은 스스로 바뀌지 않는다: 새 dmg를 한 번 받아 Applications에 덮어쓴다.
 
 ## 5. beta → stable

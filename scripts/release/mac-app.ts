@@ -11,6 +11,8 @@
 //      stapler validate and Gatekeeper as a download (spctl -a -t install, and -t open with the primary signature)
 //   3. latest-mac.yml: stapling changes the dmg's bytes, so its entry's sha512 and size are written again (the update
 //      zip's entry and `path`, which the Mac updater uses, are checked to be that zip and stay as they are)
+// Before the build, mac-app.yml runs `mac-app.ts --check-profile <.provisionprofile>`: the same profile checks, against
+// the Developer ID identity in the keychain (CSC_KEYCHAIN, else the search list).
 // Nothing is printed of the key. Exits non-zero on the first check that fails.
 import crypto from 'node:crypto'
 import fs from 'node:fs'
@@ -54,11 +56,34 @@ export function checkApp(app: string): { cdhash: string } {
   return { cdhash }
 }
 
+/** Stops on a provisioning profile that is expired or not for this app, team, keychain group or signing certificate
+ * (./provision-profile.ts) */
+function checkProfile(file: string, certSha1: string[]) {
+  const xml = run(['/usr/bin/security', 'cms', '-D', '-i', file], { quiet: true })
+  const problems = profileProblems(xml, { teamId: TEAM_ID, appId: DESKTOP_APP_ID, group: macWebAuthnGroup(TEAM_ID, DESKTOP_APP_ID), certSha1, now: new Date() })
+  if (problems.length) throw new Error(`${file}: ${problems.join('; ')}`)
+}
+
+/** SHA-1 of the certificate that signed the app */
+function signerSha1(app: string): string {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mac-app-cert-'))
+  try {
+    run(['/usr/bin/codesign', '-d', `--extract-certificates=${tmp}/cert`, app], { quiet: true })
+    return crypto.createHash('sha1').update(fs.readFileSync(`${tmp}/cert0`)).digest('hex')
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }) }
+}
+
+/** The team's Developer ID Application identities in `security find-identity -v -p codesigning` output, as SHA-1 */
+export function identitySha1s(out: string): string[] {
+  return [...out.matchAll(/^\s*\d+\)\s+([0-9A-F]{40})\s+"Developer ID Application: [^"]*\((\w+)\)"/gm)].filter((m) => m[2] === TEAM_ID).map((m) => m[1]!.toLowerCase())
+}
+
 /** Touch ID passkeys (desktop/src/common/passkeys.ts): an app with the keychain group must embed the profile that allows
  * it (macOS would not start it otherwise), and an app with the profile must have the group (else the profile is for
  * nothing). The embedded profile itself is read (`security cms -D`): not expired, this team, application-identifier
- * `<team>.com.treesoop.mycel`, keychain-access-groups allowing the group (./provision-profile.ts). Neither: the build had
- * no profile, the app offers no passkey; said, not an error. */
+ * `<team>.com.treesoop.mycel`, keychain-access-groups allowing the group, made for the certificate that signed the app.
+ * Neither: the build had no profile, the app offers no passkey; said, not an error, unless the build was given one
+ * (MAC_DEVID_PROVISIONING_PROFILE). */
 function checkPasskeys(app: string, ent: string) {
   const group = macWebAuthnGroup(TEAM_ID, DESKTOP_APP_ID)
   const profilePath = path.join(app, 'Contents', 'embedded.provisionprofile')
@@ -67,12 +92,11 @@ function checkPasskeys(app: string, ent: string) {
   if (hasGroup && !profile) throw new Error(`${app} claims the keychain group ${group} without an embedded provisioning profile`)
   if (profile && !hasGroup) throw new Error(`${app} embeds a provisioning profile but not the keychain group ${group}`)
   if (!profile) {
+    if (process.env.MAC_DEVID_PROVISIONING_PROFILE) throw new Error(`${app} does not embed the provisioning profile the build was given (MAC_DEVID_PROVISIONING_PROFILE)`)
     console.warn(`${app}: no provisioning profile, so no Touch ID passkey in this build`)
     return
   }
-  const xml = run(['/usr/bin/security', 'cms', '-D', '-i', profilePath], { quiet: true })
-  const problems = profileProblems(xml, { teamId: TEAM_ID, appId: DESKTOP_APP_ID, group, now: new Date() })
-  if (problems.length) throw new Error(`${profilePath}: ${problems.join('; ')}`)
+  checkProfile(profilePath, [signerSha1(app)])
 }
 
 /** The share menu's extension (desktop/native/share-extension): in Contents/PlugIns, signed by the same team with the
@@ -116,6 +140,14 @@ export function rewriteDmgEntry(text: string, dmg: string, sha512: string, size:
 }
 
 async function main() {
+  if (process.argv[2] === '--check-profile') {
+    const file = process.argv[3]
+    if (!file) throw new Error('--check-profile <.provisionprofile file>')
+    const keychain = process.env.CSC_KEYCHAIN
+    checkProfile(file, identitySha1s(run(['/usr/bin/security', 'find-identity', '-v', '-p', 'codesigning', ...(keychain ? [keychain] : [])], { quiet: true })))
+    console.log('provisioning profile: not expired, for this app, team, keychain group and signing certificate')
+    return
+  }
   const dir = path.resolve(process.argv[2] ?? 'desktop/release')
   const yml = path.join(dir, 'latest-mac.yml')
   const version = /^version:\s*'?([^'\n]+?)'?\s*$/m.exec(fs.readFileSync(yml, 'utf8'))?.[1]
