@@ -83,7 +83,7 @@ import { DictationHost } from './dictation'
 import { WHISPER_HOST_LIMITS, whisperModelDir, whisperSpawn, whisperWorkerPath } from './whisper-dictation'
 import { keepFocus } from './focus-back'
 import { ChromeProfilesHost } from './chrome-profiles'
-import { ChromeLocalSetup } from './chrome-local'
+import { ChromeLocalSetup, setsUpChromeLocal } from './chrome-local'
 import { LocalEngines } from './local-engines'
 import { findTermHelper, pickedFolder, TerminalHost, type AutoFacts } from './terminal'
 
@@ -215,7 +215,8 @@ if (primary && process.platform === 'darwin' && !process.mas) {
 // team page (bridge:share-take). Not in the Mac App Store build (no extension there). A development run may point it at
 // a folder of its own (MYCEL_DESKTOP_TEST_SHARE_GROUP) to try it without the signed extension.
 // Only an app that carries the extension (the dmg) looks at the App Group: another build (the unsigned dmg, a
-// development run) would make macOS ask about another app's data.
+// development run) would make macOS ask about another app's data. Nor a copy with its own data folder: the App Group is
+// the installed app's, and the inbox clears old shares out of it at start.
 const testShareGroup = !app.isPackaged ? process.env.MYCEL_DESKTOP_TEST_SHARE_GROUP : undefined
 // Windows: Explorer's Send to › <app> (common/share-in.ts sendToPaths; docs/decisions/20261203-send-to-windows.md): the
 // app keeps a shortcut in the person's SendTo folder (sendToFolder) and takes the files a start after its marker names,
@@ -225,7 +226,7 @@ const sendToFolder = process.platform !== 'win32' || storeBuild(process) ? null
   : !app.isPackaged ? process.env.MYCEL_DESKTOP_TEST_SEND_TO_DIR || null
   : process.env.MYCEL_DESKTOP_USER_DATA ? null : join(app.getPath('appData'), 'Microsoft', 'Windows', 'SendTo')
 const sendToWanted = process.platform === 'win32' && !storeBuild(process) && (app.isPackaged || !!process.env.MYCEL_DESKTOP_TEST_SEND_TO_DIR)
-const shareInbox = primary && process.platform === 'darwin' && !process.mas && (testShareGroup || (app.isPackaged && existsSync(macShareExtensionPath(process.execPath))))
+const shareInbox = primary && process.platform === 'darwin' && !process.mas && (testShareGroup || (!otherCopy && existsSync(macShareExtensionPath(process.execPath))))
   ? new ShareInbox({ groupDir: testShareGroup || macShareGroupDir(homedir()), dataDir: join(app.getPath('userData'), 'share-in') })
   : primary && sendToWanted ? new ShareInbox({ groupDir: null, dataDir: join(app.getPath('userData'), 'share-in') })
   : null
@@ -472,8 +473,8 @@ const chromeProfiles = (process.platform === 'darwin' || process.platform === 'w
   : null
 // <app> in Chrome for the person's own AI apps (Claude Code, Codex, the Claude app), set up by the app itself with the
 // local helper it downloads from the pinned chrome release (main/chrome-local.ts, docs/decisions/
-// 20261208-app-sets-up-chrome-local.md): not a store build
-const chromeLocal = (process.platform === 'darwin' || process.platform === 'win32' || process.platform === 'linux') && !storeBuild(process)
+// 20261208-app-sets-up-chrome-local.md): not a store build, and not a copy with its own data folder (setsUpChromeLocal)
+const chromeLocal = setsUpChromeLocal({ platform: process.platform, packaged: app.isPackaged, store: storeBuild(process), env: process.env })
   ? new ChromeLocalSetup({ userData: app.getPath('userData'), dev, appVersion: app.getVersion(), log: (msg, detail) => console.warn(`[desktop] ${msg}`, detail ?? '') })
   : null
 /** The app's window had focus before it opened a browser profile for the AI: the returned function gives it back (the

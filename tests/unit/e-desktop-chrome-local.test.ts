@@ -10,7 +10,7 @@ import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { APP_MARK, CHROME_LOCAL_REFRESH_MS, ChromeLocalSetup, compareVersions, type ChromeLocalDeps } from '../../desktop/src/main/chrome-local'
+import { APP_MARK, CHROME_LOCAL_REFRESH_MS, ChromeLocalSetup, compareVersions, setsUpChromeLocal, type ChromeLocalDeps } from '../../desktop/src/main/chrome-local'
 import { HELPER_PLATFORMS, helperPlatform, readPin, type HelperPin } from '../../desktop/src/common/chrome-local-pin'
 import base from '../../desktop/electron-builder.config'
 
@@ -71,6 +71,40 @@ function computer(o: { installed?: string; found?: ('claude' | 'codex' | 'claude
   const setup = new ChromeLocalSetup(deps)
   return { root, home, temp, program, baseDir, calls, fetches, setup, versions, deps, release, serve: (b: typeof served) => { served = b }, tick: (ms: number) => { now += ms }, runs: () => calls.filter((c) => c.args[0] !== 'version') }
 }
+
+describe('which app sets it up', () => {
+  const ask = (platform: string, env: Record<string, string | undefined> = {}, o: { packaged?: boolean; store?: boolean } = {}) =>
+    setsUpChromeLocal({ platform, packaged: o.packaged ?? true, store: o.store ?? false, env })
+  const own = { MYCEL_DESKTOP_USER_DATA: '/tmp/scratch/ud' }
+
+  test('the installed app on a Mac, Windows and Linux (.deb and AppImage); not a store build or another system', () => {
+    for (const p of ['darwin', 'win32', 'linux']) {
+      expect(ask(p)).toBe(true)
+      expect(ask(p, {}, { store: true })).toBe(false)
+    }
+    expect(ask('linux', { APPIMAGE: '/home/kim/App.AppImage' })).toBe(true)
+    expect(ask('freebsd')).toBe(false)
+  })
+
+  test('a copy with its own data folder never does: the setup works on the real home folder', () => {
+    for (const p of ['darwin', 'win32', 'linux']) for (const packaged of [true, false]) {
+      expect(ask(p, own, { packaged })).toBe(false)
+      expect(ask(p, { ...own, MYCEL_CHROME_LOCAL_HELPER: '/tmp/helper' }, { packaged })).toBe(false)
+    }
+  })
+
+  test('a development run only when it names the helper', () => {
+    expect(ask('darwin', {}, { packaged: false })).toBe(false)
+    expect(ask('darwin', { MYCEL_CHROME_LOCAL_HELPER: '/tmp/helper' }, { packaged: false })).toBe(true)
+  })
+
+  test('main.ts makes the setup only then, with the real start, and takes none everywhere else', () => {
+    const main = fs.readFileSync(path.resolve(import.meta.dir, '../../desktop/src/main/main.ts'), 'utf8')
+    expect(main).toContain('const chromeLocal = setsUpChromeLocal({ platform: process.platform, packaged: app.isPackaged, store: storeBuild(process), env: process.env })\n  ? new ChromeLocalSetup(')
+    expect(main.match(/new ChromeLocalSetup\(/g)).toHaveLength(1)
+    expect(main).toMatch(/if \(chromeLocal\) \{\n\s+const check = \(\) => void chromeLocal\.ensure\(\)/)
+  })
+})
 
 describe('versions', () => {
   test('SemVer order, pre-releases below their release, null for no version', () => {
