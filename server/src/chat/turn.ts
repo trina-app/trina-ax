@@ -3294,6 +3294,9 @@ export class TurnExec {
   }
   /** where the text a question is about ends in the answer (showAskContent) */
   private contentEnd: number | null = null
+  /** the last question's `content` and what was in view then (the step or the answer's length): nothing new since means
+   * the next question's text is compared with it whole */
+  private lastAsk: { view: string; content: string } | null = null
   /** What the AI's question is about (ask_user `content`) goes into the answer before its card opens, unless it is
    * already the last thing in view (chat/ask-content.ts alreadyShown: an earlier version further up does not count). It is
    * content, never a piece a later call folds away (endPiece) or narration to hold. In a scheduled run too: no card opens
@@ -3309,12 +3312,19 @@ export class TurnExec {
     const text = led ? this.content.slice(0, this.leadStart) : this.content
     const step = this.steps.findLast((st) => st.interim && !st.parentId)
     const inStep = !!step && !text.slice(step.textAt ?? 0).trim()
-    if (alreadyShown(inStep ? step.detail ?? '' : text, input.content)) { if (!inStep && !led) this.contentEnd = this.content.length; return }
+    const view = `${inStep ? step.id : ''}:${text.trimEnd().length}`
+    const asked = this.lastAsk?.view === view ? this.lastAsk.content : null
+    if (alreadyShown(inStep ? step.detail ?? '' : text, input.content, asked)) {
+      this.lastAsk = { view, content: input.content }
+      if (!inStep && !led) this.contentEnd = this.content.length
+      return
+    }
     this.takeLead()
     const sep = !this.content.trim() || this.content.endsWith('\n\n') ? '' : this.content.endsWith('\n') ? '\n' : '\n\n'
     this.emitText(this.answerText.push(this.fileLinks.push(sep + askContentText(input.content))))
     this.flushText()
     this.contentEnd = this.content.length
+    this.lastAsk = { view: `:${this.content.trimEnd().length}`, content: input.content }
   }
   /** The main AI calls a tool: what it wrote right before is an interim piece (endPiece), a status line that goes, or
    * text of the answer that goes out now. */
@@ -3436,6 +3446,7 @@ export class TurnExec {
   private discardTextFrom(at: number) {
     if (this.pieceStart !== null && this.pieceStart >= at) this.pieceStart = null
     if (this.contentEnd !== null && this.contentEnd > at) this.contentEnd = null
+    if (this.lastAsk && this.lastAsk.view.startsWith(':') && Number(this.lastAsk.view.slice(1)) > at) this.lastAsk = null
     // a card placed in the cut text sits where the text now ends (review)
     for (const st of this.steps) if (st.textAt !== undefined && st.textAt > at) st.textAt = at
     this.answerText.clear()

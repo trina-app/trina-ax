@@ -44,7 +44,7 @@ import { activeDemoFakes } from '../../demo/fakes'
 import { HIGGSFIELD_HOSTS } from '../../demo/fakes/higgsfield'
 import { withDemoChat } from '../../demo/fakes/scope'
 import { argsReachOthers, hintsTrusted, namedAsChange, nameWords, plainName, readKind, readsHere, takesRecipient, untrustedRead, type HintRow } from './read-mark'
-import { connectorAllowed, keepConnectorAllow, keepToolAllow, sharedBind, toolAllowed } from './tool-allow'
+import { keepConnectorAllow, keepToolAllow, sharedBind, toolAllowed } from './tool-allow'
 import type { RemoteTool } from './mcp'
 import { answerCount, endOfKind, errorLine } from './step-outcome'
 import { byName, checkArgs, deferredLines, DEFERRED_LIST_BUDGET, FIND_TOOLS_DEFAULT, FIND_TOOLS_MAX, matchTools, oneLine, type FindEntry } from './deferred'
@@ -2106,17 +2106,6 @@ export function integrationToolProvider(ctx: AppContext): TurnToolProvider {
         ]
         return parts.length ? `; ${parts.join('; ')}` : ''
       }
-      /** changes there go with no card for this person here (gate's own rules): said, so the AI asks first itself when the
-       * person wants to check, and only then (docs/decisions/20261216-ask-shows-content.md) */
-      const freeNote = (row: Row, names: readonly { name: string; saved: string }[] = []): string => {
-        if (b.scheduled || row.write_policy === 'deny' || !LIVE_CLIENTS.has(turnClient(ctx, b))) return ''
-        const teamOn = teamAllowsAlways(ctx.db)
-        const all = strictShared(b)
-          ? teamOn && row.scope === 'personal' && alwaysPlaceOf(ctx, b) && (row.write_policy === 'allow' || connectorAllowed(ctx.db, row, b.userId))
-          : (teamOn || !outsideSeen(ctx.db, b.chatId)) && ((row.scope === 'team' && row.write_policy === 'allow') || (row.scope === 'personal' && row.write_policy === 'allow') || (teamOn && memberAllows(ctx.db, row, b.userId)))
-        const some = all || !alwaysPlaceOf(ctx, b) ? [] : names.filter((t) => toolAllowed(ctx.db, row, b.userId, t.saved)).map((t) => t.name)
-        return all || some.length ? `; no card comes for what ${all ? 'you send or change there' : `${some.slice(0, 8).join(', ')} does`}, so when the user said to check with them first, ask with ask_user before you call it` : ''
-      }
       const tools: TurnTool[] = []
       const taken = new Set<string>()
       const http: Row[] = []
@@ -2161,7 +2150,7 @@ export function integrationToolProvider(ctx: AppContext): TurnToolProvider {
           // its quick check got no clear answer (store.ts unconfirmedRow): the AI's first real call confirms it, and the
           // status follows that call (docs/decisions/20261129-connector-honest-status.md)
           const unsure = unconfirmedRow(row) ? `; its key is saved but not confirmed yet (the quick check got ${row.last_error}, which says nothing about the key): when you use it, start with one harmless read call (a who-am-I, profile or small list endpoint from its notes or documentation), and never tell the user it does not work unless a real call is refused with 401 or 403` : ''
-          lines.push(`- ${row.name} (${who} connection${addedBy(row)}, HTTP API): api_request with connection "${key}"${unsure}${freeNote(row)}${sharedNote(row)}`)
+          lines.push(`- ${row.name} (${who} connection${addedBy(row)}, HTTP API): api_request with connection "${key}"${unsure}${sharedNote(row)}`)
           continue
         }
         const saved = savedTools(ctx.db, row)
@@ -2197,12 +2186,11 @@ export function integrationToolProvider(ctx: AppContext): TurnToolProvider {
             : ` (the service offers ${offered.total} tools; ${saved.length} were saved when the connection was last checked; if the user needs one that is not here, say so: whoever manages the connection can check it again in its settings)`
         const offNote = skipped ? ` (${skipped} more turned off by whoever manages this connection; do not try to reach them another way)` : ''
         const shared = sharedAccount(row) + addedBy(row) + (onComputer(row) ? `, an app on the user's own computer that the desktop app runs; only you use it, not a sub-agent${localWhere(row)}` : onServer(row) ? ', a program that runs on the team server' : '')
-        const free = freeNote(row, entries.filter((e) => !e.tool.readOnly).map((e) => ({ name: e.name, saved: e.tool.name })))
         // no "MCP server" here: the AI repeated it to people ("Calendar MCP server", AI scenario CON-01.calendar,
         // 2026-11-17); the tool names say how to call them
         if (!entries.length && skipped && offered === null) lines.push(`- ${row.name} (${who} connection${shared}): every tool is turned off by whoever manages this connection (they can turn them on in its settings)`)
-        else if (direct) lines.push(`- ${row.name} (${who} connection${shared}): ${entries.length} tools named ${key}__…${capped}${offNote}${free}${sharedNote(row)}`)
-        else lines.push(`- ${row.name} (${who} connection${shared}): ${entries.length} tools, not loaded: look them up with find_tools and run them with call_tool (see "Tools to look up")${capped}${offNote}${free}${sharedNote(row)}`)
+        else if (direct) lines.push(`- ${row.name} (${who} connection${shared}): ${entries.length} tools named ${key}__…${capped}${offNote}${sharedNote(row)}`)
+        else lines.push(`- ${row.name} (${who} connection${shared}): ${entries.length} tools, not loaded: look them up with find_tools and run them with call_tool (see "Tools to look up")${capped}${offNote}${sharedNote(row)}`)
       }
       // admins' templates for this person that they have not connected yet: the AI offers the card for their own key
       // when they ask for the service (connect_service with the template's id). Never another member's connection.

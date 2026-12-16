@@ -30,8 +30,8 @@ In:
    its options say everything. A call without it goes back to the AI like any invalid call.
 2. The server writes `content` into the answer, above the card, unless the answer already shows it.
 3. A piece in Latin letters right before a question folds only when it is a working note (short sentences), not a text.
-4. The tool's description: to send or change something, call the tool; its own card asks. When the person said to check
-   with them first, ask first, since Always allow or a team rule can mean that no card comes.
+4. The tool's description and the instructions: when the person said to check with them first, the AI asks first with the
+   whole text, always: whether the call's own card comes is never certain.
 
 Out: the send cards, Always allow, the question card's look, the wire format.
 
@@ -69,14 +69,23 @@ that raise a question. A try with the real Claude Code engine on made-up data.
 
 ## Result
 
-Built, then changed after an independent review of the first version: one refusal per answer for a missing `content`, a
-revised draft always shows, folding no longer depends on which event comes first, line breaks hold, scheduled runs show
-the text, and the AI asks first only where no send card comes (the connection's line says so). The decision file has the
-final rules.
+Built, then changed after two independent reviews: one refusal per answer for a missing `content`, a revised draft always
+shows (also one cut from the top), folding no longer depends on which event comes first, line breaks hold, scheduled runs
+show the text. The second review found that "call the send tool even when told ask me first" could send text nobody saw
+(a later mail to the same person goes with no card). The AI now asks first itself whenever it is told to, and the line per
+connection about cards is gone. The decision file has the final rules.
 
-Real Claude Code on a made-up mail service (no real mail), with the final description: 5 simple questions and 5 drafts, no
-call refused, no filler, every card and every draft shown. Where a send card does come and the person said "ask me first",
-2 of 4 runs still asked before it, both when the person left the wording of the reply to the AI. Codex with the final description is not verified: this Mac's
-Codex login was at its usage limit. With the first version's description it left `content` out of most first calls.
+Real engines with the final wording, a made-up mail service, no real mail:
 
-Looked at in the web app at 390 px: To, Cc, Subject, body and signature keep their lines above the card, nothing overflows.
+| Group | Claude Code | Codex |
+|---|---|---|
+| Simple questions | 5 | 5 |
+| Drafts | 5 | 5 |
+| A second mail to the same person, new text, "ask me first" | 5 | 5 |
+| A room post, "ask me first" | 3 | 3 |
+
+In all 36: no call refused, every card opened, every draft shown, nothing sent that was not shown first. Asked twice: none
+of the mails, 5 of the 6 room posts (the AI's question, then the post's own card).
+
+Looked at in the web app at 390 px (before the second review; the look did not change): To, Cc, Subject, body and signature
+keep their lines above the card, nothing overflows.

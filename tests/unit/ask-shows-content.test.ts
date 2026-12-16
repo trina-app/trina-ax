@@ -12,10 +12,13 @@ import { makeHandler } from '../../server/src/mcp/protocol'
 import type { TurnExec } from '../../server/src/chat/turn'
 import { runApiAgent } from '../../server/src/engine/api-agent'
 import { integrationsOf } from '../../server/src/integrations/connections/service'
-import { sharedBind } from '../../server/src/integrations/connections/tool-allow'
 import { cardLead } from '../../server/src/chat/card-lead'
 import { alreadyShown, askContentText } from '../../server/src/chat/ask-content'
 import { onlyNotes } from '../../server/src/chat/narration'
+import { guestToolDescription } from '../../server/src/chat/guest-tools'
+import { POST_TO_ROOM_DESCRIPTION } from '../../server/src/chat/post-to-room'
+import { CHECK_FIRST_RULE } from '../../server/src/chat/prompt'
+import { SHARE_WITH_PERSON_DESCRIPTION } from '../../server/src/chat/share-with-person'
 import { B_TOOL_DESCRIPTIONS, buildToolSet } from '../../server/src/chat/tools'
 
 setDefaultTimeout(60_000)
@@ -37,8 +40,11 @@ describe('the argument', () => {
     expect(AskUserInput.safeParse({ question: 'Friday or Monday?', content: '' }).success).toBe(true)
     expect(AskUserInput.safeParse({ question: 'Send it?', content: 'x'.repeat(ASK_CONTENT_MAX + 1) }).success).toBe(false)
   })
-  test('a send is not asked twice: the description leaves it to the tool\'s own card, for no one service', () => {
-    expect(B_TOOL_DESCRIPTIONS.ask_user).toContain('A tool that sends or changes something asks on its own card: call it, even when told "ask me first"; ask here only where your instructions say no card comes.')
+  test('told "ask me first", the AI asks here with the whole text: never left to a card that may not come', () => {
+    expect(B_TOOL_DESCRIPTIONS.ask_user).toContain('Told to check first ("ask me first"): ask here, all of it in content, before the call that sends, posts, shares or adds it; that call may show no card.')
+    expect(CHECK_FIRST_RULE).toContain('even if a card may follow: that call can go out with no card')
+    expect(CHECK_FIRST_RULE).toContain('also to the same person')
+    for (const d of [POST_TO_ROOM_DESCRIPTION, SHARE_WITH_PERSON_DESCRIPTION]) expect(d).toContain('do not need to ask first unless they said to')
     expect(B_TOOL_DESCRIPTIONS.ask_user + AskUserInput.shape.content.description).not.toMatch(/gmail|outlook|초안/i)
   })
   test('the description names content early, "" first; says when a question comes back skipped; fits the API engine', () => {
@@ -46,7 +52,12 @@ describe('the argument', () => {
     expect(d.indexOf('Always pass content: ""')).toBeGreaterThan(0)
     expect(d.indexOf('Always pass content: ""')).toBeLessThan(200)
     expect(d).toContain('skipped, or nobody answered in a scheduled run or from Slack')
-    expect(d.length).toBeLessThanOrEqual(1024)
+    // (the API engine cuts a description at 1,024; a guest's turn gets its own version)
+    for (const v of [d, guestToolDescription(d)]) {
+      expect(v.length).toBeLessThanOrEqual(1024)
+      expect(v).toContain('Always pass content: ""')
+      expect(v).toContain('ask here, all of it in content, before the call that sends')
+    }
   })
   test('a working note is told from a text of its own by its shape', () => {
     expect(onlyNotes('Two files match. I need to ask which one.')).toBe(true)
@@ -69,6 +80,10 @@ describe('the text above the card', () => {
     expect(alreadyShown('$15.00, 10:15일', '$1,500, 10-15일')).toBe(false)
     expect(alreadyShown('2*3', '23')).toBe(false)
     expect(alreadyShown('', '초안')).toBe(false)
+    // an earlier question's draft is in view: only the same text counts, not its last lines
+    const whole = 'To: a@acme.example\nCc: b@acme.example\n\nHi\n\nCarol', cut = 'Hi\n\nCarol'
+    expect(alreadyShown(whole, cut, whole)).toBe(false)
+    expect(alreadyShown(whole, whole, whole)).toBe(true)
   })
 })
 
@@ -209,6 +224,18 @@ for (const engine of ['claude-code', 'codex'] as const) describe(`in a chat (${e
     expect(v[3]!.split('$1,500')).toHaveLength(2)
   })
 
+  test('a draft cut from the top shows again, whether the server or the AI wrote the first one', async () => {
+    const cut = DRAFT.split('\n\n').slice(1).join('\n\n'), shownCut = askContentText(cut)
+    const server = await cards(3, ask(DRAFT), ask(cut), ask(cut))
+    expect(server[0]).toBe(SHOWN)
+    expect(server[1]).toBe(`${SHOWN}\n\n${shownCut}`)
+    // (the same one again: not repeated, the server's line for a card without words stands under it)
+    expect(server[2]!.startsWith(server[1]!)).toBe(true)
+    expect(server[2]!.split(shownCut)).toHaveLength(3)
+    const own = await cards(2, { say: DRAFT }, ask(DRAFT), ask(cut))
+    expect(own[1]!.slice(own[0]!.length)).toContain(shownCut)
+  })
+
   test('the next call does not cut it', async () => {
     const t = await turn(ask(DRAFT), { tool: 'list', args: { path: '' } }, { say: '끝났어요.' })
     expect(t.done.content).toBe(`${SHOWN}\n\n끝났어요.`)
@@ -239,19 +266,12 @@ describe('a scheduled run, a connection, the API engine', () => {
     expect(answer()).toContain('{"skipped":true}')
   })
 
-  const system = async () => (await askTurn(h, ws, 'alice', (await h.api('alice').call(API.createChat, { body: {} })).id, fake({ echo: 'system' }))).done.content
-  const NO_CARD = 'no card comes for what'
-  test('only a connection that sends with no card says so, and that asking first is for there', async () => {
-    expect(await system()).not.toContain(NO_CARD)
+  test('"ask me first" is in every chat\'s instructions, and no connection\'s line promises when a card comes', async () => {
+    const system = async () => (await askTurn(h, ws, 'alice', (await h.api('alice').call(API.createChat, { body: {} })).id, fake({ echo: 'system' }))).done.content
+    expect(await system()).toContain(CHECK_FIRST_RULE)
     h.ctx.db.query("UPDATE integrations SET write_policy = 'allow' WHERE name = 'Desk'").run()
-    const line = (await system()).split('\n').find((l) => l.startsWith('- Desk'))!
-    expect(line).toContain(`${NO_CARD} you send or change there, so when the user said to check with them first, ask with ask_user before you call it`)
+    expect((await system()).split('\n').find((l) => l.startsWith('- Desk'))!).not.toMatch(/no card/)
     h.ctx.db.query("UPDATE integrations SET write_policy = 'ask' WHERE name = 'Desk'").run()
-    // Always allow for one tool: that tool alone
-    const row = h.ctx.db.query("SELECT * FROM integrations WHERE name = 'Desk'").get() as Parameters<typeof sharedBind>[0] & { id: string }
-    h.ctx.db.query("INSERT INTO connector_tool_allow (user_id, integration_id, tool, url, created_at) VALUES ('alice', ?, 'create_task', ?, ?)").run(row.id, sharedBind(row), new Date().toISOString())
-    expect((await system()).split('\n').find((l) => l.startsWith('- Desk'))!).toContain(`${NO_CARD} my_desk__create_task does`)
-    h.ctx.db.query('DELETE FROM connector_tool_allow').run()
   })
   test('a yes to the AI\'s question is no yes to the send: the send still asks on its own card', async () => {
     const chat = await h.api('alice').call(API.createChat, { body: {} })

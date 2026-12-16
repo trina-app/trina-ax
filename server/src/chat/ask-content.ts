@@ -32,8 +32,11 @@ function plain(text: string): string {
 }
 
 /** Is `content` already the last thing the person sees (all of `latest`, or its last lines after a line of the AI's)? An
- * earlier version further up, a shorter or longer one, or one with another figure is not: it is shown. */
-export function alreadyShown(latest: string, content: string): boolean {
+ * earlier version further up, a shorter or longer one, or one with another figure is not: it is shown. `asked`: what is in
+ * view is what an earlier question was about, so only that same text counts (a draft without its To and Cc lines ends the
+ * same way). */
+export function alreadyShown(latest: string, content: string, asked: string | null = null): boolean {
   const a = plain(latest), b = plain(content)
-  return !!b && (a === b || a.endsWith('\n' + b))
+  if (!b) return false
+  return asked !== null ? plain(asked) === b : a === b || a.endsWith('\n' + b)
 }

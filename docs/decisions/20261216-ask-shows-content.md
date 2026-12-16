@@ -15,14 +15,18 @@
      is not for the person; the next one opens its card without it. The person always gets the card.
   2. The server writes `content` into the answer before the card opens, in place of its own line for a card without words.
      Not when it is already the last thing in view, compared by lines without spacing and Markdown marks. An earlier
-     version further up does not count: a shorter draft, or one with a comma moved in a price, shows again.
+     version further up does not count: a shorter draft, or one with a comma moved in a price, shows again. When what is in
+     view came from an earlier question, only the same whole text counts (a draft without its To and Cc lines shows).
   3. Each line of the text stays a line (To, Cc, Subject, a signature), and a code block left open is closed.
   4. Text in Latin letters in a Korean, Japanese or Chinese chat folds as a working note before a question only when every
      paragraph is a short sentence. An English mail is not a note, nor is a list. Whether it folds is decided when the call
      reaches the server or when the engine reports it, whichever is first.
-  5. Sending is asked once. The tool's own card shows what goes out, so the AI calls the tool, also when the person said
-     "ask me first". Where no card would come (Always allow, a team rule), the connection's line in the instructions says
-     so, and there the AI asks first. A yes to the AI's question is never a yes to a send.
+  5. When the person says to check with them first, the AI asks with `ask_user` and everything that would go out in
+     `content`, before the call, also when a card may follow (CHECK_FIRST_RULE, the tool's description, and the room post,
+     share, folder access and project people tools). It is never told to rely on the call's own card: a later mail to
+     recipients already allowed in the chat, an explicit request, Always allow, Auto mode, an add-only tool or a team rule
+     can send with no card, and the AI cannot know when. Being asked twice now and then is accepted; a send nobody saw is
+     not. The approval rules themselves are unchanged, and a yes to the AI's question is never a yes to a send.
   6. A scheduled run opens no card; its result holds the text, and the call comes back as skipped.
   7. The API engine: text the model wrote beside a question is in view before the card, and links in `content` are checked
      like the answer's own.
@@ -31,7 +35,7 @@
 - **Shared chats:** it is answer text, so the answer's rules hold: the people of the chat see it, secrets are hidden, and
   someone who joins later does not see an answer made from a connected service. The question stays the asker's alone.
 - **Not covered:** an AI that passes `""` for a question that does refer to something unseen (the server does not guess
-  from words); a send that goes out because the person allowed the same recipients earlier in the chat; a tool that only
-  adds something and runs without a card with Undo.
+  from words). "Ask me first" is an instruction to the AI, not a check of the server: an AI that ignores it can still send
+  with no card where the approval rules let the call through.
 - **Tests:** tests/unit/ask-shows-content.test.ts (Claude Code, Codex, the API engine, a scheduled run).
 - **Version impact:** patch.
