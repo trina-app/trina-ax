@@ -10,7 +10,7 @@
 // - SmsStepUp: one button "Text a code to •••• 1234" (never sent on its own, so opening Admin costs nothing until
 //   asked), then the check in the frame. Paused (the hosting service is off): says so, nobody is locked out.
 // The number is never shown back beyond its last 4 digits.
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { APP_PRIVACY_PATH } from '@mycel/shared/cloud-protocol/owner-claim'
 import type { PhoneCheckCloseReason } from '@mycel/shared/cloud-protocol/sms'
 import { callingCodeOf, phoneE164 } from '@mycel/shared/phone-countries'
@@ -23,6 +23,7 @@ import { readMeForStepUp, useSession } from '../../store/session'
 import { passwordRefusal, ReauthDialog, type ReauthProof } from '../../pages/admin/common'
 import { Button } from '../ui'
 import { CheckRow, SharedComputer } from './SharedComputer'
+import { FlowActions, type FlowBack } from './FlowActions'
 import { ChevronDown } from 'lucide-react'
 import { phoneCheckListener, sendTicket } from './phone-check-frame'
 
@@ -193,7 +194,7 @@ function CountryPicker({ country, options, onChange }: { country: string; option
   )
 }
 
-export function SmsSetup({ onCodes, onStepUpNeeded, onRefused, testId = 'sms-setup' }: {
+export function SmsSetup({ onCodes, onStepUpNeeded, onRefused, back, testId = 'sms-setup' }: {
   /** confirmed: its new recovery codes (an empty list: the person keeps the codes they have) */
   onCodes: (codes: string[]) => void | Promise<void>
   /** texts do not go to this number's country yet ("Other country", 422 refused_number, or the page's cant_text): the
@@ -201,9 +202,12 @@ export function SmsSetup({ onCodes, onStepUpNeeded, onRefused, testId = 'sms-set
   onRefused?: () => void
   /** the person has a method already and this sign-in is not stepped up: the caller shows the step-up */
   onStepUpNeeded?: () => void
+  /** the way back (the step-up's "Choose another way") */
+  back?: FlowBack
   testId?: string
 }) {
   const t = useT()
+  const formId = useId()
   const locale = useLocale()
   const countries = useSession((x) => (x.status.kind === 'signed-in' ? x.status.me.session.stepUp?.smsCountries : undefined)) ?? []
   const options = useMemo(() => countryOptions(countries, locale), [countries, locale])
@@ -253,7 +257,7 @@ export function SmsSetup({ onCodes, onStepUpNeeded, onRefused, testId = 'sms-set
 
   if (!flow.check) {
     return (
-      <form className="space-y-4" data-testid={testId} data-step="number" noValidate onSubmit={(e) => { e.preventDefault(); void start() }}>
+      <form id={formId} className="space-y-4" data-testid={testId} data-step="number" noValidate onSubmit={(e) => { e.preventDefault(); void start() }}>
         <div>
           <label htmlFor={`${testId}-phone`} className="mb-1.5 block text-label font-medium text-ink">{t('sms.number')}</label>
           <div className="flex h-9 w-full items-stretch rounded-lg border border-field-border bg-surface text-sm transition focus-within:border-accent focus-within:ring-1 focus-within:ring-accent max-md:min-h-11">
@@ -269,7 +273,9 @@ export function SmsSetup({ onCodes, onStepUpNeeded, onRefused, testId = 'sms-set
         </div>
         <Consent checked={consent} onChange={setConsent} />
         {error && <p role="alert" className="text-sm text-danger" data-testid={`${testId}-error`}>{error}</p>}
-        <Button type="submit" variant="primary" className="w-full" busy={busy} data-testid="sms-send">{t('sms.sendCode')}</Button>
+        <FlowActions back={back}>
+          <Button type="submit" form={formId} variant="primary" busy={busy} data-testid="sms-send">{t('sms.sendCode')}</Button>
+        </FlowActions>
         {askPassword && (
           <ReauthDialog title={t('sms.enrolTitle')} body={t('sms.setUpBody')} confirm={t('mfa.continue')} onClose={() => setAskPassword(false)} onConfirm={(proof) => start(proof)} />
         )}
@@ -280,6 +286,7 @@ export function SmsSetup({ onCodes, onStepUpNeeded, onRefused, testId = 'sms-set
     <div className="space-y-3" data-testid={testId} data-step="code" data-last4={flow.check.last4}>
       <PhoneCheck check={flow.check} finish={finish} onClosed={flow.closed} onFailed={flow.failed} onTimeout={flow.timedOut} testId={`${testId}-check`} />
       <SharedComputer checked={shared} onChange={setShared} />
+      {back && <FlowActions back={back} />}
     </div>
   )
 }
@@ -318,7 +325,7 @@ export function SmsStepUp({ sms, onDone }: {
     return (
       <div className="space-y-3" data-testid="sms-step-up" data-step="ask">
         {flow.error && <p role="alert" className="text-sm text-danger" data-testid="sms-error">{flow.error}</p>}
-        <Button variant="primary" className="min-h-12 w-full" busy={busy} onClick={() => void open(true)} data-testid="sms-send">{t('stepUp.useSms', { number: masked(sms.last4) })}</Button>
+        <FlowActions><Button variant="primary" busy={busy} onClick={() => void open(true)} data-testid="sms-send">{t('stepUp.useSms', { number: masked(sms.last4) })}</Button></FlowActions>
       </div>
     )
   }

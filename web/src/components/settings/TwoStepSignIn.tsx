@@ -12,6 +12,7 @@
 // Adding, removing and new codes need a stepped-up sign-in: without one, the step-up comes first, in a dialog
 // (stepup/StepUp.tsx). There is no default method: the step-up opens on the one used last on the device.
 import { Fingerprint, KeyRound, MessageSquare, MonitorSmartphone, ShieldCheck, Smartphone } from 'lucide-react'
+import clsx from 'clsx'
 import { useEffect, useState, type ReactNode } from 'react'
 import type { MfaTrustedDevice, Passkey } from '@mycel/shared/api'
 import { deviceLabel } from '../../lib/userAgent'
@@ -28,8 +29,8 @@ import { markCodesOnScreen, RecoveryCodes, unmarkCodesOnScreen, useRecoveryKeep,
 import { AuthenticatorSetup } from '../stepup/AuthenticatorSetup'
 import { StepUp } from '../stepup/StepUp'
 import { masked, SmsSetup } from '../stepup/Sms'
-import { usePasskeyAdd, usePasskeySupport } from '../stepup/Passkey'
-import { SettingRow } from './SettingRow'
+import { PasskeyNoteLine, usePasskeyAdd, usePasskeySupport } from '../stepup/Passkey'
+import { SettingRow, settingDesc } from './SettingRow'
 
 /** at or below this many codes left the count is a warning */
 export const RECOVERY_LOW = 3
@@ -41,6 +42,9 @@ export function trustedDeviceName(d: MfaTrustedDevice, t: ReturnType<typeof useT
   const when = t('settings.twoStep.usedWhen', { when: formatRelative(d.lastUsedAt ?? d.createdAt, locale, now) })
   return `${deviceLabel(d.client, d.userAgent, t)} · ${when}${d.current ? ` (${t('settings.twoStep.thisDevice')})` : ''}`
 }
+
+/** Remove has no border, in the box of the bordered buttons over it: the words line up */
+const REMOVE_BOX = 'border border-transparent'
 
 export function TwoStepSignIn({ phone, frame }: { phone: boolean; frame?: (children: ReactNode, desc: string) => ReactNode }) {
   const t = useT()
@@ -157,6 +161,8 @@ export function TwoStepSignIn({ phone, frame }: { phone: boolean; frame?: (child
     if (a.startsWith('remove-passkey:')) { const p = passkeys?.find((x) => `remove-passkey:${x.id}` === a); if (p) void removePasskey(p) }
   }
   const run = (a: Action) => {
+    // the last try's line goes with the next press
+    addPasskey.clear()
     if (!s.verified) setStepUpFor(a)
     else act(a)
   }
@@ -208,6 +214,7 @@ export function TwoStepSignIn({ phone, frame }: { phone: boolean; frame?: (child
   )
 
   const forget = async () => {
+    addPasskey.clear()
     setForgetting(true)
     try {
       const r = await api.call(API.forgetTrustedDevices)
@@ -243,6 +250,8 @@ export function TwoStepSignIn({ phone, frame }: { phone: boolean; frame?: (child
   const smsDesc = !s.sms ? t('settings.twoStep.smsDesc') : s.sms.broken ? `${masked(s.sms.last4)} · ${t('settings.twoStep.smsBroken')}`
     : `${masked(s.sms.last4)}${s.sms.paused ? ` · ${t('settings.twoStep.smsPaused')}` : ''}`
   const smsWarn = !!s.sms && (s.sms.paused || !!s.sms.broken)
+  // here nothing needs confirming: a device that has one already is just said so
+  const passkeyNote = addPasskey.note?.problem === 'exists' ? { ...addPasskey.note, text: t('settings.twoStep.passkeyExists') } : addPasskey.note
   const leftText = t('settings.twoStep.left', { count: left })
   const appDesc = s.broken ? t('settings.twoStep.broken') : t('settings.twoStep.appDesc')
   const onBadge = <Badge tone="ok">{t('settings.twoStep.on')}</Badge>
@@ -255,7 +264,7 @@ export function TwoStepSignIn({ phone, frame }: { phone: boolean; frame?: (child
         <PhoneListGroup title={t('settings.twoStep.title')} labelId="security-two-step-title" footer={t('settings.twoStep.desc')} testId="security-two-step">
           {passkeyRow && (
             <PhoneListRow icon={<Fingerprint size={16} />} wrap="all"
-              title={<span className="block min-w-0"><span className="block">{t('settings.twoStep.passkeys')}</span><span className="block text-xs text-faint">{t('settings.twoStep.passkeysDesc')}</span>{addPasskey.error && <span role="alert" className="block text-xs text-danger" data-testid="two-step-passkey-error">{addPasskey.error}</span>}</span>}
+              title={<span className="block min-w-0"><span className="block">{t('settings.twoStep.passkeys')}</span><span className="block text-xs text-faint">{t('settings.twoStep.passkeysDesc')}</span>{passkeyNote && <span role={passkeyNote.calm ? undefined : 'alert'} className={passkeyNote.calm ? 'block text-xs text-ink' : 'block text-xs text-danger'} data-testid="two-step-passkey-error">{passkeyNote.text}</span>}</span>}
               value={passkeyHere ? t('settings.twoStep.add') : undefined}
               onClick={passkeyHere && !addPasskey.busy ? () => run('add-passkey') : undefined} testId="two-step-passkeys" />
           )}
@@ -285,8 +294,8 @@ export function TwoStepSignIn({ phone, frame }: { phone: boolean; frame?: (child
             value={s.methods.totp ? (s.broken ? t('settings.twoStep.remove') : `${t('settings.twoStep.on')} · ${t('settings.twoStep.remove')}`) : t('settings.twoStep.add')}
             onClick={() => run(s.methods.totp ? 'remove' : 'add')} testId="two-step-app" />
           <PhoneListRow
-            icon={<KeyRound size={16} />}
-            title={<span className="block min-w-0"><span className="block truncate">{t('settings.twoStep.codes')}</span><span className={low && anyMethod ? 'block truncate text-xs text-warn' : 'block truncate text-xs text-faint'} data-testid="two-step-left">{leftText}</span></span>}
+            icon={<KeyRound size={16} />} wrap="all"
+            title={<span className="block min-w-0"><span className="block">{t('settings.twoStep.codes')}</span><span className={low && anyMethod ? 'block truncate text-xs text-warn' : 'block truncate text-xs text-faint'} data-testid="two-step-left">{leftText}</span></span>}
             value={anyMethod ? t('settings.twoStep.renew') : undefined}
             onClick={anyMethod && !renewing ? () => run('renew') : undefined}
             disabled={!anyMethod}
@@ -300,6 +309,8 @@ export function TwoStepSignIn({ phone, frame }: { phone: boolean; frame?: (child
             testId="two-step-forget"
           />
         </PhoneListGroup>
+        {/* the calm note in the passkeys' row is inside a button, where a live region is not read: said from here */}
+        <span role="status" className="sr-only">{passkeyNote?.calm ? passkeyNote.text : ''}</span>
         {dialogs}
       </>
     )
@@ -308,16 +319,16 @@ export function TwoStepSignIn({ phone, frame }: { phone: boolean; frame?: (child
     // short controls (a state, one button) on the right, as Notifications' rows; a hairline between them
     <div className="divide-y divide-line" data-testid="security-two-step">
       {passkeyRow && (
-        <SettingRow inline testId="two-step-passkeys" title={t('settings.twoStep.passkeys')}
-          desc={<>
-            <span className="block">{t('settings.twoStep.passkeysDesc')}</span>
-            {addPasskey.error && <span role="alert" className="block text-danger" data-testid="two-step-passkey-error">{addPasskey.error}</span>}
+        // the passkeys under the whole row (`belowFull`), each with its Remove in the column of the rows' buttons
+        <SettingRow inline belowFull testId="two-step-passkeys" title={t('settings.twoStep.passkeys')} desc={t('settings.twoStep.passkeysDesc')}
+          below={<>
+            <PasskeyNoteLine note={passkeyNote} className="text-meta" testId="two-step-passkey-error" />
             {!!passkeys?.length && (
-              <ul className="mt-1 space-y-1" data-testid="two-step-passkey-list">
+              <ul className={clsx('mt-2 space-y-2', settingDesc)} data-testid="two-step-passkey-list">
                 {passkeys.map((p) => (
-                  <li key={p.id} className="flex items-center gap-2" data-testid="two-step-passkey">
+                  <li key={p.id} className="flex items-center gap-4" data-testid="two-step-passkey">
                     <span className={p.suspect ? 'min-w-0 flex-1 text-warn [overflow-wrap:anywhere]' : 'min-w-0 flex-1 [overflow-wrap:anywhere]'}>{`${p.name} · ${passkeyMeta(p)}`}</span>
-                    <Button size="sm" variant="ghost" onClick={() => run(`remove-passkey:${p.id}`)} data-testid="two-step-passkey-remove">{t('settings.twoStep.remove')}</Button>
+                    <Button size="sm" variant="ghost-danger" className={REMOVE_BOX} onClick={() => run(`remove-passkey:${p.id}`)} data-testid="two-step-passkey-remove">{t('settings.twoStep.remove')}</Button>
                   </li>
                 ))}
               </ul>
@@ -335,13 +346,13 @@ export function TwoStepSignIn({ phone, frame }: { phone: boolean; frame?: (child
             <span className="flex items-center gap-2">
               {!s.sms.paused && !s.sms.broken && onBadge}
               {s.smsAvailable && <Button size="sm" onClick={() => run('add-sms')} data-testid="two-step-sms-change">{t('settings.twoStep.change')}</Button>}
-              <Button size="sm" onClick={() => run('remove-sms')} data-testid="two-step-sms-remove">{t('settings.twoStep.remove')}</Button>
+              <Button size="sm" variant="ghost-danger" className={REMOVE_BOX} onClick={() => run('remove-sms')} data-testid="two-step-sms-remove">{t('settings.twoStep.remove')}</Button>
             </span>
           ) : <Button size="sm" onClick={() => run('add-sms')} data-testid="two-step-sms-add">{t('settings.twoStep.add')}</Button>} />
       )}
       <SettingRow inline testId="two-step-app" title={t('settings.twoStep.app')} desc={<span className={s.broken ? 'text-warn' : undefined}>{appDesc}</span>}
         control={s.methods.totp ? (
-          <span className="flex items-center gap-2">{!s.broken && onBadge}<Button size="sm" onClick={() => run('remove')} data-testid="two-step-remove">{t('settings.twoStep.remove')}</Button></span>
+          <span className="flex items-center gap-2">{!s.broken && onBadge}<Button size="sm" variant="ghost-danger" className={REMOVE_BOX} onClick={() => run('remove')} data-testid="two-step-remove">{t('settings.twoStep.remove')}</Button></span>
         ) : <Button size="sm" onClick={() => run('add')} data-testid="two-step-add">{t('settings.twoStep.add')}</Button>} />
       <SettingRow
         inline
@@ -352,8 +363,8 @@ export function TwoStepSignIn({ phone, frame }: { phone: boolean; frame?: (child
       <SettingRow
         inline
         title={t('settings.twoStep.trusted')}
-        desc={<span className="block"><span className="block">{t('settings.twoStep.trustedDesc')}</span>{trustedList}</span>}
-        control={<Button size="sm" busy={forgetting} disabled={!devices?.length} onClick={() => void forget()} data-testid="two-step-forget">{t('settings.twoStep.forget')}</Button>}
+        desc={<span className="block">{trustedNames.length > 0 && <span className="block">{t('settings.twoStep.trustedDesc')}</span>}{trustedList}</span>}
+        control={devices?.length ? <Button size="sm" busy={forgetting} onClick={() => void forget()} data-testid="two-step-forget">{t('settings.twoStep.forget')}</Button> : undefined}
       />
     </div>
   )

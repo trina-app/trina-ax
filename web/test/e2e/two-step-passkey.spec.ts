@@ -219,3 +219,31 @@ test('a passkey that is the only way, not known here: opens on it with "Use a pa
   await expect(page.getByTestId('step-up-recovery')).toHaveCount(0)
   expect(starts).toBe(0)
 })
+
+test('Settings › Security: adding a passkey on a device that has one says only that, calmly, until the next press; a failure is an error', async ({ page }) => {
+  await reset(page, { teamLocale: 'en', usersFollowTeam: true })
+  await virtualAuthenticator(page)
+  await meWithStepUp(page, () => stepUp({ verified: true, methods: { totp: false, google: false, passkey: true }, recoveryLeft: 10 }))
+  await page.route(/\/api\/me\/mfa\/passkeys$/, (r) => r.fulfill({ json: { items: [] } }))
+  await page.route(/\/api\/me\/mfa\/passkeys\/register\/start$/, (r) => r.fulfill({ json: { options: registrationOptions(b64u(crypto.randomBytes(32)), b64u(crypto.randomBytes(32))) } }))
+  await page.addInitScript(() => {
+    const names = ['InvalidStateError', 'UnknownError']
+    navigator.credentials.create = async () => { throw new DOMException('x', names.shift()) }
+  })
+  await signIn(page)
+  await page.goto('/settings/security')
+  const line = page.getByTestId('two-step-passkey-error')
+  // the live region is there, empty, before the note comes: a screen reader says what is put in it
+  const region = page.getByTestId('two-step-passkeys').getByRole('status')
+  await expect(region).toHaveText('')
+  await expect(region).toBeAttached()
+  await page.getByTestId('two-step-passkey-add').click()
+  await expect(line).toHaveText(t['settings.twoStep.passkeyExists'])
+  await expect(region).toHaveText(t['settings.twoStep.passkeyExists'])
+  await page.getByTestId('two-step-add').click()
+  await expect(line).toHaveCount(0)
+  await page.getByTestId('flow-cancel').click()
+  await page.getByTestId('two-step-passkey-add').click()
+  await expect(line).toHaveText(t['stepUp.passkey.failed'])
+  await expect(line).toHaveAttribute('role', 'alert')
+})

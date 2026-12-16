@@ -9,6 +9,7 @@
 // Where none of the person's passkeys can be (lib/passkey.ts passkeyHereFor: a Touch ID passkey the desktop app made,
 // asked for in Chrome), the system sheet is never opened: one line says so, with "Use a passkey anyway"
 // (docs/AGENTS/plan/20261215-1303-desktop-passkey-stepup.md).
+import clsx from 'clsx'
 import { useEffect, useState } from 'react'
 import { Fingerprint } from 'lucide-react'
 import { api, API, errorText, isApiError } from '../../lib/api'
@@ -20,6 +21,7 @@ import { readMeForStepUp, useMe } from '../../store/session'
 import { passwordRefusal, ReauthDialog, type ReauthProof } from '../../pages/admin/common'
 import { Button } from '../ui'
 import { SharedComputer } from './SharedComputer'
+import { FlowActions } from './FlowActions'
 
 /** Whether this browser can use a passkey here (null while it is asked: a moment). */
 export function usePasskeySupport(): boolean | null {
@@ -37,6 +39,21 @@ type T = ReturnType<typeof useT>
 const problemText = (p: PasskeyProblem, t: T): string =>
   t(p === 'cancelled' ? 'stepUp.passkey.cancelled' : p === 'exists' ? 'stepUp.passkey.exists' : p === 'unsupported' ? 'stepUp.passkey.unsupported' : 'stepUp.passkey.failed')
 
+/** What a passkey try came to: `calm` when nothing went wrong (the person closed the OS sheet; this device has one
+ * already), else an error. */
+export interface PasskeyNote { text: string; calm: boolean; problem?: PasskeyProblem }
+const problemNote = (p: PasskeyProblem, t: T): PasskeyNote => ({ text: problemText(p, t), calm: p === 'cancelled' || p === 'exists', problem: p })
+/** Its line. Always rendered: the live region is there before a calm line comes, so a screen reader says it (as the
+ * recovery codes' "Copied"); empty, it takes no room in a `gap` column. */
+export function PasskeyNoteLine({ note, className, testId }: { note: PasskeyNote | null; className?: string; testId: string }) {
+  return (
+    <>
+      <div role="status" className="empty:sr-only">{note?.calm && <p className={clsx('text-ink', className)} data-testid={testId}>{note.text}</p>}</div>
+      {note && !note.calm && <p role="alert" className={clsx('text-danger', className)} data-testid={testId}>{note.text}</p>}
+    </>
+  )
+}
+
 /** A server refusal of a passkey answer in plain words (a failed check, a blocked passkey, none for this address). */
 function refusalText(e: unknown, t: T, locale: ReturnType<typeof useLocale>): string {
   const reason = isApiError(e) ? e.body.params?.reason : undefined
@@ -52,13 +69,13 @@ export function usePasskeyAdd(o: { onCodes: (codes: string[]) => void | Promise<
   const t = useT()
   const locale = useLocale()
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [note, setNote] = useState<PasskeyNote | null>(null)
   const [askPassword, setAskPassword] = useState(false)
   const userId = useMe()?.user.id
   /** null: done or handled; else the refusal's words for the password dialog (a wrong password) */
   const run = async (proof?: ReauthProof): Promise<string | null> => {
     setBusy(true)
-    setError(null)
+    setNote(null)
     try {
       const { options } = await api.call(API.startPasskeyRegistration, { body: { ...(proof ?? {}) } })
       setAskPassword(false)
@@ -75,10 +92,10 @@ export function usePasskeyAdd(o: { onCodes: (codes: string[]) => void | Promise<
       }
       setAskPassword(false)
       const reason = isApiError(e) ? e.body.params?.reason : undefined
-      if (e instanceof PasskeyError) setError(problemText(e.problem, t))
+      if (e instanceof PasskeyError) setNote(problemNote(e.problem, t))
       else if (isApiError(e, 'forbidden') && reason === 'reauth_required' && !proof) setAskPassword(true)
       else if (isApiError(e, 'forbidden') && reason === 'step_up_required') { void readMeForStepUp(); o.onStepUpNeeded?.() }
-      else setError(refusalText(e, t, locale))
+      else setNote({ text: refusalText(e, t, locale), calm: false })
       return null
     } finally {
       setBusy(false)
@@ -87,7 +104,7 @@ export function usePasskeyAdd(o: { onCodes: (codes: string[]) => void | Promise<
   const dialog = askPassword
     ? <ReauthDialog title={t('stepUp.passkey.addTitle')} body={t('stepUp.passkey.reauthBody')} confirm={t('mfa.continue')} onClose={() => setAskPassword(false)} onConfirm={(proof) => run(proof)} />
     : null
-  return { run: () => run(), busy, error, dialog }
+  return { run: () => run(), busy, note, clear: () => setNote(null), dialog }
 }
 
 /** Confirm it's you with a passkey. `reach`: what the server says of the person's passkeys (Me.session.stepUp.methods:
@@ -102,13 +119,13 @@ export function PasskeyStepUp({ supported, userId, reach, only = false, onDone }
   const t = useT()
   const locale = useLocale()
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [note, setNote] = useState<PasskeyNote | null>(null)
   const [shared, setShared] = useState(false)
   // none of the person's passkeys can be in this browser or app: no system sheet, one line and "anyway"
   const [notHere, setNotHere] = useState(() => !passkeyHereFor({ userId, ...reach }))
   const go = async (anyway = false) => {
     setBusy(true)
-    setError(null)
+    setNote(null)
     try {
       const { options } = await api.call(API.startPasskeyCheck)
       const allowIds = ((options as { allowCredentials?: { id?: unknown }[] }).allowCredentials ?? []).map((c) => c.id).filter((x): x is string => typeof x === 'string')
@@ -123,8 +140,8 @@ export function PasskeyStepUp({ supported, userId, reach, only = false, onDone }
       await onDone()
     } catch (e) {
       // a sheet closed after "anyway": most likely none here after all; the line above says so already
-      if (anyway && e instanceof PasskeyError && e.problem === 'cancelled') setError(null)
-      else setError(e instanceof PasskeyError ? problemText(e.problem, t) : refusalText(e, t, locale))
+      if (anyway && e instanceof PasskeyError && e.problem === 'cancelled') setNote(null)
+      else setNote(e instanceof PasskeyError ? problemNote(e.problem, t) : { text: refusalText(e, t, locale), calm: false })
     } finally {
       setBusy(false)
     }
@@ -132,23 +149,27 @@ export function PasskeyStepUp({ supported, userId, reach, only = false, onDone }
   if (supported === false) return <p className="text-sm text-muted" data-testid="step-up-passkey-unsupported">{t('stepUp.passkey.unsupportedHere')}</p>
   if (notHere) {
     return (
-      <div className="space-y-2" data-testid="step-up-method-passkey" data-here="false">
+      <div className="flex flex-col gap-2" data-testid="step-up-method-passkey" data-here="false">
         <p className="text-sm text-muted" data-testid="step-up-passkey-not-here">{t('stepUp.passkey.notOnDevice')}</p>
-        <Button variant={only ? 'primary' : 'secondary'} className={only ? 'min-h-12 w-full gap-2' : 'w-full gap-2'} busy={busy} disabled={supported === null} onClick={() => void go(true)} data-testid="step-up-passkey-anyway">
-          <Fingerprint size={16} aria-hidden />{t('stepUp.passkey.anyway')}
-        </Button>
-        {error && <p role="alert" className="text-sm text-danger" data-testid="step-up-passkey-error">{error}</p>}
+        <PasskeyNoteLine note={note} className="text-sm" testId="step-up-passkey-error" />
+        <FlowActions>
+          <Button variant={only ? 'primary' : 'secondary'} className="gap-2" busy={busy} disabled={supported === null} onClick={() => void go(true)} data-testid="step-up-passkey-anyway">
+            <Fingerprint size={16} aria-hidden />{t('stepUp.passkey.anyway')}
+          </Button>
+        </FlowActions>
       </div>
     )
   }
   return (
-    <div className="space-y-3" data-testid="step-up-method-passkey" data-here="true">
+    <div className="flex flex-col gap-3" data-testid="step-up-method-passkey" data-here="true">
       <p className="text-sm text-muted">{t('stepUp.passkey.hint')}</p>
-      <Button variant="primary" className="min-h-12 w-full gap-2" busy={busy} disabled={supported === null} onClick={() => void go()} data-testid="step-up-passkey">
-        <Fingerprint size={18} aria-hidden />{t('stepUp.card.passkey')}
-      </Button>
-      {error && <p role="alert" className="text-sm text-danger" data-testid="step-up-passkey-error">{error}</p>}
       <SharedComputer checked={shared} onChange={setShared} />
+      <PasskeyNoteLine note={note} className="text-sm" testId="step-up-passkey-error" />
+      <FlowActions>
+        <Button variant="primary" className="gap-2" busy={busy} disabled={supported === null} onClick={() => void go()} data-testid="step-up-passkey">
+          <Fingerprint size={16} aria-hidden />{t('stepUp.card.passkey')}
+        </Button>
+      </FlowActions>
     </div>
   )
 }

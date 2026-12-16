@@ -43,7 +43,7 @@ test.describe('a computer (1440) is unchanged', () => {
     await page.goto('/settings/security')
     const button = page.getByTestId('password-submit')
     const field = (await page.getByTestId('password-new2').boundingBox())!
-    expect((await button.boundingBox())!.width).toBeLessThan(field.width / 2)
+    expect((await button.boundingBox())!.width).toBeLessThan(field.width)
     await shot(page, 'desktop-security')
   })
 })

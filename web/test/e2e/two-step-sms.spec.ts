@@ -325,7 +325,23 @@ test('first-time setup: a number the hosting service will not text brings the ca
   await expect(page.getByTestId('step-up-setup-use-sms')).not.toHaveAttribute('aria-disabled', 'true')
   await expect(page.getByTestId('step-up-setup-use-app')).toHaveCount(0)
   await page.getByTestId('step-up-card-app').click()
-  await expect(page.getByTestId('step-up-setup-app-steps')).toBeVisible()
+  await expect(page.getByTestId('step-up-setup-app')).toBeVisible()
+})
+
+test('in a dialog too: a number that cannot be texted brings the card back with the focus on the authenticator app, in the footer', async ({ page }) => {
+  await reset(page, { teamLocale: 'en', usersFollowTeam: true })
+  await meWithStepUp(page, () => stepUp())
+  await page.route(/\/api\/me\/mfa\/sms\/enrol$/, (r) => r.fulfill({ status: 422, json: { error: { code: 'validation', message: 'refused', params: { reason: 'refused_number' } } } }))
+  await signIn(page)
+  await page.goto('/settings/security')
+  await page.getByTestId('two-step-add').click()
+  await page.getByTestId('step-up-card-sms').click()
+  await page.getByTestId('sms-country').selectOption('KR')
+  await page.getByTestId('sms-phone').fill('010 1234 5678')
+  await page.getByTestId('sms-consent-check').check()
+  await page.getByTestId('sms-send').click()
+  await expect(page.getByTestId('step-up-card-cant-text')).toBeVisible()
+  await expect(page.getByTestId('modal-footer').getByTestId('step-up-card-app')).toBeFocused()
 })
 
 test('the step-up by text: the limit says when it lifts (retryAfterSec); an older page without it gets the short line', async ({ page }) => {
