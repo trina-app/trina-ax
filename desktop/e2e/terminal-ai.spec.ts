@@ -44,6 +44,11 @@ function savedApp(projects: Record<string, string> = {}): string {
   writeFileSync(join(userData, 'terminal.json'), JSON.stringify({ v: 3, projects, rules: {} }))
   return userData
 }
+/** the folders linked on this computer. The app writes terminal.json at the first change, so no file: nothing linked */
+const linkedFolders = (userData: string): string[] => {
+  const file = join(userData, 'terminal.json')
+  return existsSync(file) ? Object.values(JSON.parse(readFileSync(file, 'utf8')).projects) : []
+}
 const chatLink = (chat: string) => `${TEAM}/chat-${chat}`
 const openTeam = async (app: ElectronApplication) => signIn(await bindWindow(await teamPage(app, ACME), ACME))
 
@@ -105,13 +110,13 @@ test('read, no folder question, run with approval; the guard; decline; Running l
     expect(outcome(no)?.outcome).toBe('declined')
     await expect(term.getByTestId('term-ask')).toHaveCount(0)
     // nothing was linked by the run
-    expect(Object.values(JSON.parse(readFileSync(join(userData, 'terminal.json'), 'utf8')).projects ?? {})).toEqual([])
+    expect(linkedFolders(userData)).toEqual([])
 
     // the chat's folder button links a folder (the system picker here); runs start there from now on
     await stubPicker(app, folder)
     await page.evaluate(() => (window as any).mycelDesktop.terminalChat.openFolder({ x: 10, y: 10, width: 80, height: 24 }))
     await press(term, 'term-folder-change')
-    await expect.poll(() => Object.values(JSON.parse(readFileSync(join(userData, 'terminal.json'), 'utf8')).projects ?? {})).toEqual([folder])
+    await expect.poll(() => linkedFolders(userData)).toEqual([folder])
     await term.keyboard.press('Escape')
 
     // a run the person approves: no folder question now; the AI's description is the headline, as in Claude Code and
