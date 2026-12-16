@@ -412,7 +412,7 @@ export const es: Record<MessageKey, string> = {
   "settings.twoStep.codes": "Códigos de recuperación",
   "settings.twoStep.left": "{count, plural, one {Queda # código} other {Quedan # códigos}}",
   "settings.twoStep.lowHint": "cree nuevos pronto",
-  "settings.twoStep.renew": "Crear códigos nuevos",
+  "settings.twoStep.renew": "Crear nuevos",
   "settings.twoStep.trusted": "Dispositivos de confianza",
   "settings.twoStep.trustedDesc": "No vuelven a preguntar durante 30 días desde la comprobación que los hizo de confianza:",
   "settings.twoStep.trustedNone": "ninguno",

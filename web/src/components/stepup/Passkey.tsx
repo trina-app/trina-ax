@@ -43,8 +43,15 @@ const problemText = (p: PasskeyProblem, t: T): string =>
  * already), else an error. */
 export interface PasskeyNote { text: string; calm: boolean; problem?: PasskeyProblem }
 const problemNote = (p: PasskeyProblem, t: T): PasskeyNote => ({ text: problemText(p, t), calm: p === 'cancelled' || p === 'exists', problem: p })
-export function PasskeyNoteLine({ note, className, testId }: { note: PasskeyNote; className?: string; testId: string }) {
-  return <p role={note.calm ? 'status' : 'alert'} className={clsx(note.calm ? 'text-ink' : 'text-danger', className)} data-testid={testId}>{note.text}</p>
+/** Its line. Always rendered: the live region is there before a calm line comes, so a screen reader says it (as the
+ * recovery codes' "Copied"); empty, it takes no room in a `gap` column. */
+export function PasskeyNoteLine({ note, className, testId }: { note: PasskeyNote | null; className?: string; testId: string }) {
+  return (
+    <>
+      <div role="status" className="empty:sr-only">{note?.calm && <p className={clsx('text-ink', className)} data-testid={testId}>{note.text}</p>}</div>
+      {note && !note.calm && <p role="alert" className={clsx('text-danger', className)} data-testid={testId}>{note.text}</p>}
+    </>
+  )
 }
 
 /** A server refusal of a passkey answer in plain words (a failed check, a blocked passkey, none for this address). */
@@ -142,9 +149,9 @@ export function PasskeyStepUp({ supported, userId, reach, only = false, onDone }
   if (supported === false) return <p className="text-sm text-muted" data-testid="step-up-passkey-unsupported">{t('stepUp.passkey.unsupportedHere')}</p>
   if (notHere) {
     return (
-      <div className="space-y-2" data-testid="step-up-method-passkey" data-here="false">
+      <div className="flex flex-col gap-2" data-testid="step-up-method-passkey" data-here="false">
         <p className="text-sm text-muted" data-testid="step-up-passkey-not-here">{t('stepUp.passkey.notOnDevice')}</p>
-        {note && <PasskeyNoteLine note={note} className="text-sm" testId="step-up-passkey-error" />}
+        <PasskeyNoteLine note={note} className="text-sm" testId="step-up-passkey-error" />
         <FlowActions>
           <Button variant={only ? 'primary' : 'secondary'} className="gap-2" busy={busy} disabled={supported === null} onClick={() => void go(true)} data-testid="step-up-passkey-anyway">
             <Fingerprint size={16} aria-hidden />{t('stepUp.passkey.anyway')}
@@ -154,10 +161,10 @@ export function PasskeyStepUp({ supported, userId, reach, only = false, onDone }
     )
   }
   return (
-    <div className="space-y-3" data-testid="step-up-method-passkey" data-here="true">
+    <div className="flex flex-col gap-3" data-testid="step-up-method-passkey" data-here="true">
       <p className="text-sm text-muted">{t('stepUp.passkey.hint')}</p>
       <SharedComputer checked={shared} onChange={setShared} />
-      {note && <PasskeyNoteLine note={note} className="text-sm" testId="step-up-passkey-error" />}
+      <PasskeyNoteLine note={note} className="text-sm" testId="step-up-passkey-error" />
       <FlowActions>
         <Button variant="primary" className="gap-2" busy={busy} disabled={supported === null} onClick={() => void go()} data-testid="step-up-passkey">
           <Fingerprint size={16} aria-hidden />{t('stepUp.card.passkey')}

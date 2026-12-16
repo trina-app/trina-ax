@@ -261,7 +261,7 @@ export function TwoStepSignIn({ phone, frame }: { phone: boolean; frame?: (child
         <PhoneListGroup title={t('settings.twoStep.title')} labelId="security-two-step-title" footer={t('settings.twoStep.desc')} testId="security-two-step">
           {passkeyRow && (
             <PhoneListRow icon={<Fingerprint size={16} />} wrap="all"
-              title={<span className="block min-w-0"><span className="block">{t('settings.twoStep.passkeys')}</span><span className="block text-xs text-faint">{t('settings.twoStep.passkeysDesc')}</span>{passkeyNote && <PasskeyNoteLine note={passkeyNote} className="text-xs" testId="two-step-passkey-error" />}</span>}
+              title={<span className="block min-w-0"><span className="block">{t('settings.twoStep.passkeys')}</span><span className="block text-xs text-faint">{t('settings.twoStep.passkeysDesc')}</span>{passkeyNote && <span role={passkeyNote.calm ? undefined : 'alert'} className={passkeyNote.calm ? 'block text-xs text-ink' : 'block text-xs text-danger'} data-testid="two-step-passkey-error">{passkeyNote.text}</span>}</span>}
               value={passkeyHere ? t('settings.twoStep.add') : undefined}
               onClick={passkeyHere && !addPasskey.busy ? () => run('add-passkey') : undefined} testId="two-step-passkeys" />
           )}
@@ -306,6 +306,8 @@ export function TwoStepSignIn({ phone, frame }: { phone: boolean; frame?: (child
             testId="two-step-forget"
           />
         </PhoneListGroup>
+        {/* the calm note in the passkeys' row is inside a button, where a live region is not read: said from here */}
+        <span role="status" className="sr-only">{passkeyNote?.calm ? passkeyNote.text : ''}</span>
         {dialogs}
       </>
     )
@@ -317,7 +319,7 @@ export function TwoStepSignIn({ phone, frame }: { phone: boolean; frame?: (child
         // the passkeys under the whole row (`belowFull`), each with its Remove in the column of the rows' buttons
         <SettingRow inline belowFull testId="two-step-passkeys" title={t('settings.twoStep.passkeys')} desc={t('settings.twoStep.passkeysDesc')}
           below={<>
-            {passkeyNote && <PasskeyNoteLine note={passkeyNote} className="text-meta" testId="two-step-passkey-error" />}
+            <PasskeyNoteLine note={passkeyNote} className="text-meta" testId="two-step-passkey-error" />
             {!!passkeys?.length && (
               <ul className={clsx('mt-2 space-y-2', settingDesc)} data-testid="two-step-passkey-list">
                 {passkeys.map((p) => (

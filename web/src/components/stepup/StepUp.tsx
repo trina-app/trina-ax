@@ -223,8 +223,9 @@ function Setup({ s, userId, hosted, pick, onPick }: { s: StepUpState; userId: st
   // the passkey is made in the press of "Use a passkey" itself (the OS sheet opens in that tap)
   const add = usePasskeyAdd({ shared, onCodes: (c) => savedOrDone(c, userId, refreshMe, 'passkey') })
   // a refused number brings the card back: focus moves to its first way (the alert says why)
-  const card = useRef<HTMLDivElement>(null)
-  useEffect(() => { if (refused && !pick) card.current?.querySelector<HTMLButtonElement>('button[data-testid^="step-up-card-"]')?.focus() }, [refused, pick])
+  // (by its ref: in a dialog a single way is in the footer, outside the card)
+  const firstWay = useRef<HTMLButtonElement>(null)
+  useEffect(() => { if (refused && !pick) firstWay.current?.focus() }, [refused, pick])
   const back = { label: t('stepUp.setup.otherWay'), onClick: () => { google.cancel(); onPick(null) }, testId: 'step-up-setup-back' }
   if (pick === 'google' && s.googleLinked) {
     return (
@@ -256,17 +257,17 @@ function Setup({ s, userId, hosted, pick, onPick }: { s: StepUpState; userId: st
   const icon: Record<FirstWay, ReactNode> = { passkey: <Fingerprint size={18} aria-hidden />, sms: <MessageSquare size={18} aria-hidden />, app: <Smartphone size={18} aria-hidden /> }
   const go = (w: FirstWay) => { if (w === 'passkey') void add.run(); else onPick(w) }
   const wayButton = (w: FirstWay, variant: 'primary' | 'secondary', className: string) => (
-    <Button key={w} variant={variant} className={className} busy={w === 'passkey' && add.busy} onClick={() => go(w)} data-testid={`step-up-card-${w}`}>
+    <Button key={w} ref={w === buttons[0] ? firstWay : undefined} variant={variant} className={className} busy={w === 'passkey' && add.busy} onClick={() => go(w)} data-testid={`step-up-card-${w}`}>
       {icon[w]}{label[w]}
     </Button>
   )
   const rows = other.includes('app') || s.googleLinked || other.includes('sms')
   return (
-    <div ref={card} className="space-y-4" data-testid="step-up-card" data-buttons={buttons.join(' ')}>
+    <div className="flex flex-col gap-4" data-testid="step-up-card" data-buttons={buttons.join(' ')}>
       {refused && <p role="alert" className="rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn" data-testid="step-up-card-cant-text">{t('stepUp.card.cantText')}</p>}
       {/* two ways to pick from stand side by side; a single one is the screen's main button (FlowActions.tsx) */}
       {buttons.length > 1 && <div className="grid gap-2 sm:grid-cols-2">{buttons.map((w) => wayButton(w, 'secondary', 'min-h-12 w-full gap-2'))}</div>}
-      {add.note && <PasskeyNoteLine note={add.note} className="text-sm" testId="step-up-card-passkey-error" />}
+      <PasskeyNoteLine note={add.note} className="text-sm" testId="step-up-card-passkey-error" />
       {buttons.includes('passkey') && <SharedComputer checked={shared} onChange={setShared} />}
       {buttons.length === 1 && <FlowActions>{wayButton(buttons[0]!, 'primary', 'gap-2')}</FlowActions>}
       {add.dialog}
