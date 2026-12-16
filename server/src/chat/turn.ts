@@ -24,7 +24,7 @@ import { isConfidentialChat } from '../safe-ops/confidential'
 import { approvalsFor, approved, clearApprovals, noteApproval } from './card-approvals'
 import { stampOutputOf } from '../tools/stamp-pdf'
 import type { AutoKind, CardAlwaysKind } from '@mycel/shared/api'
-import { finalAnswerLead, includesPiece, languageSwitchNote, leadScript, NarrationHold, narrationScript, quoteLanguageNote, type AnswerScript } from './narration'
+import { finalAnswerLead, includesPiece, languageSwitchNote, leadScript, NarrationHold, narrationScript, onlyNotes, quoteLanguageNote, type AnswerScript } from './narration'
 import { safeOpsEnabled } from "../safe-ops/runner"
 // One chat turn, end to end (tab 3 "실행 관리", tab 4 "메시지 하나의 처리 순서"):
 // engine choice, session resume or a fresh session with the branch history, system prompt, tools of this turn,
@@ -3265,20 +3265,52 @@ export class TurnExec {
     // after interim pieces left, the reply's leading separator has nothing above it
     // the server's line for a card (cardOpens) stands in for the AI's words until they come: they take its place
     if (this.leadEnd !== null) {
-      if (this.writtenText.length !== this.leadEnd) this.leadEnd = null
-      else if (!t.trim()) return
-      else {
-        this.leadEnd = null
-        this.discardTextFrom(this.leadStart)
-        if (this.lastCard && this.lastCard.at > this.leadStart) this.lastCard.at = this.leadStart
-        // (a connect noted where the AI's words after its card begin: they begin where the line was)
-        if (this.connectAt && this.connectAt.text > this.leadStart) this.connectAt.text = this.leadStart
+      if (this.writtenText.length === this.leadEnd && !t.trim()) return
+      if (this.takeLead()) {
         if (this.content.trim() && !this.content.endsWith('\n') && /^\S/.test(t)) t = '\n\n' + t
       }
     }
+    // the AI's first words after what a question was about (showAskContent) are a paragraph of their own
+    if (this.contentEnd !== null && this.contentEnd === this.writtenText.length) {
+      if (!t.trim()) return
+      t = '\n\n' + t.replace(/^\s+/, '')
+    }
+    this.contentEnd = null
     if (this.interimDropped && !this.writtenText) { t = t.replace(/^\s+/, ''); if (!t) return }
     if (this.pieceStart === null && t) this.pieceStart = this.writtenText.length
     this.emitText(this.answerText.push(this.fileLinks.push(this.narration.push(t))))
+  }
+  /** The server's line for a card leaves the answer when nothing was written after it; false: there is none to take. */
+  private takeLead(): boolean {
+    const last = this.leadEnd !== null && this.writtenText.length === this.leadEnd
+    this.leadEnd = null
+    if (!last) return false
+    this.discardTextFrom(this.leadStart)
+    if (this.lastCard && this.lastCard.at > this.leadStart) this.lastCard.at = this.leadStart
+    // (a connect noted where the AI's words after its card begin: they begin where the line was)
+    if (this.connectAt && this.connectAt.text > this.leadStart) this.connectAt.text = this.leadStart
+    return true
+  }
+  /** where the text showAskContent wrote ends, while nothing was written after it */
+  private contentEnd: number | null = null
+  /** What the AI's question is about (ask_user `content`) goes into the answer before its card opens, unless the answer
+   * shows it already (its text, or an interim piece at its place; compared by letters and digits, so a quote or bold
+   * around it does not count). It is content, never a piece a later call folds away (endPiece) or narration to hold.
+   * docs/decisions/20261216-ask-shows-content.md */
+  showAskContent(content: string) {
+    // (a scheduled run raises no card: nobody is asked, the AI goes on by itself)
+    if (!content.trim() || this.spec.clientKind === 'schedule' || this.stopReason) return
+    this.flushText()
+    const letters = (s: string) => s.replace(/[^\p{L}\p{N}]+/gu, '')
+    const own = letters(content)
+    const shown = [this.content, ...this.steps.flatMap((st) => (st.interim && !st.parentId ? [st.detail ?? ''] : []))]
+    if (own && shown.some((s) => letters(s).includes(own))) { this.pieceStart = null; return }
+    this.takeLead()
+    const sep = !this.content.trim() || this.content.endsWith('\n\n') ? '' : this.content.endsWith('\n') ? '\n' : '\n\n'
+    this.emitText(this.answerText.push(this.fileLinks.push(sep + content.trim())))
+    this.flushText()
+    this.pieceStart = null
+    this.contentEnd = this.content.length
   }
   /** A call of the main AI ends the current text piece: it is interim narration, taken out of the answer (streamed and
    * saved: the apps get a reset) and kept as a step's detail under the thinking label; the last one is the fallback
@@ -3304,7 +3336,9 @@ export class TurnExec {
     this.interimDropped++
     // in the person's script it is text to them: the chat shows it at its place among the steps, as Claude Code does;
     // a working note in other letters stays folded under the thinking label (docs/decisions/20261125-interim-text-inline.md)
-    const step = this.addStep({ kind: 'thinking', label: tr('thinking', this.spec.locale), status: 'ok', detail: piece.trim(), ...(!statusLine && this.narration.inOwnScript(piece) ? { interim: true as const } : {}) })
+    // (right before a question, only a note folds: a text in another language, an English mail in a Korean chat, may be
+    // what it asks about, docs/decisions/20261216-ask-shows-content.md)
+    const step = this.addStep({ kind: 'thinking', label: tr('thinking', this.spec.locale), status: 'ok', detail: piece.trim(), ...(!statusLine && (this.narration.inOwnScript(piece) || (tool === 'ask_user' && !onlyNotes(piece))) ? { interim: true as const } : {}) })
     // a status line ("Let me check …") is never the fallback answer
     if (!statusLine) { this.lastInterim = piece.trim(); this.lastInterimStep = step.id }
     return true

@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-16 08:04
 - Branch: `fix/ask-shows-content`
-- Status: in progress
+- Status: done
 - Where: server/src/chat, shared/src/tools.ts. Why: the question card and the answer's text are made there (see docs/REPOSITORY-RULES.md)
 - Version impact: patch, a fix of what a question shows; no new setting, screen or API
 
@@ -30,7 +30,8 @@ In:
    its options say everything. A call without it goes back to the AI like any invalid call.
 2. The server writes `content` into the answer, above the card, unless the answer already shows it.
 3. A piece in Latin letters right before a question folds only when it is a working note (short sentences), not a text.
-4. The tool's description: to send or change something, call the tool; its own card asks.
+4. The tool's description: to send or change something, call the tool; its own card asks. When the person said to check
+   with them first, ask first, since Always allow or a team rule can mean that no card comes.
 
 Out: the send cards, Always allow, the question card's look, the wire format.
 
@@ -68,4 +69,12 @@ that raise a question. A try with the real Claude Code engine on made-up data.
 
 ## Result
 
-(filled in at the end)
+Built as planned. Real engines on a made-up mail service (no real mail), Korean requests:
+
+- Claude Code: "reply to this mail" went straight to the send card, with the text on it. "Ask me first" and "plan a
+  workshop and ask me" showed the whole text above the question. A simple question showed only the question.
+- Codex: the whole text was above the question whenever it asked. On a connection that sends without asking, it sometimes
+  sent at once although the person had said to ask first. It did so before this change too (2 of 4 runs with the old
+  description); point 4's second sentence came from that, and it is rarer now, not gone.
+
+Not looked at: the answer at 390 px (it is ordinary answer text; no web code changed).

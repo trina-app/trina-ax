@@ -79,7 +79,7 @@ async function cardReply(name: string, question: string, reply: string) {
     const handler = makeHandler(h.ctx.files, h.ctx.db, { user: h.ctx.files.principal('olga'), turnId: exec.id, files: exec.files }, buildToolSet(exec))
     const x = exec as any
     x.onEvent({ type: 'tool_start', id: 'call-ask', name: 'mcp__team__ask_user', input: { question, allowText: true } }, [])
-    const res: any = await handler({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'ask_user', arguments: { question, allowText: true, options: [{ label: 'Skip it', value: 'skip' }] } } })
+    const res: any = await handler({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'ask_user', arguments: { question, content: '', allowText: true, options: [{ label: 'Skip it', value: 'skip' }] } } })
     result = res.result.content.map((c: any) => c.text).join('\n')
     x.onEvent({ type: 'tool_end', id: 'call-ask', ok: true, output: result }, [])
     resolve()

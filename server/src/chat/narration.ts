@@ -548,6 +548,12 @@ export function finalAnswerLead(answer: string, script: AnswerScript | null, sai
   return { notes: notes.join('\n\n'), rest }
 }
 
+/** Is every paragraph of this piece a working note by the same shape (a short sentence), so none of it is a text of its
+ * own such as a mail in another language? Letters of the person's script in it (a file name) do not count. */
+export function onlyNotes(piece: string): boolean {
+  return piece.split(/\n[ \t]*\n/).filter((p) => p.trim()).every((p) => { const own = p.replace(new RegExp(NON_LATIN.source, 'g'), ''); return isLeadNote(own, own.trim(), '') })
+}
+
 function isLeadNote(para: string, t: string, said: string): boolean {
   if (NON_LATIN.test(t) || t.length >= LEAD_MAX_CHARS) return false
   if (!/[A-Za-z]{2,}/.test(t) || !SENTENCE_END.test(t)) return false
