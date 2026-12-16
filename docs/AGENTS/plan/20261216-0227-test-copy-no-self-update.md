@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-16 02:27
 - Branch: `fix/test-copy-no-self-update` (stacked on `fix/test-copy-home-isolation`, #1522)
-- Status: in progress
+- Status: done (PR into dev)
 - Where: desktop/src/common/update.ts, desktop/src/main (updater.ts, main.ts), tests. Why: found in the review of #1522.
 - Version impact: patch (a fix in desktop code; the installed app's updater behaves as before)
 
@@ -39,4 +39,5 @@ e-desktop-*; `bun run typecheck`, `bun run check:prepush`; e2e in CI.
 
 ## Result
 
-(at the end)
+Built as planned. The two new tests fail without the fix: the mode for each system, and the real updater class against a
+fake electron-updater (no check, no download, no install handler). No app was started and no real installer ran.

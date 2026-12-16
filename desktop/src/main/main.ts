@@ -183,9 +183,10 @@ if (!primary && !unsandboxed && linkSocket) {
   })
 } else if (!primary && !unsandboxed) app.exit(0)
 // an update an earlier run left ready (./update-launch.ts): while ShipIt is still installing this app, this start steps
-// aside at once (ShipIt drops the update when the app is open again; a waiter opens the new version when it is done)
+// aside at once (ShipIt drops the update when the app is open again; a waiter opens the new version when it is done).
+// Not in a packaged copy with its own data folder: it never updates itself (../common/update.ts updateMode)
 let updateFailed: string | null = null
-if (primary && (app.isPackaged || process.env.MYCEL_DESKTOP_UPDATE_TEST) && !storeBuild(process)) {
+if (primary && (app.isPackaged ? !otherCopy : process.env.MYCEL_DESKTOP_UPDATE_TEST) && !storeBuild(process)) {
   const d = onLaunch({ userData: app.getPath('userData'), version: app.getVersion(), platform: process.platform, execPath: process.execPath })
   if (d.kind === 'wait') {
     primary = false

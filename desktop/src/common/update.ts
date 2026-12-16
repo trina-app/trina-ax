@@ -43,9 +43,11 @@ export function selfUpdatingMac(pkg: unknown): boolean {
 /** what this build does: electron-updater in a packaged Windows app, in the Developer ID signed Mac app (`macSigned`)
  * and in a Linux AppImage (`appImage`: the APPIMAGE path the AppImage runtime sets), the notice in any other packaged
  * Mac app (an unsigned dmg: Squirrel.Mac would refuse every update) and in a Linux .deb, never in a store build
- * (MYCEL_DESKTOP_UPDATE_TEST forces a mode in development and tests, not in a store build) */
-export function updateMode(platform: string, packaged: boolean, forced?: string, store = false, macSigned = false, appImage?: string): UpdateMode {
-  if (store) return 'off'
+ * (MYCEL_DESKTOP_UPDATE_TEST forces a mode in development and tests, not in a store build). A packaged copy with its own
+ * data folder (`ownData`, MYCEL_DESKTOP_USER_DATA: a test, a scratch copy of a release) never updates itself: its
+ * installer would replace the installed app, and a restart could lose the variable and open the person's real data. */
+export function updateMode(platform: string, packaged: boolean, forced?: string, store = false, macSigned = false, appImage?: string, ownData = false): UpdateMode {
+  if (store || (packaged && ownData)) return 'off'
   if (forced === 'auto-install' || forced === 'notice' || forced === 'off') return forced
   if (!packaged) return 'off'
   if (platform === 'win32') return 'auto-install'

@@ -7,7 +7,7 @@
 // is recorded for the next start and installs on quit or by itself when idle and nothing would be lost; an app that
 // cannot update itself where it runs gets one line with "Move to Applications". Linux: the AppImage installs like Windows
 // (its processor's entry of the signed release's `linux`), the .deb gets one line once per version with the download page.
-import { afterAll, beforeEach, describe, expect, mock, test } from 'bun:test'
+import { afterAll, afterEach, beforeEach, describe, expect, mock, test } from 'bun:test'
 import crypto from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { electronMock } from '../fixtures/electron-mock'
@@ -414,6 +414,34 @@ describe('Linux: the AppImage installs only what the signed release names; the .
 })
 
 // the app menu's "Check for updates…" (audit 2026-12-02 #45): a check now, and one line on what it found, every time
+describe('a packaged copy with its own data folder (MYCEL_DESKTOP_USER_DATA)', () => {
+  const before = process.env.MYCEL_DESKTOP_USER_DATA
+  afterEach(() => { if (before === undefined) delete process.env.MYCEL_DESKTOP_USER_DATA; else process.env.MYCEL_DESKTOP_USER_DATA = before })
+  const start = (platform: NodeJS.Platform) => new DesktopUpdater({ team: () => ({ id: 't1', origin: TEAM }), window: () => null, locale: () => 'en', openApps: () => {}, changed: () => {}, restartBlockers: async () => blockers }, { keys: KEYS, product: OFFICE_PRODUCT, platform })
+
+  test('neither checks, downloads nor installs, by itself or from the menu; the installed app does', async () => {
+    const exe = crypto.randomBytes(512)
+    let checks = 0
+    const real = fake.checkForUpdates
+    fake.checkForUpdates = async function (this: FakeUpdater) { checks++; return real.call(fake) }
+    try {
+      for (const own of [true, false]) {
+        if (own) process.env.MYCEL_DESKTOP_USER_DATA = DIR; else delete process.env.MYCEL_DESKTOP_USER_DATA
+        fake.next = { file: path.join(DIR, 'own-data.exe'), bytes: exe }
+        served.set(`${TEAM}/downloads/stable.json`, signed(exe))
+        const u = start('win32')
+        expect(u.mode).toBe(own ? 'off' : 'auto-install')
+        await u.check()
+        await u.checkNow()
+        await settle()
+        expect({ checked: checks > 0, downloads: fake.downloads, ready: u.ready }).toEqual(own ? { checked: false, downloads: 0, ready: null } : { checked: true, downloads: 1, ready: '0.3.0' })
+        expect(quitHandlers.length).toBe(own ? 0 : 1)
+        u.stop()
+      }
+    } finally { delete (fake as Partial<FakeUpdater>).checkForUpdates }
+  })
+})
+
 describe('Check for updates… checks now and says what it found', () => {
   test('nothing newer: "You have the newest version"', async () => {
     fake.available = null

@@ -883,6 +883,20 @@ describe('teamax update status', () => {
 })
 
 describe('desktop updater configuration', () => {
+  test('a packaged copy with its own data folder never updates itself, even when a mode is forced; an unpacked test run can', () => {
+    for (const [platform, macSigned, appImage] of [['win32', false, undefined], ['darwin', true, undefined], ['darwin', false, undefined], ['linux', false, '/opt/x.AppImage'], ['linux', false, undefined]] as const) {
+      expect(updateMode(platform, true, undefined, false, macSigned, appImage, true)).toBe('off')
+      expect(updateMode(platform, true, 'auto-install', false, macSigned, appImage, true)).toBe('off')
+      // the installed app: as without the argument
+      expect(updateMode(platform, true, undefined, false, macSigned, appImage, false)).not.toBe('off')
+      expect(updateMode(platform, true, undefined, false, macSigned, appImage, false)).toBe(updateMode(platform, true, undefined, false, macSigned, appImage))
+    }
+    expect(updateMode('darwin', false, 'notice', false, false, undefined, true)).toBe('notice') // desktop/e2e/update.spec.ts
+    // at start: no look at an update record in its folder either
+    const start = fs.readFileSync(path.join(REPO, 'desktop', 'src', 'main', 'main.ts'), 'utf8')
+    expect(start).toContain('if (primary && (app.isPackaged ? !otherCopy : process.env.MYCEL_DESKTOP_UPDATE_TEST) && !storeBuild(process)) {')
+  })
+
   test('Windows packaged = electron-updater; Mac = notice; Linux: AppImage = electron-updater, .deb = notice; store builds and unpacked = off (tests can force a mode)', () => {
     expect(updateMode('win32', true)).toBe('auto-install')
     expect(updateMode('darwin', true)).toBe('notice') // an unsigned dmg; the Developer ID build: g-mac-app.test.ts
