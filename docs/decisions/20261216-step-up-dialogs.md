@@ -20,6 +20,7 @@
     failure is an error.
   - An item kept under a setting (a passkey) has its action in the same column as the rows' buttons (`SettingRow`
     `belowFull`), never inside the description.
+  - Remove in these rows is a text button (`ghost-danger`, no border) in the same box as the bordered Add and Change.
 - **Unchanged:** the API calls and when they are made (the key is made on Next, after the password where it is asked),
   and what needs a confirmation.
 - **Version impact:** patch (layout and words of existing screens).

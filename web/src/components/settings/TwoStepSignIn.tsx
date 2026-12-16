@@ -43,6 +43,9 @@ export function trustedDeviceName(d: MfaTrustedDevice, t: ReturnType<typeof useT
   return `${deviceLabel(d.client, d.userAgent, t)} · ${when}${d.current ? ` (${t('settings.twoStep.thisDevice')})` : ''}`
 }
 
+/** Remove has no border, in the box of the bordered buttons over it: the words line up */
+const REMOVE_BOX = 'border border-transparent'
+
 export function TwoStepSignIn({ phone, frame }: { phone: boolean; frame?: (children: ReactNode, desc: string) => ReactNode }) {
   const t = useT()
   const locale = useLocale()
@@ -325,7 +328,7 @@ export function TwoStepSignIn({ phone, frame }: { phone: boolean; frame?: (child
                 {passkeys.map((p) => (
                   <li key={p.id} className="flex items-center gap-4" data-testid="two-step-passkey">
                     <span className={p.suspect ? 'min-w-0 flex-1 text-warn [overflow-wrap:anywhere]' : 'min-w-0 flex-1 [overflow-wrap:anywhere]'}>{`${p.name} · ${passkeyMeta(p)}`}</span>
-                    <Button size="sm" onClick={() => run(`remove-passkey:${p.id}`)} data-testid="two-step-passkey-remove">{t('settings.twoStep.remove')}</Button>
+                    <Button size="sm" variant="ghost-danger" className={REMOVE_BOX} onClick={() => run(`remove-passkey:${p.id}`)} data-testid="two-step-passkey-remove">{t('settings.twoStep.remove')}</Button>
                   </li>
                 ))}
               </ul>
@@ -343,13 +346,13 @@ export function TwoStepSignIn({ phone, frame }: { phone: boolean; frame?: (child
             <span className="flex items-center gap-2">
               {!s.sms.paused && !s.sms.broken && onBadge}
               {s.smsAvailable && <Button size="sm" onClick={() => run('add-sms')} data-testid="two-step-sms-change">{t('settings.twoStep.change')}</Button>}
-              <Button size="sm" onClick={() => run('remove-sms')} data-testid="two-step-sms-remove">{t('settings.twoStep.remove')}</Button>
+              <Button size="sm" variant="ghost-danger" className={REMOVE_BOX} onClick={() => run('remove-sms')} data-testid="two-step-sms-remove">{t('settings.twoStep.remove')}</Button>
             </span>
           ) : <Button size="sm" onClick={() => run('add-sms')} data-testid="two-step-sms-add">{t('settings.twoStep.add')}</Button>} />
       )}
       <SettingRow inline testId="two-step-app" title={t('settings.twoStep.app')} desc={<span className={s.broken ? 'text-warn' : undefined}>{appDesc}</span>}
         control={s.methods.totp ? (
-          <span className="flex items-center gap-2">{!s.broken && onBadge}<Button size="sm" onClick={() => run('remove')} data-testid="two-step-remove">{t('settings.twoStep.remove')}</Button></span>
+          <span className="flex items-center gap-2">{!s.broken && onBadge}<Button size="sm" variant="ghost-danger" className={REMOVE_BOX} onClick={() => run('remove')} data-testid="two-step-remove">{t('settings.twoStep.remove')}</Button></span>
         ) : <Button size="sm" onClick={() => run('add')} data-testid="two-step-add">{t('settings.twoStep.add')}</Button>} />
       <SettingRow
         inline
