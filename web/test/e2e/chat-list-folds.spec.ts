@@ -1,7 +1,8 @@
 // Folding the Chats list (docs/decisions/20261116-collapsible-chat-sections.md; QA TC-3770..3782): every section and
 // my own folders fold, on the phone's Chats tab (390) and in the computer's Chats panel (1440), with one fold key each,
 // kept on the account (prefs.listFolds), so a reload and the other width keep it. Folded, a section says what waits in
-// it: bold, with one pill (how many of its rooms are unread, "@" for a mention; muted rooms left out); on a computer
+// it: bold, with one pill (its rooms' unread messages, the app icon's unit: docs/decisions/
+// 20261211-rooms-mark-counts-like-icon.md; "@" for a mention; muted rooms left out); on a computer
 // the room on screen stays under its folded section, as in Slack's sidebar. The pill reads the rooms' own counts
 // (roomCounts, docs/decisions/20261116-mentions-only-no-count.md): a channel at "Mentions only" (every channel's default)
 // adds no number for a plain message, only bold, so the rooms here are at "All messages" unless a step says otherwise.
@@ -94,7 +95,8 @@ test.describe('a phone (390)', () => {
     await expect(phoneSection(page, 'team').getByTestId('rooms-row')).toHaveCount(1)
     await setRooms(page, [{ ...bot1, unreadCount: 3, lastSeq: 3 }, { ...bot2, unreadCount: 1, lastSeq: 1 }, other])
     await expect(bots.getByTestId('rooms-section-pill')).toHaveAttribute('data-kind', 'unread')
-    await expect(bots.getByTestId('rooms-section-pill').locator('[aria-hidden]')).toHaveText('2')
+    // the messages of both rooms (3 + 1), not the two rooms
+    await expect(bots.getByTestId('rooms-section-pill').locator('[aria-hidden]')).toHaveText('4')
     await expect.poll(() => folds(page)).toEqual({ [`room-folder:${f.id}`]: 'folded' })
     // the keyboard: focus the header, Enter opens it
     await bots.getByTestId('panel-section-fold').focus()
@@ -120,7 +122,8 @@ test.describe('a computer (1440)', () => {
     // only the open room stays under the folded header
     await expect(team.getByTestId('sidebar-room-row').locator('span[title]')).toHaveText(['개발'])
     await setRooms(page, [{ ...design, unreadCount: 5, lastSeq: 5 }, dev, sales])
-    await expect(team.getByTestId('chats-panel-section-pill').locator('[aria-hidden]')).toHaveText('1')
+    // 디자인's five messages
+    await expect(team.getByTestId('chats-panel-section-pill').locator('[aria-hidden]')).toHaveText('5')
     // the folder, folded here, is folded on the phone list
     const folder = panelSection(page, 'folder')
     await folder.getByTestId('panel-section-fold').click()
@@ -130,7 +133,7 @@ test.describe('a computer (1440)', () => {
     await page.goto('/rooms')
     await expect(phoneSection(page, 'folder').getByTestId('panel-section-fold')).toHaveAttribute('aria-expanded', 'false')
     await expect(phoneSection(page, 'team').getByTestId('panel-section-fold')).toHaveAttribute('aria-expanded', 'false')
-    await expect(phoneSection(page, 'team').getByTestId('rooms-section-pill').locator('[aria-hidden]')).toHaveText('1')
+    await expect(phoneSection(page, 'team').getByTestId('rooms-section-pill').locator('[aria-hidden]')).toHaveText('5')
   })
 
   test('folds chosen in this browser before (no account copy yet) are sent to the account once', async ({ page }) => {

@@ -153,12 +153,12 @@ test('rooms: "@" over the count; the one count holds a DM\'s messages and each m
   await hide(page, true)
   await expect(page).toHaveTitle(/^\(5\) /)
   await hide(page, false)
-  // the phone: the 대화 tab's pill is the rail's number, the conversations that count (3: the DM and the two mentions,
-  // not 18 messages, and not 마케팅팀's plain ones);
+  // the phone: the 대화 tab's pill is the rail's number, the rooms' part of the same count (docs/decisions/
+  // 20261211-rooms-mark-counts-like-icon.md): 5 again, the DM's 3 messages and the two mention rooms once each, not 18;
   // the AI's mark is for the AI chats only, and none wants me
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('/')
-  await expect(tabMark(page, 'chats')).toContainText('3')
+  await expect(tabMark(page, 'chats').locator('[aria-hidden]')).toHaveText('5')
   await expect(phoneAiMark(page)).toHaveCount(0)
 })
 

@@ -1,7 +1,8 @@
 // "Ask for access" on a chat's or a project's link (QA TC-4185, TC-4186; docs/decisions/
 // 20261116-chat-project-ask-access.md): a teammate the link does not open for gets "You need access", a note and Ask for
 // access, which then reads Requested (back later: the date it was asked), never the title or anyone in it; the owner's
-// Activity row has Share (a project: Add) and Decline; a chat's first share asks first; after Share the link opens;
+// Activity row has Share (a project: Add) and Decline; the press shares, a chat's first share too (docs/decisions/
+// 20261210-answer-share-just-sends.md); after Share the link opens;
 // Decline tells the asker nothing about it; where no ask is possible, one plain line without a button or a reason. SHOT_DIR keeps
 // screenshots of every surface at 1440 and 390, light and dark.
 import { expect, test, type Browser, type Page } from '@playwright/test'
@@ -44,7 +45,7 @@ async function chatOf(page: Page, title: string, body: Record<string, unknown> =
 }
 const noSideScroll = (p: Page) => p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)
 
-test('chat: Bob asks with a note, the button reads Requested; Olga shares from Activity after the check; the link opens for Bob', async ({ page, browser }) => {
+test('chat: Bob asks with a note, the button reads Requested; Olga shares from Activity on one press; the link opens for Bob', async ({ page, browser }) => {
   await reset(page, { teamLocale: 'en', usersFollowTeam: true })
   await signIn(page)
   const chatId = await chatOf(page, TITLE)
@@ -79,14 +80,10 @@ test('chat: Bob asks with a note, the button reads Requested; Olga shares from A
   await expect(req.getByTestId('access-request-share')).toHaveText(t['accessRequest.share'])
   await shots(page, 'activity-chat-request', { computer: () => page.getByTestId('activity-panel-row').first().click() })
   await page.setViewportSize({ width: 390, height: 844 })
-  // a first share: the check first, then shared
+  // a first share too: the press is the approval, nothing is asked
   await req.getByTestId('access-request-share').click()
-  await expect(page.getByTestId('dialog-confirm')).toBeVisible()
-  await expect(page.getByRole('dialog')).toContainText(tr('accessRequest.confirmTitle', { by: 'Bob' }))
-  await shots(page, 'activity-chat-confirm')
-  await page.setViewportSize({ width: 390, height: 844 })
-  await page.getByTestId('dialog-confirm').click()
   await expect(req.getByTestId('access-request-done')).toHaveText(tr('accessRequest.sharedChat', { by: 'Bob' }))
+  await expect(page.getByRole('dialog')).toHaveCount(0)
   await expect(req.getByTestId('access-request-share')).toHaveCount(0)
   await shots(page, 'activity-chat-shared', { computer: () => page.getByTestId('activity-panel-row').first().click() })
 
