@@ -75,7 +75,7 @@ export const PROJECT_MEMBERS_DESCRIPTION = 'Add or remove members (people and gr
   'Give each name exactly as the user wrote it. Members read and write the project\'s files and see its shared chats; only its members see it, admins too only when they are members. ' +
   'Only the project\'s creator or an admin can change its members; for anyone else the answer says who can. ' +
   'When a name fits several people or groups, or nobody, nothing is asked: you get the candidates, each with an id; ask the user which one, then call again with that id for that name. ' +
-  'Nothing changes until the user says yes on the server\'s card, which names everyone added and removed, how many people start or stop seeing the project and what opens to them (no card when their own message asked for exactly this change); you do not need to ask first. ' +
+  'Nothing changes until the user says yes on the server\'s card, which names everyone added and removed, how many people start or stop seeing the project and what opens to them (no card when their own message asked for exactly this change); you do not need to ask first unless they said to. ' +
   'project: its name or folder (projects/<name>); default: this chat\'s project.'
 
 type L5 = Record<Locale, string>

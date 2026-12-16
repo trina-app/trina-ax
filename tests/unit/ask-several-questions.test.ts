@@ -25,13 +25,13 @@ const LUNCH = [
 
 describe('the input', () => {
   test('the old single question is unchanged; questions take 1-4 items; options go on each item', () => {
-    expect(AskUserInput.safeParse({ question: 'Which?', options: [{ label: 'A', value: 'a' }], allowText: true }).success).toBe(true)
-    expect(AskUserInput.safeParse({ questions: LUNCH }).success).toBe(true)
-    expect(AskUserInput.safeParse({ question: 'For the lunch', questions: LUNCH }).success).toBe(true)
-    expect(AskUserInput.safeParse({}).success).toBe(false)
-    expect(AskUserInput.safeParse({ questions: [] }).success).toBe(false)
-    expect(AskUserInput.safeParse({ questions: [...LUNCH, ...LUNCH] }).success).toBe(false)
-    expect(AskUserInput.safeParse({ questions: LUNCH, options: [{ label: 'A', value: 'a' }] }).success).toBe(false)
+    expect(AskUserInput.safeParse({ content: '', question: 'Which?', options: [{ label: 'A', value: 'a' }], allowText: true }).success).toBe(true)
+    expect(AskUserInput.safeParse({ content: '', questions: LUNCH }).success).toBe(true)
+    expect(AskUserInput.safeParse({ content: '', question: 'For the lunch', questions: LUNCH }).success).toBe(true)
+    expect(AskUserInput.safeParse({ content: '' }).success).toBe(false)
+    expect(AskUserInput.safeParse({ content: '', questions: [] }).success).toBe(false)
+    expect(AskUserInput.safeParse({ content: '', questions: [...LUNCH, ...LUNCH] }).success).toBe(false)
+    expect(AskUserInput.safeParse({ content: '', questions: LUNCH, options: [{ label: 'A', value: 'a' }] }).success).toBe(false)
   })
 
   test('the card: one item reads as the old card; several keep their items and one text naming them all', () => {
