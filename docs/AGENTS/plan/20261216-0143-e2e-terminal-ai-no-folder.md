@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-16 01:43
 - Branch: `fix/e2e-terminal-ai-no-folder`
-- Status: in progress
+- Status: done
 - Where: `desktop/e2e/terminal-ai.spec.ts`. Why: Desktop e2e has been red on `dev` since #1514 (see docs/REPOSITORY-RULES.md)
 - Version impact: none, only a test changes
 
@@ -43,4 +43,5 @@ Steps later in the same test may hide another failure. The PR's own Desktop jobs
 
 ## Result
 
-Filled in at the end.
+Built as planned: https://github.com/trina-app/trina-ax/pull/1523. Desktop e2e (Linux, subset) passed on the first
+attempt (69 passed, 3 skipped, run 49696131089), with the steps after the old failing line. macOS: the PR's own job.
