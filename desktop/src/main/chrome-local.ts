@@ -29,6 +29,7 @@ import { CHROME_LOCAL_DIR } from '@mycel/shared/chrome-local'
 import { helperPlatform, readPin, type HelperPin } from '../common/chrome-local-pin'
 import { defaultSearchPath, envFor } from '../common/local-apps'
 import { engineSearchDirs } from '../common/local-engine'
+import { ownDataFolder } from '../common/link-handler'
 
 export type ChromeLocalApp = 'claude' | 'codex' | 'claude-desktop'
 export interface ChromeLocalAppResult { app: ChromeLocalApp; state: 'added' | 'absent' | 'failed' }
@@ -55,6 +56,15 @@ export interface ChromeLocalDeps {
   /** where the download goes (tests); default: the system's temporary folder */
   tempDir?: () => string
   now?: () => number
+}
+
+/** Whether this app sets the helper up at all: the installed app does (not a store build). The setup works on the person's
+ * real home folder, so a copy with its own data folder (MYCEL_DESKTOP_USER_DATA: a test, a scratch copy of a release)
+ * never does, and a development run only when it names the helper itself (2026-12-16: a scratch copy of a signed build
+ * ran the install on the tester's own Claude Code, Codex and Claude app). */
+export function setsUpChromeLocal(s: { platform: string; packaged: boolean; store: boolean; env: Record<string, string | undefined> }): boolean {
+  if (!['darwin', 'win32', 'linux'].includes(s.platform) || s.store || ownDataFolder(s)) return false
+  return s.packaged || !!s.env.MYCEL_CHROME_LOCAL_HELPER
 }
 
 /** a setup again after this long, for an AI app installed since */

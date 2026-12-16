@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-16 00:48
 - Branch: `fix/test-copy-home-isolation`
-- Status: in progress
+- Status: done (PR into dev)
 - Where: desktop/src/main (main.ts, chrome-local.ts), tests. Why: `MYCEL_DESKTOP_USER_DATA` moves only the app's own data
   folder, so a test copy changed the tester's real AI app settings.
 - Version impact: none (the installed app does not change; only test copies and development runs)
@@ -53,4 +53,6 @@ Unit: e-desktop-chrome-local, e-desktop-link-handler, desktop-share-in, e-deskto
 
 ## Result
 
-(at the end)
+Built as planned. Unit tests cover the rule for macOS, Windows and Linux, packaged and development, with and without an
+own data folder; nothing was started on a real home folder. In a test copy the Settings row for the setup is not shown
+(the bridge says there is none). Left for later, as in the table: the link claim and the Share menu entry.
