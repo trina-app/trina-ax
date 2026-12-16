@@ -86,6 +86,9 @@
 - **Tests:** `tests/unit/e-desktop-chrome-local.test.ts` (the pin, only this computer's file, size and sha256 checked
   before anything runs, offline and retry, the failure kind, the kept copy on again, which program runs and when, one copy, the switch, the mark, no helper in
   the packages, the NSIS step), `web/test/unit/chrome-link.test.tsx` (the row: every line, Try again, the place, no browser),
-  `web/test/unit/browser-settings.test.tsx` (the row in a narrow window). By hand: a packaged Mac build and a
-  Windows build, each with `MYCEL_DESKTOP_USER_DATA` and a made-up HOME, downloading from the real release (PR #1266).
+  `web/test/unit/browser-settings.test.tsx` (the row in a narrow window). By hand (PR #1266): a
+  packaged Mac build and a Windows build, each with `MYCEL_DESKTOP_USER_DATA` and a made-up HOME, downloading from the
+  real release. Since 2026-12-16 (#1522) that start no longer runs the setup: a copy with its own data folder never does.
+  To repeat the check, install the app in a virtual machine or a test account and start it without the variable, never in
+  your own account.
 - **Version impact:** minor (the desktop app sets up a new connection by itself and Settings gets a new row).
