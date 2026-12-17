@@ -152,17 +152,42 @@ describe('search_browser_history (docs/decisions/20261129-browser-history-search
       // the person's one Always allow covers the AI apps connected to Trina AX too (12-17): the search says it is kept
       // (`all: 'yes'`), so no window asks for this app's own yes; without it, no `all` (each profile's own yes)
       expect(sent.every((f) => !(f as { all?: string }).all)).toBe(true)
+      // the one question's own record (migration 493), set with the history yes by its Always allow
       h.ctx.db.query('INSERT OR IGNORE INTO user_chrome_history_yes (user_id, created_at) VALUES (?, ?)').run('alice', new Date().toISOString())
+      h.ctx.db.query("INSERT OR IGNORE INTO user_chrome_everything (user_id, via, created_at) VALUES ('alice', 'card', ?)").run(new Date().toISOString())
       try {
         const seen = new Set([...ew.frames, ...eh.frames].filter((f) => f.type === 'history.search').map((f) => (f as { id: string }).id))
         await call(on.token, 'search_browser_history', { query: '', when: 'today' })
         const kept = [...ew.frames, ...eh.frames].filter((f) => f.type === 'history.search' && !seen.has((f as { id: string }).id)) as { all?: string }[]
         expect(kept.length).toBeGreaterThan(0)
         expect(kept.map((f) => f.all)).toEqual(kept.map(() => "yes"))
-      } finally { h.ctx.db.query("DELETE FROM user_chrome_history_yes WHERE user_id = 'alice'").run() }
+      } finally { h.ctx.db.query("DELETE FROM user_chrome_history_yes WHERE user_id = 'alice'").run(); h.ctx.db.query("DELETE FROM user_chrome_everything WHERE user_id = 'alice'").run() }
       // bob's token never reaches alice's profiles
       expect(textOf(await call(connect('bob', true).token, 'search_browser_history', { profile: work.linkId }))).toContain('No browser profile is connected')
     } finally { clearInterval(tw); clearInterval(th); ew.ws.close(); eh.ws.close() }
+  })
+
+  // review of #1530 (b8a2a540): a history yes given before this PR on the 12-15 window ("The {app} AI looks for pages
+  // ... uses what it finds only for this request") named only Trina's AI; it must not now let an MCP app search
+  test('review: an earlier history yes (12-15 window, Trina\'s AI only) does not cover an MCP app', async () => {
+    wipe('alice')
+    const on = connect('alice', true)
+    const work = await link('alice', 'Work')
+    const ew = await ext(work.token, ['history'])
+    const tw = setInterval(() => {
+      for (const f of ew.frames) if (f.type === 'history.search' && !(f as { answered?: boolean }).answered) {
+        (f as { answered?: boolean }).answered = true
+        ew.send({ type: 'history.result', id: f.id, outcome: 'needed', permission: true })
+      }
+    }, 20)
+    // the row the 12-15 window left (chrome/history.ts setHistoryYesAll, before this PR's card existed)
+    h.ctx.db.query('INSERT OR IGNORE INTO user_chrome_history_yes (user_id, created_at) VALUES (?, ?)').run('alice', '2026-12-15T09:00:00.000Z')
+    try {
+      await call(on.token, 'search_browser_history', { query: '', when: 'today' })
+      const sent = ew.frames.filter((f) => f.type === 'history.search') as { all?: string }[]
+      expect(sent.length).toBeGreaterThan(0)
+      expect(sent.some((f) => f.all === 'yes')).toBe(false)
+    } finally { clearInterval(tw); ew.ws.close(); h.ctx.db.query("DELETE FROM user_chrome_history_yes WHERE user_id = 'alice'").run() }
   })
 })
 

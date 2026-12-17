@@ -68,7 +68,8 @@ function serve(e: Ext, o: { readsAnySite?: boolean } = {}) {
 const wipe = (user: string) => h.ctx.db.query('DELETE FROM chrome_links WHERE user_id = ?').run(user)
 
 const say = (url: string, profile?: string) => '@fake ' + JSON.stringify({ tool: 'navigate', args: { url, ...(profile ? { profile } : {}) }, sayResult: true })
-const allOff = (user: string) => h.ctx.db.query('DELETE FROM user_chrome_all_profiles WHERE user_id = ?').run(user)
+// (the one question's record too: it goes with "all sites in every profile" off, as Settings does)
+const allOff = (user: string) => { h.ctx.db.query('DELETE FROM user_chrome_all_profiles WHERE user_id = ?').run(user); h.ctx.db.query('DELETE FROM user_chrome_everything WHERE user_id = ?').run(user) }
 const put = (user: string, on: boolean) => h.req(user, API.chromeSetAllProfiles.path, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ on }) })
 
 describe('every profile', () => {
@@ -132,6 +133,8 @@ describe('every profile', () => {
       expect(allProfilesOn(h.ctx.db, 'alice')).toBe(true)
       expect(h.ctx.db.query('SELECT 1 FROM user_chrome_history_yes WHERE user_id = ?').get('alice')).toBeTruthy()
       expect(h.ctx.db.query("SELECT 1 FROM audit_log WHERE action = 'ai.always_allow' AND detail LIKE '%chrome_history_all_profiles%' AND detail LIKE '%\"via\":\"card\"%'").get()).toBeTruthy()
+      // ...and the record that covers the AI apps connected to Trina AX (migration 493)
+      expect(h.ctx.db.query("SELECT via FROM user_chrome_everything WHERE user_id = 'alice'").get()).toEqual({ via: 'card' })
     } finally { s1(); win.close(); ew.ws.close() }
     h.ctx.db.query('DELETE FROM user_chrome_history_yes WHERE user_id = ?').run('alice')
   })
@@ -147,10 +150,17 @@ describe('every profile', () => {
       expect(old.frames.find((f) => f.type === 'hello')).not.toHaveProperty('everything')
       h.ctx.db.query("INSERT OR IGNORE INTO user_chrome_all_profiles (user_id, via, created_at) VALUES ('alice', 'settings', ?)").run(new Date().toISOString())
       h.ctx.db.query('INSERT OR IGNORE INTO user_chrome_history_yes (user_id, created_at) VALUES (?, ?)').run('alice', new Date().toISOString())
+      // the one question's own record (migration 493): the older answers alone never say `everything`
+      e.send({ type: 'ping', t: Date.now() })
+      await Bun.sleep(150)
+      expect(e.frames.some((f) => f.type === 'consent')).toBe(false)
+      h.ctx.db.query("INSERT OR IGNORE INTO user_chrome_everything (user_id, via, created_at) VALUES ('alice', 'card', ?)").run(new Date().toISOString())
       e.send({ type: 'ping', t: Date.now() })
       expect(await e.until(() => e.frames.find((f) => f.type === 'consent'))).toEqual({ type: 'consent', everything: true })
-      // turned off in Settings: the next ping says so
-      h.ctx.db.query('DELETE FROM user_chrome_history_yes WHERE user_id = ?').run('alice')
+      // turned off in Settings (history off for a profile clears it): the next ping says so
+      const r = await h.req('alice', `/api/chrome/links/${l.linkId}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ history: false }) })
+      expect(r.status).toBe(200)
+      expect(h.ctx.db.query("SELECT 1 FROM user_chrome_everything WHERE user_id = 'alice'").get()).toBeNull()
       e.send({ type: 'ping', t: Date.now() })
       expect(await e.until(() => e.frames.filter((f) => f.type === 'consent')[1])).toEqual({ type: 'consent', everything: false })
       // an extension that did not say `consent` never gets the frame
@@ -174,6 +184,31 @@ describe('every profile', () => {
       // ...so the AI apps on this computer must not get every site there either
       expect(e.frames.find((f) => f.type === 'hello')).toMatchObject({ everything: false })
     } finally { e.ws.close(); allOff('alice'); h.ctx.db.query('DELETE FROM user_chrome_history_yes WHERE user_id = ?').run('alice') }
+  })
+
+  // review of #1530 (b8a2a540): two answers given before this PR, neither naming the AI apps on this computer
+  test('review: an older "all sites in this profile" plus the 12-15 history yes do not tell the helper `everything`', async () => {
+    wipe('alice'); allOff('alice')
+    const l = await link('alice', 'Old')
+    h.ctx.db.query('UPDATE chrome_links SET all_sites = 1 WHERE id = ?').run(l.linkId)
+    h.ctx.db.query('INSERT OR IGNORE INTO user_chrome_history_yes (user_id, created_at) VALUES (?, ?)').run('alice', '2026-12-15T09:00:00.000Z')
+    const e = await ext(l.token, ['history', 'consent'])
+    try {
+      expect(e.frames.find((f) => f.type === 'hello')).toMatchObject({ everything: false })
+    } finally { e.ws.close(); allOff('alice'); h.ctx.db.query('DELETE FROM user_chrome_history_yes WHERE user_id = ?').run('alice') }
+  })
+
+  test('the one question\'s record (migration 493) goes with "all sites in every profile" off in Settings and with the last unlink', async () => {
+    wipe('alice'); allOff('alice')
+    const row = () => h.ctx.db.query("SELECT 1 FROM user_chrome_everything WHERE user_id = 'alice'").get()
+    const set = () => h.ctx.db.query("INSERT OR IGNORE INTO user_chrome_everything (user_id, via, created_at) VALUES ('alice', 'card', ?)").run(new Date().toISOString())
+    const l = await link('alice', 'Work')
+    set()
+    expect((await put('alice', false)).status).toBe(200)
+    expect(row()).toBeNull()
+    set()
+    expect((await h.req('alice', `/api/chrome/links/${l.linkId}`, { method: 'DELETE' })).status).toBeLessThan(300)
+    expect(row()).toBeNull()
   })
 
   test('a profile limited to its list stays limited; a bank still gets the card; Settings turns it off and the profiles ask again', async () => {

@@ -24,7 +24,7 @@ import { chromeWindowOf } from '../../chrome/links'
 import { addLinkSite, allowAllInLink, linkSites, linksOf, siteCovers } from '../../chrome/store'
 import { notConnectedFix, ownListRefusal, pickProfile, wakeNote, type ChromeProfile } from '../../chrome/profiles'
 import { coveredByAll, linkAllowsAll, setAllProfiles, teamAllowsProfileAll } from '../../chrome/all-sites'
-import { historyYesAll } from '../../chrome/history-yes'
+import { everythingOn } from '../../chrome/history-yes'
 import { coversTeam, teamHosts } from '../../chrome/team-hosts'
 import { HISTORY_DESCRIPTION, HISTORY_INPUT_SCHEMA, HISTORY_TOOL, runHistorySearch } from '../../chrome/history'
 import { ChromeComputers, profileId, profileName } from '../../chrome/computer'
@@ -317,9 +317,10 @@ export class RemoteBrowser {
       db, chrome: rt.chrome, userId, profiles: ps, tz: rt.timeZone, now: this.now(),
       teamHosts: teamHosts(this.ctx), ask: true, timeoutMs: { get ask() { return left(MCP_HISTORY_WAIT.ask) }, get quiet() { return left(MCP_HISTORY_WAIT.quiet) } }, ...(o.signal ? { signal: o.signal } : {}), denied,
       // the person's one Always allow covers the AI apps connected to <app> too (the owner, 12-17;
-      // docs/decisions/20261217-chrome-ext-one-prompt.md): with it kept, no window asks for their yes (only Chrome's
-      // own prompt, in a profile that has not given its permission); without it, each profile's own yes as before
-      ...(historyYesAll(db, userId) ? { everyProfile: true } : {}),
+      // docs/decisions/20261217-chrome-ext-one-prompt.md): with it kept (user_chrome_everything only: the 12-15 history
+      // yes named Trina's AI alone), no window asks for their yes (only Chrome's own prompt, in a profile that has not
+      // given its permission); without it, each profile's own yes as before
+      ...(everythingOn(db, userId) ? { everyProfile: true } : {}),
       // a closed profile it needs opens by itself, as for a browser call (run above)
       wake: async (id) => {
         const t0 = Date.now()

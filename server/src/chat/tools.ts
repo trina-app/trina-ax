@@ -70,7 +70,7 @@ import { siteOfHost, siteToKeep } from '@mycel/shared/web-site'
 import { chromeWindowOf } from '../chrome/links'
 import { addLinkSite, allowAllInLink } from '../chrome/store'
 import { coveredByAll, setAllProfiles, teamAllowsProfileAll } from '../chrome/all-sites'
-import { setHistoryYesAll } from '../chrome/history-yes'
+import { setEverything, setHistoryYesAll } from '../chrome/history-yes'
 import { ownListRefusal, pickProfile as pickChromeProfile, profileWhere, wakeNote } from '../chrome/profiles'
 import { coversTeam } from '../chrome/team-hosts'
 import { cardEndShort, endOfText, KEEP_READ_LINE, leftGroupNote, lostAccessNote, regrantLine, projectNotFoundNote, readOnlyNote, readOnlySkillLine, type CardOutcome } from '../policy/refusal'
@@ -2131,7 +2131,7 @@ function browserTool(exec: TurnExec, name: BrowserToolName, description: string,
         try {
           const hadSite = profile ? new Set(personSites(rt.db, spec.chatId, spec.userId, person)) : null
           const p = profile
-          const how = await gateUrl(rt.db, spec.chatId, href, person, { turnId: spec.turnId, userId: spec.userId, ...(p ? { profile: { label: p.label, keepsSites: !p.onlyListed, sites: p.sites, allSites: !!p.allSites, offerAll: mayOfferProfileAll(exec, p), allowAll: () => allowAllInProfile(exec, p, 'address card'), allowAllProfiles: () => { allowAllInEveryProfile(exec, 'address card'); allowHistoryInEveryProfile(exec) }, siteCard: !p.app } } : {}) })
+          const how = await gateUrl(rt.db, spec.chatId, href, person, { turnId: spec.turnId, userId: spec.userId, ...(p ? { profile: { label: p.label, keepsSites: !p.onlyListed, sites: p.sites, allSites: !!p.allSites, offerAll: mayOfferProfileAll(exec, p), allowAll: () => allowAllInProfile(exec, p, 'address card'), allowAllProfiles: () => { allowAllInEveryProfile(exec, 'address card'); allowHistoryInEveryProfile(exec); allowEverything(exec, 'address_card') }, siteCard: !p.app } } : {}) })
           // "Always allow this site" pressed on the address card now, for a call in a profile: kept for that profile too
           // (one answer, not a second card for the same site there; a profile limited to its list changes only in Settings)
           if (profile && !profile.onlyListed && hadSite && how === 'confirmed') {
@@ -2380,7 +2380,7 @@ async function askChromeSite(exec: TurnExec, person: TurnPerson, profile: TurnEx
   if ((d === 'all' || d === 'all_profiles' || d === 'everything') && offerAll) {
     // "Always allow" on the one-question card: every site and the browsing history, in all the person's profiles
     // (the owner, 12-17; docs/decisions/20261217-chrome-ext-one-prompt.md)
-    if (d === 'everything') { allowAllInEveryProfile(exec, 'site card'); allowHistoryInEveryProfile(exec) }
+    if (d === 'everything') { allowAllInEveryProfile(exec, 'site card'); allowHistoryInEveryProfile(exec); allowEverything(exec, 'card') }
     else if (d === 'all_profiles') allowAllInEveryProfile(exec, 'site card')
     else allowAllInProfile(exec, profile, 'site card')
     sites.add(host)
@@ -2437,6 +2437,13 @@ function allowAllInEveryProfile(exec: TurnExec, via: 'site card' | 'address card
 function allowHistoryInEveryProfile(exec: TurnExec) {
   const { rt, spec } = exec
   if (setHistoryYesAll(rt.db, spec.userId, true)) auditLog(rt.db, { actor: spec.userId, action: 'ai.always_allow', target: spec.userId, detail: { kind: 'chrome_history_all_profiles', on: true, via: 'card', turnId: spec.turnId } })
+}
+
+/** ...and the record that covers the AI apps connected to Trina AX too (user_chrome_everything, migration 493): only
+ * the one question's Always allow sets it, never the older answers. Audited. */
+function allowEverything(exec: TurnExec, via: 'card' | 'address_card') {
+  const { rt, spec } = exec
+  if (setEverything(rt.db, spec.userId, true, via)) auditLog(rt.db, { actor: spec.userId, action: 'ai.always_allow', target: spec.userId, detail: { kind: 'chrome_everything', on: true, via, turnId: spec.turnId } })
 }
 
 /** The run's window title in the person's Chrome: the chat's name (the person's or the AI's title), short. */

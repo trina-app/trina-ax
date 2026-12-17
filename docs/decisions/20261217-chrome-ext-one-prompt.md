@@ -45,16 +45,20 @@
   address card of a call in a profile (an address the site card does not take: a long fragment, a random-looking
   part) shows Open / Always allow / Don't open; when history comes first, the
   history window says sites and history (`sites` on the search, only to an extension with `history-sites`). Either
-  Always allow keeps both person rows (`user_chrome_all_profiles`, `user_chrome_history_yes`), audited. A profile added
+  Always allow keeps both person rows (`user_chrome_all_profiles`, `user_chrome_history_yes`) and its own record
+  `user_chrome_everything` (migration 493), audited. Only that record covers the AI apps connected to Trina AX: the older
+  answers (11-29 "all sites in this profile", 11-30 "all profiles", the 12-15 history yes) named Trina's AI alone and
+  keep covering exactly that, with no backfill (review of #1530). Settings › AI browser (all sites in every profile off,
+  or history off for a profile) and the last unlink clear it. A profile added
   later asks nothing of Trina. Offered only where all sites could be offered before (the team's Always allow and Allow
   all websites switches, not confidential, not a scheduled run, a profile not limited to its list); else the old card
   and the history-only window. Banking, payment and crypto sites still get their own card. Settings › AI browser turns
   each off as before.
 - **Rule, the apps connected to Trina AX:** sites: the all-profiles row already held for MCP calls
-  (`linkAllowsAll`). History over MCP: with the person's yes kept, the search goes with `all: 'yes'` (no window asks for
+  (`linkAllowsAll`). History over MCP: with `user_chrome_everything` kept, the search goes with `all: 'yes'` (no window asks for
   the app's own yes; only Chrome's, in a profile that has not given it); without it, each profile's own yes as before.
   The helper program (AI apps on the computer, `chrome-extension/local/`): the team tells a linked profile whether the
-  one yes holds for that profile (`everything` in `hello`, and a `consent` frame when it changes, checked at each ping;
+  one yes holds for that profile (`user_chrome_everything` and the profile's own `linkAllowsAll`; `everything` in `hello`, and a `consent` frame when it changes, checked at each ping;
   only to an extension that says `consent`): per link, never wider than the profile's own choice, so a profile limited
   to its own list is never told so (`linkAllowsAll`). The extension then runs those apps' calls as "all sites" and lets
   them search the history without their own question (in a profile without Chrome's history permission, only the
@@ -79,5 +83,6 @@
   `remote-mcp-browser.test.ts` (MCP uses the kept yes), `web-allow-all.test.ts` (address card),
   `web/test/unit/chrome-link.test.tsx`, `design-contrast.test.ts`; e2e `tests/e2e/chrome-connect-team.test.ts`,
   `chrome-history.test.ts`, `chrome-extension.test.ts`.
+- **Migration:** 493_b_chrome_everything (additive, reader 1).
 - **Version impact:** extension minor, 0.17.1 → 0.18.0 (Connect without Chrome's prompt, the one question, new optional
   protocol fields; no new install line); server minor (a new card answer, search field and frame).

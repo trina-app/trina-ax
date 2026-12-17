@@ -11,6 +11,7 @@ import { HISTORY_DESCRIPTION, HISTORY_INPUT_SCHEMA, HISTORY_TOOL, runHistorySear
 import { teamHosts } from '../chrome/team-hosts'
 import { allProfilesOn, setAllProfiles, teamAllowsProfileAll } from '../chrome/all-sites'
 import { audit } from '../admin/audit'
+import { setEverything } from '../chrome/history-yes'
 import { tr } from './i18n'
 import { mainOnly } from './shared-actions'
 import type { Tool } from './tools'
@@ -90,5 +91,7 @@ export function historyTool(exec: TurnExec): Tool {
 function allowSitesFromHistoryWindow(exec: TurnExec) {
   const { rt, spec } = exec
   if (setAllProfiles(rt.db, spec.userId, true, 'history')) audit(rt.db, { actor: spec.userId, action: 'ai.always_allow', target: spec.userId, detail: { kind: 'chrome_all_profiles', on: true, via: 'history', turnId: spec.turnId } })
+  // the window named Trina's AI and the AI apps connected to Trina AX: the record that covers those apps too
+  if (setEverything(rt.db, spec.userId, true, 'history')) audit(rt.db, { actor: spec.userId, action: 'ai.always_allow', target: spec.userId, detail: { kind: 'chrome_everything', on: true, via: 'history', turnId: spec.turnId } })
   for (const p of exec.chromeProfiles) if (!p.app && !p.onlyListed) p.allSites = true
 }

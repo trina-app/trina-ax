@@ -16,7 +16,7 @@ import { audit } from '../admin/audit'
 import { teamHosts } from './team-hosts'
 import { endPanelSessions } from './panel'
 import { linkAllowsAll } from './all-sites'
-import { historyYesAll } from './history-yes'
+import { everythingOn } from './history-yes'
 
 export const PING_INTERVAL_MS = 20_000
 /** last_seen_at is written at most this often per link */
@@ -142,7 +142,8 @@ export class ChromeLinks implements WindowTransport {
   private everythingOf(userId: string, linkId: string): boolean {
     try {
       const l = linkOf(this.ctx.db, userId, linkId)
-      return !!l && linkAllowsAll(this.ctx.db, l) && historyYesAll(this.ctx.db, userId)
+      // the one question's own record only (user_chrome_everything): the older answers named Trina's AI alone
+      return !!l && linkAllowsAll(this.ctx.db, l) && everythingOn(this.ctx.db, userId)
     } catch { return false }
   }
 
