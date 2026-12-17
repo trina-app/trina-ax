@@ -376,7 +376,7 @@ describe('Settings › AI browser › Your Chrome', () => {
     expect(on).not.toContain('<option value="ask"')
     expect(on.match(/<option value="all" selected=""/g)?.length).toBe(1)
     expect(on2.match(/<option value="listed" selected=""/g)?.length).toBe(1)
-    expect(on).toContain('Follows &quot;Don&#x27;t ask for sites in any profile&quot; above.')
+    expect(on).toContain(inMarkup(translate('en', 'settings.chrome.allByEvery')))
     // "all" says it is the setting for every profile (a profile still narrows to its list), with its note above: the row's
     // words in the list and the option on its page
     expect(list).toContain('data-testid="chrome-link-summary">Allow all sites (all profiles)<')

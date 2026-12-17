@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-17 16:02
 - Branch: `fix/chrome-ext-consent-wording`
-- Status: in progress
+- Status: done
 - Where: web i18n (6 locales), server url-gate text, chrome-extension messages, docs. Why: a QA walk on qa.trina.app
   after #1530 found the one question's note at 3 lines, Settings › AI browser saying things that do not happen, and
   the Connect page still promising a question for every new site (see docs/REPOSITORY-RULES.md).
@@ -43,4 +43,8 @@ Out: button order and primary on the card (reported in the PR, unchanged); any b
 
 ## Result
 
-(filled in at the end)
+Done as planned. The card note is 2 lines at 1440 px (was 3), 5 at 390 px (was 6). The all-profiles switch is
+"Allow all sites in every profile" / "모든 프로필에서 모든 사이트 허용"; it does not name the history or the AI apps,
+because turning it on in Settings sets only the all-sites row (not the history yes or `user_chrome_everything`), so
+saying more would be false. Settings › AI browser is not shown at phone width (`chromeLinkHere`), so there is no 390 px
+Settings shot. Card button order and primary unchanged.
