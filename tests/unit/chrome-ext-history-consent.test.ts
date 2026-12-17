@@ -1,11 +1,14 @@
 // Client review E-2 (2026-12-02): Chrome's `history` permission is one for the whole profile. A yes the person gave for
 // the AI apps on this computer (standalone) must not let a team's AI search the history later, and a team's yes is for
-// that link only (chrome-extension/src/history.ts searchHistory with { team }). A small chrome.* stands in here.
+// that link only (chrome-extension/src/history.ts searchHistory with { team }). Since 0.18.0 Chrome's permission is given
+// at install (decision 20261217-chrome-ext-one-prompt): it is held in every profile and cannot be removed, so it never
+// counts as anybody's yes. A small chrome.* stands in here.
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
 
 type Frame = { type: string; id: string; outcome?: string; allowedAll?: true; permission?: boolean; waited?: true }
 const store = new Map<string, unknown>()
-let permission = false
+let permission = true
+let removeCalls = 0
 let searches = 0
 let opened = 0
 let urls: string[] = []
@@ -21,7 +24,8 @@ const fake = {
   } },
   permissions: {
     contains: async () => permission,
-    remove: async () => { permission = false; return true },
+    // Chrome refuses to remove a permission the manifest requires
+    remove: async () => { removeCalls++; throw new Error('You cannot remove required permissions.') },
   },
   runtime: { getURL: (p: string) => `chrome-extension://x/${p}` },
   windows: {
@@ -40,7 +44,8 @@ beforeAll(async () => {
 afterAll(() => { g.chrome = had })
 beforeEach(() => {
   store.clear()
-  permission = false
+  permission = true
+  removeCalls = 0
   searches = 0
   opened = 0
   urls = []
@@ -55,8 +60,6 @@ async function search(o: { team?: string; ask?: boolean; all?: 'ask' | 'yes' } =
   await mod.searchHistory(f, [], 0, (x) => {
     frames.push(x as Frame)
     if (x.type === 'history.asking') queueMicrotask(() => {
-      // the window's Allow asks Chrome; with the permission there, Chrome says yes at once
-      if (answer) permission = true
       setTimeout(() => mod.answerAsk(id, answer === true), 5)
     })
   }, o.team === undefined ? {} : { team: o.team })
@@ -97,31 +100,30 @@ describe('history search: a yes per audience (E-2)', () => {
     store.set('historyTeamYes', 'link-1')
     await mod.setHistoryAccess(false)
     expect(store.has('historyTeamYes')).toBe(false)
-    expect(permission).toBe(false)
+    // off is the stored switch: every search answers `off`, and Chrome's permission (required) is not touched
+    expect((await search({ team: 'link-1', ask: true })).outcome).toBe('off')
+    expect(opened).toBe(0)
+    expect(removeCalls).toBe(0)
   })
 
-  test('a link that had the permission before this rule keeps it when no standalone yes could have given it (once)', async () => {
-    permission = true
-    expect((await search({ team: 'link-1', ask: false })).outcome).toBe('ok')
-    expect(store.get('historyTeamYes')).toBe('link-1')
-    expect((await search({ team: 'link-9', ask: false })).outcome).toBe('needed')
+  test('Chrome\'s permission, held since install, is never taken for a team\'s yes (the old migration is gone)', async () => {
+    expect((await search({ team: 'link-1', ask: false })).outcome).toBe('needed')
+    expect(store.has('historyTeamYes')).toBe(false)
+    expect(searches).toBe(0)
+    // a profile updated from 0.17 with the old mark: still needs its own yes
+    store.set('historyTeamYesMigrated', false)
+    expect((await search({ team: 'link-1', ask: false })).outcome).toBe('needed')
   })
 
-  test('one Allow answers one audience: a team search waiting while the window asks for the AI apps here gets its own window', async () => {
+  test('one Allow answers one audience: the AI apps here never open this window (their yes is local.ts\'s), a team search gets its own', async () => {
     const frames: Frame[] = []
     const base = { type: 'history.search' as const, text: '', max: 5, closed: false, ask: true, deadline: Date.now() + 60_000 }
     const until = async (cond: () => boolean) => { for (let i = 0; i < 200 && !cond(); i++) await new Promise((r) => setTimeout(r, 5)) }
-    const local = mod.searchHistory({ ...base, id: 'L' }, [], 0, (x) => frames.push(x as Frame))
-    await until(() => opened === 1)
+    await mod.searchHistory({ ...base, id: 'L' }, [], 0, (x) => frames.push(x as Frame))
+    expect(opened).toBe(0)
     const team = mod.searchHistory({ ...base, id: 'T' }, [], 0, (x) => frames.push(x as Frame), { team: 'link-1' })
-    await new Promise((r) => setTimeout(r, 20))
-    // the person allows the AI apps here; Chrome gives the permission
-    permission = true
-    mod.answerAsk('T', true) // not this window's search: ignored
-    mod.answerAsk('L', true)
-    await local
-    await until(() => opened === 2)
-    expect(opened).toBe(2)
+    await until(() => opened === 1)
+    mod.answerAsk('L', true) // not this window's search: ignored
     mod.answerAsk('T', false)
     await team
     expect(frames.filter((f) => f.type === 'history.result').map((f) => [f.id, f.outcome])).toEqual([['L', 'ok'], ['T', 'denied']])
@@ -149,17 +151,15 @@ describe('history search: one yes for all profiles (`all`)', () => {
     expect(await search({ team: 'link-1', all: 'ask', ask: false })).toMatchObject({ outcome: 'needed', permission: true })
   })
 
-  test('`yes`: searched with no window where Chrome allows it; elsewhere `needed` says Chrome\'s permission is missing, and its window is Chrome\'s only', async () => {
-    permission = true
-    expect((await search({ team: 'link-1', all: 'yes', ask: true })).outcome).toBe('ok')
-    expect(opened).toBe(0)
-    permission = false
-    expect(await search({ team: 'link-1', all: 'yes', ask: false })).toMatchObject({ outcome: 'needed', permission: false })
-    answer = true
-    const r = await search({ team: 'link-1', all: 'yes' })
+  test('`yes`: every profile is searched with no window (Chrome allowed it at install); no Chrome-only window is left', async () => {
+    const r = await search({ team: 'link-1', all: 'yes', ask: true })
     expect(r.outcome).toBe('ok')
     expect(r.allowedAll).toBeUndefined()
-    expect(urls[0]).toContain('mode=chrome')
+    expect(opened).toBe(0)
+    // a browser without the history API: it fails, and no window could change that
+    permission = false
+    expect((await search({ team: 'link-1', all: 'yes', ask: true })).outcome).toBe('failed')
+    expect(opened).toBe(0)
   })
 
   test('without `all` (an MCP app): this profile\'s own window', async () => {

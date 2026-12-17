@@ -1,6 +1,6 @@
 /// <reference path="../../chrome-extension/src/chrome.d.ts" />
 // The popup's Connect, the extension's side (chrome-extension/src/pairing.ts, Chrome QA run 2 on 2026-11-30): one click
-// opens one pair tab even though the grant and the popup both start it, Cancel on the team's page ends the wait with no
+// opens one pair tab even when it starts twice, Chrome asks nothing at Connect (decision 20261217-chrome-ext-one-prompt), Cancel on the team's page ends the wait with no
 // error and no result tab, a closed pair tab ends it too, an address that does not answer or is not a team says so
 // before any tab opens, a bare domain is a team address, and the side panel shows Markdown tables as tables.
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test'
@@ -20,16 +20,15 @@ const local = new Map<string, unknown>()
 let nextTab = 100
 const created: { id: number; url: string }[] = []
 const removed: number[] = []
-/** host permissions the extension gave back after a Connect to an address that is not a team */
-const givenBack: string[] = []
+/** any use of chrome.permissions: none since 0.18.0 (every permission is given at install) */
+const permissionCalls: string[] = []
 const listeners = {
-  added: [] as ((p: { origins?: string[]; permissions?: string[] }) => void)[],
   updated: [] as ((id: number, change: { url?: string }) => void)[],
   removed: [] as ((id: number) => void)[],
 }
 ;(globalThis as unknown as { chrome: unknown }).chrome = {
   storage: { local: store(local), session: store(session) },
-  permissions: { contains: async () => false, remove: async (p: { origins?: string[] }) => { givenBack.push(...(p.origins ?? [])); return true }, onAdded: { addListener: (f: never) => listeners.added.push(f) } },
+  permissions: new Proxy({}, { get: (_t, k) => { permissionCalls.push(String(k)); return () => { throw new Error(`chrome.permissions.${String(k)}`) } } }),
   tabs: {
     create: async (o: { url: string }) => { const t = { id: nextTab++, url: o.url, index: 0, windowId: 1 }; created.push(t); return t },
     get: async (id: number) => ({ id, index: 0, windowId: 1 }),
@@ -61,7 +60,6 @@ afterEach(async () => {
   await pairing.cancelPairing()
   created.length = 0
   removed.length = 0
-  givenBack.length = 0
   probed.length = 0
   health = async () => Response.json({ ok: true, time: new Date().toISOString() })
 })
@@ -77,13 +75,14 @@ describe('one Connect click, one pair tab', () => {
     expect(await pairing.pairState()).toEqual({ state: 'waiting', origin: 'https://a.example.com' })
   })
 
-  test('the real order: the popup says what it wants, Chrome grants (onAdded) while the popup also sends pair', async () => {
-    await pairing.wantPairing('https://b.example.com', 'Work')
-    listeners.added.forEach((f) => f({ origins: ['https://b.example.com/*'] }))
+  test('Connect asks Chrome nothing: the popup sends pair, one tab opens, no chrome.permissions call', async () => {
     await pairing.startPairing('https://b.example.com', 'Work')
     await settle()
     expect(pairTabs().length).toBe(1)
     expect(removed).toEqual([])
+    expect(permissionCalls).toEqual([])
+    expect(pairing).not.toHaveProperty('wantPairing')
+    expect(pairing).not.toHaveProperty('deniedConnect')
   })
 
   test('another address while one waits: the first tab goes, the new one opens', async () => {
@@ -213,33 +212,16 @@ describe('an address that is not a team says so at once', () => {
     await pairing.cancelPairing()
   })
 
-  test('a redirect, 401 or 403 is not a team (most websites redirect /api/health: the 0.9.3 404 tab); no tab, the address is given back', async () => {
+  test('a redirect, 401 or 403 is not a team (most websites redirect /api/health: the 0.9.3 404 tab); no tab', async () => {
     const redirect = Object.defineProperty(new Response(null, { status: 200 }), 'type', { value: 'opaqueredirect' })
     for (const r of [redirect, new Response(null, { status: 302, headers: { location: 'https://www.example.com/' } }), new Response('no', { status: 401 }), new Response('no', { status: 403 }), new Response('<html>404</html>', { status: 404 }), new Response('<html>ok</html>', { status: 200 })]) {
       health = async () => r.clone()
       expect(await pairing.probeTeam('https://naver.example.com')).toBe('notTeam')
     }
-    await pairing.wantPairing('https://mail.example.com', '')
     await pairing.startPairing('https://mail.example.com', '')
     expect(pairTabs()).toEqual([])
     expect(await pairing.pairState()).toEqual({ state: 'failed', reason: 'notTeam' })
-    expect(givenBack).toEqual(['https://mail.example.com/*'])
-  })
-
-  test('the permission stays: the linked team\'s name (any port), an address allowed before this Connect, a team that did not answer', async () => {
-    local.set('link', { origin: 'https://linked.example.com', token: 't', linkId: 'l', user: { id: 'u', name: 'U' }, team: { name: 'T' }, label: 'x' })
-    health = async () => new Response('no', { status: 404 })
-    await pairing.wantPairing('https://linked.example.com:8443', '')
-    await pairing.startPairing('https://linked.example.com:8443', '')
-    local.delete('link')
-    session.set('heldBefore', { pattern: 'https://before.example.com/*', held: true })
-    await pairing.startPairing('https://before.example.com', '')
-    await pairing.wantPairing('https://down.example.com', '')
-    health = async () => new Response('down', { status: 503 })
-    await pairing.startPairing('https://down.example.com', '')
-    expect(await pairing.pairState()).toEqual({ state: 'failed', reason: 'unreachable' })
-    expect(givenBack).toEqual([])
-    expect(pairTabs()).toEqual([])
+    expect(permissionCalls).toEqual([])
   })
 
   test('older failures keep their sentence', () => {

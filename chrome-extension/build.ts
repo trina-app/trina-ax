@@ -11,7 +11,7 @@ import { PANEL_COMMAND, PANEL_SHORTCUT } from './src/platform'
 /** The extension's own version (semver; the Web Store wants plain numbers). Never edit it by hand: `bun run chrome:bump
  * patch|minor|major` sets it and records chrome-extension/shipped.json (the store never gets one version twice;
  * docs/RELEASE-CI.md "Chrome extension releases"). */
-export const EXTENSION_VERSION = '0.17.1'
+export const EXTENSION_VERSION = '0.18.0'
 
 const HERE = import.meta.dir
 const ROOT = join(HERE, '..')
@@ -47,22 +47,28 @@ export function manifest(version: string, o: { dev?: boolean } = {}) {
       default_icon: { 16: 'icons/icon-16.png', 32: 'icons/icon-32.png' },
     },
     icons: { 16: 'icons/icon-16.png', 32: 'icons/icon-32.png', 48: 'icons/icon-48.png', 128: 'icons/icon-128.png' },
+    // Every permission is asked once, in Chrome's install dialog, and never again in that profile (the owner, 12-17:
+    // "aside에서는 한번 해주면 끝이었는데"; docs/decisions/20261217-chrome-ext-one-prompt.md). Nothing is optional: no
+    // chrome.permissions.request anywhere, so no Chrome prompt after install, in any profile.
+    // debugger: drives the tabs the AI works in; Chrome shows "Access the page debugger backend" and "Read and change all
+    // your data on all websites" for it (the host_permissions below add no line of their own)
     // nativeMessaging: to pair through the desktop app on this computer (chrome-native.ts), the side panel's local
     // engines, and standalone mode's helper (chrome-local.ts: the person's own AI apps on this computer); Chrome shows
-    // "Communicate with cooperating native applications" at install
-    // identity: no install warning; identity.email (optional, "Know your email address") is asked only at Connect, so
-    // the profile is named after its Google account (chrome.identity.getProfileUserInfo)
+    // "Communicate with cooperating native applications"
+    // identity + identity.email ("Know your email address"): the profile is named after its Google account at Connect
+    // (chrome.identity.getProfileUserInfo); the address goes only to the team the person connects to
     // sidePanel: the chat with the team's AI next to the page (panel.html; docs/decisions/20261129-chrome-side-panel.md),
     // no install warning. The toolbar icon opens it while the profile is linked (state.ts), the popup while it is not
-    permissions: ['debugger', 'tabGroups', 'storage', 'alarms', 'activeTab', 'nativeMessaging', 'identity', 'sidePanel'],
+    // history + sessions: the AI finds a page the person saw ("Read and change your browsing history on all your signed-in
+    // devices"; sessions, recently closed tabs, adds no line). Trina's own window still asks the person once before the
+    // first search (history.ts), and Settings › AI browser turns it off per profile
+    permissions: ['debugger', 'tabGroups', 'storage', 'alarms', 'activeTab', 'nativeMessaging', 'identity', 'identity.email', 'sidePanel', 'history', 'sessions'],
+    // the team's address at Connect (the pairing tab's done page is read there, pairing.ts), any https team and a
+    // developer's localhost
+    host_permissions: ['https://*/*', 'http://localhost/*', 'http://127.0.0.1/*'],
     side_panel: { default_path: 'panel.html' },
     // the side panel's key per system (src/platform.ts PANEL_SHORTCUT: Alt+Shift+T is Chrome's own on Windows and Linux)
     commands: { [PANEL_COMMAND]: { suggested_key: { ...PANEL_SHORTCUT }, description: '__MSG_panelCommand__' } },
-    // history + sessions (optional, no install warning: Chrome 158 getPermissionWarningsByManifest): asked the first time
-    // the person has the AI search their history (history.html, then Chrome's "Read and change your browsing history on
-    // all your signed-in devices"); sessions (recently closed tabs) adds no line of its own
-    optional_permissions: ['identity.email', 'history', 'sessions'],
-    optional_host_permissions: ['https://*/*', 'http://localhost/*', 'http://127.0.0.1/*'],
     content_security_policy: { extension_pages: "script-src 'self'; object-src 'self'" },
   }
 }

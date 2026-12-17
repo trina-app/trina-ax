@@ -17,7 +17,6 @@ import { detachAll } from './tabs'
 import { closeAllRuns, finishRun } from './runs'
 import { forgetRun } from './outline'
 import { forgetTeamHistoryYes, searchHistory, setHistoryAccess } from './history'
-import { HISTORY_PERMISSIONS } from './history-filter'
 import { forgetPanelSession } from './panel-worker'
 
 const PING_MS = 20_000
@@ -203,7 +202,6 @@ export async function forgetLocally(): Promise<void> {
   }
   await forgetLink()
   // the person's yes to history search was for this team: a later link (perhaps another team) asks again
-  await chrome.permissions.remove(HISTORY_PERMISSIONS).catch(() => false)
   await forgetTeamHistoryYes()
   await forgetPanelSession()
   // every task's window closes (its tabs' debugger goes with them), then any tab still held is let go
