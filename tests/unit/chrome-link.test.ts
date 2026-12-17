@@ -586,7 +586,7 @@ describe('QA 2026-11-28: profile names, Stop, language', () => {
       // the one question (docs/decisions/20261217-chrome-ext-one-prompt.md): Open / Always allow / Don't open, and the line
       // says what Always allow covers
       expect((card.data.request as { options: { value: string }[] }).options.map((o) => o.value)).toEqual(['allow', 'profiles_all_sites', 'deny'])
-      expect(words).toContain("Always allow: Trina's AI and AI apps you connected to Trina AX may use every site in all your browser profiles")
+      expect(words).toContain("Always allow: Trina's AI and your connected Claude Code and Codex use every site and your browsing history in all profiles")
       expect(words).not.toContain('in all your chats from now on. Addresses')
       // "Allow all websites" never reaches a browser profile, so its card does not offer it
       expect(words).not.toContain('Allow all websites')
