@@ -11,7 +11,7 @@
 import dnsP from 'node:dns/promises'
 import { afterAll, beforeAll, beforeEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { API } from '@mycel/shared/api'
-import { ALL_SITES_ANSWER, uuidv7, WEB_ALLOW_ALL_RISK, WEB_ALLOW_ALL_WARNING_VERSION } from '@mycel/shared'
+import { ALL_SITES_ANSWER, PRODUCT, uuidv7, WEB_ALLOW_ALL_RISK, WEB_ALLOW_ALL_WARNING_VERSION } from '@mycel/shared'
 import { startHarness, type Harness, type TestSocket } from '../lib/b-harness'
 import { oldProject } from '../lib/legacy-project'
 import { noteEgressIp } from '../../server/src/tools/egress'
@@ -108,7 +108,7 @@ describe('the card', () => {
     await gateUrl(db(), chat, 'https://profile-card.example/page', person('profiles_all_sites', asked), { turnId: 't-everything', userId: 'alice', profile })
     expect(values(asked[0])).toEqual(['allow', 'profiles_all_sites', 'deny'])
     expect(asked[0]!.options![1]!.label).toBe('Always allow')
-    expect(asked[0]!.question).toContain(GATE_TEXT.everything.en)
+    expect(asked[0]!.question).toContain(GATE_TEXT.everything.en.replace('{app}', PRODUCT.displayName))
     expect(asked[0]!.question).toContain(WEB_ALLOW_ALL_RISK.en)
     expect(asked[0]!.extra?.note).toBeUndefined()
     expect([all, every]).toEqual([0, 1])

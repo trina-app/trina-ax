@@ -1222,7 +1222,7 @@ export const en: Record<MessageKey, string> = {
   "ask.chromeAllSites": "Allow all sites in this profile",
   "ask.chromeAllProfiles": "Apply to all profiles",
   "ask.chromeAllProfilesFull": "Allow all sites in every profile",
-  "ask.chromeEverythingNote": "Always allow lets Trina's AI, and AI apps you connected to Trina AX (Claude Code, Codex), use every site in all your browser profiles, now and later, and their history where history search is on. Banking and payment sites still ask. Turn it off in Settings › AI browser.",
+  "ask.chromeEverythingNote": "Always allow lets Trina's AI, and AI apps you connected to {product} (Claude Code, Codex), use every site in all your browser profiles, now and later, and their history where history search is on. Banking and payment sites still ask. Turn it off in Settings › AI browser.",
   'connect.title': "Connect {name}",
   "notifications.event.integration.template": "A team template is ready to connect.",
   "notifications.event.integration.templateNamed": "{name} is ready: connect it with your own key.",
