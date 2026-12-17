@@ -68,5 +68,5 @@ dropped in `validMentions` (sends and edits). Existing tests that pinned the old
 thread whose root is older) were changed to the new rule; new tests in `tests/unit/b-rooms-late-joiner-threads.test.ts`.
 After the security review: the rule is limited to 1:1s and group chats that are not a project's room (team, everyone
 and project rooms keep their own history rule and a NULL `thread_last_seq`; a group chat that becomes a project's room
-closes its threads), and the backfill counts only replies for the whole room in those rooms.
+keeps what its threads had and opens nothing more), and the backfill counts only replies for the whole room in those rooms.
 PR: #1529.

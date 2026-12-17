@@ -151,12 +151,6 @@ export function bumpThread(db: Database, roomId: string, root: Pick<MessageRow, 
     AND COALESCE(history_from_seq, visible_from_seq) < ?3 AND (threads_from_seq IS NULL OR threads_from_seq > ?1)`).run(root.seq, roomId, seq)
   return true
 }
-/** A group chat became a project's room (rooms/project-room.ts): its threads go back to their root's seq and its members'
- * starts to where they see from, as in any room that shows its history by its own rule (threadsOpenIn). */
-export function closeThreads(db: Database, roomId: string) {
-  db.query('UPDATE room_messages SET thread_last_seq = NULL WHERE room_id = ? AND thread_last_seq IS NOT NULL').run(roomId)
-  db.query('UPDATE room_members SET threads_from_seq = NULL WHERE room_id = ? AND threads_from_seq IS NOT NULL').run(roomId)
-}
 /** Where a member sees the room from (docs/DECISIONS.md "지난 대화"): a team room's or the everyone room's whole history
  * (history_from_seq 0) once their hidden answers are worked out (rooms/history.ts); else from their join on
  * (visible_from_seq: group chats and 1:1s, and a later member until then). visible_from_seq stays the floor of their

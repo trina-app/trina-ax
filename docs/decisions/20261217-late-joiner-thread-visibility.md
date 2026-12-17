@@ -17,8 +17,10 @@
   added later see messages from now on"), so their threads keep `thread_last_seq` NULL and are seen by their root's seq
   as before (`rooms/store.ts` threadsOpenIn). A later member of a team room whose history is not worked out yet gets
   nothing of an older thread from a new reply (it could hold an old answer that will be hidden from them). A group chat
-  that becomes a project's room goes back to that rule (`closeThreads`): threads from before a member's join that a
-  later reply had opened to them close again. Hidden old
+  that becomes a project's room keeps what its threads had: a thread a reply had opened to someone who joined later
+  stays theirs (taking it back would leave their notices, follows and replies pointing at nothing), and from then on a
+  reply opens nothing more there; a later member of the project's room sees from the room's last seq at the change, so
+  nothing from before it. Hidden old
   answers (room_hidden_answers), private previews, guests' places and people taken out work as before: the rule only
   decides which seq a member's start is compared with.
 - **One rule, everywhere:** a thread's rows carry the seq of its newest message (`room_messages.thread_last_seq`, on the
