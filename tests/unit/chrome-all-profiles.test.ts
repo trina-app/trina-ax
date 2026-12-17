@@ -94,7 +94,8 @@ describe('every profile', () => {
       expect(h.ctx.db.query('SELECT all_sites FROM chrome_links WHERE id = ?').get(work.linkId)).toEqual({ all_sites: 0 })
       expect(h.ctx.db.query("SELECT 1 FROM audit_log WHERE action = 'ai.always_allow' AND detail LIKE '%chrome_all_profiles%'").get()).toBeTruthy()
       const listed = await h.api('alice').call(API.chromeLinks, {})
-      expect(listed.allProfiles).toEqual({ on: true, offered: true })
+      // the older "all profiles" answer gave sites alone: the switch (sites, history and the AI apps) reads off
+      expect(listed.allProfiles).toEqual({ on: false, sites: true, offered: true })
 
       // another chat, a new site in the second profile: no card, anySite sent there
       const chat2 = (await h.api('alice').call(API.createChat, { body: {} })).id
@@ -216,7 +217,7 @@ describe('every profile', () => {
     const listed = await link('alice', 'Listed')
     const open = await link('alice', 'Open')
     h.ctx.db.query('UPDATE chrome_links SET only_listed = 1 WHERE id = ?').run(listed.linkId)
-    expect((await (await put('alice', true)).json())).toEqual({ on: true, offered: true })
+    expect((await (await put('alice', true)).json())).toEqual({ on: true, sites: true, offered: true })
     const rowOf = (id: string) => h.ctx.db.query('SELECT * FROM chrome_links WHERE id = ?').get(id) as { all_sites: number; only_listed: number; user_id: string }
     expect(linkAllowsAll(h.ctx.db, rowOf(listed.linkId))).toBe(false)
     expect(linkAllowsAll(h.ctx.db, rowOf(open.linkId))).toBe(true)
@@ -232,7 +233,7 @@ describe('every profile', () => {
       await h.api('alice').call(API.answerTurn, { params: { id: r.turnId }, body: { kind: 'browser_site', requestId: (card.data.request as { requestId: string }).requestId, decision: 'deny' } })
       await win.next('message.done', (f) => f.data.messageId === r.assistantMessage.id, 20_000)
     } finally { stop(); win.close(); e.ws.close() }
-    expect((await (await put('alice', false)).json())).toEqual({ on: false, offered: true })
+    expect((await (await put('alice', false)).json())).toEqual({ on: false, sites: false, offered: true })
     expect(linkAllowsAll(h.ctx.db, rowOf(open.linkId))).toBe(false)
     expect(h.ctx.db.query("SELECT COUNT(*) AS n FROM audit_log WHERE action = 'ai.always_allow' AND target = 'alice' AND detail LIKE '%chrome_all_profiles%' AND detail LIKE '%settings%'").get()).toEqual({ n: 2 })
   })
@@ -256,7 +257,7 @@ describe('every profile', () => {
       const kinds = ['chrome_all_profiles', 'chrome_history_all_profiles', 'chrome_everything']
       const audited = () => kinds.map((kind) => (h.ctx.db.query(`SELECT COUNT(*) AS n FROM audit_log WHERE action = 'ai.always_allow' AND target = 'alice' AND detail LIKE '%"kind":"${kind}"%' AND detail LIKE '%"on":true%' AND detail LIKE '%"via":"settings"%'`).get() as { n: number }).n)
       const before = audited()
-      expect((await (await put('alice', true)).json())).toEqual({ on: true, offered: true })
+      expect((await (await put('alice', true)).json())).toEqual({ on: true, sites: true, offered: true })
       expect(rows()).toEqual({ sites: true, history: true, apps: true })
       expect(h.ctx.db.query("SELECT via FROM user_chrome_everything WHERE user_id = 'alice'").get()).toEqual({ via: 'settings' })
       // the helper's apps on the computer hear it at the next ping, as after the card
@@ -273,12 +274,30 @@ describe('every profile', () => {
       expect((h.ctx.db.query('SELECT history_off FROM chrome_links WHERE id = ?').get(quiet.linkId) as { history_off: number }).history_off).toBe(1)
       expect(audited()).toEqual(before.map((n) => n + 1))
       // off: all three go, and the helper hears it
-      expect((await (await put('alice', false)).json())).toEqual({ on: false, offered: true })
+      expect((await (await put('alice', false)).json())).toEqual({ on: false, sites: false, offered: true })
       expect(rows()).toEqual({ sites: false, history: false, apps: false })
       ew.send({ type: 'ping', t: Date.now() })
       expect(await ew.until(() => ew.frames.filter((f) => f.type === 'consent')[1])).toEqual({ type: 'consent', everything: false })
       expect(linkAllowsAll(h.ctx.db, rowOf(work.linkId))).toBe(false)
     } finally { ew.ws.close(); el.ws.close(); eq.ws.close(); allOff('alice') }
+  })
+
+  // review of #1531 (271f7706): after one profile's history is turned off the switch must not read "on"
+  test('the switch reads on only while sites, the history yes and the AI apps\' record all hold; pressing it again restores them; the history-off profile stays off', async () => {
+    wipe('alice'); allOff('alice')
+    const l = await link('alice', 'Work')
+    const e = await ext(l.token, ['history', 'consent'])
+    try {
+      expect((await (await put('alice', true)).json())).toEqual({ on: true, sites: true, offered: true })
+      // told at once, not at the next ping (review of #1531)
+      expect(await e.until(() => e.frames.find((f) => f.type === 'consent'))).toEqual({ type: 'consent', everything: true })
+      const p = await h.req('alice', `/api/chrome/links/${l.linkId}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ history: false }) })
+      expect(p.status).toBe(200)
+      expect(await e.until(() => e.frames.filter((f) => f.type === 'consent')[1])).toEqual({ type: 'consent', everything: false })
+      expect((await h.api('alice').call(API.chromeLinks, {})).allProfiles).toEqual({ on: false, sites: true, offered: true })
+      expect((await (await put('alice', true)).json())).toEqual({ on: true, sites: true, offered: true })
+      expect((h.ctx.db.query('SELECT history_off FROM chrome_links WHERE id = ?').get(l.linkId) as { history_off: number }).history_off).toBe(1)
+    } finally { e.ws.close(); allOff('alice') }
   })
 
   test('the team does not allow it: Settings cannot turn it on (403), a row kept does not count; off is always possible', async () => {
@@ -289,7 +308,7 @@ describe('every profile', () => {
     try {
       const row = h.ctx.db.query('SELECT * FROM chrome_links WHERE id = ?').get(l.linkId) as { all_sites: number; only_listed: number; user_id: string }
       expect(linkAllowsAll(h.ctx.db, row)).toBe(false)
-      expect((await h.api('alice').call(API.chromeLinks, {})).allProfiles).toEqual({ on: true, offered: false })
+      expect((await h.api('alice').call(API.chromeLinks, {})).allProfiles).toEqual({ on: true, sites: true, offered: false })
       allOff('alice')
       expect((await put('alice', true)).status).toBe(403)
       expect((await put('alice', false)).status).toBe(200)

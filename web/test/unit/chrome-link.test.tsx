@@ -368,6 +368,13 @@ describe('Settings › AI browser › Your Chrome', () => {
     expect(off).toContain('data-testid="chrome-all-profiles-switch"')
     expect(off).toContain(inMarkup(translate('en', 'settings.chrome.allProfilesOff')))
     expect(/<option value="ask" selected=""/.test(view({ links: [link()], allProfiles: { on: false, offered: true } }, false, undefined, ['l1']))).toBe(true)
+    // review of #1531: sites alone (a profile's history off took the rest): the switch reads off, the profiles still
+    // follow every site, and one short line says what pressing it adds
+    const sitesOnly = view({ links: [link({ allSitesOffered: true })], allProfiles: { on: false, sites: true, offered: true } })
+    expect(sitesOnly).toContain(inMarkup(translate('en', 'settings.chrome.sitesOnlyNote')))
+    expect(sitesOnly).not.toContain(inMarkup(translate('en', 'settings.chrome.everyOnNote')))
+    expect(sitesOnly).toMatch(/<input id="chrome-all-profiles"[^>]*>/)
+    expect(/<input id="chrome-all-profiles"[^>]*checked=""/.test(sitesOnly)).toBe(false)
     const both = { links: [link({ allSitesOffered: true }), link({ id: 'l2', onlyListed: true, allSitesOffered: true, sites: ['a.com'] })], allProfiles: { on: true, offered: true } }
     const list = view(both)
     const on = view(both, false, undefined, ['l1'])

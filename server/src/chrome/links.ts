@@ -156,6 +156,11 @@ export class ChromeLinks implements WindowTransport {
     this.send(s, { type: 'consent', everything: now })
   }
 
+  /** The person's one Always allow changed (Settings › AI browser): their open profiles hear it now, not at the next ping. */
+  consentChanged(userId: string) {
+    for (const s of [...this.byLink.values()]) if (!s.closed && s.userId === userId) this.tellConsent(s)
+  }
+
   /** The person renamed this profile in Settings: its popup shows the new name. */
   tellLabel(linkId: string, label: string) {
     const s = this.byLink.get(linkId)

@@ -925,12 +925,12 @@ export const TEXT = {
   },
   /** the one-question line (docs/decisions/20261217-chrome-ext-one-prompt.md); the risk sentence follows */
   everything: {
-    en: "Always allow: Trina's AI and your connected Claude Code and Codex use every site and your browsing history in all profiles. Banking and payment sites still ask.",
-    ko: "항상 허용: 트리나 AI와 연결한 Claude Code·Codex가 모든 프로필의 사이트와 방문 기록을 써요. 은행·결제 사이트는 매번 물어봐요.",
-    id: "Selalu izinkan: AI Trina serta Claude Code dan Codex yang terhubung memakai semua situs dan riwayat di semua profil. Bank dan pembayaran tetap ditanya.",
-    ja: "常に許可：Trina の AI と接続した Claude Code・Codex が、すべてのプロフィールのサイトと閲覧履歴を使います。銀行・決済サイトは毎回確認します。",
-    es: "Permitir siempre: la IA de Trina y el Claude Code y Codex conectados usan todos los sitios y el historial en todos sus perfiles. Los bancos y pagos siguen preguntando.",
-    zh: "始终允许：Trina 的 AI 和你连接的 Claude Code、Codex 可以使用所有配置文件中的网站和浏览记录。银行和支付网站仍会每次询问。",
+    en: "Always allow: Trina's AI and your connected AI apps (Claude Code, Codex) use every site and your browsing history in all profiles. Banking and payment sites still ask.",
+    ko: "항상 허용: 트리나 AI와 연결한 AI 앱(Claude Code, Codex)이 모든 프로필의 사이트와 방문 기록을 써요. 은행·결제 사이트는 매번 물어봐요.",
+    id: "Selalu izinkan: AI Trina dan aplikasi AI yang terhubung (Claude Code, Codex) memakai semua situs dan riwayat di semua profil. Bank dan pembayaran tetap ditanya.",
+    ja: "常に許可：Trina の AI と接続した AI アプリ（Claude Code、Codex）が、すべてのプロフィールのサイトと閲覧履歴を使います。銀行・決済サイトは毎回確認します。",
+    es: "Permitir siempre: la IA de Trina y las apps de IA conectadas (Claude Code, Codex) usan todos los sitios y el historial en todos sus perfiles. Los bancos y pagos siguen preguntando.",
+    zh: "始终允许：Trina 的 AI 和你连接的 AI 应用（Claude Code、Codex）可以使用所有配置文件中的网站和浏览记录。银行和支付网站仍会每次询问。",
   },
   allowEverything: { en: 'Always allow', ko: '항상 허용', id: 'Selalu izinkan', ja: '常に許可', es: 'Permitir siempre', zh: '始终允许' },
   allowProfilesAll: {

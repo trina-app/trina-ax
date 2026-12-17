@@ -22,6 +22,12 @@
   switch is off is never searched (`history_off`), and turning it off still forgets the history yes and the record for
   all profiles (20261215-history-one-ask-all-profiles), so the next search elsewhere asks once again; banking, payment
   and crypto sites still get their own card; on only while the team allows all sites (403 otherwise; off always works).
+- **What the switch reads (review of #1531):** on only while all three hold; `GET /api/chrome/links` also says `sites`
+  (the all-sites row alone, which the profiles follow). Turning one profile's history off takes the history yes and the
+  AI apps' record away, so the switch then reads off while every site still holds, with one line under it ("Only all
+  sites are allowed now. Turn the switch on to add the history and your connected AI apps."); pressing it sets all three
+  again, and that profile's history stays off. The three writes go in one transaction here and on the card paths, and
+  the person's open profiles hear the change (`consent`) at once.
 - **Why:** one yes in two places has to mean one thing; otherwise the switch shows "on" while the AI apps are not
   covered, and the person cannot tell from Settings what they gave.
 - **Words:** the switch's lines say "the chat's Always allow", all sites and history, Trina's AI and the connected Claude

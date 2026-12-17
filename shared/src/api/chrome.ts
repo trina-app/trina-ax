@@ -86,8 +86,10 @@ export const ChromeLink = z.object({
 export type ChromeLink = z.infer<typeof ChromeLink>
 /** "Allow all sites and history in every profile" (docs/decisions/20261130-browser-all-profiles.md, 20261218-settings-switch-equals-always-allow.md): the person's choice for every
  * profile of theirs, linked now or later; a profile limited to its list stays limited. `offered`: the team lets people
- * turn it on. */
-export const ChromeAllProfiles = z.object({ on: z.boolean(), offered: z.boolean() })
+ * turn it on. `on`: all it says holds (every site, the history yes and the AI apps' record); `sites`: every site holds
+ * (the profiles follow it), also when a profile's history off took the rest away (an older server leaves it out:
+ * read `on`). */
+export const ChromeAllProfiles = z.object({ on: z.boolean(), sites: z.boolean().optional(), offered: z.boolean() })
 export type ChromeAllProfiles = z.infer<typeof ChromeAllProfiles>
 /** a person links at most this many browser profiles */
 export const CHROME_LINKS_MAX = 20
