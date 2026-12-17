@@ -25,7 +25,7 @@ import { parseStored, unescapeMarkdown } from './apps/card'
 import { iconsOf } from './apps/icon'
 import { linkPreviewsFor, prepareLinkPreviews, type LinkPrep } from './link-previews'
 import { eventProjectsFor, projectForViewer, type EventProjectView } from './project-link'
-import { isListedProjectRoom, isProjectRoom, NOT_HELD_SQL } from './project-room'
+import { isListedProjectRoom, isProjectRoom, NOT_HELD_SQL, PROJECT_ROOM_SQL } from './project-room'
 import { filesMovingIn, hasRoomStoredFiles, roomOnlyAmong } from './team-place'
 import { answerFilePaths, RoomEventLine, ROOM_QUOTE_EXCERPT_MAX, ROOM_REACTION_NAMES, type Room, type RoomFile, type RoomKind, type RoomLastMessage, type RoomMember, type RoomMessage, type RoomQuote, type RoomReaction, type RoomThreadSummary, type UserRef, RoomAppKind, RoomAppPreset, type RoomAppRef } from '@mycel/shared/api'
 
@@ -127,20 +127,35 @@ export function setRoomSharedFrom(db: Database, f: (viewer: string, ids: readonl
  * message (docs/decisions/20261217-late-joiner-thread-visibility.md). A thread row without it (written by an older
  * build) goes by its own seq: never more than the rule gives. */
 export const seenSeq = (m: Pick<MessageRow, 'seq'> & { thread_last_seq?: number | null }) => Math.max(m.seq, m.thread_last_seq ?? 0)
-/** A thread as it is once a reply is added to it now: its newest message after everyone's join, so seen by every
- * member but those to whom its root is one of their hidden old answers (who sees a reply about to be sent: its mentions,
- * the link check of the composer). */
-export const newReplyIn = <T extends SeeMessage>(root: T): T => ({ ...root, thread_last_seq: Number.MAX_SAFE_INTEGER })
+/** Does a reply open its older thread to later members here: a 1:1 or a group chat that is not a project's room. A team
+ * room, the everyone room and a project's room show their history by their own rule (rooms/history.ts historyRoom: a
+ * later member sees it once worked out, without the old answers hidden from them, or from the project room's floor), so
+ * their threads keep thread_last_seq NULL and are seen by their root's seq, as before. */
+export const threadsOpenIn = (db: Database, roomId: string): boolean =>
+  !!db.query(`SELECT 1 FROM rooms r WHERE r.id = ? AND r.kind IN ('dm', 'group') AND NOT ${PROJECT_ROOM_SQL('r')}`).get(roomId)
+/** A thread as it is once a reply is added to it now (who sees a reply about to be sent: its mentions, the link check of
+ * the composer): in a room whose threads open (threadsOpenIn) its newest message is after everyone's join, so it is seen
+ * by every member; elsewhere by whoever sees its root. */
+export const newReplyIn = <T extends SeeMessage>(db: Database, root: T): T => (threadsOpenIn(db, root.room_id) ? { ...root, thread_last_seq: Number.MAX_SAFE_INTEGER } : root)
 /** The same as SQL on room_messages `alias`. */
 export const seenSeqSql = (alias = 'm') => `MAX(${alias}.seq, COALESCE(${alias}.thread_last_seq, 0))`
-/** A reply was added at `seq` to the thread of `root`: the thread's rows (its root and every reply) carry it as the
+/** A reply was added at `seq` to the thread of `root` in a room whose threads open (threadsOpenIn; elsewhere nothing,
+ * false): the thread's rows (its root and every reply) carry it as the
  * thread's newest seq, and the members who see the room from between the root and the reply (who see the thread only
  * since this reply) read messages from the root on (threads_from_seq, seeFloor); in the caller's transaction, two
  * UPDATEs on indexes, never a read per message. */
-export function bumpThread(db: Database, roomId: string, root: Pick<MessageRow, 'id' | 'seq'>, seq: number) {
+export function bumpThread(db: Database, roomId: string, root: Pick<MessageRow, 'id' | 'seq'>, seq: number): boolean {
+  if (!threadsOpenIn(db, roomId)) return false
   db.query('UPDATE room_messages SET thread_last_seq = ? WHERE room_id = ? AND (id = ? OR thread_root_id = ?) AND COALESCE(thread_last_seq, 0) < ?').run(seq, roomId, root.id, root.id, seq)
   db.query(`UPDATE room_members SET threads_from_seq = ?1 WHERE room_id = ?2 AND COALESCE(history_from_seq, visible_from_seq) >= ?1
     AND COALESCE(history_from_seq, visible_from_seq) < ?3 AND (threads_from_seq IS NULL OR threads_from_seq > ?1)`).run(root.seq, roomId, seq)
+  return true
+}
+/** A group chat became a project's room (rooms/project-room.ts): its threads go back to their root's seq and its members'
+ * starts to where they see from, as in any room that shows its history by its own rule (threadsOpenIn). */
+export function closeThreads(db: Database, roomId: string) {
+  db.query('UPDATE room_messages SET thread_last_seq = NULL WHERE room_id = ? AND thread_last_seq IS NOT NULL').run(roomId)
+  db.query('UPDATE room_members SET threads_from_seq = NULL WHERE room_id = ? AND threads_from_seq IS NOT NULL').run(roomId)
 }
 /** Where a member sees the room from (docs/DECISIONS.md "지난 대화"): a team room's or the everyone room's whole history
  * (history_from_seq 0) once their hidden answers are worked out (rooms/history.ts); else from their join on

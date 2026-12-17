@@ -757,7 +757,7 @@ export class RoomApps {
         VALUES (?, ?, ?, 'user', NULL, 'room', ?, '[]', ?, ?, ?, ?, 0, ?, ?, ?)`).run(id, row.room_id, seq, bodyOf(row.name, o.card, o.extra), at, o.root?.id ?? null, o.root?.seq ?? null, o.root && o.alsoInRoom ? 1 : 0,
         row.id, JSON.stringify(stored), o.quiet ? 1 : 0)
       // a reply: the thread's newest seq on all its rows (who sees the thread: rooms/store.ts seenSeq)
-      if (o.root) { bumpThread(db, row.room_id, o.root, seq); o.root.thread_last_seq = seq }
+      if (o.root && bumpThread(db, row.room_id, o.root, seq)) o.root.thread_last_seq = seq
     }
     if (db.inTransaction) write()
     else { db.transaction(write)(); this.after(row.room_id, id, null, false) }

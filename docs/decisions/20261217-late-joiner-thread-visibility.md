@@ -9,10 +9,16 @@
   their join). People then replied in that thread and @mentioned them three times. They saw nothing and got no notice;
   the sender saw the mention highlighted. The owner: "라카가 들어오고 나서 이야기한거야" (the conversation happened after
   they joined, so they should see it).
-- **Rule:** in a room where a member sees from their join on (a group chat, a 1:1, a team room's later member until
-  their history is worked out), a thread that has any message after their join is theirs as a whole: its first message
-  and every reply, the ones from before their join too, so the replies make sense. A thread with nothing after their
-  join stays hidden, and so does the timeline before it. Rooms that show their whole history are unchanged. Hidden old
+- **Rule:** in a group chat or a 1:1 (not a project's room), a thread that has any message after a member's join is
+  theirs as a whole: its first message and every reply, the ones from before their join too, so the replies make sense.
+  A thread with nothing after their join stays hidden, and so does the timeline before it. Team rooms, the everyone room
+  and project rooms are unchanged: they show their history by their own rule (`rooms/history.ts` historyRoom: the whole
+  history without the old answers hidden from a later member, once worked out; a project room from its floor, "People
+  added later see messages from now on"), so their threads keep `thread_last_seq` NULL and are seen by their root's seq
+  as before (`rooms/store.ts` threadsOpenIn). A later member of a team room whose history is not worked out yet gets
+  nothing of an older thread from a new reply (it could hold an old answer that will be hidden from them). A group chat
+  that becomes a project's room goes back to that rule (`closeThreads`): threads from before a member's join that a
+  later reply had opened to them close again. Hidden old
   answers (room_hidden_answers), private previews, guests' places and people taken out work as before: the rule only
   decides which seq a member's start is compared with.
 - **One rule, everywhere:** a thread's rows carry the seq of its newest message (`room_messages.thread_last_seq`, on the
@@ -31,11 +37,18 @@
   what is left is an edit that adds a name to a message from before that person's join, and a reply in the thread of an
   old answer hidden from them. Dropped rather than told to the sender: the composer already lists only people of the
   room, and the person is not told the message exists.
+- **Consequences:** nobody is told that a reply opens the older messages of its thread to people who joined later: the
+  person replying sees no warning, and the thread's earlier messages and files reach whoever is in the chat now. This
+  follows the owner's rule (what is said in a thread after someone joins is said to them, with what it answers); no
+  warning is added. A mention of someone who will not see the message is dropped without telling the sender.
 - **Left out:** the typing line of a thread still shows only to those who see it already (a thread becomes someone's
   with its next message). A reply deleted after it was sent keeps the thread seen by those it reached.
+- **Migration backfill:** only 1:1s and group chats that are not a project's room, and only replies for the whole room
+  (an old room AI's private preview counted for nobody); a deleted reply counts, as at runtime.
 - **Rollback:** both columns are additive (reader 1). An older build ignores them and goes by the root's seq (it shows
   less, never more); replies it writes leave the columns behind, which again shows less until the thread's next reply.
 - **Tests:** `tests/unit/b-rooms-late-joiner-threads.test.ts` (the reported case: notice, Activity, push, follow,
   unread, thread list, link card, composer question, search, the AI; a guest; a member taken out; people outside; a
-  quiet thread; mentions dropped), `b-rooms-threads.test.ts`, `b-chat-rooms.test.ts`, `b-rooms-mention-index.test.ts`.
+  quiet thread; mentions dropped), `b-rooms-late-joiner-history-rooms.test.ts` (the everyone room's later member before
+  their history is worked out, a project room's floor, the backfill and private previews), `b-rooms-threads.test.ts`, `b-chat-rooms.test.ts`, `b-rooms-mention-index.test.ts`.
 - **Version impact:** patch: a fix to who sees what in rooms; additive columns, no API change.

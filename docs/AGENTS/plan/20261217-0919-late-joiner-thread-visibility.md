@@ -17,8 +17,8 @@ see it.
 
 ## Scope
 
-In: one rule, used by every place that decides who sees a room message. In a room where a member sees from their join
-on (a group chat, a 1:1, a team room's later member until their history is worked out), a thread with any message after
+In: one rule, used by every place that decides who sees a room message. In a group chat or a 1:1 (not a project's
+room), a thread with any message after
 their join is theirs as a whole: its start and all its replies. A thread with nothing after their join, and timeline
 messages from before it, stay hidden. Rooms that show the whole history are unchanged. Mentions, notices, Activity,
 push, following, the paste-link card, search, unread counts, thread lists, links, previews, the AI's room tools and
@@ -66,4 +66,7 @@ again (0.3 ms, as for an early member). The root of a thread that becomes someon
 `room.message` (it sorts into the timeline by seq; never unread). Mentions of someone who cannot see the message are
 dropped in `validMentions` (sends and edits). Existing tests that pinned the old rule (a later member sees none of a
 thread whose root is older) were changed to the new rule; new tests in `tests/unit/b-rooms-late-joiner-threads.test.ts`.
-PR: see the pull request that links this plan.
+After the security review: the rule is limited to 1:1s and group chats that are not a project's room (team, everyone
+and project rooms keep their own history rule and a NULL `thread_last_seq`; a group chat that becomes a project's room
+closes its threads), and the backfill counts only replies for the whole room in those rooms.
+PR: #1529.

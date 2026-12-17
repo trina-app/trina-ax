@@ -240,7 +240,7 @@ export class Rooms {
   /** The rooms I am in as list() returns them, read only: no sync, nothing opened (a phone push's badge,
    * notifications/push-badge.ts, reads them while it sends). */
   listed(userId: string): Room[] {
-    const rows = this.db.query(`SELECT r.*, m.user_id, m.joined_at, m.last_read_seq, m.visible_from_seq, m.history_from_seq, m.muted, m.notify_level, m.hidden_at,
+    const rows = this.db.query(`SELECT r.*, m.user_id, m.joined_at, m.last_read_seq, m.visible_from_seq, m.history_from_seq, m.threads_from_seq, m.muted, m.notify_level, m.hidden_at,
       EXISTS (SELECT 1 FROM room_hidden_answers h WHERE h.room_id = m.room_id AND h.user_id = m.user_id) has_hidden FROM rooms r JOIN room_members m ON m.room_id = r.id
       WHERE m.user_id = ? AND r.archived_at IS NULL AND ${NOT_HELD_SQL('r')}${teamChatOff(this.db) ? ` AND NOT ${GENERAL_ROOM_SQL('r')}` : ''}`).all(userId) as (RoomRow & MemberRow)[]
     const prefs = getPreferences(this.db, userId)
@@ -851,8 +851,8 @@ export class Rooms {
     }
     if (answer && (b.replyToId || b.alsoInRoom || answer.at < 0 || answer.at > b.body.length)) fail('validation')
     // (a new message of the timeline is after everyone's join, so seen by all; a reply as its thread will be once it is
-    // in it: store.ts newReplyIn)
-    const mentions = mayMention ? this.validMentions(roomId, userId, b.mentions, root ? newReplyIn(root) : null, aiPost) : []
+    // in it: store.ts newReplyIn; a mention of someone who will not see it is dropped)
+    const mentions = mayMention ? this.validMentions(roomId, userId, b.mentions, root ? newReplyIn(this.db, root) : null, aiPost) : []
     const fileIds = [...new Set(b.fileIds)]
     if (fileIds.length) {
       const n = (this.db.query(`SELECT COUNT(*) n FROM room_files WHERE room_id = ? AND user_id = ? AND message_id IS NULL AND id IN (${fileIds.map(() => '?').join(',')})`).get(roomId, userId, ...fileIds) as { n: number }).n
@@ -869,7 +869,7 @@ export class Rooms {
     // "Show message" (the web app's send only): snapshots built now from the originals with my own access
     const snapshots = answer ? [] : snapshotsAtSend(this.db, b.body, o.showMessages, userId)
     // (a reply that also goes to the room is read by the whole room)
-    if (o.linkGate && !o.linkOnly && !answer) this.gateLinks(userId, roomId, b.body, root && !b.alsoInRoom ? newReplyIn(root) : null, new Set(snapshots.map((x) => x.messageId)), o.locale ?? DEFAULT_LOCALE)
+    if (o.linkGate && !o.linkOnly && !answer) this.gateLinks(userId, roomId, b.body, root && !b.alsoInRoom ? newReplyIn(this.db, root) : null, new Set(snapshots.map((x) => x.messageId)), o.locale ?? DEFAULT_LOCALE)
     const now = nowIso(), id = newId()
     // a reply that stays in its thread does not bring the room to the top of the list
     const inTimeline = !root || !!b.alsoInRoom
@@ -883,7 +883,7 @@ export class Rooms {
         b.mentionsAll && mayMention ? 1 : 0, answer && !answer.plain ? answer.at : null, answer?.cut && !answer.plain ? 1 : 0, answer ? answer.scope : carried ?? null, writeStored({ snapshots }))
       // a reply: the thread's newest seq on all its rows (who sees the thread goes by it: store.ts seenSeq), and on the
       // root read above, so following and notices of this send go by it too
-      if (root) { bumpThread(this.db, roomId, root, seq); root.thread_last_seq = seq }
+      if (root && bumpThread(this.db, roomId, root, seq)) root.thread_last_seq = seq
       // where a shared answer came from, in the same step as the message (a reply in a thread starts none)
       if (answer?.from && !root) this.db.query('UPDATE room_messages SET shared_chat_id = ?, shared_message_id = ? WHERE id = ?').run(answer.from.chatId, answer.from.messageId, id)
       // an answer of my own AI chat: audited without its content or anyone's name; a DM's or group chat's id would let
@@ -949,7 +949,8 @@ export class Rooms {
    * joined after its other messages: store.ts seenSeq) gets its root as a message of the timeline, where it sits by its
    * seq (never unread: it is from before their join). */
   afterReply(root: MessageRow, added?: MessageRow) {
-    if (added) {
+    // (only where a reply opens its thread: store.ts threadsOpenIn; elsewhere the root keeps no newest seq)
+    if (added && root.thread_last_seq != null) {
       const before = (this.db.query('SELECT MAX(seq) n FROM room_messages WHERE room_id = ? AND thread_root_id = ? AND id <> ?').get(root.room_id, root.id, added.id) as { n: number | null }).n ?? root.seq
       const links = prepareLinkPreviews(this.db, [root])
       this.fanout(root.room_id, (m) => seesFrom(m) < Math.max(before, root.seq) || !canSee(this.db, root, m) ? null
@@ -1120,7 +1121,7 @@ export class Rooms {
       if (!root) return { items: [] }
     }
     const items: MessageLinkAudience['items'] = []
-    for (const { m, nth } of this.unseenLinks(userId, roomId, b.links.map((l) => ({ roomId: l.roomId, messageId: l.messageId, rootId: l.rootId ?? null })), root && newReplyIn(root))) {
+    for (const { m, nth } of this.unseenLinks(userId, roomId, b.links.map((l) => ({ roomId: l.roomId, messageId: l.messageId, rootId: l.rootId ?? null })), root && newReplyIn(this.db, root))) {
       if (nth >= MESSAGE_LINK_PREVIEWS_MAX) { items.push({ messageId: m.id, someoneCannotSee: true, snapshotAllowed: false, why: 'many' }); continue }
       // what "Show message" would store, built as the send would (my own access now)
       const snap = snapshotAllowed(m) ? snapshotOf(this.db, { roomId: m.room_id, messageId: m.id, rootId: null }, userId) : undefined

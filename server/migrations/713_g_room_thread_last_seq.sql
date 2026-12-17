@@ -8,10 +8,16 @@
 -- seq as before (it shows less, never more); the replies it writes then leave the column behind, which again shows
 -- less, never more, until the thread's next reply.
 ALTER TABLE room_messages ADD COLUMN thread_last_seq INTEGER;
-UPDATE room_messages SET thread_last_seq = (SELECT MAX(r.seq) FROM room_messages r WHERE r.thread_root_id = room_messages.thread_root_id)
-  WHERE thread_root_id IS NOT NULL;
-UPDATE room_messages SET thread_last_seq = (SELECT MAX(r.seq) FROM room_messages r WHERE r.thread_root_id = room_messages.id)
-  WHERE thread_root_id IS NULL AND id IN (SELECT thread_root_id FROM room_messages WHERE thread_root_id IS NOT NULL);
+-- Only in 1:1s and group chats that are not a project's room (rooms/store.ts threadsOpenIn): a team room, the everyone
+-- room and a project's room show their history by their own rule and keep the column NULL. Only replies for the whole
+-- room count (an old room AI's private preview is one person's); a deleted reply counts, as at runtime (deleting a reply
+-- never takes a thread back from those it reached).
+UPDATE room_messages SET thread_last_seq = (SELECT MAX(r.seq) FROM room_messages r WHERE r.thread_root_id = room_messages.thread_root_id AND r.visibility = 'room')
+  WHERE thread_root_id IS NOT NULL
+    AND room_id IN (SELECT o.id FROM rooms o WHERE o.kind IN ('dm', 'group') AND NOT EXISTS (SELECT 1 FROM room_project_links l WHERE l.room_id = o.id AND l.mode = 'room'));
+UPDATE room_messages SET thread_last_seq = (SELECT MAX(r.seq) FROM room_messages r WHERE r.thread_root_id = room_messages.id AND r.visibility = 'room')
+  WHERE thread_root_id IS NULL AND id IN (SELECT thread_root_id FROM room_messages WHERE thread_root_id IS NOT NULL)
+    AND room_id IN (SELECT o.id FROM rooms o WHERE o.kind IN ('dm', 'group') AND NOT EXISTS (SELECT 1 FROM room_project_links l WHERE l.room_id = o.id AND l.mode = 'room'));
 --   room_members.threads_from_seq: the lowest seq of a thread's first message the member sees from before where they see
 --     the room from (a thread that went on after their join), NULL for none. Only where their reads start on the
 --     (room_id, seq) index (rooms/store.ts seeFloor), never what they see: a value too high would hide such a root, so it
