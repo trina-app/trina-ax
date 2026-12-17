@@ -93,7 +93,7 @@ test('F2: canSee and the timeline agree for a project room member whose history 
   expect({ sees, listed }).toEqual({ sees, listed: sees })
 })
 
-// F3. Migration 713's backfill takes the thread's newest seq from every reply row, an old room AI's private preview (one
+// F3. Migration 492's backfill takes the thread's newest seq from every reply row, an old room AI's private preview (one
 // person's, visibility 'private') and a deleted reply too. A group chat's later member then sees a thread whose only
 // message after their join was someone else's private preview: nothing the room got after their join.
 test("F3: the backfill does not open a thread through a reply only one other person could see", async () => {
@@ -111,8 +111,8 @@ test("F3: the backfill does not open a thread through a reply only one other per
   const seq = (db.query('UPDATE rooms SET last_seq = last_seq + 1 WHERE id = ? RETURNING last_seq').get(g.id) as { last_seq: number }).last_seq
   db.query(`INSERT INTO room_messages (id, room_id, seq, author_kind, author_id, asked_by, visibility, visible_to, body, mentions, created_at, thread_root_id, thread_root_seq) VALUES (?, ?, ?, 'ai', NULL, ?, 'private', ?, 'preview', '[]', ?, ?, ?)`)
     .run(uuidv7(), g.id, seq, mia.id, mia.id, new Date().toISOString(), root.id, root.seq)
-  // the backfill as migration 713 runs it
-  const sql = (await Bun.file(new URL('../../server/migrations/713_g_room_thread_last_seq.sql', import.meta.url)).text())
+  // the backfill as migration 492 runs it
+  const sql = (await Bun.file(new URL('../../server/migrations/492_b_room_thread_last_seq.sql', import.meta.url)).text())
   const updates = sql.split('\n').filter((l) => !l.startsWith('--')).join('\n').split(';').map((s) => s.trim()).filter((s) => s.startsWith('UPDATE room_messages'))
   expect(updates.length).toBe(2)
   db.query('UPDATE room_messages SET thread_last_seq = NULL').run()

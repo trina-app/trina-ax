@@ -222,14 +222,14 @@ test('the thread\'s first message goes once, to the one who sees it only now; th
   expect(hub.of(raka.id, 'room.message').map((d) => d.message.id)).toEqual([r2.id])
 })
 
-test('migration 713 fills both columns from the replies there are; the timeline read starts on the index where he may see from', async () => {
+test('migration 492 fills both columns from the replies there are; the timeline read starts on the index where he may see from', async () => {
   const { raka, g, root, early, quiet, quietReply, joinedAt, reply, nora } = await setup('b-late-joiner-migration')
   const late = await reply(nora.client, g.id, root.id, 'AFTER the join')
   const db = h.ctx.db
   // as a database written before the migration: no thread's newest seq, no member's floor
   db.query('UPDATE room_messages SET thread_last_seq = NULL').run()
   db.query('UPDATE room_members SET threads_from_seq = NULL').run()
-  const sql = fs.readFileSync(path.join(MIGRATIONS_DIR, '713_g_room_thread_last_seq.sql'), 'utf8').split('\n').filter((l) => !l.startsWith('--') && !l.startsWith('ALTER')).join('\n')
+  const sql = fs.readFileSync(path.join(MIGRATIONS_DIR, '492_b_room_thread_last_seq.sql'), 'utf8').split('\n').filter((l) => !l.startsWith('--') && !l.startsWith('ALTER')).join('\n')
   db.exec(sql)
   const last = (id: string) => (db.query('SELECT thread_last_seq n FROM room_messages WHERE id = ?').get(id) as { n: number | null }).n
   expect([last(root.id), last(early.id), last(late.id)]).toEqual([late.seq, late.seq, late.seq])

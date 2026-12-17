@@ -12,7 +12,7 @@
 //
 // Threads (docs/DECISIONS.md "스레드와 반응"): a reply (thread_root_id) takes a seq like any message but is not in the
 // timeline (TIMELINE_SQL) unless it was sent to the room too (also_in_room). A thread is seen as a whole: canSee and
-// SEE_SQL go by the seq of its newest message (thread_last_seq, on the root and every reply; migration 713), so someone
+// SEE_SQL go by the seq of its newest message (thread_last_seq, on the root and every reply; migration 492), so someone
 // who sees the room from their join on sees a thread that had a message after their join, its root and every reply,
 // and none of one that had not (docs/decisions/20261217-late-joiner-thread-visibility.md).
 // Who follows a thread and where they are in it: room_thread_follows. Reactions: room_reactions (any one emoji,

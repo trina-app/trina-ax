@@ -24,7 +24,7 @@
   answers (room_hidden_answers), private previews, guests' places and people taken out work as before: the rule only
   decides which seq a member's start is compared with.
 - **One rule, everywhere:** a thread's rows carry the seq of its newest message (`room_messages.thread_last_seq`, on the
-  root and each reply, migration 713); who sees a message goes by `max(seq, thread_last_seq)` (`rooms/store.ts`
+  root and each reply, migration 492); who sees a message goes by `max(seq, thread_last_seq)` (`rooms/store.ts`
   `seenSeq`, `canSee`, `SEE_SQL`, `LIST_SQL`, `SEE_MEMBER_SQL`). So the mention's notice, Activity, the push, following
   the thread, unread counts and thread badges, the timeline and thread lists, message links and their cards, the
   composer's "someone here cannot see it" question, ⌘K search, the AI's room reading and search (and Team AX MCP

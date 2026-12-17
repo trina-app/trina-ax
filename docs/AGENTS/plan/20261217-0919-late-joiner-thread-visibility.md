@@ -49,7 +49,7 @@ added sees from their join on), "대화방 v1" ("A later member sees from their 
 
 ## Risks
 
-Migration number (713 on dev now). Hot paths: the rule stays one column comparison per row, no per-message query; the
+Migration number: 492, the next in the rooms (B) range; a migration depends only on its own range and 001–099 (docs/WORKPLAN.md §4), so not 7xx. Hot paths: the rule stays one column comparison per row, no per-message query; the
 cost is one UPDATE of the thread's rows per reply (index on thread_root_id). Over-sharing: only members; the rule only
 ever widens to whole threads that have a message after the join.
 
