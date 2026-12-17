@@ -87,10 +87,12 @@ test('which files move: room-visible and seen by all; a team pick, an answer cop
   const q = await up(mia.id, roomId, 'flagged.bin', 'flagged bytes')
   await send(mia.client, roomId, [q.id])
   h.ctx.db.query("INSERT INTO safe_ops_artifacts (hash, size, kind) VALUES (?, 13, 'file')").run(sha('flagged bytes'))
-  // otto joins later; a reply under the old root then stays (he does not see the root), a new message's file moves
-  await mia.client.call('POST', `/api/rooms/${roomId}/members`, { userIds: [otto.id] })
+  // a reply under the root, then otto joins: the thread had nothing after his join, so he sees neither and both stay
+  // (a reply after his join would make the thread his: docs/decisions/20261217-late-joiner-thread-visibility.md); a
+  // new message's file moves
   const reply = await up(nora.id, roomId, 'reply.txt', 'in the thread')
   await send(nora.client, roomId, [reply.id], { threadRootId: root.id })
+  await mia.client.call('POST', `/api/rooms/${roomId}/members`, { userIds: [otto.id] })
   const after = await up(nora.id, roomId, 'after.txt', 'after otto')
   const afterMsg = await send(nora.client, roomId, [after.id])
   // a message deleted: its file is not a candidate

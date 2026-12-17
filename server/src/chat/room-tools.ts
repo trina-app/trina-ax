@@ -48,7 +48,7 @@ import { readMaxBytes } from '../system/limits'
 import { roomFilesOf } from '../rooms/files'
 import { roomsOf } from '../rooms/service'
 import { audienceView, findRoom, findRoomFile, isRoomSearch, listRooms, localTime, readRoom, roomKindLine, searchRooms, type AudienceView, type ReadResult, type RoomKeep } from '../rooms/reader'
-import { isRoomMember, type FileRow, type MessageRow, type RoomRow } from '../rooms/store'
+import { isRoomMember, seenSeq, type FileRow, type MessageRow, type RoomRow } from '../rooms/store'
 import { goneFile, roomFileRefsOf } from '../rooms/file-refs'
 import { isHeld, isProjectRoom, roomOfProject } from '../rooms/project-room'
 import type { RoomFile } from '@mycel/shared/api'
@@ -468,7 +468,7 @@ export async function readRoomFileFor(r: RoomFileReader, a: RoomFileArgs, named:
   if (view?.state) return { ...text(`No file "${a.file.replace(/[\r\n"]+/g, ' ').slice(0, 120)}" in that room that the user can see.`), summary: 'room_file -> not found' }
   const file = view ? { ...found.file, name: view.name, size: view.size } : found.file
   // who sees the message it came with sees the file
-  r.seen({ type: 'room', id: room.id, fromSeq: message.thread_root_seq ?? message.seq })
+  r.seen({ type: 'room', id: room.id, fromSeq: seenSeq(message) })
   named(file.name)
   const where = `the ${neutralizeTags(roomKindLine(room.kind, title.replace(/[\r\n"<>]+/g, ' ').slice(0, 120)))}`
   const head = `The file "${neutralizeTags(file.name.replace(/[\r\n"]+/g, ' ').slice(0, 200))}" (${file.mime.split(';')[0]}, ${file.size} bytes, file_id=${file.id}), sent by ${author ? neutralizeTags(author.replace(/[\r\n"<>]+/g, ' ').slice(0, 80)) : 'someone no longer here'} on ${localTime(message.created_at, timeZone)} (${timeZone}) in ${where}. ${FILE_NOTE}`
@@ -767,11 +767,11 @@ function plannedTargets() {
 type SaveRefusal = { text: string; summary: string; place?: true }
 const saveRefusal = (exec: TurnExec, a: SaveArgs): SaveRefusal | null => { const t = saveTarget(exec, a); return 'text' in t ? t : null }
 
-/** Where a save's bytes come from, as read-scope sources: the room from the file's message on (a reply by its root's
- * seq), and when that message is the person's own private preview, the person alone (as room_read records one). */
+/** Where a save's bytes come from, as read-scope sources: the room from the file's message on (a thread's message by its newest
+ * message's seq), and when that message is the person's own private preview, the person alone (as room_read records one). */
 function saveSources(exec: TurnExec, f: Pick<SaveFound, 'room' | 'message'>): ReadSource[] {
   return [
-    { type: 'room', id: f.room.id, fromSeq: f.message.thread_root_seq ?? f.message.seq },
+    { type: 'room', id: f.room.id, fromSeq: seenSeq(f.message) },
     ...(f.message.visibility !== 'room' ? [{ type: 'user' as const, id: exec.spec.userId }] : []),
   ]
 }

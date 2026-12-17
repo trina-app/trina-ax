@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-17 09:19
 - Branch: `fix/late-joiner-thread-visibility`
-- Status: in progress
+- Status: done
 - Where: server/src/rooms (+ the AI's room tools, Team AX MCP, search, inbox). Why: a person added to a group chat
   is @mentioned in a thread that started before they joined and sees nothing, gets no notice (see
   docs/REPOSITORY-RULES.md)
@@ -29,7 +29,9 @@ Out: no change to team rooms' hidden old answers (rooms/history.ts), guests' rul
 ## Steps
 
 1. Migration: `room_messages.thread_last_seq` (the thread's newest seq, on the root and every reply; NULL for a
-   message with no thread), backfilled from the replies there are. Additive (reader 1): an older build ignores it.
+   message with no thread), backfilled from the replies there are, and `room_members.threads_from_seq` (where a
+   member's reads start on the (room_id, seq) index when a thread from before their join is theirs). Additive
+   (reader 1): an older build ignores both.
 2. store.ts: `seenSeq` reads `thread_last_seq ?? seq`; `SEE_SQL` / `LIST_SQL` / `SEE_MEMBER_SQL` the same. One helper
    writes the new seq on the thread's rows when a reply is added (people's sends and apps' posts), inside the send's
    transaction; the in-memory root is updated so follow / notices of that send see it.
@@ -58,4 +60,10 @@ ever widens to whole threads that have a message after the join.
 
 ## Result
 
-(at the end)
+Built as planned. One addition: without a lower bound on seq, a late joiner's newest page in a 200,000-message group
+chat walked the whole room (56 ms); `room_members.threads_from_seq` (only ever lowered) gives the index its start
+again (0.3 ms, as for an early member). The root of a thread that becomes someone's goes to their windows once as a
+`room.message` (it sorts into the timeline by seq; never unread). Mentions of someone who cannot see the message are
+dropped in `validMentions` (sends and edits). Existing tests that pinned the old rule (a later member sees none of a
+thread whose root is older) were changed to the new rule; new tests in `tests/unit/b-rooms-late-joiner-threads.test.ts`.
+PR: see the pull request that links this plan.

@@ -4,8 +4,8 @@
 //                 in, a room that does not exist and an id of either answer alike: there is no way to tell them apart.
 //                 Their role adds nothing (an owner or admin is a member like any other here).
 //   which lines   what store.ts lets them see: messages after where they see the room from (seesFrom: a team room's or
-//                 the everyone room's whole history but the old answers hidden from them), a thread's replies by its root's
-//                 seq (a thread follows its root), the old room AI's private previews never.
+//                 the everyone room's whole history but the old answers hidden from them), a thread as a whole by its
+//                 newest message's seq (store.ts seenSeq), the old room AI's private previews never.
 //                 Deleted messages are left out (a deleted root that still has replies shows only that it was there).
 //                 Event lines (a rename, who joined or left) are short plain notices. Thread replies stay in their
 //                 thread (the root says how many there are) unless they were sent to the room too.
@@ -32,7 +32,7 @@ import { unescapeMarkdown } from './apps/card'
 import { zonedParts, zonedToUtc } from '../system/time-zone'
 import { liveStatuses, statusForAi } from '../auth/status-messages'
 import { nearRows } from './search-near'
-import { canSee, clipMiddle, MSG_COLS, messageRow, messagesOut, roomOut, SEE_SQL, seeArgs, seenSeq, seesFrom, sharedAnswerText, threadable, TIMELINE_SQL, type FileRow, type MemberRow, type MessageRow, type RoomRow } from './store'
+import { canSee, clipMiddle, MSG_COLS, messageRow, messagesOut, roomOut, SEE_SQL, seeArgs, seenSeq, seenSeqSql, seesFrom, sharedAnswerText, threadable, TIMELINE_SQL, type FileRow, type MemberRow, type MessageRow, type RoomRow } from './store'
 
 /** messages one read gives at most, and by default */
 export const ROOM_READ_MAX = 200
@@ -121,14 +121,14 @@ const HAS_FILE_SQL = 'EXISTS (SELECT 1 FROM room_files f WHERE f.message_id = m.
  * most recent activity first. */
 export function myRooms(db: Database, userId: string): Mine[] {
   const rows = db.query(`SELECT r.id, r.kind, r.group_id, r.dm_key, r.created_by, r.created_at, r.last_seq, r.activity_at, r.archived_at, r.name,
-      m.room_id, m.user_id, m.joined_at, m.last_read_seq, m.visible_from_seq, m.history_from_seq, m.muted, m.hidden_at,
+      m.room_id, m.user_id, m.joined_at, m.last_read_seq, m.visible_from_seq, m.history_from_seq, m.threads_from_seq, m.muted, m.hidden_at,
       EXISTS (SELECT 1 FROM room_hidden_answers h WHERE h.room_id = m.room_id AND h.user_id = m.user_id) has_hidden
     FROM rooms r JOIN room_members m ON m.room_id = r.id WHERE m.user_id = ? AND r.archived_at IS NULL AND ${NOT_HELD_SQL('r')}${teamChatOff(db) ? ` AND NOT ${GENERAL_ROOM_SQL('r')}` : ''} ORDER BY r.activity_at DESC, r.id`).all(userId) as (RoomRow & MemberRow)[]
   // a DM whose two no longer share a guest's place is closed to both (docs/DECISIONS.md "Guests: only what they were
   // invited to"; rooms/guest-reach.ts dmPairOk): not listed, not searched, not read
   return rows.filter((r) => dmPairOk(db, r.kind, r.dm_key)).map((r) => ({
     room: { id: r.id, kind: r.kind, group_id: r.group_id, dm_key: r.dm_key, created_by: r.created_by, created_at: r.created_at, last_seq: r.last_seq, activity_at: r.activity_at, archived_at: r.archived_at, name: r.name },
-    me: { room_id: r.room_id, user_id: r.user_id, joined_at: r.joined_at, last_read_seq: r.last_read_seq, visible_from_seq: r.visible_from_seq, history_from_seq: r.history_from_seq, has_hidden: r.has_hidden, muted: r.muted, hidden_at: r.hidden_at },
+    me: { room_id: r.room_id, user_id: r.user_id, joined_at: r.joined_at, last_read_seq: r.last_read_seq, visible_from_seq: r.visible_from_seq, history_from_seq: r.history_from_seq, threads_from_seq: r.threads_from_seq, has_hidden: r.has_hidden, muted: r.muted, hidden_at: r.hidden_at },
   }))
 }
 
@@ -517,6 +517,12 @@ function peopleNamed(db: Database, name: string, active = false): string[] | nul
   const sql = `SELECT id, name FROM users${active ? " WHERE status = 'active' AND deleted_at IS NULL" : ''} ORDER BY name, id`
   return p ? (db.query(sql).all() as { id: string; name: string }[]).filter((u) => norm(u.name).includes(p)).map((u) => u.id).slice(0, 200) : null
 }
+/** A room's search window on room_messages `m` (parameters: inWindow(the seq it starts after)): its messages after that
+ * seq, and a thread whose newest message is after it as a whole (store.ts seenSeq: a later member's search finds the
+ * start and earlier replies of a thread that went on after their join, as they see it in the room) */
+const IN_WINDOW_SQL = '(m.seq > ? OR m.thread_last_seq > ?)'
+const inWindow = (after: number) => [after, after] as const
+
 /** with_person looks at a 1:1 chat first, then group chats, then team rooms (the everyone room, which everyone is in,
  * says nothing about who a message was for and is left out unless `room` names it) */
 const WITH_ORDER: Record<RoomKind, number> = { dm: 0, group: 1, team: 2, all: 3 }
@@ -533,8 +539,8 @@ export function roomMatchCount(db: Database, userId: string, word: string, cap =
     const window = Math.min(held, ROOM_SEARCH_SCAN, budget)
     if (window <= 0) continue
     budget -= window
-    const n = (db.query(`SELECT count(*) AS n FROM (SELECT 1 FROM room_messages m WHERE m.room_id = ? AND ${SEE_SQL} AND m.seq > ? AND m.deleted_at IS NULL AND m.event IS NULL
-      AND ${w.sql} ORDER BY m.seq DESC LIMIT ?)`).get(mine.room.id, ...seeArgs(mine.me), Math.max(0, mine.room.last_seq - window), ...w.args, cap + 1 - messages) as { n: number }).n
+    const n = (db.query(`SELECT count(*) AS n FROM (SELECT 1 FROM room_messages m WHERE m.room_id = ? AND ${SEE_SQL} AND ${IN_WINDOW_SQL} AND m.deleted_at IS NULL AND m.event IS NULL
+      AND ${w.sql} ORDER BY m.seq DESC LIMIT ?)`).get(mine.room.id, ...seeArgs(mine.me), ...inWindow(Math.max(0, mine.room.last_seq - window)), ...w.args, cap + 1 - messages) as { n: number }).n
     if (n) { messages += n; rooms++ }
     if (messages > cap) return { messages: cap, rooms, more: true }
   }
@@ -590,8 +596,8 @@ export function searchRooms(db: Database, userId: string, tz: string, o: SearchO
       if (window < Math.min(held, ROOM_SEARCH_SCAN)) partly++
       budget -= window
       floors.set(mine.room.id, Math.max(0, mine.room.last_seq - window))
-      const where = [`m.room_id = ?`, SEE_SQL, 'm.seq > ?', 'm.deleted_at IS NULL', 'm.event IS NULL']
-      const args: (string | number)[] = [mine.room.id, ...seeArgs(mine.me), Math.max(0, mine.room.last_seq - window)]
+      const where = [`m.room_id = ?`, SEE_SQL, IN_WINDOW_SQL, 'm.deleted_at IS NULL', 'm.event IS NULL']
+      const args: (string | number)[] = [mine.room.id, ...seeArgs(mine.me), ...inWindow(Math.max(0, mine.room.last_seq - window))]
       for (const w of words) { const x = wordWhere(w); where.push(x.sql); args.push(...x.args) }
       if (o.files) where.push(HAS_FILE_SQL)
       if (authors) { where.push(`m.author_kind = 'user' AND m.author_id IN (${authors.map(() => '?').join(',')})`); args.push(...authors) }
@@ -610,7 +616,7 @@ export function searchRooms(db: Database, userId: string, tz: string, o: SearchO
     const byId = new Map(rooms.map((m) => [m.room.id, m]))
     for (const row of nearRows(db, userId, rooms.filter((m) => floors.has(m.room.id)), parts)) {
       const mine = byId.get(row.room_id)!
-      if (row.seq <= floors.get(row.room_id)! || !canSee(db, row, mine.me)) continue
+      if (seenSeq(row) <= floors.get(row.room_id)! || !canSee(db, row, mine.me)) continue
       if (authors && !(row.author_kind === 'user' && row.author_id && authors.includes(row.author_id))) continue
       if ((since && row.created_at < since) || (until && row.created_at >= until)) continue
       hits.push({ row, mine })
@@ -743,7 +749,7 @@ export function readRoom(db: Database, userId: string, tz: string, o: ReadOption
   if (o.thread !== undefined) {
     const id = o.thread.trim()
     root = isUuid7(id) ? messageRow(db, room.id, id) : null
-    // a thread follows its root: one I cannot see (a later member, someone else's preview) is no thread to me
+    // a thread is seen as a whole: one I cannot see (nothing of it after my join, someone else's preview) is no thread to me
     if (!root || !canSee(db, root, me) || !threadable(root) || hiddenForSome(root)) return { text: `No thread "${attr(id)}" in that room that the user can see. Read the room to find a message with a thread.`, seen: [], ok: true, count: 0 }
     rows = db.query(`SELECT ${MSG_COLS} FROM room_messages m WHERE m.room_id = ? AND m.thread_root_id = ? AND ${SEE_SQL} AND m.deleted_at IS NULL${time.map((x) => ` AND ${x}`).join('')} ORDER BY m.seq DESC LIMIT ?`)
       .all(room.id, root.id, ...seeArgs(me), ...timeArgs, limit + 1) as MessageRow[]
@@ -755,7 +761,7 @@ export function readRoom(db: Database, userId: string, tz: string, o: ReadOption
   const before = rows.length
   if (aud) rows = rows.filter((m) => !hiddenForSome(m))
   const cutSome = rows.length < before
-  const cutEarlier = !!aud && me !== own && !!db.query(`SELECT 1 FROM room_messages m WHERE m.room_id = ? AND ${SEE_SQL} AND COALESCE(m.thread_root_seq, m.seq) <= ? LIMIT 1`).get(room.id, ...seeArgs(own), aud.floor)
+  const cutEarlier = !!aud && me !== own && !!db.query(`SELECT 1 FROM room_messages m WHERE m.room_id = ? AND ${SEE_SQL} AND ${seenSeqSql('m')} <= ? LIMIT 1`).get(room.id, ...seeArgs(own), aud.floor)
   const more = rows.length > limit
   const page = rows.slice(0, limit)
   const out = messagesOut(db, page, own, false).map((m) => (o.fileCheck && m.files.length ? { ...m, files: m.files.map(o.fileCheck) } : m))
@@ -784,7 +790,7 @@ export function readRoom(db: Database, userId: string, tz: string, o: ReadOption
   const tail = more || full
     ? `Older ${root ? 'replies' : 'messages'} are not shown: read them with until="${oldest ? oldest.created_at : ''}".`
     : used.length ? `This is the start of the ${root ? 'thread' : 'room'} as the user can see it${range ? ' in that time' : ''}.` : ''
-  // who sees what was given decides the read scope: the oldest message shown (a reply by its root's seq), the root too
+  // who sees what was given decides the read scope: the oldest message shown (a thread's by its newest message's seq: store.ts seenSeq), the root too
   const seqs = [...used, ...(root ? [root] : [])].map((m) => seenSeq(m))
   return {
     text: [

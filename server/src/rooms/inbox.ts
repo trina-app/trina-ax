@@ -14,7 +14,7 @@ import { GENERAL_ROOM_SQL, teamChatOff } from '../admin/team-chat'
 import { plainLabel, type InboxNotification, type Locale } from '@mycel/shared/api'
 import { ROOM_WORDS } from '../notifications/text'
 import { parseStored, unescapeMarkdown } from './apps/card'
-import { groupName, isHiddenFor, MENTIONS_SQL, parseMentions, seenSeq, sharedAnswerOf } from './store'
+import { groupName, isHiddenFor, MENTIONS_SQL, parseMentions, seenSeq, seenSeqSql, sharedAnswerOf } from './store'
 
 /** Which room notices are rows of the Inbox (on room_notices `n` and its message `m`): mentions ("@전체" too) and
  * replies in threads I follow. A message of a DM, a group chat or a room at 모든 메시지 still makes its notice and its
@@ -27,7 +27,7 @@ export const COUNTED_SQL = `(${LISTED_SQL} AND n.silent = 0)`
 /** What the person may read now (`rm` their member row, `r` the room): not archived, not hidden by them, the message
  * there, theirs to see. A notice of a message they can no longer read is no row at all. */
 const READABLE_SQL = `r.archived_at IS NULL AND ${NOT_HELD_SQL('r')} AND rm.hidden_at IS NULL AND m.deleted_at IS NULL AND m.event IS NULL
-  AND COALESCE(m.thread_root_seq, m.seq) > COALESCE(rm.history_from_seq, rm.visible_from_seq) AND (m.visibility = 'room' OR m.visible_to = n.user_id)
+  AND ${seenSeqSql('m')} > COALESCE(rm.history_from_seq, rm.visible_from_seq) AND (m.visibility = 'room' OR m.visible_to = n.user_id)
   AND NOT EXISTS (SELECT 1 FROM room_hidden_answers h WHERE h.room_id = m.room_id AND h.user_id = n.user_id AND h.message_id IN (m.id, m.thread_root_id))`
 
 /** Has the person an unread notice in this room that the Inbox counts (hiding, showing or leaving the room changes the
@@ -104,7 +104,7 @@ export const COUNT_MAX = 100
 /** What counts in a row for `?` (the person), on room_messages `m`: a message for the whole room they see (from where
  * they see the room, not an old answer hidden from them or in its thread), not deleted, not an event line, written by
  * someone else, not an AI answer they asked for. Parameters: where they see from ×2, person ×3. */
-const FOR_ME_SQL = `m.seq > ? AND COALESCE(m.thread_root_seq, m.seq) > ? AND m.visibility = 'room' AND m.deleted_at IS NULL AND m.event IS NULL
+const FOR_ME_SQL = `(m.seq > ? OR m.thread_last_seq > ?) AND m.visibility = 'room' AND m.deleted_at IS NULL AND m.event IS NULL
   AND (m.author_id IS NULL OR m.author_id <> ?) AND (m.author_kind <> 'ai' OR m.asked_by IS NULL OR m.asked_by <> ?)
   AND NOT EXISTS (SELECT 1 FROM room_hidden_answers h WHERE h.room_id = m.room_id AND h.user_id = ? AND h.message_id IN (m.id, m.thread_root_id))`
 
@@ -217,8 +217,8 @@ export function roomRowOut(db: Database, row: RoomRow): NonNullable<InboxNotific
  * (the notification's body), only with `o.preview` (the person's messagePreview) and only for a message the whole room
  * sees; never for one with only files (''). null while the person may not read its message. */
 export function roomNoticeOut(db: Database, notice: { id: string; user_id: string; event_type: string; source_id: string }, locale: Locale, o: { preview?: boolean; text?: (m: Msg) => void } = {}): NonNullable<InboxNotification['room']> | null {
-  const s = db.query(`SELECT ${MSG}, m.room_id, m.thread_root_id, m.thread_root_seq, m.visibility, m.visible_to, m.mentions, m.mentions_all FROM room_messages m WHERE m.id = ?`)
-    .get(notice.source_id) as (Msg & { room_id: string; thread_root_id: string | null; thread_root_seq: number | null; visibility: string; visible_to: string | null; mentions: string; mentions_all: number }) | null
+  const s = db.query(`SELECT ${MSG}, m.room_id, m.thread_root_id, m.thread_last_seq, m.visibility, m.visible_to, m.mentions, m.mentions_all FROM room_messages m WHERE m.id = ?`)
+    .get(notice.source_id) as (Msg & { room_id: string; thread_root_id: string | null; thread_last_seq: number | null; visibility: string; visible_to: string | null; mentions: string; mentions_all: number }) | null
   const room = s && db.query(`SELECT r.kind, r.name, r.group_id, rm.last_read_seq, rm.visible_from_seq, rm.history_from_seq FROM rooms r JOIN room_members rm ON rm.room_id = r.id AND rm.user_id = ?
     WHERE r.id = ? AND r.archived_at IS NULL AND ${NOT_HELD_SQL('r')} AND rm.hidden_at IS NULL`).get(notice.user_id, s.room_id) as RoomInfo | null
   if (!s || !room || s.deleted_at || seenSeq(s) <= (room.history_from_seq ?? room.visible_from_seq) || (s.visibility !== 'room' && s.visible_to !== notice.user_id)

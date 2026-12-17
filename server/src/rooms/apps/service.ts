@@ -34,7 +34,7 @@ import { teamAddressOf } from '../../system/connection'
 import { zonedDay, zonedParts, zonedToUtc } from '../../system/time-zone'
 import { notificationsOf } from '../../notifications/service'
 import { roomsOf } from '../service'
-import { mayManageApps, messageRow, roomAuditRef, threadable, type MessageRow, type RoomRow } from '../store'
+import { bumpThread, mayManageApps, messageRow, roomAuditRef, threadable, type MessageRow, type RoomRow } from '../store'
 import { bodyOf, cleanCard, line, moreOf, type StoredCard } from './card'
 import { dropIcon, iconImage, iconsOf, readIconUpload, writeIcon } from './icon'
 import { AppLimits } from './limits'
@@ -756,6 +756,8 @@ export class RoomApps {
       db.query(`INSERT INTO room_messages (id, room_id, seq, author_kind, author_id, visibility, body, mentions, created_at, thread_root_id, thread_root_seq, also_in_room, mentions_all, app_id, app_card, app_quiet)
         VALUES (?, ?, ?, 'user', NULL, 'room', ?, '[]', ?, ?, ?, ?, 0, ?, ?, ?)`).run(id, row.room_id, seq, bodyOf(row.name, o.card, o.extra), at, o.root?.id ?? null, o.root?.seq ?? null, o.root && o.alsoInRoom ? 1 : 0,
         row.id, JSON.stringify(stored), o.quiet ? 1 : 0)
+      // a reply: the thread's newest seq on all its rows (who sees the thread: rooms/store.ts seenSeq)
+      if (o.root) { bumpThread(db, row.room_id, o.root, seq); o.root.thread_last_seq = seq }
     }
     if (db.inTransaction) write()
     else { db.transaction(write)(); this.after(row.room_id, id, null, false) }
@@ -774,7 +776,7 @@ export class RoomApps {
       if (root) {
         const r = messageRow(this.db, roomId, root.id)
         if (r && rootChanged) rooms.messageEvent('room.message.updated', r)
-        if (r && msg) rooms.afterReply(r)
+        if (r && msg) rooms.afterReply(r, msg)
       }
     } catch (e) { this.ctx.log.warn('room app message not sent out', { err: e }) }
   }

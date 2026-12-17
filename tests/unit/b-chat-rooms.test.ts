@@ -232,10 +232,12 @@ describe('exactly my view', () => {
     expect(many.count).toBe(0)
   })
 
-  test('a later member sees from their join on, threads by their root; old private previews never, mine neither', async () => {
+  test('a later member sees from their join on, a thread that went on after it as a whole; old private previews never, mine neither', async () => {
     const roomId = await groupChat('alice', ['erin', 'carol'], 'late joiner check')
     const before = await send('erin', roomId, 'before-bob-joined')
     const root = await send('alice', roomId, 'thread root before bob')
+    const quiet = await send('alice', roomId, 'quiet root before bob')
+    await send('erin', roomId, 'quiet reply before bob', { threadRootId: quiet.id })
     await h.api('alice').call(API.inviteRoomMembers, { params: { id: roomId }, body: { userIds: ['bob'] } })
     const lateReply = await send('erin', roomId, 'reply-after-bob-joined', { threadRootId: root.id, alsoInRoom: true })
     const after = await send('erin', roomId, 'after-bob-joined')
@@ -244,9 +246,13 @@ describe('exactly my view', () => {
     const bob = readAs('bob', roomId)
     expect(bob.text).toContain('after-bob-joined')
     expect(bob.text).toContain('invited Bob Lee')
-    for (const hidden of ['before-bob-joined', 'thread root before bob', 'reply-after-bob-joined', 'erins-private-preview', 'bobs-private-preview', before.id, root.id, lateReply.id]) expect(bob.text).not.toContain(hidden)
-    expect(readAs('bob', roomId, { thread: root.id }).text).toContain(`No thread "${root.id}"`)
-    expect(searchRooms(h.ctx.db, 'bob', TZ, { query: 'bob', room: roomId }).text).not.toContain('thread root before bob')
+    // the thread that went on after his join is his, its root too (docs/decisions/20261217-late-joiner-thread-visibility.md)
+    for (const shown of ['thread root before bob', 'reply-after-bob-joined', root.id, lateReply.id]) expect(bob.text).toContain(shown)
+    for (const hidden of ['before-bob-joined', 'quiet root before bob', 'erins-private-preview', 'bobs-private-preview', before.id, quiet.id]) expect(bob.text).not.toContain(hidden)
+    expect(readAs('bob', roomId, { thread: root.id }).text).toContain('reply-after-bob-joined')
+    expect(readAs('bob', roomId, { thread: quiet.id }).text).toContain(`No thread "${quiet.id}"`)
+    expect(searchRooms(h.ctx.db, 'bob', TZ, { query: 'bob', room: roomId }).text).toContain('thread root before bob')
+    expect(searchRooms(h.ctx.db, 'bob', TZ, { query: 'bob', room: roomId }).text).not.toContain('quiet root before bob')
     // erin sees all of it but the previews (hers too); the reply sent to the room too says which thread it is in
     const erin = readAs('erin', roomId)
     for (const shown of ['before-bob-joined', 'thread root before bob', 'reply-after-bob-joined']) expect(erin.text).toContain(shown)

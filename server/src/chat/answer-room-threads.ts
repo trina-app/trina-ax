@@ -144,14 +144,16 @@ export function roomThreadsForPrompt(ctx: AppContext, chatId: string, asker: str
       const t = threadFor(ctx, asker, l, THREAD_REPLIES_MAX)
       if (!t) continue
       let items = t.items
+      // a thread is seen as a whole by whoever sees the room from before its newest message (rooms/store.ts seenSeq)
+      const newest = Math.max(t.root.seq, ...t.items.map((m) => m.seq))
       if (audience) {
         const aud = audienceView(ctx.db, l.room_id, [...new Set([...audience, asker])])
-        if (aud.missing || t.root.seq < aud.floor || aud.hidden.has(l.id)) continue
-        items = items.filter((m) => m.seq >= aud.floor && !aud.hidden.has(m.id))
+        if (aud.missing || newest <= aud.floor || aud.hidden.has(l.id)) continue
+        items = items.filter((m) => !aud.hidden.has(m.id))
       }
       if (!items.length) continue
       if (items.some((m) => m.authorKind === 'ai' || m.author?.id !== asker)) others = true
-      seen.push({ roomId: l.room_id, fromSeq: Math.min(t.root.seq, ...items.map((m) => m.seq)) })
+      seen.push({ roomId: l.room_id, fromSeq: newest })
       const lines = items.map((m) => lineOf(m, nameOf))
       let text = lines.join('\n')
       if (text.length > left) text = text.slice(text.length - left)

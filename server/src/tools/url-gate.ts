@@ -389,7 +389,7 @@ export function sameLink(asked: string, known: string): boolean {
 function sideRoomUrls(db: Database, chatId: string, userId: string | null | undefined): Set<string> {
   const out = new Set<string>()
   if (!userId) return out
-  const member = db.query(`SELECT rm.room_id, rm.user_id, rm.visible_from_seq, rm.history_from_seq FROM chats c JOIN rooms r ON r.id = c.side_room_id AND r.archived_at IS NULL
+  const member = db.query(`SELECT rm.room_id, rm.user_id, rm.visible_from_seq, rm.history_from_seq, rm.threads_from_seq FROM chats c JOIN rooms r ON r.id = c.side_room_id AND r.archived_at IS NULL
     JOIN room_members rm ON rm.room_id = r.id AND rm.user_id = c.user_id WHERE c.id = ? AND c.user_id = ?`).get(chatId, userId) as (SeeMember & { room_id: string }) | null
   if (!member) return out
   for (const m of db.query(`SELECT m.body FROM room_messages m WHERE m.room_id = ? AND m.deleted_at IS NULL AND m.author_kind = 'user' AND m.answer_at IS NULL AND ${SEE_SQL}

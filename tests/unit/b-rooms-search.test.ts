@@ -109,15 +109,19 @@ describe('who sees a hit', () => {
     expect((await search('alice', 'LEFT-CANARY')).items).toHaveLength(2)
   })
 
-  test('a later member of a group chat finds nothing from before they joined, nor a later reply in an older thread', async () => {
+  test('a later member of a group chat finds nothing from before they joined but a thread that went on after it, as a whole', async () => {
     const chat = await groupChat('alice', ['erin', 'carol'])
     const before = await send('alice', chat, 'JOIN-GROUP-CANARY before bob')
+    const quiet = await send('alice', chat, 'JOIN-GROUP-CANARY quiet before bob')
+    await send('erin', chat, 'JOIN-GROUP-CANARY quiet reply', { threadRootId: quiet.id })
     await h.api('alice').call(API.inviteRoomMembers, { params: { id: chat }, body: { userIds: ['bob'] } })
     await send('alice', chat, 'JOIN-GROUP-CANARY after bob')
     await send('erin', chat, 'JOIN-GROUP-CANARY reply in the old thread', { threadRootId: before.id })
-    expect(bodies(await search('bob', 'JOIN-GROUP-CANARY'))).toEqual(['JOIN-GROUP-CANARY after bob'])
-    expect(await rawSearch('bob', 'JOIN-GROUP')).not.toMatch(/before bob|old thread/)
-    expect((await search('carol', 'JOIN-GROUP-CANARY')).items).toHaveLength(3)
+    // the thread that went on after his join is his, its first message too (docs/decisions/
+    // 20261217-late-joiner-thread-visibility.md); the quiet one is not
+    expect(bodies(await search('bob', 'JOIN-GROUP-CANARY')).sort()).toEqual(['JOIN-GROUP-CANARY after bob', 'JOIN-GROUP-CANARY before bob', 'JOIN-GROUP-CANARY reply in the old thread'])
+    expect(await rawSearch('bob', 'JOIN-GROUP')).not.toMatch(/quiet/)
+    expect((await search('carol', 'JOIN-GROUP-CANARY')).items).toHaveLength(5)
   })
 
   test('a later member of a team room finds what was said before them', async () => {
