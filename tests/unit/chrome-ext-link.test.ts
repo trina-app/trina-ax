@@ -154,3 +154,20 @@ describe('closes', () => {
     expect(FakeSocket.all.length).toBe(1)
   })
 })
+
+// review of #1530 (e25f753e): the helper's copy of the one Always allow outlives the connection
+describe('review: team everything only while connected', () => {
+  test('the socket drops (offline, team down): the AI apps here no longer use the team\'s Always allow', async () => {
+    const rules = await import('../../chrome-extension/src/local-rules')
+    await link.connect()
+    const s = FakeSocket.all[0]!
+    s.open()
+    s.onmessage?.({ data: JSON.stringify({ type: 'hello', linkId: 'l1', user: { name: 'A', username: 'a' }, team: { name: 'T' }, teamHosts: [], pingIntervalMs: 30, serverTime: Date.now(), everything: true }) })
+    await tick(20)
+    expect(await rules.teamEverything()).toBe(true)
+    // the network goes (not a revoke): the person may turn it off at the team now, and no `consent` frame can arrive
+    s.end(1006)
+    await tick(20)
+    expect(await rules.teamEverything()).toBe(false)
+  })
+})

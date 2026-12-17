@@ -117,7 +117,7 @@ async function askPermission(id: string, untilMs: number, audience: string, mode
       if (me.windowId !== undefined) await chrome.windows.remove(me.windowId).catch(() => {})
     })
     try {
-      const w = await chrome.windows.create({ url: chrome.runtime.getURL(`history.html#id=${encodeURIComponent(id)}&mode=${mode}${sites ? '&sites=1' : ''}`), type: 'popup', width: 460, height: 440, focused: true })
+      const w = await chrome.windows.create({ url: chrome.runtime.getURL(`history.html#id=${encodeURIComponent(id)}&mode=${mode}${sites ? '&sites=1' : ''}${audience === 'local' ? '&who=local' : ''}`), type: 'popup', width: 460, height: 440, focused: true })
       me.windowId = w.id
       // Chrome may not be the app in front (the person asked from another app, an MCP app in a terminal): the Dock
       // icon or taskbar button calls for them
@@ -150,7 +150,7 @@ export async function searchHistory(f: ChromeHistorySearch, teamHosts: readonly 
       if (!f.ask) return done({ outcome: 'needed', permission })
       send({ type: 'history.asking', id: f.id })
       // the server's deadline in this computer's clock, less a moment for the answer to travel
-      const { got, shown, waited } = await askPermission(f.id, f.deadline - clockOffset - 1500, o.team === undefined ? 'local' : `team:${o.team}`, all === 'yes' ? 'chrome' : all === 'ask' ? 'all' : 'profile', all === 'ask' && f.sites === true)
+      const { got, shown, waited } = await askPermission(f.id, f.deadline - clockOffset - 1500, o.team === undefined ? 'local' : `team:${o.team}`, o.team === undefined || all === 'yes' ? 'chrome' : all === 'ask' ? 'all' : 'profile', all === 'ask' && f.sites === true)
       // no answer in time is not a no: 'needed' (the server says to look at the browser), never a no that holds
       if (got === 'none') return done({ outcome: 'needed', permission: await hasHistory(), ...(waited ? { waited: true as const } : {}) })
       if (got === 'fail') return done({ outcome: 'failed' })

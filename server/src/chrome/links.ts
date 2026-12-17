@@ -11,11 +11,11 @@ import type { RealtimeConn } from '../services'
 import type { AppContext } from '../context'
 import { getTeamSettings } from '../admin/settings'
 import { CHROME_WINDOW_PREFIX, isChromeWindow, type WindowTransport } from '../realtime/call-relay'
-import { linkByToken, touchLink, updateLink } from './store'
+import { linkByToken, linkOf, touchLink, updateLink } from './store'
 import { audit } from '../admin/audit'
 import { teamHosts } from './team-hosts'
 import { endPanelSessions } from './panel'
-import { allProfilesOn, teamAllowsProfileAll } from './all-sites'
+import { linkAllowsAll } from './all-sites'
 import { historyYesAll } from './history-yes'
 
 export const PING_INTERVAL_MS = 20_000
@@ -135,16 +135,21 @@ export class ChromeLinks implements WindowTransport {
     this.send(s, { type: 'locale', locale: l.data })
   }
 
-  /** The person's one Always allow holds (all sites and the history in every profile, the team allowing it): the
-   * helper program's AI apps on this computer use it too (docs/decisions/20261217-chrome-ext-one-prompt.md) */
-  private everythingOf(userId: string): boolean {
-    try { return teamAllowsProfileAll(this.ctx.db) && allProfilesOn(this.ctx.db, userId) && historyYesAll(this.ctx.db, userId) } catch { return false }
+  /** The person's one Always allow holds for this profile (every site here as Trina's AI has it, and the history yes):
+   * the helper program's AI apps on this computer use it too (docs/decisions/20261217-chrome-ext-one-prompt.md). Per
+   * link, never wider than the profile's own choice: a profile limited to its list (only_listed) is never "every site"
+   * (linkAllowsAll: also the team's switches and the profile's or the person's all-sites row) (review of #1530) */
+  private everythingOf(userId: string, linkId: string): boolean {
+    try {
+      const l = linkOf(this.ctx.db, userId, linkId)
+      return !!l && linkAllowsAll(this.ctx.db, l) && historyYesAll(this.ctx.db, userId)
+    } catch { return false }
   }
 
   /** Sent when it changed (checked at every ping: a turn-off in Settings reaches the profile within a ping) */
   private tellConsent(s: LinkSocket) {
     if (!s.features.has('consent')) return
-    const now = this.everythingOf(s.userId)
+    const now = this.everythingOf(s.userId, s.linkId)
     if (now === s.everything) return
     s.everything = now
     this.send(s, { type: 'consent', everything: now })
@@ -263,7 +268,7 @@ export class ChromeLinks implements WindowTransport {
           ...(locale.success ? { locale: locale.data } : {}),
           runStops: true,
           historyOff: link.history_off === 1,
-          ...(s.features.has('consent') ? { everything: (s.everything = this.everythingOf(link.user_id)) } : {}),
+          ...(s.features.has('consent') ? { everything: (s.everything = this.everythingOf(link.user_id, link.id)) } : {}),
         })
         for (const l of this.windowListeners) try { l(s.userId, s.windowId, 'open') } catch (e) { this.ctx.log.error('chrome window listener failed', { err: e }) }
         return

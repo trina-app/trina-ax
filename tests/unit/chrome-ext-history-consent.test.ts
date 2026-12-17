@@ -132,6 +132,14 @@ describe('history search: a yes per audience (E-2)', () => {
     expect((await search()).outcome).toBe('ok')
     expect(opened).toBe(0)
   })
+
+  // review of #1530: their yes is given (local.ts), so a profile without Chrome's permission shows only Chrome's step
+  test('the AI apps here, Chrome\'s permission missing: the one-button window (Chrome\'s step only), never a second yes', async () => {
+    answer = true
+    expect((await search()).outcome).toBe('ok')
+    expect(urls[0]).toContain('mode=chrome')
+    expect(urls[0]).toContain('who=local')
+  })
 })
 
 // Trina's own AI: one yes of the person for every profile, kept on the server (docs/decisions/20261215-history-one-ask-all-profiles.md)

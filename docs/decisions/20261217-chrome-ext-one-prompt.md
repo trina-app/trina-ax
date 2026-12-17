@@ -54,10 +54,13 @@
   (`linkAllowsAll`). History over MCP: with the person's yes kept, the search goes with `all: 'yes'` (no window asks for
   the app's own yes; only Chrome's, in a profile that has not given it); without it, each profile's own yes as before.
   The helper program (AI apps on the computer, `chrome-extension/local/`): the team tells a linked profile whether the
-  one yes holds (`everything` in `hello`, and a `consent` frame when it changes, checked at each ping; only to an
-  extension that says `consent`); the extension then runs those apps' calls as "all sites" and lets them search the
-  history without their own window. Read live, never copied into the profile's own settings: turning it off at the
-  team, or unlinking, leaves the profile's own choices.
+  one yes holds for that profile (`everything` in `hello`, and a `consent` frame when it changes, checked at each ping;
+  only to an extension that says `consent`): per link, never wider than the profile's own choice, so a profile limited
+  to its own list is never told so (`linkAllowsAll`). The extension then runs those apps' calls as "all sites" and lets
+  them search the history without their own question (in a profile without Chrome's history permission, only the
+  one-button window that leads to Chrome's prompt). Kept in memory only while the team's socket is open, never copied
+  into the profile's own settings: offline, after the worker restarts, after turning it off at the team, or after
+  unlinking, the profile's own choices are all that counts.
 - **Why Trina still asks once:** Chrome's install dialog is consent to the extension, not to an AI using every
   signed-in site or reading the history on the person's behalf; that yes belongs to the person, once, in words they
   read.

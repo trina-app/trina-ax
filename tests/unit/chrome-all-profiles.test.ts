@@ -160,6 +160,22 @@ describe('every profile', () => {
     } finally { e.ws.close(); old.ws.close(); allOff('alice') }
   })
 
+  // review of #1530 (e25f753e): the helper program's `everything` ignores a profile limited to its own list
+  test('review: a profile limited to its list is not told `everything` (its helper apps keep the list)', async () => {
+    wipe('alice'); allOff('alice')
+    const l = await link('alice', 'Listed')
+    h.ctx.db.query('UPDATE chrome_links SET only_listed = 1 WHERE id = ?').run(l.linkId)
+    h.ctx.db.query("INSERT OR IGNORE INTO user_chrome_all_profiles (user_id, via, created_at) VALUES ('alice', 'settings', ?)").run(new Date().toISOString())
+    h.ctx.db.query('INSERT OR IGNORE INTO user_chrome_history_yes (user_id, created_at) VALUES (?, ?)').run('alice', new Date().toISOString())
+    const e = await ext(l.token, ['history', 'consent'])
+    try {
+      // Trina's own AI keeps this profile to its list (linkAllowsAll false)...
+      expect(linkAllowsAll(h.ctx.db, h.ctx.db.query('SELECT * FROM chrome_links WHERE id = ?').get(l.linkId) as never)).toBe(false)
+      // ...so the AI apps on this computer must not get every site there either
+      expect(e.frames.find((f) => f.type === 'hello')).toMatchObject({ everything: false })
+    } finally { e.ws.close(); allOff('alice'); h.ctx.db.query('DELETE FROM user_chrome_history_yes WHERE user_id = ?').run('alice') }
+  })
+
   test('a profile limited to its list stays limited; a bank still gets the card; Settings turns it off and the profiles ask again', async () => {
     wipe('alice'); allOff('alice')
     const listed = await link('alice', 'Listed')

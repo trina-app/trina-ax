@@ -52,7 +52,10 @@ async function start() {
   no.onclick = () => { allow.disabled = no.disabled = true; void answer(id, false) }
   const actions = el('div', undefined, 'actions')
   actions.append(no, allow)
-  const body = t(sites ? 'historyEverythingBody' : mode === 'all' ? 'historyAllBody' : mode === 'chrome' ? 'historyChromeBody' : 'historyBody')
+  // `who=local`: the AI apps on this computer, whose yes this profile (or the team's Always allow) gave already: only
+  // Chrome's own step is left (review of #1530: no second yes-style question)
+  const local = q.get('who') === 'local'
+  const body = t(sites ? 'historyEverythingBody' : mode === 'all' ? 'historyAllBody' : mode === 'chrome' ? (local ? 'historyChromeLocalBody' : 'historyChromeBody') : 'historyBody')
   // Chrome's own prompt is said once per window: in `all` one line covers this profile and the others
   const note = mode === 'chrome' ? t('historyChromeNext') : mode === 'all' ? `${t('historyLeftOut')} ${t('historyAllChrome')}` : chromeAsks ? `${t('historyLeftOut')} ${t('historyChrome')}` : t('historyLeftOut')
   app.replaceChildren(

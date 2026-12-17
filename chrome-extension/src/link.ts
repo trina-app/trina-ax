@@ -157,6 +157,8 @@ async function open(): Promise<void> {
     ws = null
     clearInterval(pingTimer)
     live.online = false
+    // the team's one Always allow holds only while the team can say otherwise (review of #1530)
+    void setTeamEverything(false)
     void closed(ev.code, link.token)
   }
   sock.onerror = () => {
