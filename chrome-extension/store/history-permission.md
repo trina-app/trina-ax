@@ -1,9 +1,10 @@
-# Store submission: extension 0.18.0 (host access at install, no identity, history still optional)
+# Store submission: extension 0.18.1 (host access at install, no identity, history still optional)
 
 Design: [docs/decisions/20261217-chrome-ext-one-prompt.md](../../docs/decisions/20261217-chrome-ext-one-prompt.md).
 (0.6.0's notes for the optional `history` are in git history; its justification is in privacy-practices.md.)
 
-**Do not upload 0.18.0 while an earlier version is in review.** A new required host permission is reviewed again.
+0.18.0 was never released: 0.18.1 is the first 0.18 in the store, with the same manifest as 0.18.0 (it changes only
+words). **Do not upload 0.18.1 while an earlier version is in review.** A new required host permission is reviewed again.
 
 Measured in Chrome for Testing 156.0.8078.80 (`chrome.management.getPermissionWarningsByManifest`), 0.17.1 and 0.18.0
 give the **same four install lines**: "Access the page debugger backend", "Read and change all your data on all
@@ -17,11 +18,11 @@ nobody anything and turns no extension off.
 | Optional | identity.email, history, sessions | history, sessions |
 | Chrome prompts after install | Connect (team address, email), history, in every profile | history only, once per profile, right after the person's Always allow |
 
-When submitting 0.18.0:
+When submitting 0.18.1:
 
 1. Privacy practices tab: paste the **Host permissions** justification from [privacy-practices.md](privacy-practices.md);
    remove the identity / identity.email justification; "Personally identifiable information" as there.
-2. Then push the tag `chrome-v0.18.0` (docs/RELEASE-CI.md section 16). Never while the earlier version is in review.
+2. Then push the tag `chrome-v0.18.1` (docs/RELEASE-CI.md section 16). Never while the earlier version is in review.
 
 ## Korean (for the owner's reference)
 

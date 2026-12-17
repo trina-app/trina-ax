@@ -368,6 +368,16 @@ describe('Settings › AI browser › Your Chrome', () => {
     expect(off).toContain('data-testid="chrome-all-profiles-switch"')
     expect(off).toContain(inMarkup(translate('en', 'settings.chrome.allProfilesOff')))
     expect(/<option value="ask" selected=""/.test(view({ links: [link()], allProfiles: { on: false, offered: true } }, false, undefined, ['l1']))).toBe(true)
+    // review of #1531: sites alone (a profile's history off took the rest): the switch reads off, the profiles still
+    // follow every site, and one short line says what pressing it adds
+    const sitesOnly = view({ links: [link({ allSitesOffered: true })], allProfiles: { on: false, sites: true, offered: true } })
+    expect(sitesOnly).toContain(inMarkup(translate('en', 'settings.chrome.sitesOnlyNote')))
+    expect(sitesOnly).not.toContain(inMarkup(translate('en', 'settings.chrome.everyOnNote')))
+    expect(sitesOnly).toMatch(/<input id="chrome-all-profiles"[^>]*>/)
+    expect(/<input id="chrome-all-profiles"[^>]*checked=""/.test(sitesOnly)).toBe(false)
+    // ...and a "Turn off" in that line withdraws all sites without granting the rest first
+    expect(sitesOnly).toMatch(new RegExp(`data-testid="chrome-all-profiles-sites-off"[^>]*>${inMarkup(translate('en', 'settings.chrome.sitesOnlyOff'))}<`))
+    expect(view({ links: [link({ allSitesOffered: true })], allProfiles: { on: true, sites: true, offered: true } })).not.toContain('chrome-all-profiles-sites-off')
     const both = { links: [link({ allSitesOffered: true }), link({ id: 'l2', onlyListed: true, allSitesOffered: true, sites: ['a.com'] })], allProfiles: { on: true, offered: true } }
     const list = view(both)
     const on = view(both, false, undefined, ['l1'])
@@ -376,7 +386,7 @@ describe('Settings › AI browser › Your Chrome', () => {
     expect(on).not.toContain('<option value="ask"')
     expect(on.match(/<option value="all" selected=""/g)?.length).toBe(1)
     expect(on2.match(/<option value="listed" selected=""/g)?.length).toBe(1)
-    expect(on).toContain('Follows &quot;Don&#x27;t ask for sites in any profile&quot; above.')
+    expect(on).toContain(inMarkup(translate('en', 'settings.chrome.allByEvery')))
     // "all" says it is the setting for every profile (a profile still narrows to its list), with its note above: the row's
     // words in the list and the option on its page
     expect(list).toContain('data-testid="chrome-link-summary">Allow all sites (all profiles)<')

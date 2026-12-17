@@ -21,7 +21,7 @@ import { coversTeam, teamHosts } from '../chrome/team-hosts'
 import { keepAsk, remoteBrowserOf } from '../connectors/remote-mcp/browser'
 import { teamAllowsAlways } from '../chat/always-allow'
 import { allProfilesOn, setAllProfiles, teamAllowsProfileAll } from '../chrome/all-sites'
-import { setEverything, setHistoryYesAll } from '../chrome/history-yes'
+import { everythingOn, historyYesAll, setEverything, setHistoryYesAll } from '../chrome/history-yes'
 import { mintPanelSession } from '../chrome/panel'
 
 interface WsData {
@@ -54,17 +54,31 @@ export const chromeRoutes: RouteModule = {
         history: l.history_off !== 1, available: reach === 'opens', ...(reach === 'opens' ? {} : { notConnected: reach }),
       }
     }
-    const allProfiles = (userId: string) => ({ on: allProfilesOn(ctx.db, userId), offered: teamAllowsProfileAll(ctx.db) })
+    // `on`: the switch reads on only while all it says holds (sites, the history yes and the AI apps' record; review of
+    // #1531: a profile's history off clears the last two); `sites`: the all-sites row alone, which the profiles follow
+    const allProfiles = (userId: string) => {
+      const sites = allProfilesOn(ctx.db, userId)
+      return { on: sites && historyYesAll(ctx.db, userId) && everythingOn(ctx.db, userId), sites, offered: teamAllowsProfileAll(ctx.db) }
+    }
     kit.handle(API.chromeLinks, ({ auth }) => ({ links: linksOf(ctx.db, auth.user.id).map(view), allProfiles: allProfiles(auth.user.id) }))
 
-    // "Don't ask for sites in any profile" (docs/decisions/20261130-browser-all-profiles.md): the person's own choice for
-    // every profile of theirs, now and later; on only while the team allows it (turning it off is always possible)
+    // "Allow all sites and history in every profile" (docs/decisions/20261130-browser-all-profiles.md,
+    // 20261218-settings-switch-equals-always-allow.md): exactly the one question's Always allow, on and off. On: every
+    // site in all the person's profiles, now and later, the history yes for all of them and the record that covers the
+    // AI apps connected to <app> (user_chrome_everything); off: all three go. A profile limited to its list, or with its
+    // history off, keeps that (linkAllowsAll, history_off). On only while the team allows it (off is always possible).
     kit.handle(API.chromeSetAllProfiles, ({ auth, body }) => {
       if (body.on && !teamAllowsProfileAll(ctx.db)) fail('forbidden')
-      if (setAllProfiles(ctx.db, auth.user.id, body.on, 'settings')) audit(ctx.db, { actor: auth.user.id, action: 'ai.always_allow', target: auth.user.id, detail: { kind: 'chrome_all_profiles', on: body.on, via: 'settings' } })
-      // off: the one question's Always allow goes too (docs/decisions/20261217-chrome-ext-one-prompt.md)
-      if (!body.on && setEverything(ctx.db, auth.user.id, false)) audit(ctx.db, { actor: auth.user.id, action: 'ai.always_allow', target: auth.user.id, detail: { kind: 'chrome_everything', on: false, via: 'settings' } })
-      return allProfiles(auth.user.id)
+      const who = auth.user.id
+      // the three together or none (review of #1531)
+      ctx.db.transaction(() => {
+        if (setAllProfiles(ctx.db, who, body.on, 'settings')) audit(ctx.db, { actor: who, action: 'ai.always_allow', target: who, detail: { kind: 'chrome_all_profiles', on: body.on, via: 'settings' } })
+        if (setHistoryYesAll(ctx.db, who, body.on)) audit(ctx.db, { actor: who, action: 'ai.always_allow', target: who, detail: { kind: 'chrome_history_all_profiles', on: body.on, via: 'settings' } })
+        if (setEverything(ctx.db, who, body.on, 'settings')) audit(ctx.db, { actor: who, action: 'ai.always_allow', target: who, detail: { kind: 'chrome_everything', on: body.on, via: 'settings' } })
+      })()
+      // the helper's AI apps on the person's computers hear it now
+      rt.chrome.consentChanged(who)
+      return allProfiles(who)
     })
 
     // a profile's name and site rules: only the person's own profile; every change is audited
@@ -94,6 +108,7 @@ export const chromeRoutes: RouteModule = {
       const forgotYes = body.history === false && setHistoryYesAll(ctx.db, auth.user.id, false)
       // ...and the one question's Always allow (it named the history too)
       const forgotEverything = body.history === false && setEverything(ctx.db, auth.user.id, false)
+      if (forgotEverything) rt.chrome.consentChanged(auth.user.id)
       audit(ctx.db, { actor: auth.user.id, action: 'chrome.link_update', target: params.id, detail: { ...(body.label !== undefined ? { label: true } : {}), ...(body.onlyListed !== undefined ? { onlyListed: body.onlyListed } : {}), ...(body.allSites !== undefined ? { allSites: body.allSites } : {}), ...(body.history !== undefined ? { history: body.history } : {}), ...(forgotYes ? { historyYesAll: false } : {}), ...(forgotEverything ? { everything: false } : {}), ...(body.addSite ? { addSite: body.addSite } : {}), ...(body.removeSite ? { removeSite: body.removeSite } : {}), ...(body.appProfile ? { appProfile: true } : {}) } })
       return view(linkOf(ctx.db, auth.user.id, params.id)!)
     })

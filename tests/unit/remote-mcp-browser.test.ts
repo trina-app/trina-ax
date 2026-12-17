@@ -167,6 +167,42 @@ describe('search_browser_history (docs/decisions/20261129-browser-history-search
     } finally { clearInterval(tw); clearInterval(th); ew.ws.close(); eh.ws.close() }
   })
 
+  // the owner, 2026-12-18 (docs/decisions/20261218-settings-switch-equals-always-allow.md): the Settings switch is the
+  // card's Always allow, so an MCP app's history search is covered after it as after the card
+  test('the Settings all-profiles switch covers an MCP app\'s history search; a profile with history off is not searched; off takes it back', async () => {
+    wipe('alice')
+    const clear = () => { for (const t of ['user_chrome_all_profiles', 'user_chrome_history_yes', 'user_chrome_everything']) h.ctx.db.query(`DELETE FROM ${t} WHERE user_id = 'alice'`).run() }
+    clear()
+    const on = connect('alice', true)
+    const work = await link('alice', 'Work'), quiet = await link('alice', 'Quiet')
+    h.ctx.db.query('UPDATE chrome_links SET history_off = 1 WHERE id = ?').run(quiet.linkId)
+    const ew = await ext(work.token, ['history']), eq = await ext(quiet.token, ['history'])
+    const answer = (e: InstanceType<typeof Ext>) => setInterval(() => {
+      for (const f of e.frames) if (f.type === 'history.search' && !(f as { answered?: boolean }).answered) {
+        (f as { answered?: boolean }).answered = true
+        e.send({ type: 'history.result', id: f.id, outcome: 'ok', items: [{ title: 'Alpha', url: 'https://alpha.example.com/', lastVisitTime: Date.now() - 60_000, visitCount: 1 }] })
+      }
+    }, 20)
+    const tw = answer(ew), tq = answer(eq)
+    const put = (v: boolean) => h.req('alice', '/api/chrome/all-profiles', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ on: v }) })
+    const searches = (e: InstanceType<typeof Ext>) => e.frames.filter((f) => f.type === 'history.search') as { id: string; all?: string }[]
+    try {
+      expect((await put(true)).status).toBe(200)
+      const said = textOf(await call(on.token, 'search_browser_history', { query: '', when: 'today' }))
+      expect(said).toContain('https://alpha.example.com/')
+      // covered by the switch: the search goes with the kept yes, no window asks for this app's own
+      expect(searches(ew).length).toBe(1)
+      expect(searches(ew).map((f) => f.all)).toEqual(['yes'])
+      // the profile with its history off is never searched
+      expect(searches(eq).length).toBe(0)
+      // off: the app's searches no longer carry the yes
+      expect((await put(false)).status).toBe(200)
+      await call(on.token, 'search_browser_history', { query: '', when: 'today' })
+      expect(searches(eq).length).toBe(0)
+      expect(searches(ew).slice(1).every((f) => !f.all)).toBe(true)
+    } finally { clearInterval(tw); clearInterval(tq); ew.ws.close(); eq.ws.close(); clear() }
+  })
+
   // review of #1530 (b8a2a540): a history yes given before this PR on the 12-15 window ("The {app} AI looks for pages
   // ... uses what it finds only for this request") named only Trina's AI; it must not now let an MCP app search
   test('review: an earlier history yes (12-15 window, Trina\'s AI only) does not cover an MCP app', async () => {

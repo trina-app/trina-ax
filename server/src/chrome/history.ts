@@ -360,8 +360,11 @@ export async function runHistorySearch(run: HistoryRun, raw: unknown): Promise<{
       } else if (r.allowedAll) {
         // their Allow on the one window: kept for every profile of theirs, until they turn history off for one; the
         // window that also named every site gives that too (only an extension that knows `sites` shows those words)
-        if (sitesToo(p)) run.sites!.give()
-        if (setHistoryYesAll(run.db, run.userId, true)) audit(run.db, { actor: run.userId, action: 'ai.always_allow', target: run.userId, detail: { kind: 'chrome_history_all_profiles', on: true } })
+        // (the sites, the AI apps' record and the history yes together or none; review of #1531)
+        run.db.transaction(() => {
+          if (sitesToo(p)) run.sites!.give()
+          if (setHistoryYesAll(run.db, run.userId, true)) audit(run.db, { actor: run.userId, action: 'ai.always_allow', target: run.userId, detail: { kind: 'chrome_history_all_profiles', on: true } })
+        })()
         all = 'yes'
         gaveYes = true
       } else if (r.outcome === 'denied') {
