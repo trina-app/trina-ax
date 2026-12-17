@@ -6,7 +6,7 @@
 // hairline with how many replies, the replies (the room's list: runs, reactions, my AI questions asked here), and the
 // reply box with "대화방에도 보내기" (a file dropped anywhere on the thread goes into it: components/FileDropZone.tsx). What
 // I see is marked read in the thread (POST …/thread/read) while the window has
-// the focus and the end of the thread is in sight. A thread I cannot see (I joined after its root, it is gone) says so.
+// the focus and the end of the thread is in sight. A thread I cannot see (nothing of it after my join, it is gone) says so.
 // `alone`: a message that cannot have a thread (an AI answer only its asker sees), shown by itself from what this window
 // has, with no reply count and no box. `closeX`: the ✕ at every width, never the phone's ‹ (the file viewer's sheet on a
 // phone, which closes back to the file). `covered`: under the side chat (pages/Room.tsx, where one panel fits): nothing

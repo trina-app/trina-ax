@@ -11,8 +11,10 @@
 // line, no notice; their body is ''.
 //
 // Threads (docs/DECISIONS.md "스레드와 반응"): a reply (thread_root_id) takes a seq like any message but is not in the
-// timeline (TIMELINE_SQL) unless it was sent to the room too (also_in_room). It is seen by whoever sees its root: canSee
-// and SEE_SQL go by the root's seq (thread_root_seq), so a later member sees no reply of a root from before they joined.
+// timeline (TIMELINE_SQL) unless it was sent to the room too (also_in_room). A thread is seen as a whole: canSee and
+// SEE_SQL go by the seq of its newest message (thread_last_seq, on the root and every reply; migration 492), so someone
+// who sees the room from their join on sees a thread that had a message after their join, its root and every reply,
+// and none of one that had not (docs/decisions/20261217-late-joiner-thread-visibility.md).
 // Who follows a thread and where they are in it: room_thread_follows. Reactions: room_reactions (any one emoji,
 // shared/src/api/rooms.ts RoomReactionEmoji), counted for current members only, never anywhere else.
 import type { Database } from 'bun:sqlite'
@@ -23,7 +25,7 @@ import { parseStored, unescapeMarkdown } from './apps/card'
 import { iconsOf } from './apps/icon'
 import { linkPreviewsFor, prepareLinkPreviews, type LinkPrep } from './link-previews'
 import { eventProjectsFor, projectForViewer, type EventProjectView } from './project-link'
-import { isListedProjectRoom, isProjectRoom, NOT_HELD_SQL } from './project-room'
+import { isListedProjectRoom, isProjectRoom, NOT_HELD_SQL, PROJECT_ROOM_SQL } from './project-room'
 import { filesMovingIn, hasRoomStoredFiles, roomOnlyAmong } from './team-place'
 import { answerFilePaths, RoomEventLine, ROOM_QUOTE_EXCERPT_MAX, ROOM_REACTION_NAMES, type Room, type RoomFile, type RoomKind, type RoomLastMessage, type RoomMember, type RoomMessage, type RoomQuote, type RoomReaction, type RoomThreadSummary, type UserRef, RoomAppKind, RoomAppPreset, type RoomAppRef } from '@mycel/shared/api'
 
@@ -37,15 +39,21 @@ export interface RoomRow { id: string; kind: RoomKind; group_id: string | null; 
 /** visible_from_seq: the room's last seq when they joined (the floor of their read position); history_from_seq: where
  * they see the room from once their hidden old answers are worked out (0 in a team room or the everyone room), null
  * before that and in group chats and 1:1s (they see from visible_from_seq): seesFrom */
-export interface MemberRow { room_id: string; user_id: string; joined_at: string; last_read_seq: number; visible_from_seq: number; history_from_seq: number | null; history_recheck?: number; /** 0: none of the room's old answers is hidden from them (read with the row: a check per message is then skipped); absent: not known (checked) */ has_hidden?: number; muted: number; notify_level?: string | null; hidden_at?: string | null }
+/** threads_from_seq: the lowest seq of a thread's first message they see from before where they see from (a thread that
+ * went on after their join: seenSeq), kept by bumpThread; null for none. Only where the message reads start (seeFloor),
+ * never what they see: absent from rows made in code (where they see from then) */
+export interface MemberRow { room_id: string; user_id: string; joined_at: string; last_read_seq: number; visible_from_seq: number; history_from_seq: number | null; threads_from_seq?: number | null; history_recheck?: number; /** 0: none of the room's old answers is hidden from them (read with the row: a check per message is then skipped); absent: not known (checked) */ has_hidden?: number; muted: number; notify_level?: string | null; hidden_at?: string | null }
 export interface MessageRow {
   id: string; room_id: string; seq: number; author_kind: 'user' | 'ai'; author_id: string | null; asked_by: string | null
   visibility: 'room' | 'private'; visible_to: string | null; body: string; reply_to_id: string | null; mentions: string
   client_id: string | null; created_at: string; edited_at: string | null; deleted_at: string | null
   /** an event line's JSON (EventData), else null */
   event: string | null
-  /** a thread reply: its root, and the root's seq (what decides who sees it) */
+  /** a thread reply: its root, and the root's seq (where the reply sits in the timeline) */
   thread_root_id: string | null; thread_root_seq: number | null
+  /** the root of a thread and each of its replies: the seq of the thread's newest message (what decides who sees them:
+   * seenSeq); null for a message with no thread. Absent from rows made in code (their own seq decides then) */
+  thread_last_seq?: number | null
   /** a thread reply also sent to the room's timeline */
   also_in_room: number
   /** an answer of the author's own AI chat they sent here ("대화방에 보내기", migration 261): where it starts in body
@@ -82,7 +90,7 @@ export type EventData =
   | { type: 'project_files_moved'; projectId: string; moved: number; kept: number }
 export interface FileRow { id: string; room_id: string; user_id: string | null; message_id: string | null; name: string; size: number; mime: string; kind: RoomFile['kind']; width: number | null; height: number | null; sha256: string; thumb: number; created_at: string; team_path?: string | null; team_stamp?: string | null }
 
-export const MSG_COLS = 'id, room_id, seq, author_kind, author_id, asked_by, visibility, visible_to, body, reply_to_id, mentions, client_id, created_at, edited_at, deleted_at, event, thread_root_id, thread_root_seq, also_in_room, mentions_all, answer_at, answer_cut, app_id, app_card, app_quiet, link_previews'
+export const MSG_COLS = 'id, room_id, seq, author_kind, author_id, asked_by, visibility, visible_to, body, reply_to_id, mentions, client_id, created_at, edited_at, deleted_at, event, thread_root_id, thread_root_seq, thread_last_seq, also_in_room, mentions_all, answer_at, answer_cut, app_id, app_card, app_quiet, link_previews'
 /** Does the message on room_messages `m` mention the person `?` (picked by name, or "@전체" by someone else)? */
 export const MENTIONS_SQL = '(EXISTS(SELECT 1 FROM json_each(m.mentions) j WHERE j.value = ?) OR (m.mentions_all = 1 AND (m.author_id IS NULL OR m.author_id <> ?)))'
 
@@ -114,16 +122,47 @@ const sharedFroms = new WeakMap<Database, (viewer: string, ids: readonly string[
 export function setRoomSharedFrom(db: Database, f: (viewer: string, ids: readonly string[]) => Map<string, SharedFromOut>) { sharedFroms.set(db, f) }
 
 
-/** The seq that decides who sees a message: its own, or for a thread reply its root's (a thread follows its root). */
-export const seenSeq = (m: Pick<MessageRow, 'seq'> & { thread_root_seq?: number | null }) => m.thread_root_seq ?? m.seq
+/** The seq that decides who sees a message: its own, or for the root of a thread and each of its replies the seq of the
+ * thread's newest message (thread_last_seq): a thread is seen as a whole, by whoever sees the room from before its last
+ * message (docs/decisions/20261217-late-joiner-thread-visibility.md). A thread row without it (written by an older
+ * build) goes by its own seq: never more than the rule gives. */
+export const seenSeq = (m: Pick<MessageRow, 'seq'> & { thread_last_seq?: number | null }) => Math.max(m.seq, m.thread_last_seq ?? 0)
+/** Does a reply open its older thread to later members here: a 1:1 or a group chat that is not a project's room. A team
+ * room, the everyone room and a project's room show their history by their own rule (rooms/history.ts historyRoom: a
+ * later member sees it once worked out, without the old answers hidden from them, or from the project room's floor), so
+ * their threads keep thread_last_seq NULL and are seen by their root's seq, as before. */
+export const threadsOpenIn = (db: Database, roomId: string): boolean =>
+  !!db.query(`SELECT 1 FROM rooms r WHERE r.id = ? AND r.kind IN ('dm', 'group') AND NOT ${PROJECT_ROOM_SQL('r')}`).get(roomId)
+/** A thread as it is once a reply is added to it now (who sees a reply about to be sent: its mentions, the link check of
+ * the composer): in a room whose threads open (threadsOpenIn) its newest message is after everyone's join, so it is seen
+ * by every member; elsewhere by whoever sees its root. */
+export const newReplyIn = <T extends SeeMessage>(db: Database, root: T): T => (threadsOpenIn(db, root.room_id) ? { ...root, thread_last_seq: Number.MAX_SAFE_INTEGER } : root)
+/** The same as SQL on room_messages `alias`. */
+export const seenSeqSql = (alias = 'm') => `MAX(${alias}.seq, COALESCE(${alias}.thread_last_seq, 0))`
+/** A reply was added at `seq` to the thread of `root` in a room whose threads open (threadsOpenIn; elsewhere nothing,
+ * false): the thread's rows (its root and every reply) carry it as the
+ * thread's newest seq, and the members who see the room from between the root and the reply (who see the thread only
+ * since this reply) read messages from the root on (threads_from_seq, seeFloor); in the caller's transaction, two
+ * UPDATEs on indexes, never a read per message. */
+export function bumpThread(db: Database, roomId: string, root: Pick<MessageRow, 'id' | 'seq'>, seq: number): boolean {
+  if (!threadsOpenIn(db, roomId)) return false
+  db.query('UPDATE room_messages SET thread_last_seq = ? WHERE room_id = ? AND (id = ? OR thread_root_id = ?) AND COALESCE(thread_last_seq, 0) < ?').run(seq, roomId, root.id, root.id, seq)
+  db.query(`UPDATE room_members SET threads_from_seq = ?1 WHERE room_id = ?2 AND COALESCE(history_from_seq, visible_from_seq) >= ?1
+    AND COALESCE(history_from_seq, visible_from_seq) < ?3 AND (threads_from_seq IS NULL OR threads_from_seq > ?1)`).run(root.seq, roomId, seq)
+  return true
+}
 /** Where a member sees the room from (docs/DECISIONS.md "지난 대화"): a team room's or the everyone room's whole history
  * (history_from_seq 0) once their hidden answers are worked out (rooms/history.ts); else from their join on
  * (visible_from_seq: group chats and 1:1s, and a later member until then). visible_from_seq stays the floor of their
  * read position: nothing from before they joined is unread. */
 export const seesFrom = (m: Pick<MemberRow, 'visible_from_seq'> & { history_from_seq?: number | null }): number => m.history_from_seq ?? m.visible_from_seq
 /** A message as the visibility rule reads it. */
-export type SeeMessage = Pick<MessageRow, 'id' | 'room_id' | 'seq' | 'visibility' | 'visible_to'> & { thread_root_id?: string | null; thread_root_seq?: number | null }
-export type SeeMember = Pick<MemberRow, 'user_id' | 'visible_from_seq'> & { history_from_seq?: number | null; has_hidden?: number }
+export type SeeMessage = Pick<MessageRow, 'id' | 'room_id' | 'seq' | 'visibility' | 'visible_to'> & { thread_root_id?: string | null; thread_last_seq?: number | null }
+export type SeeMember = Pick<MemberRow, 'user_id' | 'visible_from_seq'> & { history_from_seq?: number | null; threads_from_seq?: number | null; has_hidden?: number }
+/** The seq after which the member may see messages (where the (room_id, seq) index starts for them): where they see the
+ * room from, or just before the first message of a thread from before it that they see (threads_from_seq). Only a bound:
+ * what they see is canSee / SEE_SQL's rule. */
+export const seeFloor = (m: SeeMember): number => Math.min(m.threads_from_seq == null ? seesFrom(m) : m.threads_from_seq - 1, seesFrom(m))
 /** Is this message one of the member's hidden old answers, or in the thread of one (room_hidden_answers: a later member
  * of a team room or the everyone room who could not open what the answer used)? */
 export function isHiddenFor(db: Database, m: Pick<SeeMessage, 'id' | 'room_id'> & { thread_root_id?: string | null }, userId: string): boolean {
@@ -138,23 +177,24 @@ export function canSee(db: Database, m: SeeMessage, member: SeeMember): boolean 
   if (m.visibility !== 'room') return false
   return member.has_hidden === 0 || !isHiddenFor(db, m, member.user_id)
 }
-/** The same as SQL on room_messages `m`; its parameters are seeArgs(member). `m.seq > ?` first: a reply's seq is above
- * its root's, so it adds nothing to the rule and lets the (room_id, seq) index start where the member sees from. The
- * hidden answers: one primary-key probe per row (room_id, user_id, message_id), for the message and for its root,
- * skipped for a member none of whose old answers is hidden (has_hidden 0). */
-export const SEE_SQL = "m.seq > ? AND COALESCE(m.thread_root_seq, m.seq) > ? AND m.visibility = 'room' AND (? = 0 OR NOT EXISTS (SELECT 1 FROM room_hidden_answers h WHERE h.room_id = m.room_id AND h.user_id = ? AND h.message_id IN (m.id, m.thread_root_id)))"
+/** The same as SQL on room_messages `m`; its parameters are seeArgs(member). `m.seq > ?` first: seeFloor, the lowest seq
+ * they may see, so the (room_id, seq) index starts there; then seenSeq (`m.seq > ? OR m.thread_last_seq > ?`, as
+ * thread_last_seq is never below seq). The hidden answers: one primary-key probe per row (room_id, user_id, message_id),
+ * for the message and for its root, skipped for a member none of whose old answers is hidden (has_hidden 0). */
+export const SEE_SQL = "m.seq > ? AND (m.seq > ? OR m.thread_last_seq > ?) AND m.visibility = 'room' AND (? = 0 OR NOT EXISTS (SELECT 1 FROM room_hidden_answers h WHERE h.room_id = m.room_id AND h.user_id = ? AND h.message_id IN (m.id, m.thread_root_id)))"
 /** The timeline's and a thread's listings only (same parameters): a hidden answer itself stays in the list, where
  * messagesOut shows it as one line without its content; what is in its thread does not. */
-export const LIST_SQL = "m.seq > ? AND COALESCE(m.thread_root_seq, m.seq) > ? AND m.visibility = 'room' AND (? = 0 OR NOT EXISTS (SELECT 1 FROM room_hidden_answers h WHERE h.room_id = m.room_id AND h.user_id = ? AND h.message_id = m.thread_root_id))"
-/** The order of SEE_SQL's (and LIST_SQL's) parameters, once: where they see from, whether to look for hidden answers,
- * the person. seeArgs gives values; SEE_MEMBER_SQL the same as columns. */
-const seeParts = <F, U, P>(from: F, user: U, probe: P) => [from, from, probe, user] as const
-export const seeArgs = (member: SeeMember) => seeParts(seesFrom(member), member.user_id, member.has_hidden === 0 ? 0 : 1)
+export const LIST_SQL = "m.seq > ? AND (m.seq > ? OR m.thread_last_seq > ?) AND m.visibility = 'room' AND (? = 0 OR NOT EXISTS (SELECT 1 FROM room_hidden_answers h WHERE h.room_id = m.room_id AND h.user_id = ? AND h.message_id = m.thread_root_id))"
+/** The order of SEE_SQL's (and LIST_SQL's) parameters, once: the lowest seq they may see, where they see from, whether
+ * to look for hidden answers, the person. seeArgs gives values; SEE_MEMBER_SQL the same as columns. */
+const seeParts = <L, F, U, P>(floor: L, from: F, user: U, probe: P) => [floor, from, from, probe, user] as const
+export const seeArgs = (member: SeeMember) => seeParts(seeFloor(member), seesFrom(member), member.user_id, member.has_hidden === 0 ? 0 : 1)
 /** SEE_SQL for messages of many rooms at once: the member's values read from a joined room_members row `mm` of the
  * message's room (seesFrom as COALESCE; hidden answers always looked for). The same rule, filled from seeParts: a search
  * across rooms (rooms/search.ts) decides in SQL, so what it counts, skips and points a cursor at is only what they see. */
 export const SEE_MEMBER_SQL = (() => {
-  const cols: readonly string[] = seeParts('COALESCE(mm.history_from_seq, mm.visible_from_seq)', 'mm.user_id', '1')
+  const from = 'COALESCE(mm.history_from_seq, mm.visible_from_seq)'
+  const cols: readonly string[] = seeParts(`MIN(COALESCE(mm.threads_from_seq - 1, ${from}), ${from})`, from, 'mm.user_id', '1')
   let i = 0
   const sql = SEE_SQL.replace(/\?/g, () => cols[i++] ?? '?')
   if (i !== cols.length) throw new Error('SEE_SQL and seeParts are out of step')
@@ -594,7 +634,7 @@ const THREADS_LOOKED_AT = 1000
 export function threadsUnread(db: Database, roomId: string, viewer: MemberRow): { n: number; next: string | null; mentioned: boolean } {
   const rows = db.query(`SELECT f.root_id, MAX(m.seq) newest, MAX(${MENTIONS_SQL}) men
     FROM room_thread_follows f CROSS JOIN room_messages root ON root.id = f.root_id CROSS JOIN room_messages m ON m.thread_root_id = f.root_id AND m.seq > f.last_read_seq
-    WHERE f.user_id = ? AND f.room_id = ? AND root.room_id = ? AND root.seq > ? AND m.room_id = ? AND m.also_in_room = 0
+    WHERE f.user_id = ? AND f.room_id = ? AND root.room_id = ? AND ${seenSeqSql('root')} > ? AND m.room_id = ? AND m.also_in_room = 0
       AND m.deleted_at IS NULL AND m.event IS NULL AND m.app_quiet = 0 AND m.visibility = 'room' AND (m.author_id IS NULL OR m.author_id <> ?)
       AND NOT EXISTS (SELECT 1 FROM room_hidden_answers h WHERE h.room_id = root.room_id AND h.user_id = f.user_id AND h.message_id IN (root.id, m.id))
     GROUP BY f.root_id ORDER BY newest DESC LIMIT ${THREADS_LOOKED_AT}`)

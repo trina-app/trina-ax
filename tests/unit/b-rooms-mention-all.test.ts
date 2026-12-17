@@ -124,16 +124,17 @@ test('the everyone room: owners and admins only (403 for a member); an edit keep
   expect((h.ctx.db.query('SELECT COUNT(*) n FROM room_notices').get() as { n: number }).n).toBe(before)
 })
 
-test('a thread: the members who can see the thread (not someone who joined after its root), no one starts following it', async () => {
+test('a thread: the members who can see the thread (someone who joined after its root too: the reply is after their join), no one starts following it', async () => {
   const { owner, mia, nora, otto, send, chat, notices, readAll } = await setup()
   const root = await send(mia.client, chat.id, 'the root')
-  // pia joins the group chat after the root: she sees nothing of its thread
+  // pia joins the group chat after the root: the reply after her join makes the thread hers as a whole (docs/decisions/
+  // 20261217-late-joiner-thread-visibility.md), so "@전체" there reaches her too
   const pia = await addMember(h, owner, { username: 'pia' })
   await mia.client.call('POST', `/api/rooms/${chat.id}/members`, { userIds: [pia.id] })
   await readAll(chat.id, mia.client, nora.client, otto.client, pia.client)
   const follows = () => (h.ctx.db.query('SELECT user_id FROM room_thread_follows WHERE root_id = ? ORDER BY user_id').all(root.id) as { user_id: string }[]).map((r) => r.user_id)
   await send(nora.client, chat.id, '@전체 보세요', { mentionsAll: true, threadRootId: root.id })
-  expect([notices(chat.id, mia.id), notices(chat.id, otto.id), notices(chat.id, pia.id), notices(chat.id, nora.id)]).toEqual([['room.mention'], ['room.mention'], [], []])
+  expect([notices(chat.id, mia.id), notices(chat.id, otto.id), notices(chat.id, pia.id), notices(chat.id, nora.id)]).toEqual([['room.mention'], ['room.mention'], ['room.mention'], []])
   // the reply's author and the root's author follow it, as with any reply; "@전체" adds nobody
   expect(follows()).toEqual([mia.id, nora.id].sort())
   // for the root's author (who follows it) the room says a reply mentions them; otto, who does not follow it, has the

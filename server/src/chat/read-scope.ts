@@ -341,13 +341,13 @@ export function roomWidening(db: Database, roomId: string, sources: ReadSource[]
   if (!sources.length) return null
   const rules = RuleSet.load(db)
   const people = activePeople(db)
-  // who will see it: everyone in the room; for a thread reply those who see its first message: in a team room or the
-  // everyone room every member to whom it is not hidden (one whose history is not open yet too: it opens to them, and
-  // then they see the thread), elsewhere who was in the room before it (the same audience)
-  const history = !!db.query(`SELECT 1 FROM rooms r WHERE r.id = ? AND ${HISTORY_ROOM_SQL('r')}`).get(roomId)
-  const target = (db.query(`SELECT m.user_id FROM room_members m WHERE m.room_id = ?1 AND (?3 OR COALESCE(m.history_from_seq, m.visible_from_seq) < ?2)
-      AND NOT EXISTS (SELECT 1 FROM room_hidden_answers h WHERE h.room_id = m.room_id AND h.user_id = m.user_id AND h.message_id = ?4)`)
-    .all(roomId, root?.seq ?? Number.MAX_SAFE_INTEGER, history || !root ? 1 : 0, root?.id ?? '') as { user_id: string }[]).map((r) => r.user_id)
+  // who will see it: everyone in the room; for a thread reply every member to whom its first message is not one of their
+  // hidden old answers: the reply is the thread's newest message, after everyone's join, and a thread is seen as a whole
+  // (rooms/store.ts seenSeq, docs/decisions/20261217-late-joiner-thread-visibility.md); in a team room or the everyone
+  // room one whose history is not open yet too (it opens to them, and then they see the thread)
+  const target = (db.query(`SELECT m.user_id FROM room_members m WHERE m.room_id = ?1
+      AND NOT EXISTS (SELECT 1 FROM room_hidden_answers h WHERE h.room_id = m.room_id AND h.user_id = m.user_id AND h.message_id = ?2)`)
+    .all(roomId, root?.id ?? '') as { user_id: string }[]).map((r) => r.user_id)
   const narrower = sources.filter((s, i) => sources.findIndex((x) => placeKey(x) === placeKey(s)) === i)
     .filter((s) => { const v = viewersOf(db, rules, s, people, reader); return target.some((id) => !v.has(id)) })
   return narrower.length ? { narrower, targetViewers: target.length } : null
