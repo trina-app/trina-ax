@@ -567,7 +567,7 @@ describe('QA 2026-11-28: profile names, Stop, language', () => {
     } finally { s1(); s2(); win.close(); ea.ws.close(); eb.ws.close() }
   })
 
-  test('the address card of a Chrome call names the profile, and its Always says it is kept for that profile (C)', async () => {
+  test('the address card of a Chrome call names the profile; its Always allow is the one question for every profile (C; 12-17)', async () => {
     unlinkAllOf('alice')
     const { token } = await link('alice', 'Work')
     const e = await ext(token)
@@ -583,7 +583,10 @@ describe('QA 2026-11-28: profile names, Stop, language', () => {
       const card = await win.next('turn.request', (f) => f.data.turnId === r.turnId, 15_000)
       const words = JSON.stringify(card.data.request)
       expect(words).toContain("It opens in your browser profile 'Work'.")
-      expect(words).toContain("saves it for your browser profile 'Work'")
+      // the one question (docs/decisions/20261217-chrome-ext-one-prompt.md): Open / Always allow / Don't open, and the line
+      // says what Always allow covers
+      expect((card.data.request as { options: { value: string }[] }).options.map((o) => o.value)).toEqual(['allow', 'profiles_all_sites', 'deny'])
+      expect(words).toContain("Always allow: Trina's AI and AI apps you connected to Trina AX may use every site in all your browser profiles")
       expect(words).not.toContain('in all your chats from now on. Addresses')
       // "Allow all websites" never reaches a browser profile, so its card does not offer it
       expect(words).not.toContain('Allow all websites')

@@ -42,7 +42,8 @@
   in Settings stays off), for Trina's AI and the AI apps the person connected to Trina AX (Claude Code, Codex: over
   Trina AX MCP, and through the helper program on the computer). The chat's site card shows Allow once / Always allow /
   Don't allow (card field `everything`, decision `everything`) with one line saying what Always allow covers; the
-  address card of a call in a profile (rare) shows Open / Always allow / Don't open; when history comes first, the
+  address card of a call in a profile (an address the site card does not take: a long fragment, a random-looking
+  part) shows Open / Always allow / Don't open; when history comes first, the
   history window says sites and history (`sites` on the search, only to an extension with `history-sites`). Either
   Always allow keeps both person rows (`user_chrome_all_profiles`, `user_chrome_history_yes`), audited. A profile added
   later asks nothing of Trina. Offered only where all sites could be offered before (the team's Always allow and Allow
