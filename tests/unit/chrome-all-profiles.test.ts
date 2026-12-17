@@ -69,7 +69,7 @@ const wipe = (user: string) => h.ctx.db.query('DELETE FROM chrome_links WHERE us
 
 const say = (url: string, profile?: string) => '@fake ' + JSON.stringify({ tool: 'navigate', args: { url, ...(profile ? { profile } : {}) }, sayResult: true })
 // (the one question's record too: it goes with "all sites in every profile" off, as Settings does)
-const allOff = (user: string) => { h.ctx.db.query('DELETE FROM user_chrome_all_profiles WHERE user_id = ?').run(user); h.ctx.db.query('DELETE FROM user_chrome_everything WHERE user_id = ?').run(user) }
+const allOff = (user: string) => { h.ctx.db.query('DELETE FROM user_chrome_all_profiles WHERE user_id = ?').run(user); h.ctx.db.query('DELETE FROM user_chrome_everything WHERE user_id = ?').run(user); h.ctx.db.query('DELETE FROM user_chrome_history_yes WHERE user_id = ?').run(user) }
 const put = (user: string, on: boolean) => h.req(user, API.chromeSetAllProfiles.path, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ on }) })
 
 describe('every profile', () => {
@@ -235,6 +235,50 @@ describe('every profile', () => {
     expect((await (await put('alice', false)).json())).toEqual({ on: false, offered: true })
     expect(linkAllowsAll(h.ctx.db, rowOf(open.linkId))).toBe(false)
     expect(h.ctx.db.query("SELECT COUNT(*) AS n FROM audit_log WHERE action = 'ai.always_allow' AND target = 'alice' AND detail LIKE '%chrome_all_profiles%' AND detail LIKE '%settings%'").get()).toEqual({ n: 2 })
+  })
+
+  // the owner, 2026-12-18 (docs/decisions/20261218-settings-switch-equals-always-allow.md): the Settings switch is the
+  // card's Always allow, on and off
+  test('Settings switch = Always allow: on keeps all sites, the history yes and the AI apps\' record; off clears all three; a list-limited or history-off profile keeps its own', async () => {
+    wipe('alice'); allOff('alice')
+    h.ctx.db.query('DELETE FROM user_chrome_history_yes WHERE user_id = ?').run('alice')
+    const rows = () => ({
+      sites: !!h.ctx.db.query("SELECT 1 FROM user_chrome_all_profiles WHERE user_id = 'alice'").get(),
+      history: !!h.ctx.db.query("SELECT 1 FROM user_chrome_history_yes WHERE user_id = 'alice'").get(),
+      apps: !!h.ctx.db.query("SELECT 1 FROM user_chrome_everything WHERE user_id = 'alice'").get(),
+    })
+    const work = await link('alice', 'Work'), listed = await link('alice', 'Listed'), quiet = await link('alice', 'Quiet')
+    h.ctx.db.query('UPDATE chrome_links SET only_listed = 1 WHERE id = ?').run(listed.linkId)
+    h.ctx.db.query('UPDATE chrome_links SET history_off = 1 WHERE id = ?').run(quiet.linkId)
+    const ew = await ext(work.token, ['history', 'consent']), el = await ext(listed.token, ['history', 'consent']), eq = await ext(quiet.token, ['history', 'consent'])
+    try {
+      expect(ew.frames.find((f) => f.type === 'hello')).toMatchObject({ everything: false })
+      const kinds = ['chrome_all_profiles', 'chrome_history_all_profiles', 'chrome_everything']
+      const audited = () => kinds.map((kind) => (h.ctx.db.query(`SELECT COUNT(*) AS n FROM audit_log WHERE action = 'ai.always_allow' AND target = 'alice' AND detail LIKE '%"kind":"${kind}"%' AND detail LIKE '%"on":true%' AND detail LIKE '%"via":"settings"%'`).get() as { n: number }).n)
+      const before = audited()
+      expect((await (await put('alice', true)).json())).toEqual({ on: true, offered: true })
+      expect(rows()).toEqual({ sites: true, history: true, apps: true })
+      expect(h.ctx.db.query("SELECT via FROM user_chrome_everything WHERE user_id = 'alice'").get()).toEqual({ via: 'settings' })
+      // the helper's apps on the computer hear it at the next ping, as after the card
+      ew.send({ type: 'ping', t: Date.now() })
+      expect(await ew.until(() => ew.frames.find((f) => f.type === 'consent'))).toEqual({ type: 'consent', everything: true })
+      // a profile limited to its list is not widened, for Trina's AI nor for the helper
+      const rowOf = (id: string) => h.ctx.db.query('SELECT * FROM chrome_links WHERE id = ?').get(id) as { all_sites: number; only_listed: number; user_id: string }
+      expect(linkAllowsAll(h.ctx.db, rowOf(listed.linkId))).toBe(false)
+      el.send({ type: 'ping', t: Date.now() })
+      await Bun.sleep(150)
+      expect(el.frames.some((f) => f.type === 'consent')).toBe(false)
+      // a profile with its history off stays off
+      expect(eq.frames.find((f) => f.type === 'hello')).toMatchObject({ historyOff: true })
+      expect((h.ctx.db.query('SELECT history_off FROM chrome_links WHERE id = ?').get(quiet.linkId) as { history_off: number }).history_off).toBe(1)
+      expect(audited()).toEqual(before.map((n) => n + 1))
+      // off: all three go, and the helper hears it
+      expect((await (await put('alice', false)).json())).toEqual({ on: false, offered: true })
+      expect(rows()).toEqual({ sites: false, history: false, apps: false })
+      ew.send({ type: 'ping', t: Date.now() })
+      expect(await ew.until(() => ew.frames.filter((f) => f.type === 'consent')[1])).toEqual({ type: 'consent', everything: false })
+      expect(linkAllowsAll(h.ctx.db, rowOf(work.linkId))).toBe(false)
+    } finally { ew.ws.close(); el.ws.close(); eq.ws.close(); allOff('alice') }
   })
 
   test('the team does not allow it: Settings cannot turn it on (403), a row kept does not count; off is always possible', async () => {

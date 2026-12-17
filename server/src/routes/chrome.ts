@@ -57,14 +57,18 @@ export const chromeRoutes: RouteModule = {
     const allProfiles = (userId: string) => ({ on: allProfilesOn(ctx.db, userId), offered: teamAllowsProfileAll(ctx.db) })
     kit.handle(API.chromeLinks, ({ auth }) => ({ links: linksOf(ctx.db, auth.user.id).map(view), allProfiles: allProfiles(auth.user.id) }))
 
-    // "Don't ask for sites in any profile" (docs/decisions/20261130-browser-all-profiles.md): the person's own choice for
-    // every profile of theirs, now and later; on only while the team allows it (turning it off is always possible)
+    // "Allow all sites and history in every profile" (docs/decisions/20261130-browser-all-profiles.md,
+    // 20261218-settings-switch-equals-always-allow.md): exactly the one question's Always allow, on and off. On: every
+    // site in all the person's profiles, now and later, the history yes for all of them and the record that covers the
+    // AI apps connected to <app> (user_chrome_everything); off: all three go. A profile limited to its list, or with its
+    // history off, keeps that (linkAllowsAll, history_off). On only while the team allows it (off is always possible).
     kit.handle(API.chromeSetAllProfiles, ({ auth, body }) => {
       if (body.on && !teamAllowsProfileAll(ctx.db)) fail('forbidden')
-      if (setAllProfiles(ctx.db, auth.user.id, body.on, 'settings')) audit(ctx.db, { actor: auth.user.id, action: 'ai.always_allow', target: auth.user.id, detail: { kind: 'chrome_all_profiles', on: body.on, via: 'settings' } })
-      // off: the one question's Always allow goes too (docs/decisions/20261217-chrome-ext-one-prompt.md)
-      if (!body.on && setEverything(ctx.db, auth.user.id, false)) audit(ctx.db, { actor: auth.user.id, action: 'ai.always_allow', target: auth.user.id, detail: { kind: 'chrome_everything', on: false, via: 'settings' } })
-      return allProfiles(auth.user.id)
+      const who = auth.user.id
+      if (setAllProfiles(ctx.db, who, body.on, 'settings')) audit(ctx.db, { actor: who, action: 'ai.always_allow', target: who, detail: { kind: 'chrome_all_profiles', on: body.on, via: 'settings' } })
+      if (setHistoryYesAll(ctx.db, who, body.on)) audit(ctx.db, { actor: who, action: 'ai.always_allow', target: who, detail: { kind: 'chrome_history_all_profiles', on: body.on, via: 'settings' } })
+      if (setEverything(ctx.db, who, body.on, 'settings')) audit(ctx.db, { actor: who, action: 'ai.always_allow', target: who, detail: { kind: 'chrome_everything', on: body.on, via: 'settings' } })
+      return allProfiles(who)
     })
 
     // a profile's name and site rules: only the person's own profile; every change is audited

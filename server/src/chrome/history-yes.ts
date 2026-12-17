@@ -21,9 +21,10 @@ export function everythingOn(db: Database, userId: string): boolean {
   return !!db.query('SELECT 1 FROM user_chrome_everything WHERE user_id = ?').get(userId)
 }
 
-/** true: it changed. Audited by the caller. Set only from the one question's Always allow (card, address card, the
- * history window that names sites); cleared by Settings (all sites off, history off) and the last unlink. */
-export function setEverything(db: Database, userId: string, on: boolean, via?: 'card' | 'address_card' | 'history'): boolean {
+/** true: it changed. Audited by the caller. Set by the one question's Always allow (card, address card, the history
+ * window that names sites) and by its twin in Settings, the all-profiles switch (20261218-settings-switch-equals-always-
+ * allow); cleared by Settings (that switch off, history off for a profile) and the last unlink. */
+export function setEverything(db: Database, userId: string, on: boolean, via?: 'card' | 'address_card' | 'history' | 'settings'): boolean {
   if (on) return db.query('INSERT OR IGNORE INTO user_chrome_everything (user_id, via, created_at) VALUES (?, ?, ?)').run(userId, via ?? 'card', new Date().toISOString()).changes > 0
   return db.query('DELETE FROM user_chrome_everything WHERE user_id = ?').run(userId).changes > 0
 }

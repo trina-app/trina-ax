@@ -6,7 +6,7 @@
 - Where: web i18n (6 locales), server url-gate text, chrome-extension messages, docs. Why: a QA walk on qa.trina.app
   after #1530 found the one question's note at 3 lines, Settings › AI browser saying things that do not happen, and
   the Connect page still promising a question for every new site (see docs/REPOSITORY-RULES.md).
-- Version impact: patch: wording only. The extension's zip changes (messages), so its version moves 0.18.0 → 0.18.1
+- Version impact: server minor (12-18: the Settings switch now equals Always allow); first wording only. The extension's zip changes (messages), so its version moves 0.18.0 → 0.18.1
   under docs/RELEASE-CI.md §16 (`chrome:check` fails an unchanged version once the fingerprint differs from dev);
   0.18.0 was never released, so its protocol file goes and 0.18.1 is the first 0.18 to ship.
 
@@ -43,8 +43,11 @@ Out: button order and primary on the card (reported in the PR, unchanged); any b
 
 ## Result
 
-Done as planned. The card note is 2 lines at 1440 px (was 3), 5 at 390 px (was 6). The all-profiles switch is
-"Allow all sites in every profile" / "모든 프로필에서 모든 사이트 허용"; it does not name the history or the AI apps,
-because turning it on in Settings sets only the all-sites row (not the history yes or `user_chrome_everything`), so
-saying more would be false. Settings › AI browser is not shown at phone width (`chromeLinkHere`), so there is no 390 px
-Settings shot. Card button order and primary unchanged.
+Done. The card note is 2 lines at 1440 px (was 3). Settings › AI browser is not shown at phone width (`chromeLinkHere`),
+so there is no 390 px Settings shot. Card button order and primary unchanged.
+
+Owner, 2026-12-18 (on the PR): the all-profiles switch is now exactly the card's Always allow ("카드와 똑같이"): on sets
+the all-sites row, the history yes and `user_chrome_everything` (via `settings`); off clears all three. Behaviour change,
+so: decision [20261218-settings-switch-equals-always-allow](../../decisions/20261218-settings-switch-equals-always-allow.md),
+server minor. Label "Allow all sites and history in every profile" / "모든 프로필에서 모든 사이트·방문 기록 허용".
+Connect page also says banking, payment and crypto sites always ask (review nit 3).

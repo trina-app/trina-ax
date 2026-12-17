@@ -72,7 +72,7 @@ test('Settings › AI browser: several profiles, each renamed on its page, with 
   expect(realErrors(errors)).toEqual([])
 })
 
-test('Settings › AI browser: "모든 프로필에서 모든 사이트 허용" covers every profile; one profile still narrows to its list', async ({ page }) => {
+test('Settings › AI browser: "모든 프로필에서 모든 사이트·방문 기록 허용" covers every profile; one profile still narrows to its list', async ({ page }) => {
   await reset(page)
   const errors = watchConsole(page)
   expect((await page.request.post('/__test/chrome', { data: { username: OWNER.username, links: [{ label: 'Chrome on Mac', online: true }, { label: 'Edge on Mac', online: true, sites: ['naver.com'] }] } })).ok()).toBe(true)
