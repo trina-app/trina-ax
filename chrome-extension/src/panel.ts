@@ -8,6 +8,7 @@
 // steps folded into "N steps" once an answer ends, a round send. All words from messages.ts (i18n.ts). Never innerHTML.
 import type { PanelStatus, PageContext } from './panel-worker'
 import { pageToAttach } from './panel-page'
+import { HISTORY_PERMISSIONS } from './history-filter'
 import type { PanelCard, PanelCardAnswer, PanelChat, PanelEngine, PanelEvent, PanelMessage } from './panel-engine'
 import { TrinaEngine } from './panel-trina'
 import { LocalEngine } from './panel-local'
@@ -347,7 +348,12 @@ function cardNode(c: PanelCard): HTMLElement {
       el('div', { cls: 'card-q', textContent: b.profile ? t('panelSiteAskIn', [b.host, b.profile]) : t('panelSiteAsk', [b.host]) }),
       el('div', { cls: 'card-actions' },
         el('button', { type: 'button', cls: 'btn primary', textContent: t('panelAllowOnce'), onclick: () => void answer(c, { kind: 'browser_site', decision: 'once' }) }),
-        el('button', { type: 'button', cls: 'btn', textContent: t('panelAlwaysEverything'), onclick: () => void answer(c, { kind: 'browser_site', decision: 'everything' }) }),
+        el('button', { type: 'button', cls: 'btn', textContent: t('panelAlwaysEverything'), onclick: () => {
+          // the click is in this profile: Chrome's history prompt comes right after it here (history is optional, and
+          // Chrome asks only inside a click), so this profile's first history search asks nothing more
+          void chrome.permissions.request(HISTORY_PERMISSIONS).catch(() => false)
+          void answer(c, { kind: 'browser_site', decision: 'everything' })
+        } }),
         el('button', { type: 'button', cls: 'btn', textContent: t('panelDeny'), onclick: () => void answer(c, { kind: 'browser_site', decision: 'deny' }) }),
       ),
       el('p', { cls: 'note', textContent: t('everythingNote') }))

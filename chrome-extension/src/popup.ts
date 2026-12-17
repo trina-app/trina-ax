@@ -359,9 +359,10 @@ function runRows(s: PopupStatus): Node[] {
  * the "Team address" field with an example, checked before anything opens, and the desktop app's way. */
 function teamChoice(s: PopupStatus): Node[] {
   const out: Node[] = []
-  // each browser profile is its own link, shown in the team's list: named after its Google account (else "Chrome on
-  // Mac"); the person can type any name ("Work mail")
-  if (label === null) label = s.email ?? ''
+  // each browser profile is its own link, shown in the team's list: the name the person types ("Work mail"), else
+  // "Chrome on Mac" (the team numbers a second one). The extension never reads the profile's Google account (no
+  // identity.email since 0.18.0); a profile the desktop app links is named after the browser's own profile name
+  if (label === null) label = ''
   const name = el('input', { type: 'text', value: label, maxLength: 60, spellcheck: false, placeholder: s.suggestedLabel, oninput: () => (label = name.value) })
   name.id = 'name'
   out.push(el('label', { cls: 'field', htmlFor: 'name' }, el('span', { textContent: t('nameLabel') }), name))

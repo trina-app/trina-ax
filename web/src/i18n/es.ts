@@ -1203,7 +1203,7 @@ export const es: Record<MessageKey, string> = {
   "ask.chromeAllSites": "Permitir todos los sitios en este perfil",
   "ask.chromeAllProfiles": "Aplicar a todos los perfiles",
   "ask.chromeAllProfilesFull": "Permitir todos los sitios en todos los perfiles",
-  "ask.chromeEverythingNote": "Con Permitir siempre, la IA puede usar todos los sitios, y su historial de navegación donde la búsqueda en el historial esté activada, en todos sus perfiles del navegador, ahora y después. Los sitios de bancos y pagos siguen preguntando. Puede desactivarlo en Configuración › Navegador de la IA.",
+  "ask.chromeEverythingNote": "Con Permitir siempre, la IA de Trina y las apps de IA que conectó a Trina AX (Claude Code, Codex) pueden usar todos los sitios en todos sus perfiles del navegador, ahora y después, y su historial donde la búsqueda en el historial esté activada. Los sitios de bancos y pagos siguen preguntando. Puede desactivarlo en Configuración › Navegador de la IA.",
   'connect.title': "Conectar {name}",
   "notifications.event.integration.template": "Hay una plantilla del equipo lista para conectar.",
   "notifications.event.integration.templateNamed": "{name} está listo: conéctelo con su propia clave.",

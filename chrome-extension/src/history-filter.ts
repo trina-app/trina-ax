@@ -7,6 +7,8 @@ import { CHROME_HISTORY_TITLE_MAX, CHROME_HISTORY_URL_MAX, type ChromeHistoryRes
 import { accountPage, hardBlock, hostKey, office, sensitive } from './sites'
 import { stripMark } from './title-mark'
 
+/** the optional permissions a history search asks for, in one Chrome prompt */
+export const HISTORY_PERMISSIONS = { permissions: ['history', 'sessions'] }
 /** query keys whose value is a secret (or might be): shown as "…" */
 const SECRET_KEY = /^(?:.*[_-])?(token|tokens|code|key|apikey|secret|sig|signature|session|sessionid|sid|ssid|auth|authorization|password|passwd|pass|pwd|otp|ticket|state|nonce|jwt|hash|assertion|saml|samlresponse|credential|credentials|login_hint|email)$/i
 /** a value that looks random enough to be a secret: long, no spaces, mixed letters and digits */

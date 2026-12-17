@@ -1,9 +1,9 @@
 // End to end: search_browser_history with the real extension in throwaway Chromium profiles
-// (docs/decisions/20261129-browser-history-search.md). Both profiles run the build as shipped: since 0.18.0 `history` and
-// `sessions` are given at install (docs/decisions/20261217-chrome-ext-one-prompt.md), so Chrome never asks. The Work
-// profile's history is seeded by visiting local test pages; the search finds them, newest first, without the banking page
-// and with the secret query value removed. In the Home profile the first search opens the extension's window that asks
-// (Trina's own question, never Chrome's), and "Don't allow" there tells the AI no.
+// (docs/decisions/20261129-browser-history-search.md). One profile has the history permission already (a copy of the
+// build with `history` and `sessions` moved to the required permissions: Chrome's own prompt cannot be clicked by a
+// test), its history seeded by visiting local test pages; the search finds them, newest first, without the banking page
+// and with the secret query value removed. The other profile has the build as shipped (optional permissions): the
+// first search opens the extension's window that asks, and "Don't allow" there tells the AI no.
 // Run: bun chrome-extension/build.ts && bun test ./tests/e2e/chrome-history.test.ts (Playwright's Chromium:
 // `bunx playwright install chromium` in tests/).
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from 'bun:test'
@@ -79,9 +79,17 @@ beforeAll(async () => {
   h = await startHarness({ name: 'chrome-history-e2e', askUserTimeoutMs: 20_000 })
   site = Bun.serve({ port: 0, hostname: '0.0.0.0', fetch: (req) => { const k = new URL(req.url).pathname.slice(1); return new Response(`<!doctype html><title>${TITLES[k] ?? 'Home'}</title><h1>${k}</h1>`, { headers: { 'content-type': 'text/html; charset=utf-8' } }) } })
   const ip = lanIp()
+  // the build with history and sessions already allowed (what the person's Allow gives)
+  const allowed = fs.mkdtempSync(path.join(os.tmpdir(), 'chrome-hist-dist-'))
+  dirs.push(allowed)
+  fs.cpSync(DIST, allowed, { recursive: true })
+  const m = JSON.parse(fs.readFileSync(path.join(allowed, 'manifest.json'), 'utf8')) as { permissions: string[]; optional_permissions: string[] }
+  m.permissions.push('history', 'sessions')
+  m.optional_permissions = m.optional_permissions.filter((p) => p !== 'history' && p !== 'sessions')
+  fs.writeFileSync(path.join(allowed, 'manifest.json'), JSON.stringify(m))
   win = await h.ws('alice', { windowId: 'win-web-histe1' })
   await win.next('hello')
-  granted = await profile('Work', DIST, ip)
+  granted = await profile('Work', allowed, ip)
   asking = await profile('Home', DIST, ip)
   await online(2)
   // the person's own browsing in the Work profile: the history to search
@@ -126,7 +134,7 @@ test('every page of today without words, and the step says what was searched', a
 })
 
 test('the Home profile as shipped: the first search opens the window that asks; Don\'t allow tells the AI no', async () => {
-  // no yes yet: Trina's one question opens (never Chrome's prompt: history is given at install)
+  // no yes yet: Trina's one question opens (Chrome's own prompt would follow its Always allow)
   h.ctx.db.query('DELETE FROM user_chrome_history_yes WHERE user_id = ?').run('alice')
   const t = await ask(lines({ tool: 'search_browser_history', args: { query: 'anything', profile: 'Home' } }))
   let page: Page | undefined

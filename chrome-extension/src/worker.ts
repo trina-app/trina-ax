@@ -2,7 +2,7 @@
 // the connection. The popup talks to it with chrome.runtime messages (popup.ts).
 import { runningCalls, stopAllRuns, stopRun, WINDOW_CLOSED, workingRuns } from './calls'
 import { connect, linked, rename, unlink } from './link'
-import { cancelPairing, cleanLabel, installPairingListeners, pairState, profileEmail, startPairing, teamOrigin } from './pairing'
+import { cancelPairing, cleanLabel, installPairingListeners, pairState, startPairing, teamOrigin } from './pairing'
 import { live, loadLink, refreshBadge, rememberedLocale, saveLink } from './state'
 
 /** the popup's last rename could not be kept (offline): it says so once */
@@ -31,8 +31,6 @@ export interface PopupStatus {
   label?: string
   /** the name an empty Connect field falls back to ("Chrome on Mac") */
   suggestedLabel: string
-  /** the profile's Google account (none when the profile is signed in to none): the Connect field starts with it */
-  email?: string
   online: boolean
   /** the tasks working now, each with its own Stop */
   runs: { id: string; title: string; tabs: number }[]
@@ -117,7 +115,6 @@ async function status(): Promise<PopupStatus> {
   if (!live.link) live.link = await loadLink()
   const l = live.link
   // only the Connect screen needs the account
-  const email = l ? null : await profileEmail()
   const locale = l?.locale ?? (await rememberedLocale())
   return {
     linked: Boolean(l),
@@ -126,7 +123,6 @@ async function status(): Promise<PopupStatus> {
     user: l?.user.name,
     label: l?.label,
     suggestedLabel: browserLabel(navigator.userAgent, navigator.userAgentData, Boolean(navigator.brave)),
-    ...(email ? { email } : {}),
     online: live.online,
     runs: workingRuns(),
     stopped: live.stoppedAt > 0 && Date.now() - live.stoppedAt < 60_000,

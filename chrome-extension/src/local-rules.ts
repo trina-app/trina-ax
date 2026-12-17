@@ -148,3 +148,16 @@ const BEARER = /\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/g
 export function maskTokens(text: string): string {
   return text.replace(JWT, '[hidden token]').replace(BEARER, '$1 [hidden]').replace(KEY_VALUE, '$1[hidden]')
 }
+
+/** The person's one Always allow at their team (every site and the history in all their profiles,
+ * docs/decisions/20261217-chrome-ext-one-prompt.md): the team says it holds (hello, `consent`), and the AI apps on this
+ * computer use it too while this profile is linked. Read live, never copied into this profile's own settings: when the
+ * person turns it off at the team, or unlinks, the profile's own choices are what is left. */
+export const TEAM_EVERYTHING_KEY = 'teamEverything'
+export async function setTeamEverything(on: boolean): Promise<void> {
+  if (on) await chrome.storage.local.set({ [TEAM_EVERYTHING_KEY]: true }).catch(() => {})
+  else await chrome.storage.local.remove(TEAM_EVERYTHING_KEY).catch(() => {})
+}
+export async function teamEverything(): Promise<boolean> {
+  return (await chrome.storage.local.get(TEAM_EVERYTHING_KEY).catch(() => ({} as Record<string, unknown>)))[TEAM_EVERYTHING_KEY] === true
+}

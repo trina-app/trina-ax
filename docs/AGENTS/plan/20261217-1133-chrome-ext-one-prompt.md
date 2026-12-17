@@ -6,8 +6,8 @@
 - Where: `chrome-extension/` (manifest, popup, pairing, history window), its store text and docs. Why: the owner,
   2026-12-17: "프로필이 여러개라 그런가? 너무 허용해줘야할게 많아. aside에서는 한번 해주면 끝이었는데. 그리고 히스토리
   보는것도 프로필마다 해줘야하고."
-- Version impact: extension minor (0.17.1 → 0.18.0): new required permissions (Chrome turns the extension off on
-  update until the person accepts, docs/RELEASE-CI.md section 16 "어느 자리"). Server minor: a new card answer
+- Version impact: extension minor (0.17.1 → 0.18.0): a new required host permission with no new install line, the
+  one question, new protocol fields. Server minor: a new card answer
   (`everything`) and search field (`sites`), both ignored by older clients.
 
 ## Goal
@@ -71,8 +71,9 @@ cover Connect and history.
 
 ## Result
 
-Built as planned, plus the one Trina question for sites and history (above). Measured (Chrome for Testing 156): the
-install dialog goes from 4 to 6 lines; after install Chrome asks nothing in any profile. With the desktop app: first
-profile 2 Chrome dialogs + 2 Trina asks (+ one site card per new site until "all sites") → 1 Chrome dialog + 1 Trina
-question; each further profile 2 Chrome dialogs + 1 Trina window → 1 Chrome dialog, nothing else. Decision
-docs/decisions/20261217-chrome-ext-one-prompt.md. PR: see the pull request that links this plan.
+Changed twice after review and the owner's decisions (12-17): the update must turn nobody's extension off, so the
+required permissions show exactly 0.17.1's install lines (host access added, no line of its own; identity removed),
+and history and sessions stay optional (Chrome asks once per profile, right after the person's Always allow). Trina's
+one question covers every site and the history (where it is on) in all profiles, for Trina's AI and the AI apps
+connected to Trina AX (MCP, and the helper program through a new `consent` frame). Decision
+docs/decisions/20261217-chrome-ext-one-prompt.md; PR #1530.

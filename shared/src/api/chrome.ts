@@ -198,7 +198,13 @@ export const ChromeServerFrame = z.discriminatedUnion('type', [
     runStops: z.boolean().optional(),
     /** the person turned history search off for this profile (Settings › AI browser): the extension drops Chrome's
      * history permission. An older server leaves it out. */
-    historyOff: z.boolean().optional() }),
+    historyOff: z.boolean().optional(),
+    /** the person's one Always allow (every site and the history in all their profiles) holds now: the AI apps on this
+     * computer (the helper program) use it too, as Trina's AI does (docs/decisions/20261217-chrome-ext-one-prompt.md).
+     * Only to an extension that said `features: ['consent']`; an older server leaves it out. */
+    everything: z.boolean().optional() }),
+  /** the same, when it changes while the profile is connected (only to an extension with `consent`) */
+  z.object({ type: z.literal('consent'), everything: z.boolean() }),
   z.object({ type: z.literal('browser.call'), call: BrowserCall }),
   z.object({ type: z.literal('browser.cancel'), callId: z.string() }),
   z.object({ type: z.literal('pong'), t: z.number() }),

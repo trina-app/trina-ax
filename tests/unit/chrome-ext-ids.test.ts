@@ -53,22 +53,27 @@ describe('browser label', () => {
 })
 
 describe('manifest', () => {
-  test('exactly the permissions the listing explains, all asked at install (nothing optional), no content scripts', () => {
+  test('exactly the permissions the listing explains: the install lines of 0.17.1 only, history optional, no content scripts', () => {
     const m = manifest('0.1.0') as Record<string, unknown>
     expect(m.manifest_version).toBe(3)
-    // one Chrome prompt per profile, the install dialog (docs/decisions/20261217-chrome-ext-one-prompt.md): history,
-    // sessions and the profile's email are required, and so is the host access Connect reads the team's page with
-    expect(m.permissions).toEqual(['debugger', 'tabGroups', 'storage', 'alarms', 'activeTab', 'nativeMessaging', 'identity', 'identity.email', 'sidePanel', 'history', 'sessions'])
+    // an update never turns the extension off (the owner, 12-17): the required permissions add no install line to 0.17.1's
+    // (measured: the host patterns are covered by debugger's "all websites"; docs/decisions/20261217-chrome-ext-one-prompt.md).
+    // No identity: the extension never reads the profile's Google account
+    expect(m.permissions).toEqual(['debugger', 'tabGroups', 'storage', 'alarms', 'activeTab', 'nativeMessaging', 'sidePanel'])
     expect(m.host_permissions).toEqual(['https://*/*', 'http://localhost/*', 'http://127.0.0.1/*'])
-    for (const k of ['optional_permissions', 'optional_host_permissions', 'content_scripts', 'externally_connectable', 'web_accessible_resources']) expect(m[k]).toBeUndefined()
+    // history and recently closed tabs: Chrome asks right after the person's Always allow on Trina's one question
+    expect(m.optional_permissions).toEqual(['history', 'sessions'])
+    for (const k of ['optional_host_permissions', 'content_scripts', 'externally_connectable', 'web_accessible_resources']) expect(m[k]).toBeUndefined()
     expect(m.name).toBe('__MSG_extName__')
     expect((m.background as { type: string }).type).toBe('module')
   })
 
-  test('no Chrome prompt after install: no chrome.permissions.request or remove anywhere in the extension', () => {
+  test('Chrome asks after install only for the history: the one chrome.permissions.request is the history window\'s (and the side panel\'s Always allow)', () => {
     const dir = join(import.meta.dir, '..', '..', 'chrome-extension', 'src')
     for (const f of readdirSync(dir).filter((x) => x.endsWith('.ts') && x !== 'chrome.d.ts')) {
-      expect({ f, hit: /permissions\.(request|remove)\b/.test(readFileSync(join(dir, f), 'utf8')) }).toEqual({ f, hit: false })
+      const src = readFileSync(join(dir, f), 'utf8')
+      const asks = [...src.matchAll(/permissions\.request\(([^)]*)\)/g)].map((x) => x[1])
+      expect({ f, asks: asks.filter((x) => x !== 'HISTORY_PERMISSIONS') }).toEqual({ f, asks: [] })
     }
   })
 })

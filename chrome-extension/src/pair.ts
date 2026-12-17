@@ -9,7 +9,7 @@ import { CHROME_NATIVE_HOST, ChromeNativeReply, ChromePairNonce } from '../../sh
 import { pkcePair } from './ids'
 import { t, uiLanguage, useLocale } from './i18n'
 import { FAILURE_TEXT, nativeFailure, type PairFailure } from './pair-errors'
-import { profileEmail, redeem, teamOrigin } from './pairing'
+import { redeem, teamOrigin } from './pairing'
 import { loadLink, rememberedLocale } from './state'
 import type { PopupStatus } from './worker'
 import { TITLE_MARK } from './title-mark'
@@ -102,9 +102,8 @@ async function start() {
   }
   const origin = teamOrigin(r.origin)
   if (!origin) return show(t('pairAppTitle'), t('pairFailed'), true)
-  // the account the app read from Local State, else the one Chrome lets the extension read (when it may)
-  const email = r.email || (await profileEmail())
-  const got = await redeem(origin, r.code, verifier, r.label, email ? { email } : {})
+  // the account the app read from Local State (the extension never reads it itself)
+  const got = await redeem(origin, r.code, verifier, r.label, r.email ? { email: r.email } : {})
   if (got !== 'linked') return show(t('pairAppTitle'), got === 'full' ? t('linksFull') : t('pairFailed'), true)
   // the worker connects with the new link; the app shows its notice with Undo
   await chrome.runtime.sendMessage({ type: 'linked' }).catch(() => {})

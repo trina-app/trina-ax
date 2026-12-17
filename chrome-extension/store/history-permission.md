@@ -1,43 +1,34 @@
-# Store submission: every permission at install (extension 0.18.0)
+# Store submission: extension 0.18.0 (host access at install, no identity, history still optional)
 
-Before 0.18.0, `history`, `sessions`, `identity.email` and the host access Connect uses were optional, so Chrome asked
-again after install, in every browser profile: at Connect (the team address and "Know your email address") and at the
-first history search ("Read and change your browsing history…"). The owner, 2026-12-17: one prompt at install and
-nothing after it, as other browser-agent extensions do. Design: [docs/decisions/20261217-chrome-ext-one-prompt.md](../../docs/decisions/20261217-chrome-ext-one-prompt.md).
-(0.6.0's notes for the optional `history`, which this replaces, are in git history.)
+Design: [docs/decisions/20261217-chrome-ext-one-prompt.md](../../docs/decisions/20261217-chrome-ext-one-prompt.md).
+(0.6.0's notes for the optional `history` are in git history; its justification is in privacy-practices.md.)
 
-**Do not upload 0.18.0 while an earlier version is in review.** New required permissions are reviewed again and can
-slow the review (`debugger` is already under in-depth review).
+**Do not upload 0.18.0 while an earlier version is in review.** A new required host permission is reviewed again.
 
-Measured in Chrome for Testing 156.0.8078.80 (`chrome.management.getPermissionWarningsByManifest`):
+Measured in Chrome for Testing 156.0.8078.80 (`chrome.management.getPermissionWarningsByManifest`), 0.17.1 and 0.18.0
+give the **same four install lines**: "Access the page debugger backend", "Read and change all your data on all
+websites", "Communicate with cooperating native applications", "View and manage your tab groups". So the update asks
+nobody anything and turns no extension off.
 
 | | 0.17.1 | 0.18.0 |
 |---|---|---|
-| Install dialog lines | 4: page debugger backend; read and change all your data on all websites; communicate with cooperating native applications; view and manage your tab groups | 6: the same four, plus "Read and change your browsing history on all your signed-in devices" and "Know your email address" |
-| Host permissions | none at install | `https://*/*`, `http://localhost/*`, `http://127.0.0.1/*` (no new line: `debugger` already shows "all websites") |
-| Chrome prompts after install | Connect (team address, email), first history search, in every profile | none |
-
-**Update:** Chrome turns the extension off in every profile whose granted permissions do not already cover the two new
-lines, until the person accepts. Chrome's own message (its strings, not walked live: an unpacked test build is never
-turned off): an alert on the ⋮ menu, "The newest version of the extension "Trina AX in Chrome" has been disabled
-because it requires more permissions", with **Accept permissions** (on again) and **Remove**; the extension shows as
-off on chrome://extensions until then. A profile that had already allowed history and the email at run time keeps
-running with no question.
+| Required | debugger, tabGroups, storage, alarms, activeTab, nativeMessaging, identity, sidePanel | the same without identity |
+| Host permissions | optional `https://*/*`, localhost (asked at Connect) | required, the same patterns (no install line: debugger's "all websites") |
+| Optional | identity.email, history, sessions | history, sessions |
+| Chrome prompts after install | Connect (team address, email), history, in every profile | history only, once per profile, right after the person's Always allow |
 
 When submitting 0.18.0:
 
-1. Privacy practices tab: paste the justifications in [privacy-practices.md](privacy-practices.md) for
-   **identity.email**, **history**, **sessions** and **Host permissions** (each now says "required from 0.18.0").
-2. "Web history" and "Personally identifiable information" answers: as in privacy-practices.md.
-3. Then push the tag `chrome-v0.18.0` (docs/RELEASE-CI.md section 16). Never while the earlier version is in review.
+1. Privacy practices tab: paste the **Host permissions** justification from [privacy-practices.md](privacy-practices.md);
+   remove the identity / identity.email justification; "Personally identifiable information" as there.
+2. Then push the tag `chrome-v0.18.0` (docs/RELEASE-CI.md section 16). Never while the earlier version is in review.
 
 ## Korean (for the owner's reference)
 
-- **바뀐 점:** 0.18.0부터 방문 기록(history, sessions), 이메일 주소 읽기(identity.email), 팀 주소 접근(모든 https 주소와
-  localhost)을 설치할 때 한 번에 물어요. 설치 뒤에는 Chrome이 다시 묻지 않아요(연결할 때도, 방문 기록을 처음 찾을 때도,
-  프로필을 추가할 때도). 설치 창의 줄은 4개에서 6개가 돼요(방문 기록, 이메일 주소). "모든 웹사이트의 데이터 읽기 및
-  변경"은 debugger 때문에 원래 있던 줄이라 늘지 않아요.
-- **업데이트:** 런타임에 방문 기록과 이메일을 이미 허용한 프로필은 그대로 돌아가요. 나머지 프로필은 Chrome이 확장을 꺼
-  두고 "새 권한이 필요해요"를 보여 줘요. 사람이 수락하면 다시 켜져요.
-- **방문 기록:** 권한이 있어도 Trina에서 한 번 "항상 허용"(방문 기록 창, 또는 채팅의 첫 사이트 질문)을 누르기 전에는
-  읽지 않아요. 설정 › AI 브라우저에서 프로필마다 끌 수 있어요.
+- 설치 창 문구는 0.17.1과 똑같아요(4줄). 그래서 업데이트해도 아무것도 묻지 않고 확장이 꺼지지 않아요.
+- 팀 주소 접근(모든 https 주소와 localhost)은 설치 때 받아요. debugger 때문에 원래 있던 "모든 웹사이트의 데이터" 줄에
+  포함돼서 줄이 늘지 않아요. 그래서 연결할 때 Chrome이 묻지 않아요.
+- 이메일 읽기(identity, identity.email)는 뺐어요. 프로필 이름은 연결할 때 적은 이름, 없으면 "Chrome on Mac"이에요.
+  데스크톱 앱으로 연결한 프로필은 전처럼 브라우저의 프로필 이름과 계정을 써요.
+- 방문 기록(history, sessions)은 그대로 선택 권한이에요. Trina의 질문에 "항상 허용"을 누르면 그 클릭에서 Chrome이 바로
+  물어봐요. 프로필마다 한 번이에요.

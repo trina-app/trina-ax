@@ -82,6 +82,9 @@
             },
             "historyOff": {
               "type": "boolean"
+            },
+            "everything": {
+              "type": "boolean"
             }
           },
           "required": [
@@ -92,6 +95,22 @@
             "teamHosts",
             "pingIntervalMs",
             "serverTime"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "consent"
+            },
+            "everything": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "type",
+            "everything"
           ]
         },
         {

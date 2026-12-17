@@ -30,11 +30,11 @@ class Ext {
   }
   calls(): BrowserCall[] { return this.frames.filter((f) => f.type === 'browser.call').map((f) => (f as { call: BrowserCall }).call) }
 }
-async function ext(token: string): Promise<Ext> {
+async function ext(token: string, features?: string[]): Promise<Ext> {
   const ws = new WebSocket(`${h.url.replace('http', 'ws')}${CHROME_WS_PATH}`, { headers: { origin: EXT }, protocols: [CHROME_WS_PROTOCOL] } as unknown as string[])
   const e = new Ext(ws)
   await new Promise<void>((res) => { ws.addEventListener('open', () => res()); ws.addEventListener('error', () => res()) })
-  e.send({ type: 'auth', token, version: '0.4.0' })
+  e.send({ type: 'auth', token, version: '0.4.0', ...(features ? { features } : {}) })
   await e.until(() => e.frames.find((f) => f.type === 'hello'))
   return e
 }
@@ -134,6 +134,30 @@ describe('every profile', () => {
       expect(h.ctx.db.query("SELECT 1 FROM audit_log WHERE action = 'ai.always_allow' AND detail LIKE '%chrome_history_all_profiles%' AND detail LIKE '%\"via\":\"card\"%'").get()).toBeTruthy()
     } finally { s1(); win.close(); ew.ws.close() }
     h.ctx.db.query('DELETE FROM user_chrome_history_yes WHERE user_id = ?').run('alice')
+  })
+
+  test('the one Always allow reaches the AI apps on the computer: hello says `everything`, and a change goes out at the next ping (`consent`)', async () => {
+    wipe('alice'); allOff('alice')
+    h.ctx.db.query('DELETE FROM user_chrome_history_yes WHERE user_id = ?').run('alice')
+    const l = await link('alice', 'Work')
+    const e = await ext(l.token, ['history', 'consent'])
+    const old = await ext((await link('alice', 'Old')).token)
+    try {
+      expect(e.frames.find((f) => f.type === 'hello')).toMatchObject({ everything: false })
+      expect(old.frames.find((f) => f.type === 'hello')).not.toHaveProperty('everything')
+      h.ctx.db.query("INSERT OR IGNORE INTO user_chrome_all_profiles (user_id, via, created_at) VALUES ('alice', 'settings', ?)").run(new Date().toISOString())
+      h.ctx.db.query('INSERT OR IGNORE INTO user_chrome_history_yes (user_id, created_at) VALUES (?, ?)').run('alice', new Date().toISOString())
+      e.send({ type: 'ping', t: Date.now() })
+      expect(await e.until(() => e.frames.find((f) => f.type === 'consent'))).toEqual({ type: 'consent', everything: true })
+      // turned off in Settings: the next ping says so
+      h.ctx.db.query('DELETE FROM user_chrome_history_yes WHERE user_id = ?').run('alice')
+      e.send({ type: 'ping', t: Date.now() })
+      expect(await e.until(() => e.frames.filter((f) => f.type === 'consent')[1])).toEqual({ type: 'consent', everything: false })
+      // an extension that did not say `consent` never gets the frame
+      old.send({ type: 'ping', t: Date.now() })
+      await Bun.sleep(150)
+      expect(old.frames.some((f) => f.type === 'consent')).toBe(false)
+    } finally { e.ws.close(); old.ws.close(); allOff('alice') }
   })
 
   test('a profile limited to its list stays limited; a bank still gets the card; Settings turns it off and the profiles ask again', async () => {

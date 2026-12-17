@@ -5,7 +5,7 @@
 // address or code is useless anywhere else. A pending pairing ends after 5 minutes, when its tab closes or when the
 // person chooses Cancel on that page (/connect-chrome/done#cancelled). Before the tab opens, the address is asked whether
 // it is a team at all (/api/health): a wrong or unknown address says so at once instead of waiting 5 minutes.
-import { CHROME_CONNECT_DONE_PATH, CHROME_CONNECT_PATH, ChromeLinkEmail, ChromeRedeemed } from '../../shared/src/api/chrome'
+import { CHROME_CONNECT_DONE_PATH, CHROME_CONNECT_PATH, ChromeRedeemed } from '../../shared/src/api/chrome'
 import { browserLabel, codeFromDoneUrl, pkcePair } from './ids'
 import { cutLabel } from '../../shared/src/chrome-native'
 import { loadLink, saveLink } from './state'
@@ -16,8 +16,6 @@ interface Pending {
   origin: string
   /** the name the person gave this browser profile (else its Google account, else "Chrome on Mac") */
   label: string
-  /** the Google account the profile is signed in to, when Chrome lets the extension read it */
-  email?: string
   verifier: string
   tabId: number
   startedAt: number
@@ -61,22 +59,6 @@ export async function pairState(): Promise<PairState> {
 export function cleanLabel(raw: string): string {
   const v = raw.replace(/[\u0000-\u001f\u007f\u2028\u2029]/g, ' ').replace(/\s+/g, ' ').trim()
   return cutLabel(v) || browserLabel(navigator.userAgent, navigator.userAgentData, Boolean(navigator.brave))
-}
-
-/**
- * The Google account this browser profile is signed in to (identity.email, given at install), or null: with no account,
- * or in a browser without chrome.identity (Edge, Brave may answer nothing). `ANY`: a profile signed in without sync
- * counts too.
- */
-export async function profileEmail(): Promise<string | null> {
-  try {
-    if (!chrome.identity?.getProfileUserInfo) return null
-    const u = await chrome.identity.getProfileUserInfo({ accountStatus: 'ANY' })
-    const e = ChromeLinkEmail.safeParse(u?.email ?? '')
-    return e.success && e.data ? e.data : null
-  } catch {
-    return null
-  }
 }
 
 /** A host name as a team address can have: letters, digits, hyphens and dots (an international name arrives as xn--…),
@@ -150,9 +132,8 @@ export function startPairing(origin: string, label: string): Promise<void> {
       return
     }
     const { verifier, challenge } = await pkcePair()
-    const email = await profileEmail()
     const tab = await chrome.tabs.create({ url: `${origin}${CHROME_CONNECT_PATH}?challenge=${encodeURIComponent(challenge)}`, active: true })
-    await chrome.storage.session.set({ pair: { origin, label: cleanLabel(label.trim() ? label : email ?? ''), ...(email ? { email } : {}), verifier, tabId: tab.id!, startedAt: Date.now() } satisfies Pending, pairFailed: false })
+    await chrome.storage.session.set({ pair: { origin, label: cleanLabel(label), verifier, tabId: tab.id!, startedAt: Date.now() } satisfies Pending, pairFailed: false })
   })
 }
 
@@ -189,7 +170,7 @@ async function onTabUrl(tabId: number, url: string, onLinked: () => Promise<void
   // used to close with no word: QA 11-29)
   const at = await chrome.tabs.get(tabId).catch(() => undefined)
   await chrome.tabs.remove(tabId).catch(() => {})
-  const r = code ? await redeem(p.origin, code, p.verifier, p.label, p.email ? { email: p.email } : {}) : true
+  const r = code ? await redeem(p.origin, code, p.verifier, p.label) : true
   await chrome.storage.session.set({ pairFailed: r === 'linked' ? false : r })
   await chrome.tabs.create({ url: chrome.runtime.getURL(`pair.html#${pairResultHash(r)}`), active: true, ...(at ? { index: at.index, windowId: at.windowId } : {}) }).catch(() => {})
   if (r === 'linked') await onLinked()
