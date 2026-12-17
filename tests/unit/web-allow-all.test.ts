@@ -99,6 +99,26 @@ const req = (f: { data: { request: unknown } }) => f.data.request as Req
 const put = (user: string, body: unknown) => h.req(user, '/api/me/web-access', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
 
 describe('the card', () => {
+  // the owner, 12-17: one question for sites and history (docs/decisions/20261217-chrome-ext-one-prompt.md)
+  test('a call in a browser profile of Trina\'s own AI: three choices, Open / Always allow / Don\'t open; Always allow gives every profile', async () => {
+    const chat = await chatOf()
+    const asked: Asked[] = []
+    let all = 0, every = 0
+    const profile = { label: 'Work', keepsSites: true, offerAll: true, allowAll: () => { all++ }, allowAllProfiles: () => { every++ } }
+    await gateUrl(db(), chat, 'https://profile-card.example/page', person('profiles_all_sites', asked), { turnId: 't-everything', userId: 'alice', profile })
+    expect(values(asked[0])).toEqual(['allow', 'profiles_all_sites', 'deny'])
+    expect(asked[0]!.options![1]!.label).toBe('Always allow')
+    expect(asked[0]!.question).toContain(GATE_TEXT.everything.en)
+    expect(asked[0]!.question).toContain(WEB_ALLOW_ALL_RISK.en)
+    expect(asked[0]!.extra?.note).toBeUndefined()
+    expect([all, every]).toEqual([0, 1])
+    for (const l of ['ko', 'en', 'id', 'ja', 'es', 'zh'] as const) expect(GATE_TEXT.everything[l].length).toBeLessThan(200)
+    // without the all-profiles answer (an MCP app's card): the old choices
+    const old: Asked[] = []
+    await gateUrl(db(), chat, 'https://profile-card2.example/page', person('allow', old), { turnId: 't-everything2', userId: 'alice', profile: { label: 'Work', keepsSites: true, offerAll: true, allowAll: () => {} } })
+    expect(values(old[0])).toContain('profile_all_sites')
+  })
+
   test('off: the first card already offers it, with the risk sentence; never while the team does not allow it', async () => {
     const chat = await chatOf()
     const asked: Asked[] = []

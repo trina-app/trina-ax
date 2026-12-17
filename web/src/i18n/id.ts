@@ -1222,7 +1222,7 @@ export const id: Record<MessageKey, string> = {
   "ask.chromeAllSites": "Izinkan semua situs di profil ini",
   "ask.chromeAllProfiles": "Terapkan ke semua profil",
   "ask.chromeAllProfilesFull": "Izinkan semua situs di semua profil",
-  "ask.chromeEverythingNote": "Dengan Selalu izinkan, AI dapat memakai semua situs dan riwayat penjelajahan Anda di semua profil browser, sekarang dan nanti. Situs bank dan pembayaran tetap bertanya. Anda bisa mematikannya di Pengaturan › Browser AI.",
+  "ask.chromeEverythingNote": "Dengan Selalu izinkan, AI dapat memakai semua situs, dan riwayat penjelajahan di profil yang pencarian riwayatnya aktif, di semua profil browser Anda, sekarang dan nanti. Situs bank dan pembayaran tetap bertanya. Anda bisa mematikannya di Pengaturan › Browser AI.",
   'connect.title': "Hubungkan {name}",
   "notifications.event.integration.template": "Templat tim sudah siap untuk dihubungkan.",
   "notifications.event.integration.templateNamed": "{name} sudah siap: hubungkan dengan kunci Anda sendiri.",

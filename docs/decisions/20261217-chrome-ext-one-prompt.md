@@ -31,8 +31,10 @@
   already shows "all websites"), and never again. Connect asks Chrome nothing; the history window has no Chrome step and
   its Chrome-only mode is gone.
 - **Rule, Trina's one question:** for Trina's own AI, the first time it needs either, ONE question covers every site
-  and the browsing history in all the person's profiles, now and later: the chat's site card shows Allow once / Always
-  allow / Don't allow (card field `everything`, decision `everything`) with one line saying what Always allow covers;
+  in all the person's profiles, now and later, and the browsing history of those where history search is on (a profile
+  turned off in Settings stays off): the chat's site card shows Allow once / Always allow / Don't allow (card field
+  `everything`, decision `everything`) with one line saying what Always allow covers; the address card of a call in a
+  profile (rare: a plain address the site card does not take) shows the same three, Open / Always allow / Don't open;
   or, when history comes first, the history window says sites and history (search field `sites`, only to an extension
   that says `history-sites`) with Don't allow / Always allow. Either Always allow keeps both rows
   (`user_chrome_all_profiles`, `user_chrome_history_yes`), audited. A profile added later asks nothing. Offered only
