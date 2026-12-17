@@ -14,7 +14,8 @@ const area = {
   set: async (o: Record<string, unknown>) => { for (const [k, v] of Object.entries(o)) local.set(k, v) },
   remove: async (k: string) => { local.delete(k) },
 }
-let permitted = false
+// Chrome's history permission is given at install since 0.18.0 (docs/decisions/20261217-chrome-ext-one-prompt.md)
+let permitted = true
 let nextWin = 500
 const removedWin: ((id: number) => void)[] = []
 const attention: number[] = []
@@ -49,26 +50,24 @@ beforeAll(async () => {
 // the link a test sets stays in the shared module state: a later file's worker would connect to it (#1062)
 afterAll(() => { state.live.link = null })
 
-/** one search the server sent, with `ms` until its deadline; its answer */
+/** one search a team link sent (its window asks for the person's yes), with `ms` until its deadline; its answer */
 function search(id: string, ms: number, ask = true): Promise<{ outcome: string }> {
   return new Promise((resolve) => {
     void history.searchHistory({ type: 'history.search', id, text: '', max: 5, closed: false, ask, deadline: Date.now() + ms } as never, [], 0, (f) => {
       if ((f as { type: string }).type === 'history.result') resolve(f as { outcome: string })
-    })
+    }, { team: 'link-a62' })
   })
 }
 const settle = () => new Promise((r) => setTimeout(r, 30))
 
 describe('the window that asks for history (A-62)', () => {
   test('nobody answered before the deadline: needed, not a no; the window calls for attention', async () => {
-    permitted = false
     const r = await search('h-none', 2600)
     expect(r.outcome).toBe('needed')
     expect(attention.length).toBeGreaterThan(0)
   })
 
   test('its No: denied', async () => {
-    permitted = false
     const p = search('h-no', 20_000)
     await settle()
     history.answerAsk('h-no', false)
@@ -76,10 +75,8 @@ describe('the window that asks for history (A-62)', () => {
   })
 
   test('allowed: the search runs', async () => {
-    permitted = false
     const p = search('h-yes', 20_000)
     await settle()
-    permitted = true
     history.answerAsk('h-yes', true)
     expect((await p).outcome).toBe('ok')
   })
