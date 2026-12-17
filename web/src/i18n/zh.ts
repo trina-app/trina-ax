@@ -2543,6 +2543,7 @@ export const zh: Record<MessageKey, string> = {
   "settings.chrome.connectedDesc": "为每个配置文件选择：AI 使用新网站前是否先询问，以及是否可以搜索浏览记录。银行和支付网站始终会询问，团队页面和本机地址永远不会打开。",
   "settings.chrome.everyOnNote": "Trina 的 AI 和你连接的 AI 应用（Claude Code、Codex）不经询问即可使用所有配置文件中的网站和浏览记录。银行和支付网站仍会询问。只想限制某个配置文件，请在那里更改。",
   "settings.chrome.sitesOnlyNote": "现在只允许了所有网站。开启开关后，浏览记录和你连接的 AI 应用也会一并允许。",
+  "settings.chrome.sitesOnlyOff": "关闭",
   "settings.chrome.modeAllEvery": "允许所有网站（所有配置文件）",
   "settings.chrome.linkedByApp": "已连接个人资料“{label}”。",
   "settings.chrome.storeOpened": "在打开的标签页中点“添加至 Chrome”，{product} 随即自动连接。",

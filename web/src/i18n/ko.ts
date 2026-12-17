@@ -2574,6 +2574,7 @@ export const ko = {
   "settings.chrome.connectedDesc": "AI가 새 사이트를 쓸 때 묻는 방식과 방문 기록 찾기를 프로필마다 정해요. 은행·결제 사이트는 늘 묻고, 팀 페이지와 이 컴퓨터 주소는 열지 않아요.",
   "settings.chrome.everyOnNote": "트리나 AI와 연결한 AI 앱(Claude Code, Codex)이 모든 프로필의 사이트와 방문 기록을 묻지 않고 써요. 은행·결제 사이트는 물어봐요. 한 프로필만 좁히려면 그 프로필에서 바꾸세요.",
   "settings.chrome.sitesOnlyNote": "지금은 모든 사이트만 허용돼 있어요. 스위치를 켜면 방문 기록과 연결한 AI 앱도 함께 허용돼요.",
+  "settings.chrome.sitesOnlyOff": "끄기",
   "settings.chrome.modeAllEvery": "모든 사이트 허용 (모든 프로필)",
   "settings.chrome.linkedByApp": "'{label}' 프로필을 연결했어요.",
   "settings.chrome.storeOpened": "열린 탭에서 'Chrome에 추가'를 누르면 {product}가 바로 연결돼요.",

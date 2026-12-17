@@ -2546,6 +2546,7 @@ export const ja: Record<MessageKey, string> = {
   "settings.chrome.connectedDesc": "AIが新しいサイトを使う前に確認するか、閲覧履歴を検索するかをプロフィールごとに決めます。銀行・決済サイトは常に確認し、チームのページとこのコンピュータのアドレスは開きません。",
   "settings.chrome.everyOnNote": "Trina の AI と接続した AI アプリ（Claude Code、Codex）が、確認せずにすべてのプロフィールのサイトと閲覧履歴を使います。銀行・決済サイトは確認します。1つのプロフィールだけ絞るには、そのプロフィールで変更してください。",
   "settings.chrome.sitesOnlyNote": "今はすべてのサイトだけが許可されています。スイッチをオンにすると、閲覧履歴と接続した AI アプリも許可されます。",
+  "settings.chrome.sitesOnlyOff": "オフにする",
   "settings.chrome.modeAllEvery": "すべてのサイトを許可(すべてのプロフィール)",
   "settings.chrome.linkedByApp": "プロフィール「{label}」を接続しました。",
   "settings.chrome.storeOpened": "開いたタブで「Chrome に追加」を押してください。そのまま {product} が接続されます。",

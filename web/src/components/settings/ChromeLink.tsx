@@ -166,7 +166,9 @@ export function ChromeLinkView({ data, inApp, host, busy = null, onDisconnect, o
                 <div className="min-w-0 flex-1 basis-72">
                   <h3 id="chrome-links-title" tabIndex={-1} className="text-row font-semibold text-ink outline-none" data-testid="chrome-links-title">{t('settings.chrome.connectedTitle')}</h3>
                   <p className="mt-0.5 text-meta break-keep text-muted" data-testid="chrome-links-desc">{t('settings.chrome.connectedDesc')}</p>
-                  {everyOn && <p className="mt-1 text-meta break-keep text-muted" data-testid="chrome-all-profiles-note">{t(sitesOnly ? 'settings.chrome.sitesOnlyNote' : 'settings.chrome.everyOnNote')}</p>}
+                  {everyOn && <p className="mt-1 text-meta break-keep text-muted" data-testid="chrome-all-profiles-note">{t(sitesOnly ? 'settings.chrome.sitesOnlyNote' : 'settings.chrome.everyOnNote')}
+                    {/* sites alone: the switch reads off, so withdrawing them needs its own way (review of #1531) */}
+                    {sitesOnly && <>{' '}<TextAction className="text-meta" disabled={busy === 'all-profiles'} onClick={() => void onAllProfiles?.(false)} data-testid="chrome-all-profiles-sites-off">{t('settings.chrome.sitesOnlyOff')}</TextAction></>}</p>}
                   {/* the team does not let people allow all sites: said once for every row */}
                   {(showEvery && !every?.offered) || data.links.some((l) => l.allSitesOffered === false) ? (
                     <p className="mt-1 text-meta break-keep text-muted" data-testid={showEvery && !every?.offered ? 'chrome-all-profiles-off' : 'chrome-link-all-off'}>{t('settings.chrome.allOffByTeam')}</p>

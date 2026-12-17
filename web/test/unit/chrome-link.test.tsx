@@ -375,6 +375,9 @@ describe('Settings › AI browser › Your Chrome', () => {
     expect(sitesOnly).not.toContain(inMarkup(translate('en', 'settings.chrome.everyOnNote')))
     expect(sitesOnly).toMatch(/<input id="chrome-all-profiles"[^>]*>/)
     expect(/<input id="chrome-all-profiles"[^>]*checked=""/.test(sitesOnly)).toBe(false)
+    // ...and a "Turn off" in that line withdraws all sites without granting the rest first
+    expect(sitesOnly).toMatch(new RegExp(`data-testid="chrome-all-profiles-sites-off"[^>]*>${inMarkup(translate('en', 'settings.chrome.sitesOnlyOff'))}<`))
+    expect(view({ links: [link({ allSitesOffered: true })], allProfiles: { on: true, sites: true, offered: true } })).not.toContain('chrome-all-profiles-sites-off')
     const both = { links: [link({ allSitesOffered: true }), link({ id: 'l2', onlyListed: true, allSitesOffered: true, sites: ['a.com'] })], allProfiles: { on: true, offered: true } }
     const list = view(both)
     const on = view(both, false, undefined, ['l1'])

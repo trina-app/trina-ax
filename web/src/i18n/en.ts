@@ -2575,6 +2575,7 @@ export const en: Record<MessageKey, string> = {
   "settings.chrome.connectedDesc": "Choose per profile whether the AI asks before it uses a new site, and whether it may search the history. Banking and payment sites always ask; the team's pages and this computer's addresses never open.",
   "settings.chrome.everyOnNote": "Trina's AI and your connected AI apps (Claude Code, Codex) use every site and the browsing history in all profiles without asking. Banking and payment sites still ask. To narrow one profile, change it there.",
   "settings.chrome.sitesOnlyNote": "Only all sites are allowed now. Turn the switch on to add the history and your connected AI apps.",
+  "settings.chrome.sitesOnlyOff": "Turn off",
   "settings.chrome.modeAllEvery": "Allow all sites (all profiles)",
   "settings.chrome.linkedByApp": "Connected the profile \"{label}\".",
   "settings.chrome.storeOpened": "Press “Add to Chrome” in the tab that opened. {product} connects by itself right after.",

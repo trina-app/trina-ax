@@ -2574,6 +2574,7 @@ export const id: Record<MessageKey, string> = {
   "settings.chrome.connectedDesc": "Atur untuk setiap profil apakah AI bertanya dulu sebelum memakai situs baru, dan apakah AI boleh mencari di riwayat penjelajahan. Situs bank dan pembayaran selalu ditanyakan, dan halaman tim serta alamat komputer ini tidak pernah dibuka.",
   "settings.chrome.everyOnNote": "AI Trina dan aplikasi AI yang Anda hubungkan (Claude Code, Codex) memakai semua situs dan riwayat penjelajahan di semua profil tanpa bertanya. Situs bank dan pembayaran tetap ditanyakan. Untuk membatasi satu profil, ubah di profil itu.",
   "settings.chrome.sitesOnlyNote": "Saat ini hanya semua situs yang diizinkan. Nyalakan sakelar untuk menambahkan riwayat dan aplikasi AI yang Anda hubungkan.",
+  "settings.chrome.sitesOnlyOff": "Matikan",
   "settings.chrome.modeAllEvery": "Izinkan semua situs (semua profil)",
   "settings.chrome.linkedByApp": "Profil \"{label}\" terhubung.",
   "settings.chrome.storeOpened": "Tekan “Tambahkan ke Chrome” di tab yang terbuka. {product} langsung terhubung sendiri.",
