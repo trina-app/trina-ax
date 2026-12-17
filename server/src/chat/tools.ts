@@ -2439,7 +2439,7 @@ function allowHistoryInEveryProfile(exec: TurnExec) {
   if (setHistoryYesAll(rt.db, spec.userId, true)) auditLog(rt.db, { actor: spec.userId, action: 'ai.always_allow', target: spec.userId, detail: { kind: 'chrome_history_all_profiles', on: true, via: 'card', turnId: spec.turnId } })
 }
 
-/** ...and the record that covers the AI apps connected to Trina AX too (user_chrome_everything, migration 493): only
+/** ...and the record that covers the AI apps connected to <app> too (user_chrome_everything, migration 493): only
  * the one question's Always allow sets it, never the older answers. Audited. */
 function allowEverything(exec: TurnExec, via: 'card' | 'address_card') {
   const { rt, spec } = exec

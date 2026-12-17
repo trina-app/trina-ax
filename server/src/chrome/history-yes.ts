@@ -14,7 +14,7 @@ export function setHistoryYesAll(db: Database, userId: string, on: boolean): boo
 }
 
 /** The one question's Always allow (user_chrome_everything, migration 493; docs/decisions/20261217-chrome-ext-one-prompt.md):
- * Trina's AI and the AI apps the person connected to Trina AX (MCP, the helper program) may use every site and the
+ * Trina's AI and the AI apps the person connected to <app> (MCP, the helper program) may use every site and the
  * history (where it is on) in all their profiles. Only this record covers those apps; the older answers above and in
  * all-sites.ts named Trina's AI only and keep covering just that. */
 export function everythingOn(db: Database, userId: string): boolean {
