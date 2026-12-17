@@ -1222,7 +1222,7 @@ export const ko = {
   "ask.chromeAllSites": "이 프로필에서 모든 사이트 허용",
   "ask.chromeAllProfiles": "모든 프로필에 적용",
   "ask.chromeAllProfilesFull": "모든 프로필에서 모든 사이트 허용",
-  "ask.chromeEverythingNote": "항상 허용하면 트리나 AI와 트리나에 연결한 AI 앱(Claude Code, Codex)이 모든 브라우저 프로필(나중에 추가하는 프로필 포함)에서 모든 사이트를 쓰고, 방문 기록 찾기가 켜진 프로필의 방문 기록도 써요. 은행·결제 사이트는 그때마다 물어봐요. 설정 › AI 브라우저에서 끌 수 있어요.",
+  "ask.chromeEverythingNote": "항상 허용하면 트리나 AI와 {product}에 연결한 AI 앱(Claude Code, Codex)이 모든 브라우저 프로필(나중에 추가하는 프로필 포함)에서 모든 사이트를 쓰고, 방문 기록 찾기가 켜진 프로필의 방문 기록도 써요. 은행·결제 사이트는 그때마다 물어봐요. 설정 › AI 브라우저에서 끌 수 있어요.",
   'connect.title': "{name} 연결",
   "notifications.event.integration.template": "팀 템플릿이 준비됐어요. 연결해 주세요.",
   "notifications.event.integration.templateNamed": "{name}이(가) 준비됐어요. 내 키로 연결해 주세요.",

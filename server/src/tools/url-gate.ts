@@ -926,7 +926,7 @@ export const TEXT = {
   /** the one-question line (docs/decisions/20261217-chrome-ext-one-prompt.md); the risk sentence follows */
   everything: {
     en: "Always allow: Trina's AI and AI apps you connected to {app} may use every site in all your browser profiles, and their history where history search is on. Banks and payments still ask.",
-    ko: "항상 허용: 트리나 AI와 트리나에 연결한 AI 앱이 모든 브라우저 프로필의 모든 사이트와, 방문 기록 찾기가 켜진 프로필의 방문 기록을 써요. 은행·결제 사이트는 그때마다 물어봐요.",
+    ko: "항상 허용: 트리나 AI와 {app}에 연결한 AI 앱이 모든 브라우저 프로필의 모든 사이트와, 방문 기록 찾기가 켜진 프로필의 방문 기록을 써요. 은행·결제 사이트는 그때마다 물어봐요.",
     id: "Selalu izinkan: AI Trina dan aplikasi AI yang terhubung ke {app} boleh memakai semua situs di semua profil, serta riwayat di profil yang pencariannya aktif. Bank dan pembayaran tetap ditanya.",
     ja: "常に許可：Trina の AI と {app} に接続した AI アプリが、すべてのブラウザープロフィールのすべてのサイトと、履歴検索がオンのプロフィールの閲覧履歴を使います。銀行・決済サイトはその都度確認します。",
     es: "Permitir siempre: la IA de Trina y las apps de IA conectadas a {app} pueden usar todos los sitios de sus perfiles y el historial donde esté activado. Los bancos y pagos siguen preguntando.",
