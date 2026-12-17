@@ -1203,6 +1203,7 @@ export const ja: Record<MessageKey, string> = {
   "ask.chromeAllSites": "このプロフィールですべてのサイトを許可",
   "ask.chromeAllProfiles": "すべてのプロフィールに適用",
   "ask.chromeAllProfilesFull": "すべてのプロフィールですべてのサイトを許可",
+  "ask.chromeEverythingNote": "「常に許可」にすると、AI はすべてのブラウザープロフィール（あとで追加するものも含む）で、すべてのサイトと閲覧履歴を使えます。銀行・決済サイトはその都度確認します。設定 › AIのブラウザーでオフにできます。",
   'connect.title': "{name}を接続",
   "notifications.event.integration.template": "チームのテンプレートが用意されました。接続してください。",
   "notifications.event.integration.templateNamed": "{name}が用意されました。自分のキーで接続してください。",

@@ -69,8 +69,9 @@ async function open(): Promise<void> {
   const sock = new WebSocket(url, [CHROME_WS_PROTOCOL])
   ws = sock
   sock.onopen = () => {
-    // features: this version answers history.search (an older server ignores the field)
-    sock.send(JSON.stringify({ type: 'auth', token: link.token, version: chrome.runtime.getManifest().version, features: ['history'] } satisfies ChromeClientFrame))
+    // features: this version answers history.search, and its window can ask for every site too (`sites`; an older
+    // server ignores the field)
+    sock.send(JSON.stringify({ type: 'auth', token: link.token, version: chrome.runtime.getManifest().version, features: ['history', 'history-sites'] } satisfies ChromeClientFrame))
   }
   sock.onmessage = (ev) => {
     // a socket that is no longer the current one (replaced, closed by Disconnect) speaks for nothing

@@ -335,6 +335,35 @@ describe('history: one yes for all the person\'s profiles (Trina\'s own AI)', ()
     expect(again.hits).toHaveLength(2)
   })
 
+  // the owner, 12-17: one question for sites and history (docs/decisions/20261217-chrome-ext-one-prompt.md)
+  test('the one window also asks for every site where the extension can say so; its Always allow gives both', async () => {
+    const ps = await three()
+    const b = browser({ Work: true, Home: true, Side: true }, 'yes')
+    for (const p of ps) b.byId.set(p.linkId, p.label)
+    const sent: { linkId: string; sites?: boolean }[] = []
+    const chrome = { ...b.chrome, historySites: (id: string) => id !== ps[2]!.linkId, searchHistory: async (u: string, id: string, q: Q & { sites?: true }) => { sent.push({ linkId: id, ...(q.sites ? { sites: true } : {}) }); return b.chrome.searchHistory(u, id, q) } }
+    let given = 0
+    const go = (offer: boolean) => runHistorySearch({ db: h.ctx.db, chrome: chrome as never, userId: 'alice', profiles: ps, tz: 'Asia/Seoul', now: Date.now(), teamHosts: [], ask: true, timeoutMs: { ask: 1000, quiet: 500 }, everyProfile: true, sites: { offer, give: () => { given++ } } }, { query: 'x' })
+    await go(true)
+    // `sites` only to an extension that shows those words (Side's is older), and only while the yes is not given
+    expect(sent.filter((x) => x.sites).map((x) => x.linkId).every((id) => id !== ps[2]!.linkId)).toBe(true)
+    expect(sent.some((x) => x.sites)).toBe(true)
+    expect(given).toBe(1)
+    expect(yes()).toBe(true)
+    // the yes kept: no window, no `sites`, nothing given again
+    sent.length = 0
+    await go(true)
+    expect(sent.some((x) => x.sites)).toBe(false)
+    expect(given).toBe(1)
+    // the team does not let people allow all sites: the window asks for history only
+    h.ctx.db.query("DELETE FROM user_chrome_history_yes WHERE user_id = 'alice'").run()
+    sent.length = 0
+    await go(false)
+    expect(sent.some((x) => x.sites)).toBe(false)
+    expect(given).toBe(1)
+    expect(yes()).toBe(true)
+  })
+
   test('a no holds for every profile in that answer: one window, no second', async () => {
     const ps = await three()
     const b = browser({ Work: false, Home: false, Side: false }, 'no')

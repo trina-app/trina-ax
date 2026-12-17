@@ -159,6 +159,10 @@ export const ChromeHistorySearch = z.object({
    * for it again (only Chrome's own prompt, in a profile that has not given its permission). Absent: this profile's own
    * yes (the person's MCP apps). An older extension ignores it. */
   all: z.enum(['ask', 'yes']).optional(),
+  /** with `all: 'ask'`: the same Always allow also lets the AI use every site in all the person's profiles (one question
+   * for sites and history, docs/decisions/20261217-chrome-ext-one-prompt.md); the window says so. Absent: history only
+   * (the team does not let people allow all sites, or the person did already). An older extension ignores it. */
+  sites: z.literal(true).optional(),
   /** the server stops waiting then (its clock) */
   deadline: z.number().int(),
 })

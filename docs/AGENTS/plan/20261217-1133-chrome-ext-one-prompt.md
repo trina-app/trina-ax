@@ -2,12 +2,13 @@
 
 - Date (UTC): 2026-12-17 11:33
 - Branch: `fix/chrome-ext-one-prompt`
-- Status: in progress
+- Status: done
 - Where: `chrome-extension/` (manifest, popup, pairing, history window), its store text and docs. Why: the owner,
   2026-12-17: "프로필이 여러개라 그런가? 너무 허용해줘야할게 많아. aside에서는 한번 해주면 끝이었는데. 그리고 히스토리
   보는것도 프로필마다 해줘야하고."
 - Version impact: extension minor (0.17.1 → 0.18.0): new required permissions (Chrome turns the extension off on
-  update until the person accepts, docs/RELEASE-CI.md section 16 "어느 자리"). Server and app: none.
+  update until the person accepts, docs/RELEASE-CI.md section 16 "어느 자리"). Server minor: a new card answer
+  (`everything`) and search field (`sites`), both ignored by older clients.
 
 ## Goal
 
@@ -31,8 +32,13 @@ In:
 - Store justification text, new decision file superseding the optional-permission rules, changes/ note, extension
   version bump and protocol fixture, unit and e2e tests that assumed optional permissions.
 
-Out: the Connect step itself where no desktop app is on the computer (see Decisions), server changes, Trina's own
-per-site cards.
+- Added after the owner's second message (12-17, "모든 프로필에서 모든 사이트 허용 / 모든 프로필에서 모든 히스토리 허용 …
+  버튼도 너무 많아질거"): Trina's own asks become one question for sites and history in every profile. The chat's site
+  card offers Allow once / Always allow / Don't allow where it offered all sites before; the history window says sites
+  too; either Always allow keeps both person rows.
+
+Out: the Connect step itself where no desktop app is on the computer (see Decisions), the person's MCP apps' and the
+standalone AI apps' per-profile asks.
 
 ## Steps
 
@@ -65,4 +71,8 @@ cover Connect and history.
 
 ## Result
 
-(filled in at the end)
+Built as planned, plus the one Trina question for sites and history (above). Measured (Chrome for Testing 156): the
+install dialog goes from 4 to 6 lines; after install Chrome asks nothing in any profile. With the desktop app: first
+profile 2 Chrome dialogs + 2 Trina asks (+ one site card per new site until "all sites") → 1 Chrome dialog + 1 Trina
+question; each further profile 2 Chrome dialogs + 1 Trina window → 1 Chrome dialog, nothing else. Decision
+docs/decisions/20261217-chrome-ext-one-prompt.md. PR: see the pull request that links this plan.

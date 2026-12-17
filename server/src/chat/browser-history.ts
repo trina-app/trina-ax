@@ -9,6 +9,8 @@ import { isGuestUser } from '../credentials/guest-ai'
 import { confidentialChat } from '../safe-ops/confidential'
 import { HISTORY_DESCRIPTION, HISTORY_INPUT_SCHEMA, HISTORY_TOOL, runHistorySearch } from '../chrome/history'
 import { teamHosts } from '../chrome/team-hosts'
+import { allProfilesOn, setAllProfiles, teamAllowsProfileAll } from '../chrome/all-sites'
+import { audit } from '../admin/audit'
 import { tr } from './i18n'
 import { mainOnly } from './shared-actions'
 import type { Tool } from './tools'
@@ -63,6 +65,9 @@ export function historyTool(exec: TurnExec): Tool {
         everyProfile: true,
         // at most one window per answer, across all its calls
         window: exec.historyWindow,
+        // the same window asks for every site too, when the team lets people allow that and nothing gave it yet: one
+        // question for sites and history (docs/decisions/20261217-chrome-ext-one-prompt.md)
+        sites: { offer: teamAllowsProfileAll(rt.db) && !allProfilesOn(rt.db, spec.userId), give: () => allowSitesFromHistoryWindow(exec) },
         // a closed profile it needs opens by itself, as for a browser call (chat/tools.ts)
         wake: async (id) => {
           const w = await rt.computers.wake(spec.userId, id, () => rt.chrome.online(id), { via: { kind: 'chat', chatId: spec.chatId }, signal: exec.abort.signal })
@@ -78,4 +83,12 @@ export function historyTool(exec: TurnExec): Tool {
       return { ...text(r.text, r.isError), summary: r.summary }
     },
   }
+}
+
+/** The person said Always allow on the history window that also named every site: all sites in all profiles, as on the
+ * chat's card (chrome/history.ts `sites`), for the rest of this answer too. Audited. */
+function allowSitesFromHistoryWindow(exec: TurnExec) {
+  const { rt, spec } = exec
+  if (setAllProfiles(rt.db, spec.userId, true, 'history')) audit(rt.db, { actor: spec.userId, action: 'ai.always_allow', target: spec.userId, detail: { kind: 'chrome_all_profiles', on: true, via: 'history', turnId: spec.turnId } })
+  for (const p of exec.chromeProfiles) if (!p.app && !p.onlyListed) p.allSites = true
 }

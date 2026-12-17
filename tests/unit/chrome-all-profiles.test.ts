@@ -112,6 +112,30 @@ describe('every profile', () => {
     expect(linkAllowsAll(h.ctx.db, row)).toBe(true)
   })
 
+  test('one question for everything (12-17): the card says `everything`, and its Always allow keeps every site and the history of all profiles', async () => {
+    wipe('alice'); allOff('alice')
+    h.ctx.db.query('DELETE FROM user_chrome_history_yes WHERE user_id = ?').run('alice')
+    const work = await link('alice', 'Work')
+    const ew = await ext(work.token)
+    const win = await h.ws('alice', { windowId: 'win-web-every0' })
+    await win.next('hello')
+    const s1 = serve(ew, { readsAnySite: true })
+    try {
+      const chat = (await h.api('alice').call(API.createChat, { body: {} })).id
+      const r = await h.api('alice', { window: 'win-web-every0', client: 'web' }).call(API.sendMessage, { params: { id: chat }, body: { content: say('https://to.drive.google.com/', 'Work'), clientMessageId: cm(), attachmentIds: [] } })
+      const card = await win.next('turn.request', (f) => f.data.turnId === r.turnId && (f.data.request as { kind: string }).kind === 'browser_site', 15_000)
+      const req = card.data.request as { requestId: string; everything?: boolean }
+      expect(req.everything).toBe(true)
+      await h.api('alice').call(API.answerTurn, { params: { id: r.turnId }, body: { kind: 'browser_site', requestId: req.requestId, decision: 'everything' } })
+      const d = await win.next('message.done', (f) => f.data.messageId === r.assistantMessage.id, 20_000)
+      expect(d.data.message.content).not.toContain('did not allow')
+      expect(allProfilesOn(h.ctx.db, 'alice')).toBe(true)
+      expect(h.ctx.db.query('SELECT 1 FROM user_chrome_history_yes WHERE user_id = ?').get('alice')).toBeTruthy()
+      expect(h.ctx.db.query("SELECT 1 FROM audit_log WHERE action = 'ai.always_allow' AND detail LIKE '%chrome_history_all_profiles%' AND detail LIKE '%\"via\":\"card\"%'").get()).toBeTruthy()
+    } finally { s1(); win.close(); ew.ws.close() }
+    h.ctx.db.query('DELETE FROM user_chrome_history_yes WHERE user_id = ?').run('alice')
+  })
+
   test('a profile limited to its list stays limited; a bank still gets the card; Settings turns it off and the profiles ask again', async () => {
     wipe('alice'); allOff('alice')
     const listed = await link('alice', 'Listed')

@@ -370,6 +370,10 @@
                 "yes"
               ]
             },
+            "sites": {
+              "type": "boolean",
+              "const": true
+            },
             "deadline": {
               "type": "integer",
               "minimum": -9007199254740991,

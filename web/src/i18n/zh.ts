@@ -1202,6 +1202,7 @@ export const zh: Record<MessageKey, string> = {
   "ask.chromeAllSites": "在此配置文件中允许所有网站",
   "ask.chromeAllProfiles": "应用到所有配置文件",
   "ask.chromeAllProfilesFull": "在所有配置文件中允许所有网站",
+  "ask.chromeEverythingNote": "选择“始终允许”后，AI 可以在你所有的浏览器配置文件（包括以后添加的）中使用所有网站和浏览历史记录。银行和支付网站仍会每次询问。可以在“设置 › AI 浏览器”中关闭。",
   "connect.title": "连接{name}",
   "notifications.event.integration.template": "团队模板已准备好，可以连接了。",
   "notifications.event.integration.templateNamed": "{name}已准备好：用你自己的密钥连接。",

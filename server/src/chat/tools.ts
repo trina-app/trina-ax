@@ -70,6 +70,7 @@ import { siteOfHost, siteToKeep } from '@mycel/shared/web-site'
 import { chromeWindowOf } from '../chrome/links'
 import { addLinkSite, allowAllInLink } from '../chrome/store'
 import { coveredByAll, setAllProfiles, teamAllowsProfileAll } from '../chrome/all-sites'
+import { setHistoryYesAll } from '../chrome/history-yes'
 import { ownListRefusal, pickProfile as pickChromeProfile, profileWhere, wakeNote } from '../chrome/profiles'
 import { coversTeam } from '../chrome/team-hosts'
 import { cardEndShort, endOfText, KEEP_READ_LINE, leftGroupNote, lostAccessNote, regrantLine, projectNotFoundNote, readOnlyNote, readOnlySkillLine, type CardOutcome } from '../policy/refusal'
@@ -2375,14 +2376,17 @@ async function askChromeSite(exec: TurnExec, person: TurnPerson, profile: TurnEx
   const site = kept && !coversTeam(rt.ctx, kept) ? kept : null
   // "이 프로필에서 모든 사이트 허용" on the card (not for a banking or payment site, which it would not cover)
   const offerAll = mayOfferProfileAll(exec, profile) && !profile.allSites && coveredByAll(host)
-  const d = await exec.waitForPerson({ kind: 'browser_site', requestId: uuidv7(), url, host, chrome: true, profile: profile.label, reason: tr('chromeSite', spec.locale, { host, profile: profile.label }), ...(site ? { site } : { noAlways: true as const }), ...(offerAll ? { allSites: true as const, allProfiles: true as const } : {}) }, { window: spec.windowId, timeoutMs: rt.askUserTimeoutMs() })
-  if ((d === 'all' || d === 'all_profiles') && offerAll) {
-    if (d === 'all_profiles') allowAllInEveryProfile(exec, 'site card')
+  const d = await exec.waitForPerson({ kind: 'browser_site', requestId: uuidv7(), url, host, chrome: true, profile: profile.label, reason: tr('chromeSite', spec.locale, { host, profile: profile.label }), ...(site ? { site } : { noAlways: true as const }), ...(offerAll ? { allSites: true as const, allProfiles: true as const, everything: true as const } : {}) }, { window: spec.windowId, timeoutMs: rt.askUserTimeoutMs() })
+  if ((d === 'all' || d === 'all_profiles' || d === 'everything') && offerAll) {
+    // "Always allow" on the one-question card: every site and the browsing history, in all the person's profiles
+    // (the owner, 12-17; docs/decisions/20261217-chrome-ext-one-prompt.md)
+    if (d === 'everything') { allowAllInEveryProfile(exec, 'site card'); allowHistoryInEveryProfile(exec) }
+    else if (d === 'all_profiles') allowAllInEveryProfile(exec, 'site card')
     else allowAllInProfile(exec, profile, 'site card')
     sites.add(host)
     return null
   }
-  if (d !== 'once' && d !== 'always' && d !== 'all' && d !== 'all_profiles') return `The user did not allow ${host} in ${where}. Do not try that site there again; tell the user what you could not do.`
+  if (d !== 'once' && d !== 'always' && d !== 'all' && d !== 'all_profiles' && d !== 'everything') return `The user did not allow ${host} in ${where}. Do not try that site there again; tell the user what you could not do.`
   // an Always is kept for this profile and site only (Rule A: it holds in every chat and the person's scheduled runs)
   if (d === 'always' && site) {
     // ...and as the person's own site for the address check, so its next plain address asks no second card (it never
@@ -2425,6 +2429,14 @@ function allowAllInEveryProfile(exec: TurnExec, via: 'site card' | 'address card
   const { rt, spec } = exec
   if (setAllProfiles(rt.db, spec.userId, true, via === 'site card' ? 'card' : 'address_card')) auditLog(rt.db, { actor: spec.userId, action: 'ai.always_allow', target: spec.userId, detail: { kind: 'chrome_all_profiles', on: true, via: via === 'site card' ? 'card' : 'address_card', turnId: spec.turnId } })
   for (const p of exec.chromeProfiles) if (!p.app && !p.onlyListed) p.allSites = true
+}
+
+/** The one-question card's Always allow also covers the browsing history of all the person's profiles (the history
+ * window then never opens for Trina's AI; docs/decisions/20261217-chrome-ext-one-prompt.md). Each profile's own
+ * Settings switch still holds; turning one off forgets this yes, as before. Audited. */
+function allowHistoryInEveryProfile(exec: TurnExec) {
+  const { rt, spec } = exec
+  if (setHistoryYesAll(rt.db, spec.userId, true)) auditLog(rt.db, { actor: spec.userId, action: 'ai.always_allow', target: spec.userId, detail: { kind: 'chrome_history_all_profiles', on: true, via: 'card', turnId: spec.turnId } })
 }
 
 /** The run's window title in the person's Chrome: the chat's name (the person's or the AI's title), short. */

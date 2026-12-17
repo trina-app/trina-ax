@@ -53,7 +53,7 @@ export const hasHistory = () => chrome.permissions.contains({ permissions: ['his
 /** the window's answer: yes, no (its No, or closed), or none before the time ran out (not a no: the person may not have
  * seen it), or the window could not open */
 type AskAnswer = 'yes' | 'no' | 'none' | 'fail'
-interface Asking { windowId: number | undefined; answer: Promise<AskAnswer>; resolve(a: AskAnswer): void; ids: Set<string>; audience: string; mode: AskMode }
+interface Asking { windowId: number | undefined; answer: Promise<AskAnswer>; resolve(a: AskAnswer): void; ids: Set<string>; audience: string; mode: AskMode; sites: boolean }
 let asking: Asking | null = null
 
 /** the ask window's buttons (history-page.ts through the worker): its answer, for the search it was opened for */
@@ -72,12 +72,12 @@ export type AskMode = 'profile' | 'all'
 
 /** Open the window that asks (once for every search waiting now): 'yes' when the person pressed Allow, 'no' when they
  * said no or closed it, 'none' when the time ran out first. */
-async function askPermission(id: string, untilMs: number, audience: string, mode: AskMode): Promise<{ got: AskAnswer; shown?: AskMode; waited?: true }> {
+async function askPermission(id: string, untilMs: number, audience: string, mode: AskMode, sites = false): Promise<{ got: AskAnswer; shown?: AskMode; waited?: true }> {
   // one window answers for one audience and one question only: a team's search waits while the window asks for the AI
   // apps here (and the other way round), and a search that needs another yes on the same link (Trina's AI asking for
   // every profile, an MCP app asking for this profile only) waits too, then gets its own window: a yes is only ever
   // the one whose words the person read (review of #1511)
-  while (asking && (asking.audience !== audience || asking.mode !== mode)) {
+  while (asking && (asking.audience !== audience || asking.mode !== mode || asking.sites !== sites)) {
     const other = asking
     await Promise.race([other.answer, new Promise((r) => setTimeout(r, Math.max(0, untilMs - Date.now())))])
     if (Date.now() >= untilMs) return { got: 'none', waited: true }
@@ -87,7 +87,7 @@ async function askPermission(id: string, untilMs: number, audience: string, mode
   if (!a) {
     let resolve!: (x: AskAnswer) => void
     const answer = new Promise<AskAnswer>((r) => { resolve = r })
-    const me: Asking = { windowId: undefined, answer, resolve: (x: AskAnswer) => resolve(x), ids: new Set([id]), audience, mode }
+    const me: Asking = { windowId: undefined, answer, resolve: (x: AskAnswer) => resolve(x), ids: new Set([id]), audience, mode, sites }
     asking = a = me
     const timer = setTimeout(() => me.resolve('none'), Math.max(1000, untilMs - Date.now()))
     void answer.then(async () => {
@@ -96,7 +96,7 @@ async function askPermission(id: string, untilMs: number, audience: string, mode
       if (me.windowId !== undefined) await chrome.windows.remove(me.windowId).catch(() => {})
     })
     try {
-      const w = await chrome.windows.create({ url: chrome.runtime.getURL(`history.html#id=${encodeURIComponent(id)}&mode=${mode}`), type: 'popup', width: 460, height: 440, focused: true })
+      const w = await chrome.windows.create({ url: chrome.runtime.getURL(`history.html#id=${encodeURIComponent(id)}&mode=${mode}${sites ? '&sites=1' : ''}`), type: 'popup', width: 460, height: 440, focused: true })
       me.windowId = w.id
       // Chrome may not be the app in front (the person asked from another app, an MCP app in a terminal): the Dock
       // icon or taskbar button calls for them
@@ -127,7 +127,7 @@ export async function searchHistory(f: ChromeHistorySearch, teamHosts: readonly 
       if (!f.ask) return done({ outcome: 'needed', permission: true })
       send({ type: 'history.asking', id: f.id })
       // the server's deadline in this computer's clock, less a moment for the answer to travel
-      const { got, shown, waited } = await askPermission(f.id, f.deadline - clockOffset - 1500, o.team === undefined ? 'local' : `team:${o.team}`, all === 'ask' ? 'all' : 'profile')
+      const { got, shown, waited } = await askPermission(f.id, f.deadline - clockOffset - 1500, o.team === undefined ? 'local' : `team:${o.team}`, all === 'ask' ? 'all' : 'profile', all === 'ask' && f.sites === true)
       // no answer in time is not a no: 'needed' (the server says to look at the browser), never a no that holds
       if (got === 'none') return done({ outcome: 'needed', permission: true, ...(waited ? { waited: true as const } : {}) })
       if (got === 'fail') return done({ outcome: 'failed' })

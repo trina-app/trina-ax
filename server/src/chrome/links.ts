@@ -151,6 +151,12 @@ export class ChromeLinks implements WindowTransport {
     return !!s && !s.closed && s.features.has('history')
   }
 
+  /** This profile's window that asks can also ask for every site in all profiles (`sites` on a search; extension 0.18.0) */
+  historySites(linkId: string): boolean {
+    const s = this.byLink.get(linkId)
+    return !!s && !s.closed && s.features.has('history-sites')
+  }
+
   /**
    * Search one profile's browsing history (docs/decisions/20261129-browser-history-search.md). Only the person's own
    * link, only an extension that said it can. null: offline, an older extension, no answer in time, cancelled or too

@@ -30,7 +30,10 @@ async function start() {
   const q = new URLSearchParams(location.hash.replace(/^#/, ''))
   const id = q.get('id') ?? ''
   const mode = q.get('mode') === 'all' ? 'all' : 'profile'
-  const title = t(mode === 'all' ? 'historyAllTitle' : 'historyTitle')
+  // `sites`: the same Always allow also lets the AI use every site in all profiles (one question for sites and history,
+  // docs/decisions/20261217-chrome-ext-one-prompt.md)
+  const sites = mode === 'all' && q.get('sites') === '1'
+  const title = t(sites ? 'historyEverythingTitle' : mode === 'all' ? 'historyAllTitle' : 'historyTitle')
   document.title = title
   const allow = el('button', t(mode === 'all' ? 'historyAllowAlways' : 'historyAllow'), 'primary')
   const no = el('button', t('historyNo'))
@@ -41,7 +44,7 @@ async function start() {
   no.onclick = () => { allow.disabled = no.disabled = true; void answer(id, false) }
   const actions = el('div', undefined, 'actions')
   actions.append(no, allow)
-  const body = t(mode === 'all' ? 'historyAllBody' : 'historyBody')
+  const body = t(sites ? 'historyEverythingBody' : mode === 'all' ? 'historyAllBody' : 'historyBody')
   app.replaceChildren(
     el('h1', title),
     el('p', body),

@@ -341,6 +341,16 @@ function cardNode(c: PanelCard): HTMLElement {
   if (c.kind === 'browser_site' && 'host' in c) {
     const b = c as Extract<PanelCard, { kind: 'browser_site' }>
     const site = b.site
+    // one question for everything (docs/decisions/20261217-chrome-ext-one-prompt.md): three buttons, and Always allow
+    // covers every site and the browsing history in all the person's profiles
+    if (b.everything) return el('div', { cls: 'card' },
+      el('div', { cls: 'card-q', textContent: b.profile ? t('panelSiteAskIn', [b.host, b.profile]) : t('panelSiteAsk', [b.host]) }),
+      el('div', { cls: 'card-actions' },
+        el('button', { type: 'button', cls: 'btn primary', textContent: t('panelAllowOnce'), onclick: () => void answer(c, { kind: 'browser_site', decision: 'once' }) }),
+        el('button', { type: 'button', cls: 'btn', textContent: t('panelAlwaysEverything'), onclick: () => void answer(c, { kind: 'browser_site', decision: 'everything' }) }),
+        el('button', { type: 'button', cls: 'btn', textContent: t('panelDeny'), onclick: () => void answer(c, { kind: 'browser_site', decision: 'deny' }) }),
+      ),
+      el('p', { cls: 'note', textContent: t('everythingNote') }))
     return el('div', { cls: 'card' },
       el('div', { cls: 'card-q', textContent: b.profile ? t('panelSiteAskIn', [b.host, b.profile]) : t('panelSiteAsk', [b.host]) }),
       el('div', { cls: 'card-actions' },
