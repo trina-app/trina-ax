@@ -31,7 +31,10 @@ async function start() {
   const q = new URLSearchParams(location.hash.replace(/^#/, ''))
   const id = q.get('id') ?? ''
   const mode = q.get('mode') === 'all' ? 'all' : q.get('mode') === 'chrome' ? 'chrome' : 'profile'
-  const title = t(mode === 'all' ? 'historyAllTitle' : mode === 'chrome' ? 'historyChromeTitle' : 'historyTitle')
+  // `sites`: the same Always allow also lets the AI use every site in all profiles (one question for sites and history,
+  // docs/decisions/20261217-chrome-ext-one-prompt.md)
+  const sites = mode === 'all' && q.get('sites') === '1'
+  const title = t(sites ? 'historyEverythingTitle' : mode === 'all' ? 'historyAllTitle' : mode === 'chrome' ? 'historyChromeTitle' : 'historyTitle')
   document.title = title
   // Chrome asks too only when this profile has not given its permission yet
   const chromeAsks = !(await chrome.permissions.contains(HISTORY_PERMISSIONS).catch(() => false))
@@ -49,7 +52,10 @@ async function start() {
   no.onclick = () => { allow.disabled = no.disabled = true; void answer(id, false) }
   const actions = el('div', undefined, 'actions')
   actions.append(no, allow)
-  const body = t(mode === 'all' ? 'historyAllBody' : mode === 'chrome' ? 'historyChromeBody' : 'historyBody')
+  // `who=local`: the AI apps on this computer, whose yes this profile (or the team's Always allow) gave already: only
+  // Chrome's own step is left (review of #1530: no second yes-style question)
+  const local = q.get('who') === 'local'
+  const body = t(sites ? 'historyEverythingBody' : mode === 'all' ? 'historyAllBody' : mode === 'chrome' ? (local ? 'historyChromeLocalBody' : 'historyChromeBody') : 'historyBody')
   // Chrome's own prompt is said once per window: in `all` one line covers this profile and the others
   const note = mode === 'chrome' ? t('historyChromeNext') : mode === 'all' ? `${t('historyLeftOut')} ${t('historyAllChrome')}` : chromeAsks ? `${t('historyLeftOut')} ${t('historyChrome')}` : t('historyLeftOut')
   app.replaceChildren(

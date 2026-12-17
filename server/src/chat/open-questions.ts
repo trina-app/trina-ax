@@ -491,8 +491,8 @@ export function answerText(answers: AnsweredQuestion[], requests: readonly TurnR
 
 /** every choice a site card offers (shared/src/api/chats.ts browser_site decision): a choice missing here showed as its
  * raw value ("all_profiles") in the person's message (QA 2026-12-01) */
-export const decisionWords = (L: Locale): Record<'once' | 'always' | 'all' | 'all_profiles' | 'deny', string> =>
-  ({ once: tr('siteOnce', L), always: tr('siteAlways', L), all: tr('siteAllInProfile', L), all_profiles: tr('siteAllProfiles', L), deny: tr('siteDeny', L) })
+export const decisionWords = (L: Locale): Record<'once' | 'always' | 'all' | 'all_profiles' | 'everything' | 'deny', string> =>
+  ({ once: tr('siteOnce', L), always: tr('siteAlways', L), all: tr('siteAllInProfile', L), all_profiles: tr('siteAllProfiles', L), everything: tr('siteEverything', L), deny: tr('siteDeny', L) })
 
 /** The visible message of an answer (answerText) in the person's words: Skip, and a site card's choices */
 export const answerWords = (answers: AnsweredQuestion[], requests: readonly TurnRequest[], L: Locale, hideLabels = false): string =>

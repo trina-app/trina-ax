@@ -312,7 +312,11 @@ export const BrowserSiteRequest = z.object({ kind: z.literal('browser_site'), re
   allSites: z.literal(true).optional(),
   /** ...and with it "모든 프로필에 적용" (decision `all_profiles`; docs/decisions/20261130-browser-all-profiles.md); an older
    * server leaves it out and does not take that answer */
-  allProfiles: z.literal(true).optional() })
+  allProfiles: z.literal(true).optional(),
+  /** One question for everything (docs/decisions/20261217-chrome-ext-one-prompt.md): a client that knows it shows only
+   * Allow once / Always allow / Don't allow, and its Always allow (decision `everything`) lets the AI use every site and
+   * the browsing history in all the person's profiles, now and later. `allSites`/`allProfiles` stay for older clients. */
+  everything: z.literal(true).optional() })
 /** Where a pasted program runs: on the person's computer (the desktop app, after its own confirm there) or on the team
  * server, in its own sandbox. */
 export const ProgramPlace = z.enum(['computer', 'server'])

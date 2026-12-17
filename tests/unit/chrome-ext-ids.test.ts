@@ -3,6 +3,8 @@
 // browser's label, the manifest's permissions, the words in six languages.
 import { describe, expect, test } from 'bun:test'
 import { createHash } from 'node:crypto'
+import { readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { aiTabId, base64url, browserLabel, codeFromDoneUrl, parseAiTabId, pkceChallenge, pkcePair } from '../../chrome-extension/src/ids'
 import { chromeMessages, LOCALES, MESSAGES } from '../../chrome-extension/src/messages'
 import { manifest } from '../../chrome-extension/build'
@@ -51,18 +53,28 @@ describe('browser label', () => {
 })
 
 describe('manifest', () => {
-  test('exactly the permissions the listing explains, no host access by default, no content scripts', () => {
+  test('exactly the permissions the listing explains: the install lines of 0.17.1 only, history optional, no content scripts', () => {
     const m = manifest('0.1.0') as Record<string, unknown>
     expect(m.manifest_version).toBe(3)
-    expect(m.permissions).toEqual(['debugger', 'tabGroups', 'storage', 'alarms', 'activeTab', 'nativeMessaging', 'identity', 'sidePanel'])
-    // the profile's email is asked at Connect only (no install warning; "Know your email address" in that prompt); the
-    // history and recently closed tabs only at the first history search (no install warning either, measured in Chrome
-    // 158: docs/decisions/20261129-browser-history-search.md)
-    expect(m.optional_permissions).toEqual(['identity.email', 'history', 'sessions'])
-    expect(m.optional_host_permissions).toEqual(['https://*/*', 'http://localhost/*', 'http://127.0.0.1/*'])
-    for (const k of ['host_permissions', 'content_scripts', 'externally_connectable', 'web_accessible_resources']) expect(m[k]).toBeUndefined()
+    // an update never turns the extension off (the owner, 12-17): the required permissions add no install line to 0.17.1's
+    // (measured: the host patterns are covered by debugger's "all websites"; docs/decisions/20261217-chrome-ext-one-prompt.md).
+    // No identity: the extension never reads the profile's Google account
+    expect(m.permissions).toEqual(['debugger', 'tabGroups', 'storage', 'alarms', 'activeTab', 'nativeMessaging', 'sidePanel'])
+    expect(m.host_permissions).toEqual(['https://*/*', 'http://localhost/*', 'http://127.0.0.1/*'])
+    // history and recently closed tabs: Chrome asks right after the person's Always allow on Trina's one question
+    expect(m.optional_permissions).toEqual(['history', 'sessions'])
+    for (const k of ['optional_host_permissions', 'content_scripts', 'externally_connectable', 'web_accessible_resources']) expect(m[k]).toBeUndefined()
     expect(m.name).toBe('__MSG_extName__')
     expect((m.background as { type: string }).type).toBe('module')
+  })
+
+  test('Chrome asks after install only for the history: the one chrome.permissions.request is the history window\'s (and the side panel\'s Always allow)', () => {
+    const dir = join(import.meta.dir, '..', '..', 'chrome-extension', 'src')
+    for (const f of readdirSync(dir).filter((x) => x.endsWith('.ts') && x !== 'chrome.d.ts')) {
+      const src = readFileSync(join(dir, f), 'utf8')
+      const asks = [...src.matchAll(/permissions\.request\(([^)]*)\)/g)].map((x) => x[1])
+      expect({ f, asks: asks.filter((x) => x !== 'HISTORY_PERMISSIONS') }).toEqual({ f, asks: [] })
+    }
   })
 })
 

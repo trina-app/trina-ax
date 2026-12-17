@@ -18,6 +18,7 @@ import { closeAllRuns, finishRun } from './runs'
 import { forgetRun } from './outline'
 import { forgetTeamHistoryYes, searchHistory, setHistoryAccess } from './history'
 import { HISTORY_PERMISSIONS } from './history-filter'
+import { setTeamEverything } from './local-rules'
 import { forgetPanelSession } from './panel-worker'
 
 const PING_MS = 20_000
@@ -70,8 +71,9 @@ async function open(): Promise<void> {
   const sock = new WebSocket(url, [CHROME_WS_PROTOCOL])
   ws = sock
   sock.onopen = () => {
-    // features: this version answers history.search (an older server ignores the field)
-    sock.send(JSON.stringify({ type: 'auth', token: link.token, version: chrome.runtime.getManifest().version, features: ['history'] } satisfies ChromeClientFrame))
+    // features: this version answers history.search, its window can ask for every site too (`sites`), and it takes the
+    // person's one Always allow for the AI apps here (`consent`); an older server ignores the field
+    sock.send(JSON.stringify({ type: 'auth', token: link.token, version: chrome.runtime.getManifest().version, features: ['history', 'history-sites', 'consent'] } satisfies ChromeClientFrame))
   }
   sock.onmessage = (ev) => {
     // a socket that is no longer the current one (replaced, closed by Disconnect) speaks for nothing
@@ -96,6 +98,7 @@ async function open(): Promise<void> {
         void rememberLocale(frame.locale)
         // history search turned off for this profile while this browser was away: drop Chrome's permission now
         if (frame.historyOff !== undefined) void setHistoryAccess(!frame.historyOff)
+        if (frame.everything !== undefined) void setTeamEverything(frame.everything)
         clearInterval(pingTimer)
         // this socket's own pings (a later socket's timer is never this one's to stop)
         pingTimer = setInterval(() => { if (ws === sock && sock.readyState === WebSocket.OPEN) sock.send(JSON.stringify({ type: 'ping', t: Date.now() } satisfies ChromeClientFrame)) }, Math.min(PING_MS, frame.pingIntervalMs))
@@ -125,6 +128,9 @@ async function open(): Promise<void> {
       case 'history.access':
         void setHistoryAccess(frame.on)
         break
+      case 'consent':
+        void setTeamEverything(frame.everything)
+        break
       case 'pong':
         break
       case 'locale':
@@ -151,6 +157,8 @@ async function open(): Promise<void> {
     ws = null
     clearInterval(pingTimer)
     live.online = false
+    // the team's one Always allow holds only while the team can say otherwise (review of #1530)
+    void setTeamEverything(false)
     void closed(ev.code, link.token)
   }
   sock.onerror = () => {
@@ -205,6 +213,7 @@ export async function forgetLocally(): Promise<void> {
   // the person's yes to history search was for this team: a later link (perhaps another team) asks again
   await chrome.permissions.remove(HISTORY_PERMISSIONS).catch(() => false)
   await forgetTeamHistoryYes()
+  await setTeamEverything(false)
   await forgetPanelSession()
   // every task's window closes (its tabs' debugger goes with them), then any tab still held is let go
   await closeAllRuns()

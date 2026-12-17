@@ -522,8 +522,9 @@ export const TurnAnswerBody = z.discriminatedUnion('kind', [
     /** all: "Allow all sites in this profile" on a Chrome site card that offers it (BrowserSiteRequest.allSites);
      * all_profiles: "모든 프로필에 적용" under it, the same for every profile of the person, now and later
      * (docs/decisions/20261130-browser-all-profiles.md), only where the card says so (BrowserSiteRequest.allProfiles):
-     * an older server refuses it (400) */
-    decision: z.enum(['once', 'always', 'all', 'all_profiles', 'deny']),
+     * an older server refuses it (400); everything: "Always allow" on a card that says `everything`: every site and the
+     * browsing history in all the person's profiles (docs/decisions/20261217-chrome-ext-one-prompt.md) */
+    decision: z.enum(['once', 'always', 'all', 'all_profiles', 'everything', 'deny']),
   }),
   /** a dev_env_site card: only the person who owns the turn can answer it (POST /api/turns/:id/answer) */
   z.object({

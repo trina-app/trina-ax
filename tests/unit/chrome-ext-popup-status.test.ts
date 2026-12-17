@@ -1,8 +1,8 @@
 /// <reference path="../../chrome-extension/src/chrome.d.ts" />
-// The popup's status from the worker (released-app QA of 0.22.0): "The browser did not allow access to that address"
-// showed while Chrome's prompt was still coming up, and in English for a Korean team. The popup that waits on the prompt
-// says so (`asking`) and hears no "not allowed" until it was answered; the Connect screen of a profile speaks the language
-// the last team told it, after Disconnect too. A small stand-in for the chrome.* APIs the worker touches at start.
+// The popup's status from the worker: since 0.18.0 Connect asks Chrome nothing (every permission is given at install,
+// decision 20261217-chrome-ext-one-prompt), so the status has no "not allowed" and no "ask for the email" any more; the
+// Connect screen of a profile speaks the language the last team told it, after Disconnect too (released-app QA of
+// 0.22.0). A small stand-in for the chrome.* APIs the worker touches at start.
 import { beforeAll, describe, expect, test } from 'bun:test'
 
 const store = { local: new Map<string, unknown>(), session: new Map<string, unknown>() }
@@ -41,22 +41,19 @@ beforeAll(async () => {
   await import('../../chrome-extension/src/worker')
 })
 
-function status(extra: Record<string, unknown> = {}): Promise<{ denied?: true; locale?: string; linked: boolean }> {
+function status(extra: Record<string, unknown> = {}): Promise<{ denied?: true; askEmail?: boolean; locale?: string; linked: boolean }> {
   return new Promise((resolve) => {
     onMessage!({ type: 'status', ...extra }, { id: 'ext', url: 'chrome-extension://ext/popup.html' }, (r) => resolve(r as never))
   })
 }
 
 describe('the Connect screen\'s status', () => {
-  test('no "not allowed" while the popup waits on Chrome\'s prompt; said once after it was answered No', async () => {
+  test('no Chrome prompt at Connect: no "not allowed", no email ask, and an old wish left by 0.17 says nothing', async () => {
     store.session.set('want', { origin: 'https://team.example.com', label: '', at: Date.now() - 10_000 })
-    const waiting = await status({ asking: true })
-    expect(waiting.linked).toBe(false)
-    expect(waiting.denied).toBeUndefined()
-    // the wish is still there: the answer decides
-    expect(store.session.has('want')).toBe(true)
-    expect((await status()).denied).toBe(true)
-    expect((await status()).denied).toBeUndefined()
+    const s = await status()
+    expect(s.linked).toBe(false)
+    expect(s.denied).toBeUndefined()
+    expect(s.askEmail).toBeUndefined()
   })
 
   test('the language the last team told this profile, after Disconnect too (else none: the popup reads the team page, then Chrome)', async () => {

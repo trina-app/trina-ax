@@ -159,6 +159,10 @@ export const ChromeHistorySearch = z.object({
    * for it again (only Chrome's own prompt, in a profile that has not given its permission). Absent: this profile's own
    * yes (the person's MCP apps). An older extension ignores it. */
   all: z.enum(['ask', 'yes']).optional(),
+  /** with `all: 'ask'`: the same Always allow also lets the AI use every site in all the person's profiles (one question
+   * for sites and history, docs/decisions/20261217-chrome-ext-one-prompt.md); the window says so. Absent: history only
+   * (the team does not let people allow all sites, or the person did already). An older extension ignores it. */
+  sites: z.literal(true).optional(),
   /** the server stops waiting then (its clock) */
   deadline: z.number().int(),
 })
@@ -194,7 +198,13 @@ export const ChromeServerFrame = z.discriminatedUnion('type', [
     runStops: z.boolean().optional(),
     /** the person turned history search off for this profile (Settings › AI browser): the extension drops Chrome's
      * history permission. An older server leaves it out. */
-    historyOff: z.boolean().optional() }),
+    historyOff: z.boolean().optional(),
+    /** the person's one Always allow (every site and the history in all their profiles) holds now: the AI apps on this
+     * computer (the helper program) use it too, as Trina's AI does (docs/decisions/20261217-chrome-ext-one-prompt.md).
+     * Only to an extension that said `features: ['consent']`; an older server leaves it out. */
+    everything: z.boolean().optional() }),
+  /** the same, when it changes while the profile is connected (only to an extension with `consent`) */
+  z.object({ type: z.literal('consent'), everything: z.boolean() }),
   z.object({ type: z.literal('browser.call'), call: BrowserCall }),
   z.object({ type: z.literal('browser.cancel'), callId: z.string() }),
   z.object({ type: z.literal('pong'), t: z.number() }),

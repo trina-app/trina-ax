@@ -12,3 +12,18 @@ export function setHistoryYesAll(db: Database, userId: string, on: boolean): boo
   if (on) return db.query('INSERT OR IGNORE INTO user_chrome_history_yes (user_id, created_at) VALUES (?, ?)').run(userId, new Date().toISOString()).changes > 0
   return db.query('DELETE FROM user_chrome_history_yes WHERE user_id = ?').run(userId).changes > 0
 }
+
+/** The one question's Always allow (user_chrome_everything, migration 493; docs/decisions/20261217-chrome-ext-one-prompt.md):
+ * Trina's AI and the AI apps the person connected to <app> (MCP, the helper program) may use every site and the
+ * history (where it is on) in all their profiles. Only this record covers those apps; the older answers above and in
+ * all-sites.ts named Trina's AI only and keep covering just that. */
+export function everythingOn(db: Database, userId: string): boolean {
+  return !!db.query('SELECT 1 FROM user_chrome_everything WHERE user_id = ?').get(userId)
+}
+
+/** true: it changed. Audited by the caller. Set only from the one question's Always allow (card, address card, the
+ * history window that names sites); cleared by Settings (all sites off, history off) and the last unlink. */
+export function setEverything(db: Database, userId: string, on: boolean, via?: 'card' | 'address_card' | 'history'): boolean {
+  if (on) return db.query('INSERT OR IGNORE INTO user_chrome_everything (user_id, via, created_at) VALUES (?, ?, ?)').run(userId, via ?? 'card', new Date().toISOString()).changes > 0
+  return db.query('DELETE FROM user_chrome_everything WHERE user_id = ?').run(userId).changes > 0
+}

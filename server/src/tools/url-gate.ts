@@ -77,7 +77,7 @@ import { domainToUnicode } from 'node:url'
 import { parse } from 'tldts'
 import { longSubdomainOf, MAX_SITE_SUBDOMAIN, opaqueParts, siteOfHost, siteToKeep } from '@mycel/shared/web-site'
 import { ROOM_REF_RE, type CardAlwaysKind, type ConfirmDetail, type Locale, type PictureAlwaysKey } from '@mycel/shared/api'
-import { ALL_SITES_ANSWER, WEB_ALLOW_ALL_RISK } from '@mycel/shared'
+import { ALL_SITES_ANSWER, PRODUCT, WEB_ALLOW_ALL_RISK } from '@mycel/shared'
 
 /** The address card's "이 프로필에서 모든 사이트 허용" answer (a call in one of the person's browser profiles). */
 export const PROFILE_ALL_ANSWER = 'profile_all_sites'
@@ -923,6 +923,16 @@ export const TEXT = {
     en: 'Allow all sites in this profile', ko: '이 프로필에서 모든 사이트 허용', id: 'Izinkan semua situs di profil ini',
     ja: 'このプロフィールですべてのサイトを許可', es: 'Permitir todos los sitios en este perfil', zh: '在此配置文件中允许所有网站',
   },
+  /** the one-question line (docs/decisions/20261217-chrome-ext-one-prompt.md); the risk sentence follows */
+  everything: {
+    en: "Always allow: Trina's AI and AI apps you connected to {app} may use every site in all your browser profiles, and their history where history search is on. Banks and payments still ask.",
+    ko: "항상 허용: 트리나 AI와 {app}에 연결한 AI 앱이 모든 브라우저 프로필의 모든 사이트와, 방문 기록 찾기가 켜진 프로필의 방문 기록을 써요. 은행·결제 사이트는 그때마다 물어봐요.",
+    id: "Selalu izinkan: AI Trina dan aplikasi AI yang terhubung ke {app} boleh memakai semua situs di semua profil, serta riwayat di profil yang pencariannya aktif. Bank dan pembayaran tetap ditanya.",
+    ja: "常に許可：Trina の AI と {app} に接続した AI アプリが、すべてのブラウザープロフィールのすべてのサイトと、履歴検索がオンのプロフィールの閲覧履歴を使います。銀行・決済サイトはその都度確認します。",
+    es: "Permitir siempre: la IA de Trina y las apps de IA conectadas a {app} pueden usar todos los sitios de sus perfiles y el historial donde esté activado. Los bancos y pagos siguen preguntando.",
+    zh: "始终允许：Trina 的 AI 和连接到 {app} 的 AI 应用可以使用你所有浏览器配置文件中的所有网站，以及开启了历史记录搜索的配置文件的浏览历史记录。银行和支付网站仍会每次询问。",
+  },
+  allowEverything: { en: 'Always allow', ko: '항상 허용', id: 'Selalu izinkan', ja: '常に許可', es: 'Permitir siempre', zh: '始终允许' },
   allowProfilesAll: {
     en: 'Allow all sites in every profile', ko: '모든 프로필에서 모든 사이트 허용', id: 'Izinkan semua situs di semua profil',
     ja: 'すべてのプロフィールですべてのサイトを許可', es: 'Permitir todos los sitios en todos los perfiles', zh: '在所有配置文件中允许所有网站',
@@ -1140,15 +1150,22 @@ export async function gateUrl(db: Database, chatId: string | null, rawUrl: strin
   // site). The "Allow all websites" risk sentence (shared WEB_ALLOW_ALL_RISK, the sentence a person accepts by picking it)
   // stays in the question itself, one short line: every app that can answer the card shows the question, the Chrome side
   // panel too, which shows no note
-  const risk = offerAll ? `${TEXT.all[L]} ${WEB_ALLOW_ALL_RISK[L]}` : offerProfileAll ? `${TEXT.profileAll[L].replace('{profile}', () => clipLabel(o.profile!.label))} ${WEB_ALLOW_ALL_RISK[L]}` : ''
+  // one question for everything (docs/decisions/20261217-chrome-ext-one-prompt.md): a card for a call in a profile of
+  // Trina's own AI (it can keep all profiles) has three choices, Open / Always allow / Don't open, as the site card
+  const everything = offerProfileAll && !!o.profile!.allowAllProfiles
+  const risk = everything ? `${TEXT.everything[L].replace('{app}', () => PRODUCT.displayName)} ${WEB_ALLOW_ALL_RISK[L]}` : offerAll ? `${TEXT.all[L]} ${WEB_ALLOW_ALL_RISK[L]}` : offerProfileAll ? `${TEXT.profileAll[L].replace('{profile}', () => clipLabel(o.profile!.label))} ${WEB_ALLOW_ALL_RISK[L]}` : ''
   if (risk) lines.push(risk)
-  const siteLine = !offerSite ? '' : o.profile?.keepsSites
+  const siteLine = !offerSite || everything ? '' : o.profile?.keepsSites
     ? TEXT.siteAlwaysProfile[L].replace(/\{(profile|site)\}/g, (_m, k: string) => (k === 'profile' ? clipLabel(o.profile!.label) : siteLabel(site!)))
     : TEXT.siteAlways[L].replace('{site}', () => siteLabel(site!))
   const notes = siteLine && siteLine.length <= NOTE_MAX ? [siteLine] : []
   const question = lines.join('\n\n')
   // "Always allow this site" first: one answer per site, as Claude Code asks (owner 2026-12-10)
-  const options = [
+  const options = everything ? [
+    { label: TEXT.allow[L], value: 'allow' },
+    { label: TEXT.allowEverything[L], value: PROFILES_ALL_ANSWER },
+    { label: TEXT.deny[L], value: 'deny' },
+  ] : [
     ...(offerSite ? [{ label: TEXT.allowSiteAlways[L].replace('{site}', () => siteLabel(site!)), value: 'site' }] : []),
     { label: TEXT.allow[L], value: 'allow' },
     ...(offerAll ? [{ label: TEXT.allowAll[L], value: ALL_SITES_ANSWER }] : []),

@@ -110,6 +110,8 @@ afterAll(async () => {
 })
 
 test('the Work profile\'s history: the pages that match, newest first, no banking page, no secret in an address', async () => {
+  // the person said Always allow once already (Trina's one question; docs/decisions/20261215-history-one-ask-all-profiles.md)
+  h.ctx.db.query('INSERT OR IGNORE INTO user_chrome_history_yes (user_id, created_at) VALUES (?, ?)').run('alice', new Date().toISOString())
   const t = await ask(lines({ tool: 'search_browser_history', args: { query: '견적', when: 'today', profile: 'Work' } }))
   const said = await t.said()
   if (process.env.E2E_DEBUG) console.log(said)
@@ -132,6 +134,8 @@ test('every page of today without words, and the step says what was searched', a
 })
 
 test('the Home profile as shipped: the first search opens the window that asks; Don\'t allow tells the AI no', async () => {
+  // no yes yet: Trina's one question opens (Chrome's own prompt would follow its Always allow)
+  h.ctx.db.query('DELETE FROM user_chrome_history_yes WHERE user_id = ?').run('alice')
   const t = await ask(lines({ tool: 'search_browser_history', args: { query: 'anything', profile: 'Home' } }))
   let page: Page | undefined
   for (let i = 0; i < 100 && !page; i++) {
@@ -145,5 +149,5 @@ test('the Home profile as shipped: the first search opens the window that asks; 
   expect(body).toContain('Banking, payment and account-security pages are left out')
   await page!.locator('[data-testid=history-no]').click()
   const said = await t.said()
-  expect(said).toContain('The user did not allow history search in the profile "Home"')
+  expect(said).toContain('The user did not allow history search')
 })

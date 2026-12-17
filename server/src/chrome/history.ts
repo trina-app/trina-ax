@@ -201,6 +201,10 @@ export interface HistoryRun {
    * (QA after #1511: the AI named each remaining profile in a new call, and each opened Chrome's short window): once
    * one opened, later calls search only what can be searched quietly. Absent (an MCP app): per call. */
   window?: { shown: boolean }
+  /** Trina's own AI: the one window also asks for every site in all the person's profiles (the owner, 12-17: one
+   * question for sites and history; docs/decisions/20261217-chrome-ext-one-prompt.md). `offer`: it may (the team lets
+   * people allow all sites and the person has not yet); `give`: their Always allow on that window, kept. */
+  sites?: { offer: boolean; give(): void }
 }
 
 /** after the first profile answered with its history, the others get this long: a silent profile (asleep, slow, a
@@ -278,7 +282,9 @@ export async function runHistorySearch(run: HistoryRun, raw: unknown): Promise<{
   let all: 'ask' | 'yes' | undefined = run.everyProfile ? (historyYesAll(run.db, run.userId) ? 'yes' : 'ask') : undefined
   /** a window that asks opened in this call (the extension said `history.asking`) */
   let windowOpened = false
-  const search = (p: ChromeProfile, ask: boolean, signal = run.signal) => run.chrome.searchHistory(run.userId, p.linkId, { text: query, startTime: range.start, ...(range.end !== undefined ? { endTime: range.end } : {}), max, closed: a.data.recently_closed === true, ask, ...(all ? { all } : {}) }, {
+  // (only an extension that shows those words: 0.18.0 and later say `history-sites`)
+  const sitesToo = (p: ChromeProfile) => all === 'ask' && run.sites?.offer === true && run.chrome.historySites?.(p.linkId) === true
+  const search = (p: ChromeProfile, ask: boolean, signal = run.signal) => run.chrome.searchHistory(run.userId, p.linkId, { text: query, startTime: range.start, ...(range.end !== undefined ? { endTime: range.end } : {}), max, closed: a.data.recently_closed === true, ask, ...(all ? { all } : {}), ...(sitesToo(p) ? { sites: true as const } : {}) }, {
     timeoutMs: ask ? run.timeoutMs.ask : run.timeoutMs.quiet, ...(signal ? { signal } : {}), asking: () => { windowOpened = true; if (run.window) run.window.shown = true; run.asking?.(p.label) },
   })
   // no profile named and several open: first all of them quietly (no window). All at once, and once one has answered
@@ -352,7 +358,9 @@ export async function runHistorySearch(run: HistoryRun, raw: unknown): Promise<{
         offDuringAsk = true
         continue
       } else if (r.allowedAll) {
-        // their Allow on the one window: kept for every profile of theirs, until they turn history off for one
+        // their Allow on the one window: kept for every profile of theirs, until they turn history off for one; the
+        // window that also named every site gives that too (only an extension that knows `sites` shows those words)
+        if (sitesToo(p)) run.sites!.give()
         if (setHistoryYesAll(run.db, run.userId, true)) audit(run.db, { actor: run.userId, action: 'ai.always_allow', target: run.userId, detail: { kind: 'chrome_history_all_profiles', on: true } })
         all = 'yes'
         gaveYes = true

@@ -8,6 +8,7 @@
 // steps folded into "N steps" once an answer ends, a round send. All words from messages.ts (i18n.ts). Never innerHTML.
 import type { PanelStatus, PageContext } from './panel-worker'
 import { pageToAttach } from './panel-page'
+import { HISTORY_PERMISSIONS } from './history-filter'
 import type { PanelCard, PanelCardAnswer, PanelChat, PanelEngine, PanelEvent, PanelMessage } from './panel-engine'
 import { TrinaEngine } from './panel-trina'
 import { LocalEngine } from './panel-local'
@@ -341,6 +342,21 @@ function cardNode(c: PanelCard): HTMLElement {
   if (c.kind === 'browser_site' && 'host' in c) {
     const b = c as Extract<PanelCard, { kind: 'browser_site' }>
     const site = b.site
+    // one question for everything (docs/decisions/20261217-chrome-ext-one-prompt.md): three buttons, and Always allow
+    // covers every site and the browsing history in all the person's profiles
+    if (b.everything) return el('div', { cls: 'card' },
+      el('div', { cls: 'card-q', textContent: b.profile ? t('panelSiteAskIn', [b.host, b.profile]) : t('panelSiteAsk', [b.host]) }),
+      el('div', { cls: 'card-actions' },
+        el('button', { type: 'button', cls: 'btn primary', textContent: t('panelAllowOnce'), onclick: () => void answer(c, { kind: 'browser_site', decision: 'once' }) }),
+        el('button', { type: 'button', cls: 'btn', textContent: t('panelAlwaysEverything'), onclick: () => {
+          // the click is in this profile: Chrome's history prompt comes right after it here (history is optional, and
+          // Chrome asks only inside a click), so this profile's first history search asks nothing more
+          void chrome.permissions.request(HISTORY_PERMISSIONS).catch(() => false)
+          void answer(c, { kind: 'browser_site', decision: 'everything' })
+        } }),
+        el('button', { type: 'button', cls: 'btn', textContent: t('panelDeny'), onclick: () => void answer(c, { kind: 'browser_site', decision: 'deny' }) }),
+      ),
+      el('p', { cls: 'note', textContent: t('everythingNote') }))
     return el('div', { cls: 'card' },
       el('div', { cls: 'card-q', textContent: b.profile ? t('panelSiteAskIn', [b.host, b.profile]) : t('panelSiteAsk', [b.host]) }),
       el('div', { cls: 'card-actions' },

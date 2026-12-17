@@ -48,10 +48,10 @@ beforeEach(() => {
 })
 
 /** one team search; the person answers the window with `answer` (null: no window expected) */
-async function search(o: { team?: string; ask?: boolean; all?: 'ask' | 'yes' } = {}): Promise<Frame> {
+async function search(o: { team?: string; ask?: boolean; all?: 'ask' | 'yes'; sites?: true } = {}): Promise<Frame> {
   const frames: Frame[] = []
   const id = `s${Math.random()}`
-  const f = { type: 'history.search' as const, id, text: '', max: 5, closed: false, ask: o.ask ?? true, deadline: Date.now() + 60_000, ...(o.all ? { all: o.all } : {}) }
+  const f = { type: 'history.search' as const, id, text: '', max: 5, closed: false, ask: o.ask ?? true, deadline: Date.now() + 60_000, ...(o.all ? { all: o.all } : {}), ...(o.sites ? { sites: o.sites } : {}) }
   await mod.searchHistory(f, [], 0, (x) => {
     frames.push(x as Frame)
     if (x.type === 'history.asking') queueMicrotask(() => {
@@ -132,6 +132,14 @@ describe('history search: a yes per audience (E-2)', () => {
     expect((await search()).outcome).toBe('ok')
     expect(opened).toBe(0)
   })
+
+  // review of #1530: their yes is given (local.ts), so a profile without Chrome's permission shows only Chrome's step
+  test('the AI apps here, Chrome\'s permission missing: the one-button window (Chrome\'s step only), never a second yes', async () => {
+    answer = true
+    expect((await search()).outcome).toBe('ok')
+    expect(urls[0]).toContain('mode=chrome')
+    expect(urls[0]).toContain('who=local')
+  })
 })
 
 // Trina's own AI: one yes of the person for every profile, kept on the server (docs/decisions/20261215-history-one-ask-all-profiles.md)
@@ -142,7 +150,11 @@ describe('history search: one yes for all profiles (`all`)', () => {
     const r = await search({ team: 'link-1', all: 'ask' })
     expect(r).toMatchObject({ outcome: 'ok', allowedAll: true })
     expect(urls[0]).toContain('mode=all')
+    expect(urls[0]).not.toContain('sites=')
     expect(store.has('historyTeamYes')).toBe(false)
+    // the one question for sites and history (12-17): the window says sites too only when the server asks for it
+    expect(await search({ team: 'link-1', all: 'ask', sites: true })).toMatchObject({ outcome: 'ok', allowedAll: true })
+    expect(urls[1]).toContain('mode=all&sites=1')
     // an old per-link yes does not stand in for the person's yes
     store.set('historyTeamYes', 'link-1')
     store.set('historyTeamYesMigrated', true)

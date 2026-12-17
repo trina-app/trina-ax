@@ -194,8 +194,11 @@ export function unlink(db: Database, userId: string, linkId: string): boolean {
  * linked profile: a profile linked later (perhaps holding Chrome's permission from long ago) asks again instead of being
  * searched without a word (docs/decisions/20261215-history-one-ask-all-profiles.md). No `userId`: every person. */
 function forgetHistoryYesWithoutLinks(db: Database, userId?: string): void {
-  if (userId !== undefined) db.query('DELETE FROM user_chrome_history_yes WHERE user_id = ? AND NOT EXISTS (SELECT 1 FROM chrome_links WHERE user_id = ?)').run(userId, userId)
-  else db.query('DELETE FROM user_chrome_history_yes WHERE user_id NOT IN (SELECT user_id FROM chrome_links)').run()
+  // the one question's Always allow (user_chrome_everything, migration 493) goes the same way
+  for (const table of ['user_chrome_history_yes', 'user_chrome_everything']) {
+    if (userId !== undefined) db.query(`DELETE FROM ${table} WHERE user_id = ? AND NOT EXISTS (SELECT 1 FROM chrome_links WHERE user_id = ?)`).run(userId, userId)
+    else db.query(`DELETE FROM ${table} WHERE user_id NOT IN (SELECT user_id FROM chrome_links)`).run()
+  }
 }
 
 /** Told when links end outside a route (the runtime closes their live connections at once: chrome/links.ts). */

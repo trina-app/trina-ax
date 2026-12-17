@@ -11,7 +11,7 @@
 // No link token crosses the helper; the code is spent with a verifier that never leaves the extension.
 import { CHROME_NATIVE_HOST, ChromeNativeReply } from '../../shared/src/chrome-native'
 import { pkcePair } from './ids'
-import { profileEmail, redeem, teamOrigin } from './pairing'
+import { redeem, teamOrigin } from './pairing'
 import { AUTO_PAIR_KEY, loadLink } from './state'
 
 /** how long after an install the extension keeps asking the app to link it */
@@ -76,9 +76,8 @@ export async function autoPair(now = Date.now()): Promise<'linked' | null> {
     if (r?.type !== 'code') return null
     const origin = teamOrigin(r.origin)
     if (!origin) return null
-    // the account the app read from the browser's Local State, else the one Chrome lets the extension read
-    const email = r.email || (await profileEmail())
-    const got = await redeem(origin, r.code, verifier, r.label, email ? { email } : {})
+    // the account the app read from Local State (the extension never reads it itself)
+    const got = await redeem(origin, r.code, verifier, r.label, r.email ? { email: r.email } : {})
     // too many browsers linked: asking again would not change it (the popup's Connect says so)
     if (got === 'full') await disarm()
     if (got !== 'linked') return null

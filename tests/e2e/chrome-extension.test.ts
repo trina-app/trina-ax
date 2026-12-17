@@ -297,14 +297,15 @@ test('an address the person typed: a bank-like site still gets the site card, ev
   expect(done.data.message.content).toMatch(/Hello bank|mybank\.example:\d+\/bank answered from an office-network address/)
 })
 
-// docs/decisions/20261209-chrome-upload-cors.md: these profiles hold no host access to the team's address (their link
-// is written as app-led linking leaves it, and nothing asked Chrome for the optional host permission), so the
-// extension's fetch of a file_upload ticket is cross-origin. It failed on every try on a real team before the fix.
-test('file_upload into a profile with no host access to the team: the team file lands in the page\'s file field', async () => {
+// docs/decisions/20261209-chrome-upload-cors.md: the extension's fetch of a file_upload ticket goes without cookies and
+// works cross-origin (it failed on every try on a real team before that fix). Since 0.18.0 the extension holds host
+// access to every https site and localhost from install (docs/decisions/20261217-chrome-ext-one-prompt.md), so the
+// profile here has it too; the fetch is the same either way.
+test('file_upload into a linked profile: the team file lands in the page\'s file field', async () => {
   const p = profiles[0]!
   const sw = p.ctx.serviceWorkers()[0]!
   const granted = await sw.evaluate(async (o) => (globalThis as unknown as { chrome: { permissions: { contains(x: unknown): Promise<boolean> } } }).chrome.permissions.contains({ origins: [`${o}/*`] }), h.url)
-  expect(granted).toBe(false)
+  expect(granted).toBe(true)
   const compose = `http://${SITE}:${site.port}/compose`
   const chat = (await h.api('alice').call(API.createChat, { body: {} })).id
   const content = lines(

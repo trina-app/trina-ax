@@ -11,10 +11,12 @@ import type { RealtimeConn } from '../services'
 import type { AppContext } from '../context'
 import { getTeamSettings } from '../admin/settings'
 import { CHROME_WINDOW_PREFIX, isChromeWindow, type WindowTransport } from '../realtime/call-relay'
-import { linkByToken, touchLink, updateLink } from './store'
+import { linkByToken, linkOf, touchLink, updateLink } from './store'
 import { audit } from '../admin/audit'
 import { teamHosts } from './team-hosts'
 import { endPanelSessions } from './panel'
+import { linkAllowsAll } from './all-sites'
+import { everythingOn } from './history-yes'
 
 export const PING_INTERVAL_MS = 20_000
 /** last_seen_at is written at most this often per link */
@@ -24,7 +26,7 @@ export const chromeWindowOf = (linkId: string) => `${CHROME_WINDOW_PREFIX}${link
 
 /** `features`: what the extension said it can do beyond the browser tools (its auth frame) */
 /** `locale`: the language this socket was last told (hello, then a `locale` frame when users.locale changes) */
-interface LinkSocket { conn: RealtimeConn; userId: string; linkId: string; windowId: string; openedAt: number; touchedAt: number; closed: boolean; features: Set<string>; locale?: string }
+interface LinkSocket { conn: RealtimeConn; userId: string; linkId: string; windowId: string; openedAt: number; touchedAt: number; closed: boolean; features: Set<string>; locale?: string; everything?: boolean }
 
 /** a history search waiting for its answer: only from the socket it went to */
 interface PendingHistory { socket: LinkSocket; resolve(r: ChromeHistoryResult | null): void; asking?: () => void }
@@ -133,6 +135,27 @@ export class ChromeLinks implements WindowTransport {
     this.send(s, { type: 'locale', locale: l.data })
   }
 
+  /** The person's one Always allow holds for this profile (every site here as Trina's AI has it, and the history yes):
+   * the helper program's AI apps on this computer use it too (docs/decisions/20261217-chrome-ext-one-prompt.md). Per
+   * link, never wider than the profile's own choice: a profile limited to its list (only_listed) is never "every site"
+   * (linkAllowsAll: also the team's switches and the profile's or the person's all-sites row) (review of #1530) */
+  private everythingOf(userId: string, linkId: string): boolean {
+    try {
+      const l = linkOf(this.ctx.db, userId, linkId)
+      // the one question's own record only (user_chrome_everything): the older answers named Trina's AI alone
+      return !!l && linkAllowsAll(this.ctx.db, l) && everythingOn(this.ctx.db, userId)
+    } catch { return false }
+  }
+
+  /** Sent when it changed (checked at every ping: a turn-off in Settings reaches the profile within a ping) */
+  private tellConsent(s: LinkSocket) {
+    if (!s.features.has('consent')) return
+    const now = this.everythingOf(s.userId, s.linkId)
+    if (now === s.everything) return
+    s.everything = now
+    this.send(s, { type: 'consent', everything: now })
+  }
+
   /** The person renamed this profile in Settings: its popup shows the new name. */
   tellLabel(linkId: string, label: string) {
     const s = this.byLink.get(linkId)
@@ -149,6 +172,12 @@ export class ChromeLinks implements WindowTransport {
   historyReady(linkId: string): boolean {
     const s = this.byLink.get(linkId)
     return !!s && !s.closed && s.features.has('history')
+  }
+
+  /** This profile's window that asks can also ask for every site in all profiles (`sites` on a search; extension 0.18.0) */
+  historySites(linkId: string): boolean {
+    const s = this.byLink.get(linkId)
+    return !!s && !s.closed && s.features.has('history-sites')
   }
 
   /**
@@ -240,6 +269,7 @@ export class ChromeLinks implements WindowTransport {
           ...(locale.success ? { locale: locale.data } : {}),
           runStops: true,
           historyOff: link.history_off === 1,
+          ...(s.features.has('consent') ? { everything: (s.everything = this.everythingOf(link.user_id, link.id)) } : {}),
         })
         for (const l of this.windowListeners) try { l(s.userId, s.windowId, 'open') } catch (e) { this.ctx.log.error('chrome window listener failed', { err: e }) }
         return
@@ -251,6 +281,7 @@ export class ChromeLinks implements WindowTransport {
           if (!this.stillLinked(me)) return
           this.send(me, { type: 'pong', t: parsed.t })
           this.tellLocale(me)
+          this.tellConsent(me)
           if (now() - me.touchedAt > TOUCH_EVERY_MS) {
             me.touchedAt = now()
             try { touchLink(this.ctx.db, me.linkId, null, now()) } catch (e) { this.ctx.log.warn('chrome link touch failed', { err: e }) }

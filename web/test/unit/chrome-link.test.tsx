@@ -744,6 +744,24 @@ describe('the site card for Chrome', () => {
       removeDom()
     }
   })
+  test('one question for everything (12-17): three buttons, Always allow answers `everything`, a note says what it covers', async () => {
+    const html = card(site({ allSites: true, allProfiles: true, everything: true, profile: 'Work' }))
+    const buttons = html.match(/<button[^>]*>/g) ?? []
+    expect(buttons.length).toBe(3)
+    expect(buttons[1]).toContain('site-card-everything')
+    for (const gone of ['site-card-always', 'site-card-all"', 'site-card-all-profiles']) expect(html).not.toContain(gone)
+    expect(html).toContain('data-testid="site-card-everything-note"')
+    installDom()
+    const answers: unknown[] = []
+    const m = await mount(<AskCard req={{ request: site({ allSites: true, allProfiles: true, everything: true }) }} onAnswer={async (_id, body) => void answers.push(body)} />)
+    try {
+      await m.click('site-card-everything')
+      expect(answers).toEqual([{ kind: 'browser_site', decision: 'everything' }])
+    } finally {
+      await m.unmount()
+      removeDom()
+    }
+  })
   test('the answers are the same as the office card\'s', async () => {
     installDom()
     const answers: unknown[] = []
