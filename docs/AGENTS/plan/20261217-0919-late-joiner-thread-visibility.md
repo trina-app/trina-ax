@@ -1,0 +1,61 @@
+# A thread that goes on after someone joins a group chat is theirs to see
+
+- Date (UTC): 2026-12-17 09:19
+- Branch: `fix/late-joiner-thread-visibility`
+- Status: in progress
+- Where: server/src/rooms (+ the AI's room tools, Team AX MCP, search, inbox). Why: a person added to a group chat
+  is @mentioned in a thread that started before they joined and sees nothing, gets no notice (see
+  docs/REPOSITORY-RULES.md)
+- Version impact: patch — a fix to who sees what in rooms; one additive column, no API change
+
+## Goal
+
+On our team server a person was added to a group chat while a thread was going (thread start before their join,
+replies after). People then replied and @mentioned them three times: they saw nothing and got no notice, while the
+sender saw the mention highlighted. The owner (2026-12-17): the conversation happened after they joined, so they should
+see it.
+
+## Scope
+
+In: one rule, used by every place that decides who sees a room message. In a room where a member sees from their join
+on (a group chat, a 1:1, a team room's later member until their history is worked out), a thread with any message after
+their join is theirs as a whole: its start and all its replies. A thread with nothing after their join, and timeline
+messages from before it, stay hidden. Rooms that show the whole history are unchanged. Mentions, notices, Activity,
+push, following, the paste-link card, search, unread counts, thread lists, links, previews, the AI's room tools and
+Team AX MCP all go through the rule. A mention of someone who still cannot see the message is dropped at the send.
+
+Out: no change to team rooms' hidden old answers (rooms/history.ts), guests' rules, removed members or hidden rooms.
+
+## Steps
+
+1. Migration: `room_messages.thread_last_seq` (the thread's newest seq, on the root and every reply; NULL for a
+   message with no thread), backfilled from the replies there are. Additive (reader 1): an older build ignores it.
+2. store.ts: `seenSeq` reads `thread_last_seq ?? seq`; `SEE_SQL` / `LIST_SQL` / `SEE_MEMBER_SQL` the same. One helper
+   writes the new seq on the thread's rows when a reply is added (people's sends and apps' posts), inside the send's
+   transaction; the in-memory root is updated so follow / notices of that send see it.
+3. Every other place that compares `thread_root_seq` (or a reply's seq) with where a member sees from: inbox, reader,
+   AI room tools, link previews: switch to the one rule.
+4. validMentions: drop a mention of a member who cannot see the message being sent (a reply in a thread of an old
+   answer hidden from them).
+5. Decision file naming the group-chat history decision it changes; changes/<topic>.md.
+
+## Decisions
+
+docs/decisions/20261217-late-joiner-thread-visibility.md. Changes docs/DECISIONS.md "그룹 대화와 방 이름" (someone
+added sees from their join on), "대화방 v1" ("A later member sees from their join on") and "스레드와 반응"
+("A thread follows its root").
+
+## Risks
+
+Migration number (713 on dev now). Hot paths: the rule stays one column comparison per row, no per-message query; the
+cost is one UPDATE of the thread's rows per reply (index on thread_root_id). Over-sharing: only members; the rule only
+ever widens to whole threads that have a message after the join.
+
+## Tests
+
+`bun run typecheck`, `bun run check:prepush`, rooms unit tests on Bun 1.3.12; new tests for the reported case
+(notice, push, follow, link card, search, thread list, unread), a guest, a removed member, a quiet old thread.
+
+## Result
+
+(at the end)
