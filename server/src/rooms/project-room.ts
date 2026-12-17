@@ -116,7 +116,9 @@ export function settleLinkedInTx(db: Database, roomId: string, rules: RuleSet, p
     audit(db, { actor: null, action: 'project.room', target: l.project_id, detail: { room: roomAuditRef({ id: roomId, kind: room?.kind ?? 'group' }), via: 'unlinked' } })
     return { roomId, state: 'unlinked' }
   }
-  // each member keeps their start (nobody suddenly sees messages from before they joined); later members see from now on
+  // each member keeps their start (nobody suddenly sees messages from before they joined); later members see from now on.
+  // A thread a reply had opened to someone who joined the group chat later stays theirs: a project's room opens no more
+  // (store.ts threadsOpenIn), so its threads keep what they had, and a later member's floor is the room's last seq now
   db.query('UPDATE room_members SET history_from_seq = visible_from_seq, history_recheck = 0 WHERE room_id = ?').run(roomId)
   db.query("UPDATE room_project_links SET mode = 'room', history_floor_seq = ? WHERE room_id = ?").run(room.last_seq, roomId)
   if (room.name !== p.name) db.query('UPDATE rooms SET name = ? WHERE id = ?').run(p.name, roomId)
