@@ -7,7 +7,7 @@ import type { BrowserCall } from '@mycel/shared/api'
 import { startHarness, type Harness } from '../lib/b-harness'
 import { remoteOAuthOf, type RemoteOAuth } from '../../server/src/connectors/remote-mcp/oauth'
 import { remoteToolsOf } from '../../server/src/connectors/remote-mcp/tools'
-import { BROWSER_WAIT, MCP_RUN_IDLE, remoteBrowserOf, runIdOf, RUNS_PER_CONNECTION, SESSIONS_PER_GRANT } from '../../server/src/connectors/remote-mcp/browser'
+import { BROWSER_WAIT, MCP_CALL_BUDGET, MCP_RUN_IDLE, remoteBrowserOf, runIdOf, RUNS_PER_CONNECTION, SESSIONS_PER_GRANT } from '../../server/src/connectors/remote-mcp/browser'
 import { scopeKey } from '../../server/src/connectors/remote-mcp/scope'
 import { BrowserAsks, cleanClientName, ASKS_HOUR_MAX, ASKS_OPEN_MAX } from '../../server/src/chrome/asks'
 import { plainBrowserAddress } from '../../server/src/tools/url-gate'
@@ -531,7 +531,7 @@ describe('asks', () => {
       expect(open).toMatchObject({ linkId: w.linkId, host: 'tab.example' })
       // the app's next call waits; no second tab; still undecided: it names the tab again, no link
       const again = await call(c.token, 'navigate', { url: 'https://tab.example/', profile: 'Tabbed' })
-      expect(textOf(again)).toContain('waiting in a tab of that browser profile')
+      expect(textOf(again)).toContain('was opened in a tab of that browser profile')
       // a tab the person closed (or one that never showed) still leaves a way to decide: the link, in the second answer
       expect(/browser-ask\/([0-9a-f]{32})/.exec(textOf(again))![1]).toBe(asks[0]!.id)
       expect(e.frames.filter((f) => f.type === 'ask.open').length).toBe(1)
@@ -547,14 +547,26 @@ describe('asks', () => {
       expect(eo.frames.some((f) => f.type === 'ask.open')).toBe(false)
       // (its open question goes with the connection: the next tests count open asks)
       remoteBrowserOf(h.ctx).asks.dropGrant(c.grantId)
-      // an app that shows the page itself (URL elicitation): no tab as well
+      // an app that says it shows the page itself (URL elicitation; Codex says so and shows nothing): the tab opens too,
+      // and its wait stays inside the call's budget (Codex's 60 s tool timeout), then the "not decided yet" answer with
+      // the link (QA walk of 0.18.2)
       const before = e.frames.filter((f) => f.type === 'ask.open').length
       const shown: string[] = []
-      const el = await tools().browser(c.token, 'navigate', { url: 'https://tab2.example/', profile: 'Tabbed' }, undefined, 'sess-el', (url: string) => { shown.push(url); return { complete() {} } })
-      expect(el.isError).toBe(true)
-      expect(shown.length).toBe(1)
-      await Bun.sleep(100)
-      expect(e.frames.filter((f) => f.type === 'ask.open').length).toBe(before)
+      const saved = { elicit: BROWSER_WAIT.elicitMs, budget: MCP_CALL_BUDGET.ms }
+      BROWSER_WAIT.elicitMs = 3 * 60_000
+      MCP_CALL_BUDGET.ms = 800
+      try {
+        const t0 = Date.now()
+        const el = await tools().browser(c.token, 'navigate', { url: 'https://tab2.example/', profile: 'Tabbed' }, undefined, 'sess-el', (url: string) => { shown.push(url); return { complete() {} } })
+        expect(Date.now() - t0).toBeLessThan(3000)
+        expect(el.isError).toBe(true)
+        expect(shown.length).toBe(1)
+        expect(textOf(el)).toContain('the user has not decided yet')
+        expect(textOf(el)).toContain('was opened in a tab of that browser profile')
+        expect(textOf(el)).toMatch(/\/browser-ask\/[0-9a-f]{32}/)
+      } finally { BROWSER_WAIT.elicitMs = saved.elicit; MCP_CALL_BUDGET.ms = saved.budget }
+      for (let i = 0; i < 100 && e.frames.filter((f) => f.type === 'ask.open').length === before; i++) await Bun.sleep(20)
+      expect(e.frames.filter((f) => f.type === 'ask.open').length).toBe(before + 1)
       remoteBrowserOf(h.ctx).asks.dropGrant(c.grantId)
     } finally { BROWSER_WAIT.againMs = beforeAgain; stop(); stopO(); e.ws.close(); eo.ws.close() }
   })

@@ -2,10 +2,10 @@
 
 - Date (UTC): 2026-12-18 09:21
 - Branch: `fix/ask-tab-focus-codex`
-- Status: in progress
+- Status: done
 - Where: `chrome-extension/src/link.ts`, `server/src/connectors/remote-mcp/browser.ts`. Why: the ask tab (#1535) lives
   in the extension and the MCP browser tools (see docs/REPOSITORY-RULES.md)
-- Version impact: patch for the server; the extension stays 0.18.2 (not released yet), its fingerprint re-recorded
+- Version impact: patch for the server; extension 0.18.3 (`chrome:bump patch`; 0.18.2 was never released)
 
 ## Goal
 
@@ -33,7 +33,7 @@ Out: anything else of the ask flow.
 
 1. `chrome-extension/src/link.ts`: `active: focus`.
 2. `server/src/connectors/remote-mcp/browser.ts`: open the tab for every client; `elicitMs` capped by `left()`; wording.
-3. `bun chrome-extension/inputs.ts` fingerprint into `shipped.json` (0.18.2 kept).
+3. `bun run chrome:bump patch` → 0.18.3 (0.18.2 was never released; its protocol file goes).
 4. Tests: `chrome-ext-link.test.ts` (inactive tab when focus not due), `remote-mcp-browser.test.ts` (elicitation client
    gets the tab, and its call ends within the budget with the link).
 5. `docs/decisions/20261218-mcp-ask-tab.md`, `changes/ask-tab-focus-codex.md`.
@@ -54,4 +54,5 @@ decision.
 
 ## Result
 
-Filled in at the end.
+Built as planned, with one change: the extension is 0.18.3 (`chrome:bump patch`), not 0.18.2 re-recorded, because
+`chrome:check` takes no change at a version already on dev; 0.18.2 was never released. No tag.
