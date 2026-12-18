@@ -220,9 +220,11 @@ describe('ask.open: an MCP app\'s site ask opens as a tab here (the owner, 2026-
     const s = await connected()
     await ask(s, id())
     await ask(s, id())
-    // the first test's ask took the focus moments ago: these only open their tabs
+    // the first test's ask took the focus moments ago: these only open their tabs, inactive (Chrome raises the window
+    // for an active tab: QA walk of 0.18.2)
     expect(opened.tabs.length).toBe(2)
     expect(opened.focused).toEqual([])
+    expect(opened.tabs.map((t) => t.active)).toEqual([false, false])
     expect(link.ASK_FOCUS_MS).toBe(60_000)
   })
 

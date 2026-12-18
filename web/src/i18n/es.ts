@@ -2317,6 +2317,7 @@ export const es: Record<MessageKey, string> = {
   "aiApps.browserHint": "Para que la aplicación use sus navegadores vinculados, marque «Usar mis perfiles del navegador» al iniciar sesión.",
   "aiApps.prompt.browser": "Cuando inicie sesión, dígame que marque «Usar mis perfiles del navegador» si quiero que trabaje en mi Chrome, Edge o Brave. Después usted conecta un perfil con connect_browser_profile; no necesito abrir la configuración.",
   "browserAsk.title": "{name} quiere abrir un sitio en su navegador",
+  "browserAsk.docTitle": "¿Permitir {host}?",
   "browserAsk.profile": "Perfil",
   "browserAsk.address": "Dirección",
   "browserAsk.addressNote": "Revise la dirección completa antes de permitirla: todo lo que contiene llega al sitio.",

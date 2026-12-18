@@ -83,14 +83,15 @@ export const RUNS_PER_CONNECTION = 6
 export const MCP_RUN_IDLE = { ms: 60_000, closeMs: 120_000 }
 /** a call asks about at most this many sites in a row */
 const SITE_ASKS = 3
-/** how long a call waits for the person: with URL elicitation (the app shows the link) and without. Without it the
+/** how long a call waits for the person: with URL elicitation (the app says it shows the link; always cut to what is
+ * left of MCP_CALL_BUDGET, as Codex declares it and has a 60 s tool timeout) and without. Without it the
  * person needs the link from the app's answer to act, so the call answers at once (0) with the link; the ask stays open
  * (ASK_MS) and what they decide counts for the app's next call (a once for the connection, an Always for the profile).
  * `againMs`: the app's next call that meets the same open ask (it gave the person the link and called again at once, as
  * the answer tells it) waits this long for the decision and goes on by itself, so the person does not come back to say
  * "go on" (the 2026-12-18 report); under Codex's 60 s tool timeout with the call's own time after it. */
 export const BROWSER_WAIT = { elicitMs: 3 * 60_000, noticeMs: 0, againMs: 40_000 }
-/** What one browser call of an app without URL elicitation may spend waiting before its tool runs, all waits together
+/** What one browser call of any app may spend waiting before its tool runs, all waits together
  * (a reconnecting profile, waking a closed one, the person's decision on a site ask, the relay's own reconnect wait):
  * under Codex's 60 s tool timeout with the tool's own time after it. */
 export const MCP_CALL_BUDGET = { ms: 50_000 }
@@ -469,7 +470,7 @@ export class RemoteBrowser {
     const { oauth, grant, name } = o
     const db = this.ctx.db, userId = grant.user_id
     const fresh = oauth.authenticate(o.token)
-    // every wait of this call comes out of one budget (an elicitation client's 3-minute ask aside)
+    // every wait of this call comes out of one budget (an elicitation client's ask too)
     const budgetEnd = this.now() + MCP_CALL_BUDGET.ms
     const left = () => Math.max(0, budgetEnd - this.now())
     // waking: the desktop app's open answer (up to openMs) comes first, then the wait for the extension
@@ -556,24 +557,30 @@ export class RemoteBrowser {
         try { this.ctx.services.realtime.publish(userId, { type: 'notice', data: { level: 'info', code: 'browser_ask', message: client, link: `/browser-ask/${made.id}` } }) } catch { /* the link in the answer still works */ }
         // ...and the page opens as a tab in the profile the app uses, where the person is (the owner, 2026-12-18;
         // docs/decisions/20261218-mcp-ask-tab.md); once per ask. Not possible (offline, an older extension): the link.
-        // Not for an app that shows the page itself (URL elicitation): one prompt, not two.
-        if (!o.elicit && rt.chrome.openAsk(userId, profile.linkId, made.id)) {
+        // Also for an app that says it shows the page (URL elicitation): Codex says so and shows nothing (QA walk of
+        // 0.18.2); a second place to decide is far better than none.
+        if (rt.chrome.openAsk(userId, profile.linkId, made.id)) {
           this.tabbed.add(made.id)
           while (this.tabbed.size > SESSIONS_MAX) this.tabbed.delete(this.tabbed.values().next().value!)
         }
       }
       const inTab = this.tabbed.has(made.id)
-      const wait = o.elicit ? BROWSER_WAIT.elicitMs : again ? Math.min(BROWSER_WAIT.againMs, left()) : BROWSER_WAIT.noticeMs
+      // (an elicitation wait stays inside the call's budget too: Codex's tool timeout is 60 s)
+      const wait = o.elicit ? Math.min(BROWSER_WAIT.elicitMs, left()) : again ? Math.min(BROWSER_WAIT.againMs, left()) : BROWSER_WAIT.noticeMs
       const decided = wait > 0 ? this.asks.wait(made.id, wait, o.signal) : Promise.resolve(null)
       let shown: { complete(): void } | null = null
-      try { shown = o.elicit?.(link, `${client} wants to open ${what.slice(0, 200)} in your browser profile "${profile.label}". Decide in ${APP}.`) ?? null } catch { shown = null }
+      // (no time left in the call's budget: no prompt that would only be cut off at once)
+      if (wait > 0) try { shown = o.elicit?.(link, `${client} wants to open ${what.slice(0, 200)} in your browser profile "${profile.label}". Decide in ${APP}.`) ?? null } catch { shown = null }
       const d = await decided
-      try { shown?.complete() } catch { /* the stream ended */ }
+      // the app's prompt closes only once the page decided: undecided, the person may still use it (the next call waits)
+      if (d !== null) try { shown?.complete() } catch { /* the stream ended */ }
       if (d === 'no') return refusedText(what, profile.label)
       const goOn = `Then call this tool again right away, in this same turn, without waiting for their reply: that call waits up to ${Math.round(BROWSER_WAIT.againMs / 1000)} seconds for their decision and goes on by itself once they decide.`
       if (d === null) {
-        if (again || o.elicit) return inTab
-          ? `site_needed: the user has not decided yet whether ${what} may be opened in their browser profile "${profile.label}". Tell them the question is waiting in a tab of that browser profile; if they closed it or do not see it, they can decide here: ${link} . Call this tool again when they reply.`
+        // the first call (an elicitation app's too: Codex shows nothing) tells the AI to call again at once, so the next
+        // call waits and goes on by itself; only a call that already waited hears "call again when they reply"
+        if (again) return inTab
+          ? `site_needed: the user has not decided yet whether ${what} may be opened in their browser profile "${profile.label}". Tell them the question was opened in a tab of that browser profile; if they closed it or do not see it, they can decide here: ${link} . Call this tool again when they reply.`
           : `site_needed: the user has not decided yet whether ${what} may be opened in their browser profile "${profile.label}". Tell them it is waiting for them in ${APP} (the link again: ${link} ) and call this tool again when they reply.`
         return inTab
           ? `site_needed: ${what} is not allowed yet in the user's browser profile "${profile.label}". A tab asking the user to allow it opened in that browser profile: tell them to decide there (do not paste a link). ${goOn}`

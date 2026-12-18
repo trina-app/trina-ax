@@ -11,8 +11,10 @@ const USER = '0193c0de-0000-7000-8000-0000000000a1'
 const CHAT = '0193c0de-0000-7000-8000-0000000000c1'
 const TURN = '0193c0de-0000-7000-8000-0000000000e1'
 
-function setup(relayAnswer: Partial<BrowserResult> = {}, o: { paneVersion?: number; shared?: boolean; notice?: string | null } = {}) {
-  const db = openDb(':memory:')
+/** `db`: one already open (a fresh in-memory database runs every migration, about half a second each on CI; a test that
+ * needs several setups shares one so it stays well inside bun's 5 s test timeout) */
+function setup(relayAnswer: Partial<BrowserResult> = {}, o: { paneVersion?: number; shared?: boolean; notice?: string | null; db?: ReturnType<typeof openDb> } = {}) {
+  const db = o.db ?? openDb(':memory:')
   const calls: unknown[] = []
   const relay = {
     paneVersion: () => o.paneVersion ?? 2,
@@ -62,10 +64,13 @@ describe('one row per AI terminal action', () => {
     expect(JSON.stringify(r)).not.toContain('SECRET-OUTPUT')
   })
   test('each result the desktop says is kept: declined, timeout, guard, refused, interrupted', async () => {
+    // one database for the seven (seven fresh ones took over 5 s on a slow CI runner: merge queue of #1536, 2026-12-18)
+    const shared = openDb(':memory:')
     for (const outcome of ['declined', 'timeout', 'guard', 'refused', 'interrupted', 'closed', 'cancelled'] as const) {
-      const { db, exec } = setup({ ok: outcome === 'interrupted' || outcome === 'closed', terminal: { outcome } })
+      shared.query('DELETE FROM audit_log').run()
+      const { db, exec } = setup({ ok: outcome === 'interrupted' || outcome === 'closed', terminal: { outcome } }, { db: shared })
       await terminalTool(exec as never, outcome === 'refused' || outcome === 'interrupted' || outcome === 'closed' ? 'terminal_stop' : 'terminal_run').call({ command: 'ls', tab: 't2' }, exec.files as never)
-      expect(rows(db)[0].detail.result).toBe(outcome)
+      expect(rows(db).map((r) => r.detail.result)).toEqual([outcome])
     }
   })
   test('an older app that says no outcome: error', async () => {

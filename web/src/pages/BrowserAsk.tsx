@@ -7,6 +7,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { API, REMOTE_MCP, type BrowserAskView } from '@mycel/shared/api'
+import { PRODUCT } from '@mycel/shared'
 import { api, ApiError, errorText } from '../lib/api'
 import { formatDate } from '../lib/format'
 import { useLocale, useT } from '../i18n'
@@ -39,6 +40,14 @@ export default function BrowserAsk() {
     finally { if (generation === life.current) { writing.current = false; setBusy(null) } }
   }
   const ask = state.kind === 'open' ? state.ask : null
+  // the tab's own title (the ask tab may open inactive beside others: the owner's QA walk, 2026-12-18): the site it asks
+  // about, in the page's language; back to the app's name when the page goes
+  const titleHost = ask ? ask.site ?? ask.host : null
+  useEffect(() => {
+    if (!titleHost) return
+    document.title = `${t('browserAsk.docTitle', { host: titleHost })} · ${PRODUCT.displayName}`
+    return () => { document.title = PRODUCT.displayName }
+  }, [titleHost, t])
   const decide = (decision: Decision) => ask && void act(decision, () => api.call(API.browserAskDecide, { params: { id }, body: { decision } }), { kind: 'done', name: ask.client.name, ...(decision === 'no' ? { no: { host: ask.site ?? ask.host, profile: ask.profile } } : {}) })
   // it cannot be taken back (the app signs in again), so it asks first; the page says it was done, no toast
   const disconnect = async () => {

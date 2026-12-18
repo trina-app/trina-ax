@@ -2345,6 +2345,7 @@ export const ko = {
   "aiApps.browserHint": "연결한 브라우저를 앱이 쓰게 하려면 로그인할 때 \"내 브라우저 프로필 쓰기\"를 체크하세요.",
   "aiApps.prompt.browser": "로그인할 때, 내 Chrome, Edge, Brave에서 일하게 하려면 \"내 브라우저 프로필 쓰기\"를 체크하라고 알려 주세요. 프로필 연결은 나중에 connect_browser_profile로 직접 해 주세요. 제가 설정을 열 필요는 없어요.",
   "browserAsk.title": "{name}에서 내 브라우저로 사이트를 열려고 해요",
+  "browserAsk.docTitle": "{host} 허용할까요?",
   "browserAsk.profile": "프로필",
   "browserAsk.address": "주소",
   "browserAsk.addressNote": "허용하기 전에 주소 전체를 확인해 주세요. 주소에 들어 있는 내용은 모두 그 사이트로 전달돼요.",

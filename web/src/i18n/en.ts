@@ -2346,6 +2346,7 @@ export const en: Record<MessageKey, string> = {
   "aiApps.browserHint": "To let the app use your linked browsers, tick \"Use my browser profiles\" when you sign in.",
   "aiApps.prompt.browser": "When I sign in, tell me to tick \"Use my browser profiles\" if I want you to work in my Chrome, Edge or Brave. Later you connect a profile yourself with connect_browser_profile; I don't need to open Settings.",
   "browserAsk.title": "{name} wants to open a site in your browser",
+  "browserAsk.docTitle": "Allow {host}?",
   "browserAsk.profile": "Profile",
   "browserAsk.address": "Address",
   "browserAsk.addressNote": "Check the whole address before you allow it: everything in it goes to the site.",
