@@ -54,9 +54,9 @@ import { tr } from './i18n'
 import { templatePicker } from '../artifacts/catalogue'
 import { usableTemplate } from '../artifacts/team-templates'
 import { withPickerBrand } from '../artifacts/project-brand'
-import { askShownAnswer, cardAnswerLine } from './ask-record'
-import { formBlank, formQuestions, formShown, formText } from './ask-form'
-import { CARD_LATER_TOOLS, questionsWaitInCall } from './open-questions'
+import { askStepAnswer } from './ask-record'
+import { formBlank, formQuestions, formText } from './ask-form'
+import { CARD_LATER_TOOLS, questionsWaitInCall, type AskRequest } from './open-questions'
 import { optionWords, threadOptionWords } from './share-words'
 import { threadLook } from './thread-look'
 import { alwaysHere, autoAllow, autoHere, teamAllowsAlways, withAlways, withPictureAlways } from './always-allow'
@@ -1954,10 +1954,10 @@ function bTools(exec: TurnExec): Tool[] {
         // the AI gets the real answer as this call's result. A card that asks several: one text with each question and its
         // answer, written here from the answers per question (chat/ask-form.ts)
         const form = formQuestions(request)
-        const shown = (form ? formShown(form, answer, L) : askShownAnswer(answer, request.kind === 'ask_user' ? request.options ?? [] : [], L)).slice(0, 4000)
-        // in view under the step, folded or not: each question with what was chosen (QA 12-04 NEW-A-1)
-        const inView = form ? shown : request.kind === 'ask_user' ? cardAnswerLine(request, answer, L) : null
-        exec.patchToolStep('ask_user', () => ({ detail: shown, ...(inView ? { answer: inView.slice(0, 4000) } : {}) }))
+        // in view where it was asked, as a settled card: each question with what was chosen (QA 12-04 NEW-A-1; the same
+        // when the answer comes after the call's wait: chat/open-questions.ts settleAskStep)
+        const shown = askStepAnswer(request as AskRequest, answer, L)
+        exec.patchToolStep('ask_user', () => ({ detail: shown.detail, ...(shown.answer ? { answer: shown.answer } : {}) }))
         if (form) answer = formText(form, answer, formBlank(L))
         return { ...text(JSON.stringify({ answer })), summary: 'ask_user -> answered' }
       },

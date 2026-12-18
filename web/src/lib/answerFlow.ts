@@ -58,6 +58,23 @@ export type FlowItem =
   | { kind: 'text'; key: string; text: string; streaming: boolean }
   /** the answer's artifact cards */
   | { kind: 'cards'; key: string }
+  /** a question the AI asked on a card and the person answered (askSettled): the question and the answer, settled,
+   * where it was asked, as Claude Code keeps an answered question in its transcript */
+  | { kind: 'ask'; key: string; step: Step }
+
+/** An answered question of the AI (an ask_user step with its answer, server chat/ask-record.ts askStepAnswer): shown as
+ * its own settled card, not as a row of the folded step list. A question still waiting, skipped, or one whose answer
+ * this person may not see (another person's in a shared chat: the server leaves `answer` out) stays a step. */
+export const askSettled = (s: Step): boolean => s.kind === 'ask_user' && s.tool === 'ask_user' && !!s.answer?.trim() && !s.waiting && !s.parentId
+
+/** The settled card's lines: each "question → answer" line of Step.answer as its two parts (the answer after the last
+ * arrow); a line with no arrow (words typed in the message box with the card) is an answer alone. */
+export function askLines(answer: string): { question: string | null; answer: string }[] {
+  return answer.split('\n').filter((l) => l.trim()).map((l) => {
+    const at = l.lastIndexOf(' → ')
+    return at < 0 ? { question: null, answer: l.trim() } : { question: l.slice(0, at).trim(), answer: l.slice(at + 3).trim() }
+  })
+}
 
 /** The answer as one flow in the order of the work. Steps without Step.textAt (from before the field) all come before
  * the text, as before; a step whose point cannot be cut safely goes before the block it fell in. */
@@ -84,6 +101,11 @@ export function answerFlow(content: string, all: readonly Step[], streaming: boo
     text(Math.max(last, stepCut(content, s.textAt ?? 0) ?? last))
     if (s.interim && s.detail?.trim()) {
       out.push({ kind: 'note', key: `n${s.id}`, text: s.detail })
+      group = null
+      continue
+    }
+    if (askSettled(s)) {
+      out.push({ kind: 'ask', key: `a${s.id}`, step: s })
       group = null
       continue
     }

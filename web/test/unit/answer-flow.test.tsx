@@ -6,14 +6,16 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { MemoryRouter } from 'react-router-dom'
 import type { Step } from '@mycel/shared/api'
 import { AssistantMessage } from '../../src/components/chat/Messages'
-import { answerFlow, type FlowItem } from '../../src/lib/answerFlow'
+import { answerFlow, askLines, type FlowItem } from '../../src/lib/answerFlow'
 import { msg, step } from './fixtures'
 import { CHAT } from './fixtures'
 import { installDom, mount, removeDom } from './dom-host'
 
 const tool = (id: string, textAt?: number, o: Partial<Step> = {}) => step({ id, kind: 'tool', tool: 'grep', label: `search ${id}`, status: 'ok', ...(textAt !== undefined ? { textAt } : {}), ...o })
 const note = (id: string, text: string, textAt = 0) => step({ id, kind: 'thinking', label: 'Thinking', status: 'ok', detail: text, interim: true, textAt })
-const shape = (items: FlowItem[]) => items.filter((i) => i.kind !== 'cards').map((i) => (i.kind === 'steps' ? `steps:${i.steps.map((s) => s.id).join(',')}` : i.kind === 'note' ? `note:${i.text}` : `text:${i.text.trim()}`))
+const shape = (items: FlowItem[]) => items.filter((i) => i.kind !== 'cards').map((i) => (i.kind === 'steps' ? `steps:${i.steps.map((s) => s.id).join(',')}` : i.kind === 'note' ? `note:${i.text}` : i.kind === 'ask' ? `ask:${i.step.id}` : `text:${i.text.trim()}`))
+/** the AI's question on a card (an ask_user step); `answer`: what the person chose (server chat/ask-record.ts) */
+const asked = (id: string, textAt: number, o: Partial<Step> = {}) => step({ id, kind: 'ask_user', tool: 'ask_user', label: 'Question: Send these 4 replies?', status: 'ok', textAt, ...o })
 
 beforeAll(() => { installDom() })
 afterAll(() => removeDom())
@@ -70,6 +72,39 @@ async function render(content: string, steps: Step[]) {
   await page.unmount()
   return html
 }
+
+describe('an answered question (owner report 2026-12-18: the card and the answer were gone from the chat)', () => {
+  const DRAFTS = 'To: kim@example.com\nThanks, see you Monday.'
+  test('flow: the answered question is its own item where it was asked, out of the folded steps', () => {
+    const content = `${DRAFTS}\n\nSent all 4.`
+    const steps = [tool('s1', 0), asked('q1', DRAFTS.length + 2, { answer: 'Send these 4 replies? → Send all' }), tool('s2', DRAFTS.length + 2)]
+    expect(shape(answerFlow(content, steps, false))).toEqual(['steps:s1', `text:${DRAFTS}`, 'ask:q1', 'steps:s2', 'text:Sent all 4.'])
+  })
+  test('flow: a question still waiting, skipped, or whose answer this person may not see stays a step', () => {
+    for (const o of [{ waiting: true as const, detail: 'Waiting for your answer on the card' }, { detail: 'Not answered' }, {}]) {
+      expect(shape(answerFlow('Done.', [asked('q1', 0, o)], false))).toEqual(['steps:q1', 'text:Done.'])
+    }
+  })
+  test('askLines: each question with its answer; a line with no arrow is an answer alone', () => {
+    expect(askLines('Which day? → Friday\nHow many? → (Skipped the question)\n(Answered the AI\'s question)')).toEqual([
+      { question: 'Which day?', answer: 'Friday' }, { question: 'How many?', answer: '(Skipped the question)' }, { question: null, answer: "(Answered the AI's question)" },
+    ])
+    // an arrow in the question itself: the answer is after the last one
+    expect(askLines('A → B or C? → C')).toEqual([{ question: 'A → B or C?', answer: 'C' }])
+  })
+  test('the answer shows the question and the choice as a settled card, nothing to press', async () => {
+    const html = await render(`${DRAFTS}\n\nSent all 4.`, [asked('q1', DRAFTS.length + 2, { answer: 'Send these 4 replies? → Send all' })])
+    const at = (s: string) => html.indexOf(s)
+    expect(at('data-testid="ask-settled"')).toBeGreaterThan(at('see you Monday'))
+    expect(at('data-testid="ask-settled"')).toBeLessThan(at('Sent all 4.'))
+    const card = html.slice(at('data-testid="ask-settled"'), at('Sent all 4.'))
+    expect(card).toContain('Send these 4 replies?')
+    expect(card).toContain('Send all')
+    expect(card).not.toContain('<button')
+    // not again as a row of a step list
+    expect(html).not.toContain('data-testid="steps"')
+  })
+})
 
 describe('the answer', () => {
   test('a Korean interim piece shows between the steps, above the answer, not folded', async () => {

@@ -40,6 +40,7 @@ import { recordSent, webEcho } from '../tools/connection-urls'
 import { normUrl, rememberUrls } from '../tools/url-gate'
 import { FILE_SUMMARY_LIST_MAX } from '@mycel/shared/api'
 import type { ApiErrorBody, Attachment, ConfirmDetail as ConfirmDetailT, Effort, EngineId, FileChange, FileChangeSummary, Locale, MessageStatus, OpenTurnRequest, Step, TurnRequest, TurnStopReason } from '@mycel/shared/api'
+import { Locale as Locales } from '@mycel/shared/api'
 import { writeEngineModelUsage } from './turn-models'
 import { buildClaudeLaunch, CLAUDE_EFFORT, claudeToolSearch, SUBSCRIPTION_DEFAULT_MODEL, type ClaudeConf } from '../engine/claude'
 import { buildCodexLaunch, CODEX_VERSION, prepareCodexTurn, type CodexConf } from '../engine/codex'
@@ -102,7 +103,7 @@ import { tellHeldJobs } from '../devenv/jobs'
 import { noteChatAnswer } from '../notifications/chat-answers'
 import { noteSharedAnswer, type Ring } from './message-notices'
 import { cardWhat, earlierCardsBlock, keepEarlierCards, takeEarlierCards, type CardClose, type EarlierCard } from './earlier-cards'
-import { CARD_LATER_ARGS_MAX, takeAnsweredCalls, answeredNote, closedQuestionNote, closedCardNote, movedOnNote, othersCardNote, othersSince, CHANGED_MARK, declined, questionsWaitInCall, sameCard, saveQuestion, hasOpenQuestion, waitingCardsNote, waitingTwin, type AskedIn, type PriorAnswer, type WaitingCall } from './open-questions'
+import { CARD_LATER_ARGS_MAX, takeAnsweredCalls, answeredNote, closedQuestionNote, closedCardNote, movedOnNote, othersCardNote, othersSince, CHANGED_MARK, declined, questionsWaitInCall, sameCard, saveQuestion, hasOpenQuestion, waitingCardsNote, waitingTwin, type AskedIn, type ClosedQuestion, type PriorAnswer, type WaitingCall } from './open-questions'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type { TurnToolSet } from '../turns'
 import { isLookUpTool, scheduleRunOutcome } from './schedule-outcome'
@@ -179,7 +180,7 @@ import { dummyAuthJson } from '../credentials/codex-home'
 import { afterUsage } from '../admin/budget-watch'
 import type { QueueTiming } from './fair-queue'
 import { nothingToHide, RedactingText, redactorFor, type Redactor } from '../integrations/connections/redact'
-import { askRecordOutput, cardAnswerLine } from './ask-record'
+import { askRecordOutput, askStepAnswer, cardAnswerLine } from './ask-record'
 import { givenSecrets, ownRecentMessages, redactorWithTyped, secretsGiven, typedValues } from './typed-secrets'
 import { pastedSecretValues } from './connect-paste'
 import { DraftPages, draftScopeOf, draftSystemPrompt, inWebScope, type DraftTurn } from '../onboarding/draft'
@@ -547,6 +548,44 @@ export function settleWaitingStep(rt: ChatRuntime, userId: string, messageId: st
     rt.hub.publish(userId, { type: 'message.step', data: { chatId: row.chat_id, messageId, step } })
     stepToOthers(rt, row.chat_id, messageId, userId, st)
   } catch (e) { rt.log.warn('settling a waiting step failed', { err: e, messageId }) }
+}
+
+/** A question saved before it kept its step (no `askStep`): the answer's one waiting ask_user step, or the waiting one
+ * whose label is this question's (in any app language); two or more that could be it: none, never a guess (another
+ * question's step would show this answer). */
+function askStepFallback(steps: StoredStep[], card: NonNullable<ClosedQuestion['ask']>['card']): StoredStep | undefined {
+  const waiting = steps.filter((x) => x.tool === 'ask_user' && x.waiting && !x.parentId)
+  if (waiting.length === 1) return waiting[0]
+  const input = { question: card.question, ...(card.questions ? { questions: card.questions } : {}) }
+  const labels = new Set(Locales.options.map((l) => stepLabel('ask_user', input, l, BROWSER_TOOL_NAMES)))
+  const named = waiting.filter((x) => labels.has(x.label))
+  return named.length === 1 ? named[0] : undefined
+}
+
+/** The AI's question that waited after its call (chat/open-questions.ts) closed: its step under the asking answer
+ * stops waiting and holds what the person chose, as an answer inside the call leaves it (chat/ask-record.ts
+ * askStepAnswer: the web draws it as the settled card where the question was asked); a question nobody answered (the
+ * person wrote a new message instead, or a skip) says it was not answered. The step by the id the question kept
+ * (saveQuestion `askStep`), else the newest waiting ask_user step of that answer. */
+export function settleAskStep(rt: ChatRuntime, userId: string, ask: NonNullable<ClosedQuestion['ask']>, L: Locale): void {
+  try {
+    const row = rt.db.query('SELECT chat_id, steps FROM messages WHERE id = ?').get(ask.messageId) as { chat_id: string; steps: string | null } | null
+    if (!row?.steps) return
+    const steps = JSON.parse(row.steps) as StoredStep[]
+    const st = ask.stepId ? steps.find((x) => x.id === ask.stepId && x.tool === 'ask_user') : askStepFallback(steps, ask.card)
+    if (!st || st.answer) return
+    delete st.waiting
+    if (ask.answer === null || ask.answer === undefined) st.detail = tr('notAnswered', L)
+    else {
+      const shown = askStepAnswer(ask.card, ask.answer, L)
+      st.detail = shown.detail
+      if (shown.answer) st.answer = shown.answer
+    }
+    rt.db.query('UPDATE messages SET steps = ? WHERE id = ?').run(JSON.stringify(steps), ask.messageId)
+    const step: Step = st.sv ? { ...publicStep(st), label: st.sv.label } : { ...st }
+    rt.hub.publish(userId, { type: 'message.step', data: { chatId: row.chat_id, messageId: ask.messageId, step } })
+    stepToOthers(rt, row.chat_id, ask.messageId, userId, st)
+  } catch (e) { rt.log.warn('settling a question step failed', { err: e, messageId: ask.messageId }) }
 }
 
 /** A settled step of a shared chat's finished answer for everyone else with an open window who sees that answer, as
@@ -6813,7 +6852,9 @@ export class TurnExec {
     const { expiresAt: _no, ...open } = request
     let kept = false
     const later = () => {
-      saveQuestion(this.rt.db, { request: open, chatId: this.spec.chatId, messageId: this.spec.assistantId, turnId: this.id, userId: this.spec.userId })
+      // (the call's step: settled with the answer, or as not answered, when the question closes: settleAskStep)
+      const askStep = this.requests.get(open.requestId)?.stepId ?? this.runningStepId('ask_user')
+      saveQuestion(this.rt.db, { request: open, chatId: this.spec.chatId, messageId: this.spec.assistantId, turnId: this.id, userId: this.spec.userId, askStep })
       this.questionsLeft++
       kept = true
       if (this.lastCard?.id === open.requestId) this.lastCard.waiting = true
