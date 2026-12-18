@@ -14,23 +14,23 @@
     }
   },
   "codex": {
-    "version": "0.175.0",
+    "version": "0.179.0",
     "linux-amd64": {
-      "url": "https://github.com/openai/codex/releases/download/rust-v0.175.0/codex-x86_64-unknown-linux-musl.tar.gz",
-      "sha256": "9ed2110b4f0a2792faa7ee5a6bec2c56c14204470affbdef0f03c4c184299c42",
+      "url": "https://github.com/openai/codex/releases/download/rust-v0.179.0/codex-x86_64-unknown-linux-musl.tar.gz",
+      "sha256": "8b465d21c85547983e2b4c789f5c05075b746fcff7cd67455b65481c78c93e74",
       "member": "codex-x86_64-unknown-linux-musl",
-      "size": 117338284,
-      "memberSha256": "fa832e9d70ff4dd36ae29ac1fa3bfa58f37d4a54e5c0ebfa7b05829bdadf28b0",
-      "memberSize": 293550904
+      "size": 125716598,
+      "memberSha256": "edfc602904a8b44824d8741ee1c38574ba880734157e17181de72aa56deac316",
+      "memberSize": 313966136
     },
     "linux-arm64": {
-      "url": "https://github.com/openai/codex/releases/download/rust-v0.175.0/codex-aarch64-unknown-linux-musl.tar.gz",
-      "sha256": "c0a23098ae235cb4336e04fe86a19dc0ffc81bcbcc07f7c1cc5e39dc88e11bad",
+      "url": "https://github.com/openai/codex/releases/download/rust-v0.179.0/codex-aarch64-unknown-linux-musl.tar.gz",
+      "sha256": "822d7addc8c196cb61a6e34a6f5f95bbd8a60932c348784e70d6535582097a04",
       "member": "codex-aarch64-unknown-linux-musl",
-      "size": 119105757,
-      "memberSha256": "923388e6efdfe5aad451cbbbbbdb6942e4cb56d760f440a7c412ace24e77a752",
-      "memberSize": 289943712
+      "size": 127298425,
+      "memberSha256": "ee3d5dc0b4aa3dd3ad758d580b91dac0e88a464d24e49c4e506d965969bbf6ac",
+      "memberSize": 309405088
     },
-    "modelCatalog": "engines/codex-0.175.0.model_catalog.json"
+    "modelCatalog": "engines/codex-0.179.0.model_catalog.json"
   }
 }
