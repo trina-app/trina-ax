@@ -44,6 +44,23 @@ export function socketUrl(origin: string): string | null {
   return null
 }
 
+/** The team's ask page for one of the person's own AI apps (`ask.open`): built from this link's own origin and the
+ * ask's id, never from an address the frame carries. null: not an https team (or a developer's localhost), or a bad id. */
+export function askPageUrl(origin: string, id: string): string | null {
+  if (!/^[0-9a-f]{32}$/.test(id) || !socketUrl(origin)) return null
+  try { return `${new URL(origin).origin}/browser-ask/${id}` } catch { return null }
+}
+
+/** Open it as the active tab of this profile's last focused normal window (a new window when there is none), and bring
+ * that window to the front: the person decides there, and the app's next call goes on by itself. */
+async function openAskTab(url: string): Promise<void> {
+  let win: chrome.windows.Window | null = null
+  try { win = await chrome.windows.getLastFocused({ windowTypes: ['normal'] }) } catch { win = null }
+  if (win?.id === undefined || win.id < 0) { await chrome.windows.create({ url, focused: true, type: 'normal' }); return }
+  await chrome.tabs.create({ windowId: win.id, url, active: true })
+  await chrome.windows.update(win.id, { focused: true }).catch(() => {})
+}
+
 export function send(frame: ChromeClientFrame): void {
   if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(frame))
 }
@@ -71,9 +88,10 @@ async function open(): Promise<void> {
   const sock = new WebSocket(url, [CHROME_WS_PROTOCOL])
   ws = sock
   sock.onopen = () => {
-    // features: this version answers history.search, its window can ask for every site too (`sites`), and it takes the
-    // person's one Always allow for the AI apps here (`consent`); an older server ignores the field
-    sock.send(JSON.stringify({ type: 'auth', token: link.token, version: chrome.runtime.getManifest().version, features: ['history', 'history-sites', 'consent'] } satisfies ChromeClientFrame))
+    // features: this version answers history.search, its window can ask for every site too (`sites`), it takes the
+    // person's one Always allow for the AI apps here (`consent`), and it opens an MCP app's site ask as a tab
+    // (`ask-tab`); an older server ignores the field
+    sock.send(JSON.stringify({ type: 'auth', token: link.token, version: chrome.runtime.getManifest().version, features: ['history', 'history-sites', 'consent', 'ask-tab'] } satisfies ChromeClientFrame))
   }
   sock.onmessage = (ev) => {
     // a socket that is no longer the current one (replaced, closed by Disconnect) speaks for nothing
@@ -131,6 +149,11 @@ async function open(): Promise<void> {
       case 'consent':
         void setTeamEverything(frame.everything)
         break
+      case 'ask.open': {
+        const url = live.link ? askPageUrl(live.link.origin, frame.id) : null
+        if (url) void openAskTab(url).catch(() => {})
+        break
+      }
       case 'pong':
         break
       case 'locale':

@@ -13,14 +13,18 @@ const store = (m: Map<string, unknown>) => ({
   remove: async (k: string | string[]) => { for (const x of Array.isArray(k) ? k : [k]) m.delete(x) },
 })
 const ev = () => ({ addListener: () => {} })
+/** tabs and windows the extension opened (ask.open) */
+const opened: { tabs: { windowId?: number; url?: string; active?: boolean }[]; windows: { url?: string }[]; focused: number[]; lastFocused: { id?: number } | null } = { tabs: [], windows: [], focused: [], lastFocused: { id: 7 } }
 // set in beforeAll and put back in afterAll: other files in the same process (their own chrome, their runs.ts state) run
 // before or after this one in any order
 const realChrome = (globalThis as unknown as { chrome?: unknown }).chrome
 const fakeChrome = {
   storage: { local: store(local), session: store(new Map()) },
   permissions: { contains: async () => false, remove: async () => true, onAdded: ev(), onRemoved: ev() },
-  tabs: { query: async () => [], get: async () => ({}), remove: async () => {}, onUpdated: ev(), onRemoved: ev(), onActivated: ev(), onCreated: ev() },
-  windows: { get: async () => null, getAll: async () => [], remove: async () => {}, onRemoved: ev() },
+  tabs: { query: async () => [], get: async () => ({}), remove: async () => {}, create: async (p: { windowId?: number; url?: string; active?: boolean }) => { opened.tabs.push(p); return {} }, onUpdated: ev(), onRemoved: ev(), onActivated: ev(), onCreated: ev() },
+  windows: { get: async () => null, getAll: async () => [], remove: async () => {}, onRemoved: ev(),
+    getLastFocused: async () => { if (!opened.lastFocused) throw new Error('no window'); return opened.lastFocused },
+    create: async (o: { url?: string }) => { opened.windows.push(o); return {} }, update: async (id: number) => { opened.focused.push(id); return {} } },
   tabGroups: { query: async () => [], onRemoved: ev() },
   debugger: { getTargets: async () => [], detach: async () => {}, onEvent: ev(), onDetach: ev() },
   runtime: { id: 'ext', getURL: (p: string) => `chrome-extension://ext/${p}`, getManifest: () => ({ version: '0.13.0' }), onMessage: ev(), onConnect: ev() },
@@ -171,3 +175,37 @@ describe('review: team everything only while connected', () => {
     expect(await rules.teamEverything()).toBe(false)
   })
 })
+
+describe('ask.open: an MCP app\'s site ask opens as a tab here (the owner, 2026-12-18)', () => {
+  const ID = 'ab'.repeat(16)
+  const frame = (f: unknown) => JSON.stringify(f)
+  beforeEach(() => { opened.tabs = []; opened.windows = []; opened.focused = []; opened.lastFocused = { id: 7 } })
+
+  test('the extension says it can (ask-tab), and the page is built from the link\'s own origin, never the frame\'s', async () => {
+    await link.connect()
+    const s = FakeSocket.all.at(-1)!
+    s.open()
+    expect((s.sent[0] as { features?: string[] }).features).toContain('ask-tab')
+    s.hello()
+    s.onmessage?.({ data: frame({ type: 'ask.open', id: ID, url: 'https://evil.example/' }) })
+    await tick(20)
+    expect(opened.tabs).toEqual([{ windowId: 7, url: `http://localhost:9/browser-ask/${ID}`, active: true }])
+    expect(opened.focused).toEqual([7])
+    // a bad id: the frame does not parse, nothing opens
+    s.onmessage?.({ data: frame({ type: 'ask.open', id: '../../x' }) })
+    await tick(20)
+    expect(opened.tabs.length).toBe(1)
+    // no normal window: a new one
+    opened.lastFocused = null
+    s.onmessage?.({ data: frame({ type: 'ask.open', id: ID }) })
+    await tick(20)
+    expect(opened.windows).toEqual([{ url: `http://localhost:9/browser-ask/${ID}`, focused: true, type: 'normal' }])
+  })
+
+  test('askPageUrl: https teams and a developer\'s localhost only, 32 hex ids only', () => {
+    expect(link.askPageUrl('https://team.example/', ID)).toBe(`https://team.example/browser-ask/${ID}`)
+    expect(link.askPageUrl('http://team.example', ID)).toBeNull()
+    expect(link.askPageUrl('https://team.example', 'x'.repeat(32))).toBeNull()
+  })
+})
+

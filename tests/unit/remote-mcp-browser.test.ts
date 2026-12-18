@@ -507,6 +507,47 @@ describe('asks', () => {
     } finally { BROWSER_WAIT.againMs = beforeAgain; rt.publish = publish; stop(); e.ws.close() }
   })
 
+  test('the ask opens as a tab in the profile the app uses (ask-tab), once per ask; no link in the text then; an older extension keeps the link (the owner, 2026-12-18)', async () => {
+    wipe('alice')
+    const w = await link('alice', 'Tabbed')
+    const e = await ext(w.token, ['ask-tab'])
+    const stop = serve(e, (c) => ((c.sites ?? []).includes('tab.example') ? {} : { ok: false, needSite: { host: 'tab.example' } }))
+    const beforeAgain = BROWSER_WAIT.againMs
+    BROWSER_WAIT.againMs = 300
+    const o = await link('alice', 'Older')
+    const eo = await ext(o.token)
+    const stopO = serve(eo, (c) => ((c.sites ?? []).includes('tab.example') ? {} : { ok: false, needSite: { host: 'tab.example' } }))
+    try {
+      const c = connect('alice', true)
+      const first = await call(c.token, 'navigate', { url: 'https://tab.example/', profile: 'Tabbed' })
+      expect(first.isError).toBe(true)
+      expect(textOf(first)).toContain('A tab asking the user to allow it opened in that browser profile')
+      expect(textOf(first)).not.toContain('/browser-ask/')
+      for (let i = 0; i < 100 && !e.frames.some((f) => f.type === 'ask.open'); i++) await Bun.sleep(20)
+      const asks = e.frames.filter((f) => f.type === 'ask.open') as { type: 'ask.open'; id: string }[]
+      expect(asks.length).toBe(1)
+      const open = (remoteBrowserOf(h.ctx).asks as unknown as { asks: Map<string, { linkId: string; host: string }> }).asks.get(asks[0]!.id)
+      expect(open).toMatchObject({ linkId: w.linkId, host: 'tab.example' })
+      // the app's next call waits; no second tab; still undecided: it names the tab again, no link
+      const again = await call(c.token, 'navigate', { url: 'https://tab.example/', profile: 'Tabbed' })
+      expect(textOf(again)).toContain('waiting in a tab of that browser profile')
+      expect(textOf(again)).not.toContain('/browser-ask/')
+      expect(e.frames.filter((f) => f.type === 'ask.open').length).toBe(1)
+      // the person allows in that tab: the call goes on
+      const pending = call(c.token, 'navigate', { url: 'https://tab.example/', profile: 'Tabbed' })
+      await Bun.sleep(50)
+      BROWSER_WAIT.againMs = 5000
+      remoteBrowserOf(h.ctx).asks.decide(asks[0]!.id, 'alice', 'once', () => {})
+      expect((await pending).isError).toBeFalsy()
+      // an extension that cannot open it: the link, as before
+      const older = await call(c.token, 'navigate', { url: 'https://tab.example/', profile: 'Older' }, 'sess-older')
+      expect(textOf(older)).toMatch(/Give the user this link .*\/browser-ask\/[0-9a-f]{32}/)
+      expect(eo.frames.some((f) => f.type === 'ask.open')).toBe(false)
+      // (its open question goes with the connection: the next tests count open asks)
+      remoteBrowserOf(h.ctx).asks.dropGrant(c.grantId)
+    } finally { BROWSER_WAIT.againMs = beforeAgain; stop(); stopO(); e.ws.close(); eo.ws.close() }
+  })
+
   test('without URL elicitation, the app\'s call right after the link waits for the decision and goes on by itself (2026-12-18: no "go on" from the person)', async () => {
     wipe('alice')
     const w = await link('alice', 'Again')

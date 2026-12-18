@@ -222,6 +222,10 @@ export const ChromeServerFrame = z.discriminatedUnion('type', [
   /** the person's language changed while linked (their own choice, or the team default they follow): the popup and the
    * side panel speak it from now on (QA TC-9608). An older extension ignores it. */
   z.object({ type: z.literal('locale'), locale: Locale }),
+  /** one of the person's own AI apps (over <app> MCP) needs their OK for a site in this profile: open the team's ask page
+   * for it as a tab here (`<the link's own origin>/browser-ask/<id>`; the extension builds the address, never takes one).
+   * Only to an extension that said `features: ['ask-tab']`. */
+  z.object({ type: z.literal('ask.open'), id: z.string().regex(/^[0-9a-f]{32}$/) }),
 ])
 export type ChromeServerFrame = z.infer<typeof ChromeServerFrame>
 /** extension -> server */
