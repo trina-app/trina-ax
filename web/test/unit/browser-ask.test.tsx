@@ -5,6 +5,7 @@
 import { afterAll, beforeAll, beforeEach, expect, setDefaultTimeout, test } from 'bun:test'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import type { BrowserAskView } from '@mycel/shared/api'
+import { PRODUCT } from '@mycel/shared'
 import BrowserAsk from '../../src/pages/BrowserAsk'
 import { DialogHost } from '../../src/components/ui'
 import { translate, useLocaleStore } from '../../src/i18n'
@@ -55,6 +56,17 @@ test('a new site: who asks, the profile, the full address, the app line and the 
     expect(m.get('browser-ask-once').textContent).toBe(en('browserAsk.once'))
     expect(m.get('browser-ask-no').textContent).toBe(en('browserAsk.no'))
   } finally { await m.unmount() }
+})
+
+test('the tab has its own title, in the page\'s language (an inactive ask tab is told apart), and gives it back when the page goes', async () => {
+  useLocaleStore.setState({ locale: 'ko' })
+  const m = await mount(page())
+  try {
+    await m.until(() => m.find('browser-ask-title'), 'the card')
+    expect(document.title).toBe(`${translate('ko', 'browserAsk.docTitle', { host: 'example.com' })} · ${PRODUCT.displayName}`)
+    expect(document.title.startsWith('example.com 허용할까요?')).toBe(true)
+  } finally { await m.unmount() }
+  expect(document.title).toBe(PRODUCT.displayName)
 })
 
 test('a not-plain address: the whole address, never cut, and the note; no Always when it is not offered', async () => {

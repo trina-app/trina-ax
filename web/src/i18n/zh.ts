@@ -2316,6 +2316,7 @@ export const zh: Record<MessageKey, string> = {
   "aiApps.browserHint": "要让应用使用你连接的浏览器，请在登录时勾选“使用我的浏览器配置文件”。",
   "aiApps.prompt.browser": "登录时，请告诉我：如果想让你在我的 Chrome、Edge 或 Brave 中操作，就勾选“使用我的浏览器配置文件”。之后由你用 connect_browser_profile 连接配置文件，我不需要打开设置。",
   "browserAsk.title": "{name}想在你的浏览器中打开一个网站",
+  "browserAsk.docTitle": "允许 {host} 吗?",
   "browserAsk.profile": "配置文件",
   "browserAsk.address": "地址",
   "browserAsk.addressNote": "允许之前请查看完整地址：地址里的所有内容都会发送给该网站。",

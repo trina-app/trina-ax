@@ -2345,6 +2345,7 @@ export const id: Record<MessageKey, string> = {
   "aiApps.browserHint": "Agar aplikasi bisa memakai browser yang Anda hubungkan, centang \"Pakai profil browser saya\" saat masuk.",
   "aiApps.prompt.browser": "Saat saya masuk, beri tahu saya untuk mencentang \"Pakai profil browser saya\" jika saya ingin Anda bekerja di Chrome, Edge, atau Brave saya. Nanti Anda menghubungkan profil sendiri dengan connect_browser_profile; saya tidak perlu membuka Pengaturan.",
   "browserAsk.title": "{name} ingin membuka situs di browser Anda",
+  "browserAsk.docTitle": "Izinkan {host}?",
   "browserAsk.profile": "Profil",
   "browserAsk.address": "Alamat",
   "browserAsk.addressNote": "Periksa seluruh alamat sebelum mengizinkan: semua isinya dikirim ke situs itu.",

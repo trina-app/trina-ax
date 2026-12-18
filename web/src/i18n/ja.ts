@@ -2317,6 +2317,7 @@ export const ja: Record<MessageKey, string> = {
   "aiApps.browserHint": "つないだブラウザーをアプリに使わせるには、サインイン時に「自分のブラウザープロファイルを使う」にチェックを入れてください。",
   "aiApps.prompt.browser": "サインインのときに、私のChrome、Edge、Braveで作業させたいなら「自分のブラウザープロファイルを使う」にチェックを入れるよう伝えてください。プロファイルはあとであなたがconnect_browser_profileでつなげば、私が設定を開く必要はありません。",
   "browserAsk.title": "{name}があなたのブラウザーでサイトを開こうとしています",
+  "browserAsk.docTitle": "{host} を許可しますか?",
   "browserAsk.profile": "プロファイル",
   "browserAsk.address": "アドレス",
   "browserAsk.addressNote": "許可する前にアドレス全体を確認してください。アドレスに含まれる内容はすべてそのサイトに送られます。",

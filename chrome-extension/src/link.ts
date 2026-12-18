@@ -79,7 +79,9 @@ export async function openAskTab(id: string, url: string): Promise<void> {
   if (focus) askFocusedAt = Date.now()
   const win = await askWindow()
   if (win === null) { await chrome.windows.create({ url, focused: focus, type: 'normal' }); return }
-  const t = await chrome.tabs.create({ windowId: win, url, active: true })
+  // inactive when the focus is not due: Chrome raises the window for an active tab (QA walk of 0.18.2), so a later ask
+  // only shows in the tab strip
+  const t = await chrome.tabs.create({ windowId: win, url, active: focus })
   // a tab Chrome put into a tab group (opened beside grouped tabs) leaves it: it is the person's, not a task's
   if (t.id !== undefined && t.groupId !== undefined && t.groupId !== -1) await chrome.tabs.ungroup(t.id).catch(() => {})
   if (focus) await chrome.windows.update(win, { focused: true }).catch(() => {})
