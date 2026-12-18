@@ -331,10 +331,13 @@ function cardNode(c: PanelCard): HTMLElement {
     box.append(row)
     if (q.allowText || !opts.length || q.multiple) {
       const input = el('input', { type: 'text', placeholder: t('panelAnswerPlaceholder') })
+      input.dataset.key = `card-${c.requestId}`
       box.append(el('form', { cls: 'card-text', onsubmit: (e: Event) => {
         e.preventDefault()
         const v = input.value.trim()
-        void answer(c, { kind: 'ask_user', answer: q.multiple ? [...picked, ...(v ? [v] : [])] : v || null })
+        // nothing typed or picked: Answer does nothing (Skip is the way to skip; QA walk E2, 2026-12-18)
+        if (!v && !(q.multiple && picked.size)) { input.focus(); return }
+        void answer(c, { kind: 'ask_user', answer: q.multiple ? [...picked, ...(v ? [v] : [])] : v })
       } }, input, el('button', { type: 'submit', cls: 'btn primary', textContent: t('panelAnswer') })))
     }
     box.append(el('button', { type: 'button', cls: 'link', textContent: t('panelSkip'), onclick: () => void answer(c, { kind: 'ask_user', answer: null }) }))
@@ -605,12 +608,28 @@ function popupFrame(): HTMLElement {
   return el('iframe', { cls: 'popup', src: 'popup.html?in=panel', title: t('panelBrowser') })
 }
 
+/** Each card's node, made once and kept while the card is open: a live update of the chat redraws the messages, never
+ * the cards, so what the person typed into one (its text, the focus, a Korean or Japanese word being composed) and what
+ * they picked stay (QA walk E2, 2026-12-18: an answer typed while the AI streamed was sent empty, as a skip). */
+const cardNodes = new Map<string, HTMLElement>()
+function cardOf(c: PanelCard): HTMLElement {
+  let n = cardNodes.get(c.requestId)
+  if (!n) { n = cardNode(c); cardNodes.set(c.requestId, n) }
+  return n
+}
+
 function fillMessages(body: HTMLElement) {
-  body.replaceChildren()
-  if (engine.state().ready !== true) { body.append(notReadyNode()); return }
-  if (!messages.length) body.append(emptyNode())
-  for (const m of messages) body.append(messageNode(m))
-  for (const c of cards) body.append(cardNode(c))
+  if (engine.state().ready !== true) { body.replaceChildren(notReadyNode()); return }
+  const open = new Set(cards.map((c) => c.requestId))
+  for (const id of [...cardNodes.keys()]) if (!open.has(id)) cardNodes.delete(id)
+  const shown = cards.map(cardOf)
+  // everything but the open cards goes; the cards stay where they are (taking one out of the page would end its focus
+  // and an IME composition)
+  for (const n of [...body.childNodes]) if (!shown.includes(n as HTMLElement)) n.remove()
+  const first = shown.find((n) => n.parentNode === body) ?? null
+  if (!messages.length) body.insertBefore(emptyNode(), first)
+  for (const m of messages) body.insertBefore(messageNode(m), first)
+  for (const n of shown) if (n.parentNode !== body) body.append(n)
 }
 
 /** A live change of the open chat: only the messages and the Send/Stop button change (the box keeps its text, its
