@@ -138,7 +138,7 @@ describe('a turn from the panel (run.here)', () => {
 
   test('a local engine\'s key: only for its noted send, bound to the first run, ended with the answer, the panel or time', async () => {
     targets.resetPanelTargets()
-    tabs.set(4, { id: 4, windowId: 11, groupId: -1, active: true, index: 0, url: 'https://app.example/settings' })
+    tabs.set(4, { id: 4, windowId: 11, groupId: -1, active: true, index: 0 })
     targets.installPanelPorts()
     const listeners: { msg?: (m: unknown) => void; gone?: () => void } = {}
     onConnect!({ name: 'panel', sender: { id: 'ext', url: 'chrome-extension://ext/panel.html' }, onMessage: { addListener: (f: (m: unknown) => void) => { listeners.msg = f } }, onDisconnect: { addListener: (f: () => void) => { listeners.gone = f } } })
