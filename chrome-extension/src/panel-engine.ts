@@ -69,6 +69,8 @@ export interface PanelSend {
   /** call once the chat's id is known, before the message goes: the browser work of this answer then happens on the tab
    * the person is on (panel-targets.ts) */
   beforeSend?: (chatId: string) => Promise<void>
+  /** the Chrome window whose panel sends (a local engine notes its tab and gets its key there: panel-targets.ts) */
+  windowId?: number | null
 }
 
 export interface PanelEngine {

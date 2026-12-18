@@ -65,9 +65,14 @@ export const BrowserCall = z.object({
      * the person's own window, on the tab they are on (its tab group there), not in a background window. An older
      * extension ignores it */
     here: z.literal(true).optional(),
-    /** with `here`: the site of the page the person asked about there counts as allowed for the call (exactly that host,
+    /** with `here` (or `panelKey`): the site of the page the person asked about there counts as allowed for the call (exactly that host,
      * not its subdomains); not sent for a profile limited to its own sites. An older extension ignores it */
-    pageSite: z.literal(true).optional() }).optional(),
+    pageSite: z.literal(true).optional(),
+    /** an outside AI app's call from the side panel's local engine (docs/decisions/20261218-panel-local-tab.md): the key the
+     * extension made for that panel send. The extension gives the run the tab in front, as `here`, only while that
+     * window's panel is open and the key is live and bound to this run (else as before). `pageSite` goes with it as with
+     * `here`. Sent only to an extension that said `panel-key`; an older one ignores it */
+    panelKey: z.string().regex(/^[0-9a-f]{32}$/).optional() }).optional(),
   /** a terminal tool's call in a shared, project-shared or side chat (docs/decisions/20261201-terminal-shared-heavy-jobs.md):
    * the chat's title (secrets hidden, at most 120 characters), so the desktop's bar says the run is for that shared
    * chat. Absent in the person's own private chat. Sent only to an app of TERMINAL_BRIDGE_VERSION_SHARED or more (an

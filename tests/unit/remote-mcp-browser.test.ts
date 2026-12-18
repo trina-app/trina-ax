@@ -283,6 +283,50 @@ describe('search_browser_history: a no that lifts (Chrome QA A-62)', () => {
   })
 })
 
+describe('a side panel\'s local engine: its key (docs/decisions/20261218-panel-local-tab.md)', () => {
+  test('`panel` never reaches the tool; it goes as run.panelKey (with the page site) only to an extension that takes it', async () => {
+    wipe('alice')
+    const w = await link('alice', 'Keyed')
+    const e = await ext(w.token, ['panel-key'])
+    const stop = serve(e)
+    const o = await link('alice', 'Older')
+    const eo = await ext(o.token)
+    const stopO = serve(eo)
+    const key = 'e'.repeat(32)
+    try {
+      const c = connect('alice', true)
+      // the schema offers it to every app, described as only for a key it was given
+      const nav = tools().list(oauth.authenticate(c.token)).find((t) => t.name === 'navigate') as { inputSchema: { properties: Record<string, { description?: string }> } }
+      expect(nav.inputSchema.properties.panel?.description).toContain('Only when your instructions give you a panel key')
+      expect((await call(c.token, 'tabs_context', { profile: 'Keyed', panel: key })).isError).toBeFalsy()
+      const got = e.calls().at(-1)!
+      expect(got.args).not.toHaveProperty('panel')
+      expect(got.run).toEqual({ id: expect.any(String), title: expect.any(String), panelKey: key, pageSite: true })
+      // a profile limited to its own sites: the key, no page site
+      h.ctx.db.query('UPDATE chrome_links SET only_listed = 1 WHERE id = ?').run(w.linkId)
+      await call(c.token, 'tabs_context', { profile: 'Keyed', panel: key })
+      expect(e.calls().at(-1)!.run).toEqual({ id: expect.any(String), title: expect.any(String), panelKey: key })
+      h.ctx.db.query('UPDATE chrome_links SET only_listed = 0 WHERE id = ?').run(w.linkId)
+      // a malformed key, or none: an ordinary run
+      await call(c.token, 'tabs_context', { profile: 'Keyed', panel: 'x'.repeat(32) })
+      expect(e.calls().at(-1)!.run).toEqual({ id: expect.any(String), title: expect.any(String) })
+      // an older extension (no `panel-key`): no key, and the argument still never reaches it
+      expect((await call(c.token, 'tabs_context', { profile: 'Older', panel: key })).isError).toBeFalsy()
+      const old = eo.calls().at(-1)!
+      expect(old.args).not.toHaveProperty('panel')
+      expect(old.run).toEqual({ id: expect.any(String), title: expect.any(String) })
+      // `panel` inside a batch's steps is not a key and never reaches a step
+      await call(c.token, 'browser_batch', { profile: 'Keyed', actions: [{ name: 'tabs_context', input: { panel: key } }] })
+      const batch = e.calls().at(-1)!
+      expect(batch.tool).toBe('browser_batch')
+      expect(batch.run).toEqual({ id: expect.any(String), title: expect.any(String) })
+      expect((batch.args as { actions: { input: Record<string, unknown> }[] }).actions[0]!.input).toEqual({})
+      // the server says it takes keys (the extension makes none for a server that does not)
+      expect(e.frames.find((f) => f.type === 'hello')).toMatchObject({ panelKeys: true })
+    } finally { stop(); stopO(); e.ws.close(); eo.ws.close() }
+  })
+})
+
 describe('runs and Stop', () => {
   test('a run whose window closed (the person quit the browser) does not pause the app; a Stop does (Chrome QA A-74)', async () => {
     wipe('alice')

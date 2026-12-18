@@ -243,6 +243,13 @@ export class ChromeLinks implements WindowTransport {
     return !!s && !s.closed && s.features.has('history')
   }
 
+  /** This profile's extension takes a side panel's key with an outside AI app's call (`run.panelKey`, extension 0.19.0;
+   * docs/decisions/20261218-panel-local-tab.md) */
+  panelKeys(linkId: string): boolean {
+    const s = this.byLink.get(linkId)
+    return !!s && !s.closed && s.features.has('panel-key')
+  }
+
   /** This profile's window that asks can also ask for every site in all profiles (`sites` on a search; extension 0.18.0) */
   historySites(linkId: string): boolean {
     const s = this.byLink.get(linkId)
@@ -339,6 +346,7 @@ export class ChromeLinks implements WindowTransport {
           // the popup speaks the person's language (users.locale is the team default for people who follow it)
           ...(locale.success ? { locale: locale.data } : {}),
           runStops: true,
+          panelKeys: true,
           historyOff: link.history_off === 1,
           ...(s.features.has('consent') ? { everything: (s.everything = this.everythingOf(link.user_id, link.id)) } : {}),
         })
