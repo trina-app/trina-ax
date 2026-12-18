@@ -1360,7 +1360,10 @@ export class TurnExec {
         && !rt.hub.isMobileWindow(spec.userId, spec.windowId)))
     const links = chromeWanted ? linksOf(rt.db, spec.userId) : []
     this.onPhone = !chromeWanted && !this.restricted && !isGuestUser(rt.db, spec.userId) && phoneTurn(spec.clientKind, () => !!spec.windowId && rt.hub.isMobileWindow(spec.userId, spec.windowId!))
-    const online = links.length ? rt.chrome.onlineLinks(spec.userId) : []
+    // (a profile whose connection dropped a moment ago counts: it comes back by itself and a call waits for it,
+    // chrome/links.ts reconnecting)
+    const live = links.length ? rt.chrome.onlineLinks(spec.userId) : []
+    const online = [...live, ...links.filter((l) => !live.some((o) => o.linkId === l.id) && rt.chrome.reconnecting(l.id)).map((l) => ({ linkId: l.id, windowId: chromeWindowOf(l.id) }))]
     const up = new Set(online.map((o) => o.linkId))
     // a shared chat: a name that is an email address shows only its part before the @ (its members see the cards)
     // the device this message came from (realtime/hub.ts; display facts, docs/decisions/20261201-device-facts-phase0.md):

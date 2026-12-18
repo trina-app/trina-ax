@@ -21,12 +21,17 @@ import { everythingOn } from './history-yes'
 export const PING_INTERVAL_MS = 20_000
 /** last_seen_at is written at most this often per link */
 const TOUCH_EVERY_MS = 5 * 60_000
+/** A link whose socket closed `recentMs` ago or less (not by Disconnect or a revoke) is reconnecting: the extension comes
+ * back on its own (chrome-extension/src/link.ts: backoff up to 30 s, an alarm within a minute after Chrome put its worker
+ * to sleep), so it still counts as connected and a call waits for it up to `waitMs` (under Codex's 60 s tool timeout)
+ * instead of failing at once (the 2026-12-18 report: "the browser is disconnected again" mid-task). */
+export const RECONNECT = { recentMs: 2 * 60_000, waitMs: 30_000 }
 
 export const chromeWindowOf = (linkId: string) => `${CHROME_WINDOW_PREFIX}${linkId}`
 
 /** `features`: what the extension said it can do beyond the browser tools (its auth frame) */
 /** `locale`: the language this socket was last told (hello, then a `locale` frame when users.locale changes) */
-interface LinkSocket { conn: RealtimeConn; userId: string; linkId: string; windowId: string; openedAt: number; touchedAt: number; closed: boolean; features: Set<string>; locale?: string; everything?: boolean }
+interface LinkSocket { conn: RealtimeConn; userId: string; linkId: string; windowId: string; openedAt: number; touchedAt: number; closed: boolean; features: Set<string>; locale?: string; everything?: boolean; revoked?: boolean }
 
 /** a history search waiting for its answer: only from the socket it went to */
 interface PendingHistory { socket: LinkSocket; resolve(r: ChromeHistoryResult | null): void; asking?: () => void }
@@ -53,7 +58,12 @@ export class ChromeLinks implements WindowTransport {
   /** the person stopped a run in their browser: an MCP app's (remote-mcp/browser.ts) or a chat's (chat/runtime.ts) */
   onRunStopped(l: (userId: string, runId: string, closed: boolean) => void) { this.stopListeners.push(l) }
 
-  constructor(private ctx: AppContext, private unlinkHook: (userId: string, linkId: string) => void = () => {}) {}
+  /** link id -> when its socket went away (not revoked): it is reconnecting for RECONNECT.recentMs */
+  private droppedAt = new Map<string, number>()
+  /** links that did not come back within a wait: not reconnecting any more until they connect again */
+  private gaveUp = new Set<string>()
+
+  constructor(private ctx: AppContext, private unlinkHook: (userId: string, linkId: string) => void = () => {}, private clock: () => number = Date.now) {}
 
   // ---------------- the relay's side (WindowTransport) ----------------
   onWindow(l: (userId: string, windowId: string, state: 'open' | 'closed') => void) { this.windowListeners.push(l) }
@@ -103,6 +113,36 @@ export class ChromeLinks implements WindowTransport {
   online(linkId: string): boolean {
     const s = this.byLink.get(linkId)
     return !!s && !s.closed
+  }
+
+  /** Not online now, but its connection went away a moment ago and the extension
+   * is coming back by itself: connected for the AI and the person (docs/decisions/20261207-browser-two-states.md). A
+   * link that was disconnected or revoked, or that did not come back within a wait, is not. */
+  reconnecting(linkId: string): boolean {
+    if (this.online(linkId) || this.gaveUp.has(linkId)) return false
+    const t = this.clock()
+    const at = this.droppedAt.get(linkId)
+    if (at === undefined) return false
+    if (t - at <= RECONNECT.recentMs) return true
+    this.droppedAt.delete(linkId)
+    return false
+  }
+
+  /** Wait until the link is online, at most `ms` (or until `signal`). true: online. A link that did not come back is no
+   * longer reconnecting (the next call hears "not connected" at once, or its desktop app opens it). */
+  async waitOnline(linkId: string, ms: number, signal?: AbortSignal): Promise<boolean> {
+    const end = this.clock() + ms
+    while (!this.online(linkId)) {
+      if (signal?.aborted) return false
+      if (this.clock() >= end) {
+        if (this.gaveUp.size >= 4096) this.gaveUp.delete(this.gaveUp.values().next().value!)
+        this.gaveUp.add(linkId)
+        this.droppedAt.delete(linkId)
+        return false
+      }
+      await Bun.sleep(100)
+    }
+    return true
   }
 
   /** Close a link's connection now (Disconnect, a new link, the person's sessions ended): the extension forgets its token.
@@ -263,6 +303,7 @@ export class ChromeLinks implements WindowTransport {
         if (prev) this.close(prev, ChromeWsClose.replaced, 'replaced by a newer connection')
         s = { conn, userId: link.user_id, linkId: link.id, windowId: chromeWindowOf(link.id), openedAt: now(), touchedAt: now(), closed: false, features: new Set(parsed.features ?? []) }
         this.byLink.set(link.id, s)
+        this.droppedAt.delete(link.id); this.gaveUp.delete(link.id)
         try { touchLink(this.ctx.db, link.id, parsed.version ?? null, now()) } catch (e) { this.ctx.log.warn('chrome link touch failed', { err: e }) }
         const u = this.ctx.db.query('SELECT name, username, locale FROM users WHERE id = ?').get(link.user_id) as { name: string | null; username: string; locale: string | null } | null
         const locale = Locale.safeParse(u?.locale)
@@ -337,6 +378,8 @@ export class ChromeLinks implements WindowTransport {
   }
 
   private close(s: LinkSocket, code: number, reason: string) {
+    // a revoked link does not come back: it is not reconnecting (a replaced one is already back)
+    if (code === ChromeWsClose.revoked) s.revoked = true
     try { s.conn.close(code, reason) } catch {}
     this.gone(s)
   }
@@ -345,7 +388,15 @@ export class ChromeLinks implements WindowTransport {
     if (s.closed) return
     s.closed = true
     for (const p of [...this.history.values()]) if (p.socket === s) p.resolve(null)
-    if (this.byLink.get(s.linkId) === s) this.byLink.delete(s.linkId)
+    if (this.byLink.get(s.linkId) === s) {
+      this.byLink.delete(s.linkId)
+      if (s.revoked) this.droppedAt.delete(s.linkId)
+      else {
+        if (this.droppedAt.size >= 4096) this.droppedAt.delete(this.droppedAt.keys().next().value!)
+        this.droppedAt.set(s.linkId, this.clock())
+        this.gaveUp.delete(s.linkId)
+      }
+    }
     for (const l of this.windowListeners) try { l(s.userId, s.windowId, 'closed') } catch (e) { this.ctx.log.error('chrome window listener failed', { err: e }) }
   }
 

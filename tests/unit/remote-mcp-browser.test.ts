@@ -472,6 +472,9 @@ describe('asks', () => {
 
   test('B-46c: without URL elicitation the call answers at once with the link; a once given after it counts for the retry', async () => {
     expect(BROWSER_WAIT.noticeMs).toBe(0)
+    expect(BROWSER_WAIT.againMs).toBe(40_000)
+    const beforeAgain = BROWSER_WAIT.againMs
+    BROWSER_WAIT.againMs = 300
     wipe('alice')
     const w = await link('alice', 'Later')
     const e = await ext(w.token)
@@ -485,12 +488,15 @@ describe('asks', () => {
       const first = await call(c.token, 'navigate', { url: 'https://later.example/' })
       expect(Date.now() - t0).toBeLessThan(2000)
       expect(first.isError).toBe(true)
-      expect(textOf(first)).toMatch(/site_needed: .*Give the user this link .*https:\/\/team\.example\/browser-ask\/[0-9a-f]{32} \. When they say they approved it, call this tool again\./)
+      expect(textOf(first)).toMatch(/site_needed: .*Give the user this link .*https:\/\/team\.example\/browser-ask\/[0-9a-f]{32} \. Then call this tool again right away, in this same turn, without waiting for their reply: that call waits up to \d+ seconds for their decision and goes on by itself once they decide\./)
       const id = /browser-ask\/([0-9a-f]{32})/.exec(textOf(first))![1]!
       // the notice in the person's open windows: the app's name only (the web says the sentence) and the page
       expect(sent.find((x) => x.data.code === 'browser_ask')).toEqual({ user: 'alice', data: { level: 'info', code: 'browser_ask', message: 'Claude Code', link: `/browser-ask/${id}` } })
-      // a retry before the answer: the same open question, no second one
-      expect(/browser-ask\/([0-9a-f]{32})/.exec(textOf(await call(c.token, 'navigate', { url: 'https://later.example/' })))![1]).toBe(id)
+      // a retry before the answer: the same open question, no second one; it waited for the decision (againMs), and with
+      // none it says the user has not decided yet, with the same link
+      const again = await call(c.token, 'navigate', { url: 'https://later.example/' })
+      expect(textOf(again)).toContain('the user has not decided yet')
+      expect(/browser-ask\/([0-9a-f]{32})/.exec(textOf(again))![1]).toBe(id)
       // ...and no second notice for it (an app that retries does not ring the person's windows each time)
       expect(sent.filter((x) => x.data.code === 'browser_ask').length).toBe(1)
       // the person answers on the page after the call ended: the retry goes through, nothing kept for good
@@ -498,7 +504,30 @@ describe('asks', () => {
       expect(ok.status).toBe(204)
       expect((await call(c.token, 'navigate', { url: 'https://later.example/' })).isError).toBeFalsy()
       expect(h.ctx.db.query('SELECT COUNT(*) AS n FROM chrome_link_sites WHERE link_id = ?').get(w.linkId)).toEqual({ n: 0 })
-    } finally { rt.publish = publish; stop(); e.ws.close() }
+    } finally { BROWSER_WAIT.againMs = beforeAgain; rt.publish = publish; stop(); e.ws.close() }
+  })
+
+  test('without URL elicitation, the app\'s call right after the link waits for the decision and goes on by itself (2026-12-18: no "go on" from the person)', async () => {
+    wipe('alice')
+    const w = await link('alice', 'Again')
+    const e = await ext(w.token)
+    const stop = serve(e, (c) => ((c.sites ?? []).includes('billing.example') ? {} : { ok: false, needSite: { host: 'billing.example' } }))
+    try {
+      const c = connect('alice', true)
+      const first = await call(c.token, 'navigate', { url: 'https://billing.example/' })
+      expect(first.isError).toBe(true)
+      const id = /browser-ask\/([0-9a-f]{32})/.exec(textOf(first))![1]!
+      // the app gave the link and called again at once: that call waits
+      const t0 = Date.now()
+      const pending = call(c.token, 'navigate', { url: 'https://billing.example/' })
+      await Bun.sleep(200)
+      const ok = await h.req('alice', `/api/chrome/asks/${id}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ decision: 'once' }) })
+      expect(ok.status).toBe(204)
+      const r = await pending
+      expect(r.isError).toBeFalsy()
+      expect(textOf(r)).not.toContain('site_needed')
+      expect(Date.now() - t0).toBeLessThan(5000)
+    } finally { stop(); e.ws.close() }
   })
 
   test('B-55b: an address that is not plain, on a site the profile does not allow, asks with the full address, and a once covers only that address; on a site it allows it opens', async () => {

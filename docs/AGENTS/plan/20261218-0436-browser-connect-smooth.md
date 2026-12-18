@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-18 04:36
 - Branch: `fix/browser-connect-smooth`
-- Status: in progress
+- Status: done
 - Where: server (`server/src/chrome/`, `server/src/realtime/browser-relay.ts`, `server/src/chat/`,
   `server/src/connectors/remote-mcp/browser.ts`). Why: the profile's connection and the MCP site ask live in the core
   server (see docs/REPOSITORY-RULES.md)
@@ -28,13 +28,13 @@ profiles, none for this profile; the extension was 0.17.1); nothing changes for 
 ## Scope
 
 In:
-- `ChromeLinks` remembers when a link's socket closed (and, after a server restart, a link seen in the last minutes);
-  `reconnecting(linkId)` and `waitOnline(linkId, ms, signal)`.
+- `ChromeLinks` remembers when a link's socket closed (not by Disconnect or a revoke); `reconnecting(linkId)` and
+  `waitOnline(linkId, ms, signal)`.
 - The relay waits for a reconnecting linked profile before it fails a call with "not connected" (one place for Trina's
   own AI and the MCP apps; Claude Code and Codex alike).
 - Profile pick (chat and MCP), the turn's profile list and `list_browser_profiles` count a reconnecting profile as
   connected.
-- The MCP site/address/office ask: a second call that meets the same open ask waits up to 45 s for the decision (under
+- The MCP site/address/office ask: a second call that meets the same open ask waits up to 40 s for the decision (under
   Codex's 60 s tool timeout) even when the app has no URL elicitation; the answer and the connector guide tell the AI to
   give the link and call again at once.
 
@@ -45,7 +45,7 @@ Out:
 
 ## Steps
 
-1. `chrome/links.ts`: `droppedAt`, `reconnecting`, `waitOnline`; constants `RECONNECT_RECENT_MS`, `RECONNECT_WAIT_MS`.
+1. `chrome/links.ts`: `droppedAt`, `reconnecting`, `waitOnline`; `RECONNECT` (`recentMs` 2 min, `waitMs` 30 s).
 2. `realtime/browser-relay.ts`: wait in `call` for a reconnecting linked profile.
 3. `chat/turn.ts`, `chat/tools.ts`, `connectors/remote-mcp/browser.ts`: reconnecting counts as connected.
 4. `connectors/remote-mcp/browser.ts`: the repeat call waits for the open ask; new wording.
@@ -61,7 +61,7 @@ connected; a profile that is reconnecting is connected) and [20261128-mcp-browse
 ## Risks
 
 - A profile that really went away makes a call wait up to 30 s before the same "not connected" answer as before.
-- The repeat ask holds an MCP call up to 45 s; the per-session queue already allows one call at a time.
+- The repeat ask holds an MCP call up to 40 s; the per-session queue already allows one call at a time.
 - No migration, no new permission, no UI text.
 
 ## Tests
@@ -71,4 +71,7 @@ the chat browser tools.
 
 ## Result
 
-Filled in at the end.
+Built as planned, with two changes: a server restart does not count as a drop (a link seen just before a restart was
+counted as reconnecting even when it had never connected, which made a closed profile look connected for 2 minutes);
+the repeat ask waits 40 s, not 45 s, to leave the call's own time under Codex's 60 s. Tests:
+`tests/unit/browser-reconnect.test.ts` (new) and `tests/unit/remote-mcp-browser.test.ts` (repeat ask). PR: see the branch.
