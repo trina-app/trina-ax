@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-18 14:44
 - Branch: `fix/panel-card-answer`
-- Status: in progress
+- Status: done
 - Where: chrome-extension/src (panel.ts, panel-targets.ts). Why: both bugs are in the extension's side panel and its
   worker (see docs/REPOSITORY-RULES.md)
 - Version impact: patch (two fixes in the extension; nothing new); extension 0.19.1
@@ -60,4 +60,6 @@ The panel's rendering order (messages, then cards); the five languages (no new w
 
 ## Result
 
-(filled in at the end)
+Built as planned. The new panel test (tests/e2e/chrome-panel-look.test.ts) fails on dev ("QA Test" typed, "" left
+after the stream events; an empty Answer sent a skip) and passes here. Two older tests in that file fail on dev as well
+(the green-colour check, the picker's "Mac 데스크톱 앱" wording) and are untouched. Extension 0.19.1.

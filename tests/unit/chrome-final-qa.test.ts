@@ -109,6 +109,7 @@ describe('the side panel', () => {
     let onConnect: ((p: unknown) => void) | null = null
     c.runtime.onConnect = { addListener: (f: (p: unknown) => void) => { onConnect = f } }
     c.tabs.query = async (q: { windowId?: number }) => (q.windowId === 21 ? [{ id: 8, windowId: 21, url: 'https://www.example.org/settings?x=1' }] : [])
+    c.debugger ??= { getTargets: async () => [] }
     targets.resetPanelTargets()
     targets.installPanelPorts()
     const l: { msg?: (m: unknown) => void } = {}
@@ -133,6 +134,8 @@ describe('the side panel', () => {
     state.live.link = { origin: 'https://acme.test', token: 't', linkId: 'l', user: { name: 'A', username: 'a' }, team: { name: 'Acme' }, teamHosts: ['acme.test'] }
     expect(calls.panelPageSite('https://www.example.org/docs?x=1')).toEqual(['example.org'])
     expect(calls.panelPageSite('http://192.168.0.10/admin')).toEqual([])
+    // a plain-http public site counts too (its address from the debugger: panel-targets.ts notePanelSend)
+    expect(calls.panelPageSite('http://acme.example/settings')).toEqual(['acme.example'])
     expect(calls.panelPageSite('https://www.kbstar.com/')).toEqual([])
     expect(calls.panelPageSite('https://acme.test/chat')).toEqual([])
     expect(calls.panelPageSite('chrome://settings')).toEqual([])

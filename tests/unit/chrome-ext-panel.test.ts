@@ -136,6 +136,27 @@ describe('a turn from the panel (run.here)', () => {
     expect(targets.panelTargetOf('chat-3')).toBeNull()
   })
 
+  test('the noted page\'s address comes from the debugger\'s targets: a plain-http site has no tab.url (QA walk, 2026-12-18)', async () => {
+    targets.resetPanelTargets()
+    // Chrome fills tab.url only for the host permissions (https, localhost): this tab has none
+    tabs.set(6, { id: 6, windowId: 13, groupId: -1, active: true, index: 0 })
+    targets.installPanelPorts()
+    const l: { msg?: (m: unknown) => void } = {}
+    onConnect!({ name: 'panel', sender: { id: 'ext', url: 'chrome-extension://ext/panel.html' }, onMessage: { addListener: (f: (m: unknown) => void) => { l.msg = f } }, onDisconnect: { addListener: () => {} } })
+    l.msg!({ type: 'window', windowId: 13 })
+    const c = (globalThis as unknown as { chrome: { debugger: { getTargets: () => Promise<unknown[]> } } }).chrome
+    const before = c.debugger.getTargets
+    c.debugger.getTargets = async () => [{ tabId: 6, type: 'page', url: 'http://acme.example/settings', title: 'Acme' }, { tabId: 6, type: 'worker', url: 'http://elsewhere.example/' }]
+    try {
+      expect(await targets.notePanelSend('chat-http', 13)).toBe(6)
+      expect(targets.panelTargetOf('chat-http')).toEqual({ windowId: 13, tabId: 6, url: 'http://acme.example/settings' })
+      // no debugger target either: no address (as before), never another tab's
+      c.debugger.getTargets = async () => [{ tabId: 99, type: 'page', url: 'https://other.example/' }]
+      await targets.notePanelSend('chat-http', 13)
+      expect(targets.panelTargetOf('chat-http')).toEqual({ windowId: 13, tabId: 6 })
+    } finally { c.debugger.getTargets = before }
+  })
+
   test('a local engine\'s key: only for its noted send, bound to the first run, ended with the answer, the panel or time', async () => {
     targets.resetPanelTargets()
     tabs.set(4, { id: 4, windowId: 11, groupId: -1, active: true, index: 0 })

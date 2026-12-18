@@ -36,8 +36,13 @@ export async function notePanelSend(chatId: string, windowId: number): Promise<n
   targets.delete(chatId)
   const [tab] = await chrome.tabs.query({ active: true, windowId }).catch(() => [] as chrome.tabs.Tab[])
   if (tab?.id === undefined) return null
+  // its address from the debugger's target list first, as the "This page" chip reads it (panel-worker.ts pageContext):
+  // Chrome fills tab.url only for the extension's host permissions (https, localhost), so on any other plain-http site
+  // the page the person asked about had no address and its call asked for the site (QA walk, 2026-12-18)
+  const target = (await chrome.debugger.getTargets().catch(() => [] as chrome.debugger.TargetInfo[])).find((x) => x.tabId === tab.id && x.type === 'page')
+  const url = target?.url || tab.url
   // the page they asked about (the call's page site is this one, not wherever the tab went since)
-  targets.set(chatId, { windowId, tabId: tab.id, at: Date.now(), ...(tab.url ? { url: tab.url } : {}) })
+  targets.set(chatId, { windowId, tabId: tab.id, at: Date.now(), ...(url ? { url } : {}) })
   while (targets.size > 50) targets.delete(targets.keys().next().value!)
   return tab.id
 }
