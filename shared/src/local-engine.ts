@@ -153,14 +153,24 @@ export type LocalSetupResult = z.infer<typeof LocalSetupResult>
 /** an error line (as the pair helper's `{type:'error', reason}`) */
 export const LocalEngineRefusal = z.object({ type: z.literal('error'), reason: z.string().max(40) })
 
+/** Someone who writes from the side panel next to a page mostly wants it done there (the owner, 2026-12-18: asked "can I
+ * add an MCP here?" on a site, the AI explained two options and a docs link and did nothing;
+ * docs/decisions/20261218-side-panel-acts.md). One rule for the team's AI (server chat/prompt.ts panelRule) and the
+ * panel's local engines (localEnginePrompt). General: never keyed to a site or a task. */
+export const PANEL_ACT_RULE = 'Someone who writes from the side panel next to a page mostly wants it done on that page, the way Claude in Chrome does it. A request or a question about doing something here ("can I add X here?", "how do I change Y here?", "turn on Z") means: do it on this page now with the browser tools (open the menu or settings, click, fill in), one step at a time, checking each step on the page, then say in a line or two what you did and what is left for them. A question the page answers (a price, a date, what it says): read the page and answer. Explain how instead only when they ask how it works, ask for the steps or an explanation, or the page cannot be used (a tool refuses it, or a sign-in needs a password they have not given). Ask first, as always, before buying, paying, sending a message or post as them, or deleting something for good.'
+
 /** The words the CLI gets on stdin: what the panel is, which profile its browser tools use, the page as material, then
  * the person's message. Never in argv. */
 export function localEnginePrompt(r: { text: string; page?: LocalEnginePage; profile?: string; mcp: boolean; resume?: boolean }): string {
   const lines: string[] = []
   if (!r.resume) {
     lines.push(`You are answering in the side panel of the person's web browser (${PRODUCT.displayName} in Chrome). Keep answers short and plain; the panel is narrow.`)
-    if (r.mcp) lines.push(`To look at or act in the browser, use the ${PRODUCT.displayName} MCP browser tools${r.profile ? ` with profile ${JSON.stringify(r.profile)} (the profile this panel is in)` : ''}. If a tool says a site needs the person's approval, tell them to approve it on the Trina page that opens, then try again.`)
-    else lines.push('You have no browser tools here: answer from the page details below and what you know.')
+    if (r.mcp) {
+      lines.push(`To look at or act in the browser, use the ${PRODUCT.displayName} MCP browser tools${r.profile ? ` with profile ${JSON.stringify(r.profile)} (the profile this panel is in)` : ''}. If a tool says a site needs the person's approval, tell them to approve it on the Trina page that opens, then try again.`)
+      lines.push(PANEL_ACT_RULE)
+      // an MCP app's browser tools work in tabs of their own task (no run.here for them: decision 20261218-side-panel-acts)
+      if (r.page) lines.push('Your browser tools work in tabs of your own: to act on the page below, open its address with them in that profile and do it there.')
+    } else lines.push('You have no browser tools here: answer from the page details below and what you know.')
   } else if (r.profile && r.mcp) {
     lines.push(`(Browser profile for the browser tools: ${JSON.stringify(r.profile)}.)`)
   }

@@ -8,6 +8,8 @@ import { CHROME_EXTENSION_IDS } from '@mycel/shared/chrome-native'
 import { startHarness, testSessions, type Harness } from '../lib/b-harness'
 import { AuthService } from '../../server/src/auth/service'
 import { PANEL_ENDPOINTS, panelMayRequest } from '../../server/src/auth/panel-endpoints'
+import { buildTurnPrompt, type PromptInput } from '../../server/src/chat/prompt'
+import { PANEL_ACT_RULE } from '@mycel/shared/local-engine'
 
 setDefaultTimeout(40_000)
 const cm = () => 'cm-' + crypto.randomUUID()
@@ -215,6 +217,22 @@ describe('a turn from the panel', () => {
     } finally { clearInterval(t1); clearInterval(t2); sock.ws.close(); eWork.ws.close(); eHome.ws.close() }
   })
 
+  test('the AI is told to do it on the page, not explain it (the owner, 2026-12-18); only in a panel turn', () => {
+    const input = (extra: Partial<PromptInput> = {}): PromptInput => ({
+      user: h.ctx.files.principal('alice'), groupNames: [], locale: 'en', timeZone: 'UTC', memories: [], project: null,
+      browser: true, browserVia: 'chrome', tools: [], history: null, browserProfiles: [{ name: 'Home', id: 'p1', online: true }], ...extra,
+    })
+    // general: a question about doing something here means doing it; explaining only when asked how; the ask-first list
+    expect(PANEL_ACT_RULE).toContain('"can I add X here?"')
+    expect(PANEL_ACT_RULE).toContain('do it on this page now with the browser tools')
+    expect(PANEL_ACT_RULE).toContain('Explain how instead only when they ask how it works')
+    expect(PANEL_ACT_RULE).toContain('before buying, paying, sending a message or post as them, or deleting something for good')
+    expect(PANEL_ACT_RULE).not.toMatch(/chatgpt|mcp/i)
+    const inPanel = buildTurnPrompt(h.ctx.files, input({ browserPanel: 'Home' }))
+    expect(inPanel).toContain('side panel in their browser profile "Home"')
+    expect(inPanel).toContain(PANEL_ACT_RULE)
+    expect(buildTurnPrompt(h.ctx.files, input())).not.toContain(PANEL_ACT_RULE)
+  })
   test('the panel answers only its own cards (a question, a site), never another kind', async () => {
     const { token } = await link('alice', 'Panel E')
     const p = await panel(token)

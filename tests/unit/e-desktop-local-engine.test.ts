@@ -9,7 +9,7 @@ import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { CHROME_EXTENSION_IDS } from '@mycel/shared/chrome-native'
-import { localEnginePrompt, type LocalEngineEvent } from '@mycel/shared/local-engine'
+import { localEnginePrompt, PANEL_ACT_RULE, type LocalEngineEvent } from '@mycel/shared/local-engine'
 import { listenForPairs, NonceStore } from '../../desktop/src/common/chrome-pair'
 import { approvalLinks, claudeMcpFrom, claudeToolPrefix, codexMcpFrom, EngineReader, engineArgs, isTeamMcpUrl, stepLabel } from '../../desktop/src/common/local-engine'
 import { LocalEngines } from '../../desktop/src/main/local-engines'
@@ -52,6 +52,14 @@ describe('fixed arguments', () => {
     expect(p.match(/<\/page>/g)?.length).toBe(1)
     expect(p.endsWith('what is this?')).toBe(true)
     expect(localEnginePrompt({ text: 'again', mcp: true, resume: true })).toBe('again')
+  })
+  test('with browser tools it is told to do it on the page, in tabs of its own; without them it is not', () => {
+    const page = { title: 'Settings', url: 'https://app.example/settings' }
+    const p = localEnginePrompt({ text: 'can I add one here?', page, profile: 'Work', mcp: true })
+    expect(p).toContain(PANEL_ACT_RULE)
+    expect(p).toContain('to act on the page below, open its address with them in that profile')
+    expect(localEnginePrompt({ text: 'hi', profile: 'Work', mcp: true })).not.toContain('open its address')
+    expect(localEnginePrompt({ text: 'can I add one here?', page, mcp: false })).not.toContain(PANEL_ACT_RULE)
   })
 })
 
