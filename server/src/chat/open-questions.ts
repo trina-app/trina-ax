@@ -26,7 +26,7 @@ import { answerRecord } from './shared-answers'
 import { formBlank, formOwn, formQuestions, formShown, formText } from './ask-form'
 import { ownFrom } from './typed-text'
 
-type AskRequest = Extract<TurnRequest, { kind: 'ask_user' }>
+export type AskRequest = Extract<TurnRequest, { kind: 'ask_user' }>
 interface Row { request_id: string; chat_id: string; message_id: string; turn_id: string; user_id: string; request: string; answer: string | null; created_at: string; call_tool: string | null; call_args: string | null; window_id: string | null; call_meta?: string | null }
 /** The turn that asked for a waiting call (docs/decisions/20261122-late-card-answer-resumes.md): its id, its user
  * message (the person's own words the call's checks read) and its answer (what the call's content came from). A card
@@ -300,7 +300,7 @@ export interface ClosedQuestion {
   movedOn?: { tool: string; args: unknown; messageId: string }
   /** the AI's own question (no call): its card, its answer (null: none) and the step under the asking answer that
    * showed it (settleAskStep), when that was kept (questions saved before 2026-12-18 have none) */
-  ask?: { card: Extract<TurnRequest, { kind: 'ask_user' }>; answer: unknown; messageId: string; stepId: string | null }
+  ask?: { card: AskRequest; answer: unknown; messageId: string; stepId: string | null }
 }
 
 /** the step id a question kept after its call's wait remembers (saveQuestion `askStep`), or null */

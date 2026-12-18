@@ -102,7 +102,7 @@ import { tellHeldJobs } from '../devenv/jobs'
 import { noteChatAnswer } from '../notifications/chat-answers'
 import { noteSharedAnswer, type Ring } from './message-notices'
 import { cardWhat, earlierCardsBlock, keepEarlierCards, takeEarlierCards, type CardClose, type EarlierCard } from './earlier-cards'
-import { CARD_LATER_ARGS_MAX, takeAnsweredCalls, answeredNote, closedQuestionNote, closedCardNote, movedOnNote, othersCardNote, othersSince, CHANGED_MARK, declined, questionsWaitInCall, sameCard, saveQuestion, hasOpenQuestion, waitingCardsNote, waitingTwin, type AskedIn, type PriorAnswer, type WaitingCall } from './open-questions'
+import { CARD_LATER_ARGS_MAX, takeAnsweredCalls, answeredNote, closedQuestionNote, closedCardNote, movedOnNote, othersCardNote, othersSince, CHANGED_MARK, declined, questionsWaitInCall, sameCard, saveQuestion, hasOpenQuestion, waitingCardsNote, waitingTwin, type AskedIn, type ClosedQuestion, type PriorAnswer, type WaitingCall } from './open-questions'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type { TurnToolSet } from '../turns'
 import { isLookUpTool, scheduleRunOutcome } from './schedule-outcome'
@@ -554,7 +554,7 @@ export function settleWaitingStep(rt: ChatRuntime, userId: string, messageId: st
  * askStepAnswer: the web draws it as the settled card where the question was asked); a question nobody answered (the
  * person wrote a new message instead, or a skip) says it was not answered. The step by the id the question kept
  * (saveQuestion `askStep`), else the newest waiting ask_user step of that answer. */
-export function settleAskStep(rt: ChatRuntime, userId: string, ask: { card: Extract<TurnRequest, { kind: 'ask_user' }>; answer: unknown; messageId: string; stepId: string | null }, L: Locale): void {
+export function settleAskStep(rt: ChatRuntime, userId: string, ask: NonNullable<ClosedQuestion['ask']>, L: Locale): void {
   try {
     const row = rt.db.query('SELECT chat_id, steps FROM messages WHERE id = ?').get(ask.messageId) as { chat_id: string; steps: string | null } | null
     if (!row?.steps) return

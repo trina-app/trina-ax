@@ -56,7 +56,7 @@ import { usableTemplate } from '../artifacts/team-templates'
 import { withPickerBrand } from '../artifacts/project-brand'
 import { askStepAnswer } from './ask-record'
 import { formBlank, formQuestions, formText } from './ask-form'
-import { CARD_LATER_TOOLS, questionsWaitInCall } from './open-questions'
+import { CARD_LATER_TOOLS, questionsWaitInCall, type AskRequest } from './open-questions'
 import { optionWords, threadOptionWords } from './share-words'
 import { threadLook } from './thread-look'
 import { alwaysHere, autoAllow, autoHere, teamAllowsAlways, withAlways, withPictureAlways } from './always-allow'
@@ -1956,7 +1956,7 @@ function bTools(exec: TurnExec): Tool[] {
         const form = formQuestions(request)
         // in view where it was asked, as a settled card: each question with what was chosen (QA 12-04 NEW-A-1; the same
         // when the answer comes after the call's wait: chat/open-questions.ts settleAskStep)
-        const shown = askStepAnswer(request as typeof request & { kind: 'ask_user' }, answer, L)
+        const shown = askStepAnswer(request as AskRequest, answer, L)
         exec.patchToolStep('ask_user', () => ({ detail: shown.detail, ...(shown.answer ? { answer: shown.answer } : {}) }))
         if (form) answer = formText(form, answer, formBlank(L))
         return { ...text(JSON.stringify({ answer })), summary: 'ask_user -> answered' }

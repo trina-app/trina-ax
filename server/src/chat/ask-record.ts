@@ -7,6 +7,7 @@
 import { isAskFormValue, type AskQuestion } from '@mycel/shared'
 import type { Locale, TurnRequest } from '@mycel/shared/api'
 import { formQuestions, formShown as formLabels } from './ask-form'
+import type { AskRequest } from './open-questions'
 import { TEXT, tr } from './i18n'
 
 /** The words the card writes for a question left blank (web i18n 'ask.formBlank', shared askFormAnswer's `blank`), in
@@ -106,7 +107,7 @@ const qLine = (q: string, shown: string) => { const one = q.replace(/\s+/g, ' ')
  * questions: each of its questions, a blank one as skipped). The web draws `answer` as the settled card where the
  * question was asked (web lib/answerFlow.ts). Never the person's typed words (see the header).
  */
-export function askStepAnswer(request: Extract<TurnRequest, { kind: 'ask_user' }>, value: unknown, L: Locale): { detail: string; answer: string | null } {
+export function askStepAnswer(request: AskRequest, value: unknown, L: Locale): { detail: string; answer: string | null } {
   const form = formQuestions(request)
   if (form) {
     const detail = formLabels(form, value, L).slice(0, 4000)
