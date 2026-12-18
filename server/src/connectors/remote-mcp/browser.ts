@@ -20,14 +20,14 @@ import { getChatRuntime } from '../../chat/runtime'
 import { PANE_TOOLS, scriptsOf, urlsOf } from '../../realtime/browser-tools'
 import { BatchResume } from '../../realtime/browser-batch'
 import { browserUrl, isPrivateHost, staticPrivateHost } from '../../realtime/private-net'
-import { chromeWindowOf } from '../../chrome/links'
+import { chromeWindowOf, RECONNECT } from '../../chrome/links'
 import { addLinkSite, allowAllInLink, linkSites, linksOf, siteCovers } from '../../chrome/store'
 import { notConnectedFix, ownListRefusal, pickProfile, wakeNote, type ChromeProfile } from '../../chrome/profiles'
 import { coveredByAll, linkAllowsAll, setAllProfiles, teamAllowsProfileAll } from '../../chrome/all-sites'
 import { everythingOn } from '../../chrome/history-yes'
 import { coversTeam, teamHosts } from '../../chrome/team-hosts'
 import { HISTORY_DESCRIPTION, HISTORY_INPUT_SCHEMA, HISTORY_TOOL, runHistorySearch } from '../../chrome/history'
-import { ChromeComputers, profileId, profileName } from '../../chrome/computer'
+import { ChromeComputers, COMPUTER_LIMITS, profileId, profileName } from '../../chrome/computer'
 import { CHROME_BROWSER_NAMES } from '@mycel/shared/api'
 import { BrowserAsks, cleanClientName, onceKey, type AskKind, type BrowserAsk } from '../../chrome/asks'
 import { guardedBrowserCall, guardSummary } from '../../chat/browser-keys'
@@ -85,8 +85,15 @@ export const MCP_RUN_IDLE = { ms: 60_000, closeMs: 120_000 }
 const SITE_ASKS = 3
 /** how long a call waits for the person: with URL elicitation (the app shows the link) and without. Without it the
  * person needs the link from the app's answer to act, so the call answers at once (0) with the link; the ask stays open
- * (ASK_MS) and what they decide counts for the app's next call (a once for the connection, an Always for the profile). */
-export const BROWSER_WAIT = { elicitMs: 3 * 60_000, noticeMs: 0 }
+ * (ASK_MS) and what they decide counts for the app's next call (a once for the connection, an Always for the profile).
+ * `againMs`: the app's next call that meets the same open ask (it gave the person the link and called again at once, as
+ * the answer tells it) waits this long for the decision and goes on by itself, so the person does not come back to say
+ * "go on" (the 2026-12-18 report); under Codex's 60 s tool timeout with the call's own time after it. */
+export const BROWSER_WAIT = { elicitMs: 3 * 60_000, noticeMs: 0, againMs: 40_000 }
+/** What one browser call of an app without URL elicitation may spend waiting before its tool runs, all waits together
+ * (a reconnecting profile, waking a closed one, the person's decision on a site ask, the relay's own reconnect wait):
+ * under Codex's 60 s tool timeout with the tool's own time after it. */
+export const MCP_CALL_BUDGET = { ms: 50_000 }
 const SESSIONS_MAX = 4096
 /** sessions (and their clients' capabilities) kept per connection */
 export const SESSIONS_PER_GRANT = 32
@@ -134,7 +141,7 @@ export const browserTools = [
 ]
 
 /** The connector's initialize lines for the browser (only with mcp:browser). */
-export const BROWSER_GUIDE = `Browser: the browser tools act in the user's own browser profiles (list_browser_profiles), signed in as them; pass \`profile\` when the step needs a certain account. ${NAMED_BROWSER_RULE} No profile connected yet, or the task needs another one: ${CONNECT_PROFILE} connects it from here (do not send the user to Settings first). ${SAFETY} ${BROWSER_VERIFY_RULE} A site the user has not allowed in that profile, or an address with a long or random-looking query on such a site, needs the user's OK in ${APP}: if a tool answers site_needed, give the user its link and call again after they approved it.`
+export const BROWSER_GUIDE = `Browser: the browser tools act in the user's own browser profiles (list_browser_profiles), signed in as them; pass \`profile\` when the step needs a certain account. ${NAMED_BROWSER_RULE} No profile connected yet, or the task needs another one: ${CONNECT_PROFILE} connects it from here (do not send the user to Settings first). ${SAFETY} ${BROWSER_VERIFY_RULE} A site the user has not allowed in that profile, or an address with a long or random-looking query on such a site, needs the user's OK in ${APP}: if a tool answers site_needed, give the user its link and call the same tool again at once (it waits for their decision and goes on by itself). A profile whose connection dropped a moment ago is waited for by the call itself: do not tell the user the browser is disconnected unless a tool says it is not connected.`
 
 type Content = { type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string }
 export interface BrowserOut { content: Content[]; isError?: boolean }
@@ -350,7 +357,10 @@ export class RemoteBrowser {
     // two states (docs/decisions/20261207-browser-two-states.md): connected (online, or its computer's desktop app opens
     // it by itself when a call needs it) or not connected with what the user does; never "open" or "closed"
     const ps: Record<string, unknown>[] = links.map((l) => {
-      const reach = rt.chrome.online(l.id) ? 'opens' : rt.computers.reach(userId, l.app_profile)
+      // (a profile whose connection dropped a moment ago is coming back by itself: connected, chrome/links.ts)
+      // (connected also while it reconnects, but only for its first seconds: a profile the person closed does not read
+      // as connected for minutes; one its desktop app opens is connected anyway)
+      const reach = rt.chrome.online(l.id) || rt.chrome.droppedWithin(l.id, RECONNECT.listMs) ? 'opens' : rt.computers.reach(userId, l.app_profile)
       return { name: l.label, state: reach === 'opens' ? 'connected' : 'not connected', ...(reach === 'opens' ? {} : { whatToDo: notConnectedFix(reach) }), ...(l.email ? { account: l.email } : {}), ...(l.browser ? { browser: l.browser } : {}), id: l.id, allowedSites: linkSites(db, l.id).length, onlyThoseSites: l.only_listed === 1 }
     })
     const computer = await rt.computers.list(userId)
@@ -457,14 +467,40 @@ export class RemoteBrowser {
     const { oauth, grant, name } = o
     const db = this.ctx.db, userId = grant.user_id
     const fresh = oauth.authenticate(o.token)
-    const ps: ChromeProfile[] = linksOf(db, userId).map((l) => { const online = rt.chrome.online(l.id); return { linkId: l.id, label: l.label, email: l.email, online, sites: linkSites(db, l.id), onlyListed: l.only_listed === 1, allSites: linkAllowsAll(db, l), ...(online ? {} : rt.computers.closedState(userId, l.app_profile)) } })
-    let picked = pickProfile(ps, sess.current, (p) => rt.chrome.online(p.linkId), name, raw, 'ask the user which one')
+    // every wait of this call comes out of one budget (an elicitation client's 3-minute ask aside)
+    const budgetEnd = this.now() + MCP_CALL_BUDGET.ms
+    const left = () => Math.max(0, budgetEnd - this.now())
+    // waking: the desktop app's open answer (up to openMs) comes first, then the wait for the extension
+    const wakeWait = () => Math.min(COMPUTER_LIMITS.wakeMs, Math.max(0, left() - COMPUTER_LIMITS.openMs))
+    const via = { kind: 'mcp' as const, grantId: grant.id, client: cleanClientName(o.clientName) }
+    const build = (): ChromeProfile[] => linksOf(db, userId).map((l) => { const online = rt.chrome.online(l.id); return { linkId: l.id, label: l.label, email: l.email, online, sites: linkSites(db, l.id), onlyListed: l.only_listed === 1, allSites: linkAllowsAll(db, l), ...(online ? {} : rt.computers.closedState(userId, l.app_profile)) } })
+    let ps = build()
+    const ready = (p: ChromeProfile) => rt.chrome.online(p.linkId) || rt.chrome.reconnecting(p.linkId)
+    let picked = pickProfile(ps, sess.current, ready, name, raw, 'ask the user which one')
+    // a profile whose connection dropped a moment ago is coming back by itself: the call waits for it, and one that
+    // does not come back is picked again as not connected (chrome/links.ts). One its desktop app opens is woken at once
+    // instead (a closed Chrome is not left waiting first).
+    if (!('refused' in picked) && rt.chrome.reconnecting(picked.profile.linkId) && !o.signal?.aborted) {
+      const id = picked.profile.linkId
+      let w: Awaited<ReturnType<typeof rt.computers.wake>> | null = null
+      if (picked.profile.opens) {
+        w = await rt.computers.wake(userId, id, () => rt.chrome.online(id), { via, waitMs: wakeWait(), ...(o.signal ? { signal: o.signal } : {}) })
+        if (w !== 'online') rt.chrome.giveUp(id)
+      } else await rt.chrome.waitOnline(id, Math.min(RECONNECT.waitMs, left()), o.signal)
+      // what changed during the wait: the connection, the person, their links and sites
+      try { oauth.authenticate(o.token) } catch { return text('Access changed during the call. Please retry.', true) }
+      if (isGuestUser(db, userId)) return text('Access changed during the call.', true)
+      ps = build()
+      picked = pickProfile(ps, sess.current, ready, name, raw, 'ask the user which one')
+      // woken once already: no second wake below
+      if ('refused' in picked && w && w !== 'online') { const { wake: _w, ...rest } = picked; void _w; picked = { ...rest, refused: rest.refused + wakeNote(w) } }
+    }
     // a closed profile the call needs: the person's desktop app opens it and the call goes on (docs/decisions/
     // 20261207-browser-profile-opens-itself.md)
     if ('refused' in picked && picked.wake && !o.signal?.aborted) {
       const id = picked.wake
-      const w = await rt.computers.wake(userId, id, () => rt.chrome.online(id), { via: { kind: 'mcp', grantId: grant.id, client: cleanClientName(o.clientName) }, ...(o.signal ? { signal: o.signal } : {}) })
-      if (w === 'online') picked = pickProfile(ps.map((p) => (p.linkId === id ? { ...p, online: true } : p)), sess.current, (p) => rt.chrome.online(p.linkId), name, raw, 'ask the user which one')
+      const w = await rt.computers.wake(userId, id, () => rt.chrome.online(id), { via, waitMs: wakeWait(), ...(o.signal ? { signal: o.signal } : {}) })
+      if (w === 'online') picked = pickProfile(ps.map((p) => (p.linkId === id ? { ...p, online: true } : p)), sess.current, ready, name, raw, 'ask the user which one')
       else picked = { ...picked, refused: picked.refused + wakeNote(w) }
     }
     const done = (out: BrowserOut, ok: boolean, detail: Record<string, unknown> = {}) => {
@@ -509,20 +545,24 @@ export class RemoteBrowser {
       const made = this.asks.create({ userId, grantId: grant.id, client: { name: client, connectedAt }, linkId: profile.linkId, profile: profile.label, host, url, kind, site: site && !coversTeam(this.ctx, site) ? site : null, session: o.scope.key, ...(offerAll ? { allSites: true } : {}) })
       if (typeof made === 'string') return made
       const link = `${oauth.enabled()}/browser-ask/${made.id}`
+      // the same open ask as an earlier call's: the app already has the link (it called again to wait for the decision)
+      const again = this.announced.has(made.id)
       // the notice's message is the app's name only (the web says the sentence in the person's language)
       if (!this.announced.has(made.id)) {
         this.announced.add(made.id)
         while (this.announced.size > SESSIONS_MAX) this.announced.delete(this.announced.values().next().value!)
         try { this.ctx.services.realtime.publish(userId, { type: 'notice', data: { level: 'info', code: 'browser_ask', message: client, link: `/browser-ask/${made.id}` } }) } catch { /* the link in the answer still works */ }
       }
-      const wait = o.elicit ? BROWSER_WAIT.elicitMs : BROWSER_WAIT.noticeMs
+      const wait = o.elicit ? BROWSER_WAIT.elicitMs : again ? Math.min(BROWSER_WAIT.againMs, left()) : BROWSER_WAIT.noticeMs
       const decided = wait > 0 ? this.asks.wait(made.id, wait, o.signal) : Promise.resolve(null)
       let shown: { complete(): void } | null = null
       try { shown = o.elicit?.(link, `${client} wants to open ${what.slice(0, 200)} in your browser profile "${profile.label}". Decide in ${APP}.`) ?? null } catch { shown = null }
       const d = await decided
       try { shown?.complete() } catch { /* the stream ended */ }
       if (d === 'no') return refusedText(what, profile.label)
-      if (d === null) return `site_needed: ${what} is not allowed yet in the user's browser profile "${profile.label}". Give the user this link to approve it in ${APP}: ${link} . When they say they approved it, call this tool again.`
+      if (d === null) return again || o.elicit
+        ? `site_needed: the user has not decided yet whether ${what} may be opened in their browser profile "${profile.label}". Tell them it is waiting for them in ${APP} (the link again: ${link} ) and call this tool again when they reply.`
+        : `site_needed: ${what} is not allowed yet in the user's browser profile "${profile.label}". Give the user this link to approve it in ${APP}: ${link} . Then call this tool again right away, in this same turn, without waiting for their reply: that call waits up to ${Math.round(BROWSER_WAIT.againMs / 1000)} seconds for their decision and goes on by itself once they decide.`
       // (kept only while the team allows it: keepAsk saved it, read again here)
       if ((d === 'all' || d === 'all_profiles') && linkAllowsAll(db, { all_sites: d === 'all' ? 1 : 0, only_listed: profile.onlyListed ? 1 : 0, user_id: userId })) profile.allSites = true
       if (kind === 'office') { office.add(host); sites.add(host) } else if (kind === 'site') sites.add(d === 'always' && made.site ? made.site : host)
@@ -582,7 +622,7 @@ export class RemoteBrowser {
       const out = (r: BrowserResult) => (resume ? resume.result(r) : r)
       let cur = a
       for (let asked = 0; ; asked++) {
-        const r = await rt.relay.call({ userId, windowId: win, turnId: sess.turn, chatId: sess.turn, tool, args: cur, signal: o.signal, sites: [...sites], office: [...office], ...(profile.allSites ? { anySite: true as const } : {}), run, ...(tool === 'file_upload' && prepare ? { prepare } : {}) })
+        const r = await rt.relay.call({ userId, windowId: win, turnId: sess.turn, chatId: sess.turn, tool, args: cur, signal: o.signal, reconnectMs: left(), sites: [...sites], office: [...office], ...(profile.allSites ? { anySite: true as const } : {}), run, ...(tool === 'file_upload' && prepare ? { prepare } : {}) })
         if (r.stopped) stopped = true
         if (!r.needSite || asked >= SITE_ASKS) return out(r)
         const host = r.needSite.host.toLowerCase().replace(/^www\./, '')
@@ -597,7 +637,7 @@ export class RemoteBrowser {
         else if (known) { office.add(host); sites.add(host) } else {
           const no = await ask(r.needSite.office ? 'office' : 'site', host, `https://${host}/`)
           // a batch: the steps before the one that needed the site already ran (clicks, typing): never again
-          if (no) return out({ ...r, error: resume && no.startsWith('site_needed') ? `${no} The steps of this batch before the one that stopped already ran: after the user approved, send only that step and the ones after it.` : no })
+          if (no) return out({ ...r, error: resume && no.startsWith('site_needed') ? `${no} The steps of this batch before the one that stopped already ran: when you call again, send only that step and the ones after it.` : no })
         }
         if (resume) {
           const next = resume.next(cur, r)

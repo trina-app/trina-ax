@@ -1399,8 +1399,12 @@ export class TurnExec {
         && !rt.hub.isMobileWindow(spec.userId, spec.windowId)))
     const links = chromeWanted ? linksOf(rt.db, spec.userId) : []
     this.onPhone = !chromeWanted && !this.restricted && !isGuestUser(rt.db, spec.userId) && phoneTurn(spec.clientKind, () => !!spec.windowId && rt.hub.isMobileWindow(spec.userId, spec.windowId!))
-    const online = links.length ? rt.chrome.onlineLinks(spec.userId) : []
+    // (a profile whose connection dropped a moment ago counts: it comes back by itself and a call waits for it,
+    // chrome/links.ts reconnecting)
+    const live = links.length ? rt.chrome.onlineLinks(spec.userId) : []
+    const online = [...live, ...links.filter((l) => !live.some((o) => o.linkId === l.id) && rt.chrome.reconnecting(l.id)).map((l) => ({ linkId: l.id, windowId: chromeWindowOf(l.id) }))]
     const up = new Set(online.map((o) => o.linkId))
+    const liveIds = new Set(live.map((o) => o.linkId))
     // a shared chat: a name that is an email address shows only its part before the @ (its members see the cards)
     // the device this message came from (realtime/hub.ts; display facts, docs/decisions/20261201-device-facts-phase0.md):
     // which computer each profile is on, so a call without `profile` stays on this computer (chrome/profiles.ts
@@ -1414,7 +1418,8 @@ export class TurnExec {
       here: spec.panelLink && l.id === spec.panelLink ? true : profileOnComputer({ appProfile: l.app_profile, browser: l.browser }, here, devicesOnline.map((d) => d.device)), device: computerName(l),
       // closed: the desktop app of its computer opens it when a call needs it (chrome/computer.ts wake), else why not
       // (docs/decisions/20261207-browser-two-states.md)
-      ...(up.has(l.id) ? {} : rt.computers.closedState(spec.userId, l.app_profile)) }))
+      // (from the live set: a reconnecting profile its desktop app can open keeps `opens`, so it is woken at once)
+      ...(liveIds.has(l.id) ? {} : rt.computers.closedState(spec.userId, l.app_profile)) }))
     // profiles are offered when one is open now, one opens by itself, or in the desktop app (its own browser is open; a
     // profile that cannot open is listed as not connected, with what the user does about it)
     const opens = this.chromeProfiles.filter((p) => p.opens)

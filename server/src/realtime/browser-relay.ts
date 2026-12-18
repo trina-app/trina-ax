@@ -8,12 +8,12 @@ import { APP_ONLY_CALLS, AppBrowserResult as BrowserResult, BROWSER_CALL_SITES_M
 import { uuidv7 } from '@mycel/shared'
 import type { Hub } from './hub'
 import type { Logger } from '../log'
-import { CallRelay, isChromeWindow, type CallRelayOptions, type WindowTransport } from './call-relay'
+import { CallRelay, CHROME_WINDOW_PREFIX, isChromeWindow, type CallRelayOptions, type WindowTransport } from './call-relay'
 import { BrowserUploads } from './browser-uploads'
 import { TerminalOutTickets } from './terminal-out'
 import { TerminalVerdicts } from './terminal-verdicts'
 import { createHash } from 'node:crypto'
-import type { ChromeLinks } from '../chrome/links'
+import { RECONNECT, type ChromeLinks } from '../chrome/links'
 
 /** The relay's windows: the hub's desktop windows, and the person's linked Chrome (`chrome:<linkId>`, chrome/links.ts) */
 class BrowserWindows implements WindowTransport {
@@ -51,7 +51,7 @@ export class BrowserRelay extends CallRelay<BrowserCall, BrowserResult> {
   private chromeSlowMs: number
   private chromePickUpMs: number
 
-  constructor(hub: Hub, log: Logger, o: BrowserRelayOptions = {}, chrome: ChromeLinks | null = null) {
+  constructor(hub: Hub, log: Logger, o: BrowserRelayOptions = {}, private chrome: ChromeLinks | null = null) {
     super(new BrowserWindows(hub, chrome), log, {
       callFrame: (windowId, call) => ({ type: 'browser.call', data: { windowId, call } }),
       cancelFrame: (windowId, callId) => ({ type: 'browser.cancel', data: { windowId, callId } }),
@@ -75,7 +75,7 @@ export class BrowserRelay extends CallRelay<BrowserCall, BrowserResult> {
 
   /** Run one browser tool on the window's pane. Never throws: failures come back as ok:false results. `prepare`: the
    * call's arguments made with its callId and deadline (file_upload's tickets), or a refusal (nothing is sent). */
-  async call(o: { userId: string; windowId: string; turnId: string; chatId: string; tool: BrowserCallTool; args: Record<string, unknown>; signal?: AbortSignal; sites?: string[]; office?: string[]; anySite?: true; terminal?: { user: string; alwaysOff?: true; auto?: TerminalAutoVerdict }; run?: { id: string; title: string; here?: true; pageSite?: true }; prepare?: (callId: string, deadline: number) => Record<string, unknown> | string; /** a linked Chrome has not picked the call up after a while (the step says it is waking up) */ onSlow?: () => void; /** a terminal tool's call in a shared chat: its title for the desktop's bar, and whether it is solo (BrowserCall.shared) */ shared?: { chat: string; solo?: true } }): Promise<BrowserResult> {
+  async call(o: { userId: string; windowId: string; turnId: string; chatId: string; tool: BrowserCallTool; args: Record<string, unknown>; signal?: AbortSignal; sites?: string[]; office?: string[]; anySite?: true; terminal?: { user: string; alwaysOff?: true; auto?: TerminalAutoVerdict }; run?: { id: string; title: string; here?: true; pageSite?: true }; prepare?: (callId: string, deadline: number) => Record<string, unknown> | string; /** a linked Chrome has not picked the call up after a while (the step says it is waking up) */ onSlow?: () => void; /** at most this long waiting for a linked Chrome that is reconnecting (default RECONNECT.waitMs; an MCP call's what is left of its budget) */ reconnectMs?: number; /** a terminal tool's call in a shared chat: its title for the desktop's bar, and whether it is solo (BrowserCall.shared) */ shared?: { chat: string; solo?: true } }): Promise<BrowserResult> {
     const callId = uuidv7()
     // a call to a linked Chrome always names its run: the extension keeps each run's tabs apart by it
     if (isChromeWindow(o.windowId) && !o.run) return { callId, ok: false, content: [], error: 'browser_unavailable: no run for this call' }
@@ -84,6 +84,13 @@ export class BrowserRelay extends CallRelay<BrowserCall, BrowserResult> {
     // the turn's folder sync (docs/decisions/20261202-folder-sync.md): the desktop app's own window only, too
     // (and Auto mode's turn-start report and rule check, docs/decisions/20261206-terminal-auto-mode.md)
     if (isChromeWindow(o.windowId) && APP_ONLY_CALLS.includes(o.tool)) return { callId, ok: false, content: [], error: 'the folder sync runs only in the desktop app' }
+    // a linked Chrome whose connection dropped a moment ago comes back by itself: the call waits for it instead of
+    // failing with "not connected" (chrome/links.ts reconnecting); nothing was sent yet, so nothing runs twice
+    if (isChromeWindow(o.windowId) && this.chrome && !this.windowAlive(o.userId, o.windowId)) {
+      const linkId = o.windowId.slice(CHROME_WINDOW_PREFIX.length)
+      const ms = Math.min(RECONNECT.waitMs, o.reconnectMs ?? RECONNECT.waitMs)
+      if (ms > 0 && this.chrome.reconnecting(linkId)) await this.chrome.waitOnline(linkId, ms, o.signal)
+    }
     const deadline = Date.now() + this.o.callTimeoutMs
     let args = o.args
     if (o.prepare) {

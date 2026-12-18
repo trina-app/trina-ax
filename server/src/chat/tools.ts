@@ -67,7 +67,7 @@ import type { CardAnswer, TurnExec, WidenOf } from './turn'
 import { globFolderPrefix, inProjectOnly, noSearchPath, SEARCH_LEFT_OUT, searchLeftOutNote, SKIP_OWN, wholeTeamPath } from './search-path'
 import type { StoredStep } from './store'
 import { siteOfHost, siteToKeep } from '@mycel/shared/web-site'
-import { chromeWindowOf } from '../chrome/links'
+import { chromeWindowOf, RECONNECT } from '../chrome/links'
 import { addLinkSite, allowAllInLink } from '../chrome/store'
 import { coveredByAll, setAllProfiles, teamAllowsProfileAll } from '../chrome/all-sites'
 import { setEverything, setHistoryYesAll } from '../chrome/history-yes'
@@ -2052,6 +2052,20 @@ function browserTool(exec: TurnExec, name: BrowserToolName, description: string,
       let ranIn = ''
       if (chrome) {
         let picked = pickProfile(exec, name, args)
+        // a profile whose connection dropped a moment ago is coming back by itself: the call waits for it (at most
+        // RECONNECT.waitMs), and one that does not come back is picked again as not connected (chrome/links.ts). One its
+        // desktop app opens is not waited for: it is woken at once below (a closed Chrome is not left 30 s first)
+        if (!('refused' in picked) && !picked.profile.app && rt.chrome.reconnecting(picked.profile.linkId) && !exec.abort.signal.aborted) {
+          const id = picked.profile.linkId
+          if (picked.profile.opens) {
+            const w = await rt.computers.wake(spec.userId, id, () => rt.chrome.online(id), { via: { kind: 'chat', chatId: spec.chatId }, signal: exec.abort.signal })
+            if (w === 'online') { for (const p of exec.chromeProfiles) if (p.linkId === id) { p.online = true; delete p.opens } }
+            else rt.chrome.giveUp(id)
+            picked = pickProfile(exec, name, args)
+            // tried once already: no second wake below
+            if ('refused' in picked && w !== 'online') { const { wake: _w, ...rest } = picked; void _w; picked = { ...rest, refused: rest.refused + wakeNote(w) } }
+          } else { await rt.chrome.waitOnline(id, RECONNECT.waitMs, exec.abort.signal); picked = pickProfile(exec, name, args) }
+        }
         // a closed profile this call needs: the person's desktop app on its computer opens it, and the call goes on once
         // its extension connected (docs/decisions/20261207-browser-profile-opens-itself.md)
         if ('refused' in picked && picked.wake && !exec.abort.signal.aborted) {
@@ -2457,7 +2471,8 @@ function runTitle(exec: TurnExec): string {
 function pickProfile(exec: TurnExec, tool: string, raw: Record<string, unknown>) {
   // the app's own browser is ready while the window that sent the turn is (the relay fails a call to a window gone)
   // (a profile closed at the turn's start counts once it connected: the person, or the app for the AI, opened it)
-  return pickChromeProfile(exec.chromeProfiles, exec.chromeCurrent, (p) => p.app ? !!exec.appWindow : exec.rt.chrome.online(p.linkId), tool, raw)
+  // (a profile that is reconnecting is connected: the call waits for it, chrome/links.ts)
+  return pickChromeProfile(exec.chromeProfiles, exec.chromeCurrent, (p) => p.app ? !!exec.appWindow : exec.rt.chrome.online(p.linkId) || exec.rt.chrome.reconnecting(p.linkId), tool, raw)
 }
 
 /** The name the desktop app hears for an allowed address: the host in lower case without "www." and without its port
