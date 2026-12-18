@@ -80,6 +80,9 @@
             "runStops": {
               "type": "boolean"
             },
+            "panelKeys": {
+              "type": "boolean"
+            },
             "historyOff": {
               "type": "boolean"
             },
