@@ -2059,7 +2059,7 @@ function browserTool(exec: TurnExec, name: BrowserToolName, description: string,
           const id = picked.profile.linkId
           if (picked.profile.opens) {
             const w = await rt.computers.wake(spec.userId, id, () => rt.chrome.online(id), { via: { kind: 'chat', chatId: spec.chatId }, signal: exec.abort.signal })
-            if (w === 'online') for (const p of exec.chromeProfiles) if (p.linkId === id) { p.online = true; delete p.opens }
+            if (w === 'online') { for (const p of exec.chromeProfiles) if (p.linkId === id) { p.online = true; delete p.opens } }
             else rt.chrome.giveUp(id)
             picked = pickProfile(exec, name, args)
             // tried once already: no second wake below
