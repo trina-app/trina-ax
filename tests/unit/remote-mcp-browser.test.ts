@@ -507,6 +507,58 @@ describe('asks', () => {
     } finally { BROWSER_WAIT.againMs = beforeAgain; rt.publish = publish; stop(); e.ws.close() }
   })
 
+  test('the ask opens as a tab in the profile the app uses (ask-tab), once per ask; no link in the text then; an older extension keeps the link (the owner, 2026-12-18)', async () => {
+    wipe('alice')
+    const w = await link('alice', 'Tabbed')
+    const e = await ext(w.token, ['ask-tab'])
+    const hostOf = (c: BrowserCall) => String((c.args as { url?: string }).url ?? '').replace(/^https:\/\/|\/.*$/g, '')
+    const stop = serve(e, (c) => ((c.sites ?? []).includes(hostOf(c)) ? {} : { ok: false, needSite: { host: hostOf(c) } }))
+    const beforeAgain = BROWSER_WAIT.againMs
+    BROWSER_WAIT.againMs = 300
+    const o = await link('alice', 'Older')
+    const eo = await ext(o.token)
+    const stopO = serve(eo, (c) => ((c.sites ?? []).includes('tab.example') ? {} : { ok: false, needSite: { host: 'tab.example' } }))
+    try {
+      const c = connect('alice', true)
+      const first = await call(c.token, 'navigate', { url: 'https://tab.example/', profile: 'Tabbed' })
+      expect(first.isError).toBe(true)
+      expect(textOf(first)).toContain('A tab asking the user to allow it opened in that browser profile')
+      expect(textOf(first)).not.toContain('/browser-ask/')
+      for (let i = 0; i < 100 && !e.frames.some((f) => f.type === 'ask.open'); i++) await Bun.sleep(20)
+      const asks = e.frames.filter((f) => f.type === 'ask.open') as { type: 'ask.open'; id: string }[]
+      expect(asks.length).toBe(1)
+      const open = (remoteBrowserOf(h.ctx).asks as unknown as { asks: Map<string, { linkId: string; host: string }> }).asks.get(asks[0]!.id)
+      expect(open).toMatchObject({ linkId: w.linkId, host: 'tab.example' })
+      // the app's next call waits; no second tab; still undecided: it names the tab again, no link
+      const again = await call(c.token, 'navigate', { url: 'https://tab.example/', profile: 'Tabbed' })
+      expect(textOf(again)).toContain('waiting in a tab of that browser profile')
+      // a tab the person closed (or one that never showed) still leaves a way to decide: the link, in the second answer
+      expect(/browser-ask\/([0-9a-f]{32})/.exec(textOf(again))![1]).toBe(asks[0]!.id)
+      expect(e.frames.filter((f) => f.type === 'ask.open').length).toBe(1)
+      // the person allows in that tab: the call goes on
+      const pending = call(c.token, 'navigate', { url: 'https://tab.example/', profile: 'Tabbed' })
+      await Bun.sleep(50)
+      BROWSER_WAIT.againMs = 5000
+      remoteBrowserOf(h.ctx).asks.decide(asks[0]!.id, 'alice', 'once', () => {})
+      expect((await pending).isError).toBeFalsy()
+      // an extension that cannot open it: the link, as before
+      const older = await call(c.token, 'navigate', { url: 'https://tab.example/', profile: 'Older' }, 'sess-older')
+      expect(textOf(older)).toMatch(/Give the user this link .*\/browser-ask\/[0-9a-f]{32}/)
+      expect(eo.frames.some((f) => f.type === 'ask.open')).toBe(false)
+      // (its open question goes with the connection: the next tests count open asks)
+      remoteBrowserOf(h.ctx).asks.dropGrant(c.grantId)
+      // an app that shows the page itself (URL elicitation): no tab as well
+      const before = e.frames.filter((f) => f.type === 'ask.open').length
+      const shown: string[] = []
+      const el = await tools().browser(c.token, 'navigate', { url: 'https://tab2.example/', profile: 'Tabbed' }, undefined, 'sess-el', (url: string) => { shown.push(url); return { complete() {} } })
+      expect(el.isError).toBe(true)
+      expect(shown.length).toBe(1)
+      await Bun.sleep(100)
+      expect(e.frames.filter((f) => f.type === 'ask.open').length).toBe(before)
+      remoteBrowserOf(h.ctx).asks.dropGrant(c.grantId)
+    } finally { BROWSER_WAIT.againMs = beforeAgain; stop(); stopO(); e.ws.close(); eo.ws.close() }
+  })
+
   test('without URL elicitation, the app\'s call right after the link waits for the decision and goes on by itself (2026-12-18: no "go on" from the person)', async () => {
     wipe('alice')
     const w = await link('alice', 'Again')

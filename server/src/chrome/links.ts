@@ -128,6 +128,15 @@ export class ChromeLinks implements WindowTransport {
     return false
   }
 
+  /** Open the ask page for `askId` as a tab in this profile (an MCP app's site ask, the owner 2026-12-18). false: not
+   * sent (the profile is not online, or its extension cannot: the AI's text keeps the link). */
+  openAsk(userId: string, linkId: string, askId: string): boolean {
+    const s = this.byLink.get(linkId)
+    if (!s || s.closed || s.userId !== userId || !s.features.has('ask-tab') || !/^[0-9a-f]{32}$/.test(askId)) return false
+    this.send(s, { type: 'ask.open', id: askId })
+    return !s.closed
+  }
+
   /** Reconnecting, and dropped no longer than `ms` ago (the profile list says "connected" only then, unless its desktop
    * app opens it: a profile the person closed reads as connected for a few seconds at most) */
   droppedWithin(linkId: string, ms: number): boolean {

@@ -141,7 +141,7 @@ export const browserTools = [
 ]
 
 /** The connector's initialize lines for the browser (only with mcp:browser). */
-export const BROWSER_GUIDE = `Browser: the browser tools act in the user's own browser profiles (list_browser_profiles), signed in as them; pass \`profile\` when the step needs a certain account. ${NAMED_BROWSER_RULE} No profile connected yet, or the task needs another one: ${CONNECT_PROFILE} connects it from here (do not send the user to Settings first). ${SAFETY} ${BROWSER_VERIFY_RULE} A site the user has not allowed in that profile, or an address with a long or random-looking query on such a site, needs the user's OK in ${APP}: if a tool answers site_needed, give the user its link and call the same tool again at once (it waits for their decision and goes on by itself). A profile whose connection dropped a moment ago is waited for by the call itself: do not tell the user the browser is disconnected unless a tool says it is not connected.`
+export const BROWSER_GUIDE = `Browser: the browser tools act in the user's own browser profiles (list_browser_profiles), signed in as them; pass \`profile\` when the step needs a certain account. ${NAMED_BROWSER_RULE} No profile connected yet, or the task needs another one: ${CONNECT_PROFILE} connects it from here (do not send the user to Settings first). ${SAFETY} ${BROWSER_VERIFY_RULE} A site the user has not allowed in that profile, or an address with a long or random-looking query on such a site, needs the user's OK in ${APP}: if a tool answers site_needed, tell the user where to decide (a tab that opened in their browser profile, or the link it gives) and call the same tool again at once (it waits for their decision and goes on by itself). A profile whose connection dropped a moment ago is waited for by the call itself: do not tell the user the browser is disconnected unless a tool says it is not connected.`
 
 type Content = { type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string }
 export interface BrowserOut { content: Content[]; isError?: boolean }
@@ -180,6 +180,8 @@ export class RemoteBrowser {
   /** asks whose notice went to the person's Trina windows already (an app that calls again gets the same open ask: no
    * second toast) */
   private announced = new Set<string>()
+  /** asks whose page opened as a tab in the profile (chrome/links.ts openAsk): the AI's text names the tab, not a link */
+  private tabbed = new Set<string>()
   /** elicitations waiting for the client's answer: `${grant}\0${id}` */
   private elicits = new Map<string, () => void>()
   /** run id -> what ending it needs: its person, connection, the profiles it used, calls running, the idle timer */
@@ -552,7 +554,15 @@ export class RemoteBrowser {
         this.announced.add(made.id)
         while (this.announced.size > SESSIONS_MAX) this.announced.delete(this.announced.values().next().value!)
         try { this.ctx.services.realtime.publish(userId, { type: 'notice', data: { level: 'info', code: 'browser_ask', message: client, link: `/browser-ask/${made.id}` } }) } catch { /* the link in the answer still works */ }
+        // ...and the page opens as a tab in the profile the app uses, where the person is (the owner, 2026-12-18;
+        // docs/decisions/20261218-mcp-ask-tab.md); once per ask. Not possible (offline, an older extension): the link.
+        // Not for an app that shows the page itself (URL elicitation): one prompt, not two.
+        if (!o.elicit && rt.chrome.openAsk(userId, profile.linkId, made.id)) {
+          this.tabbed.add(made.id)
+          while (this.tabbed.size > SESSIONS_MAX) this.tabbed.delete(this.tabbed.values().next().value!)
+        }
       }
+      const inTab = this.tabbed.has(made.id)
       const wait = o.elicit ? BROWSER_WAIT.elicitMs : again ? Math.min(BROWSER_WAIT.againMs, left()) : BROWSER_WAIT.noticeMs
       const decided = wait > 0 ? this.asks.wait(made.id, wait, o.signal) : Promise.resolve(null)
       let shown: { complete(): void } | null = null
@@ -560,9 +570,15 @@ export class RemoteBrowser {
       const d = await decided
       try { shown?.complete() } catch { /* the stream ended */ }
       if (d === 'no') return refusedText(what, profile.label)
-      if (d === null) return again || o.elicit
-        ? `site_needed: the user has not decided yet whether ${what} may be opened in their browser profile "${profile.label}". Tell them it is waiting for them in ${APP} (the link again: ${link} ) and call this tool again when they reply.`
-        : `site_needed: ${what} is not allowed yet in the user's browser profile "${profile.label}". Give the user this link to approve it in ${APP}: ${link} . Then call this tool again right away, in this same turn, without waiting for their reply: that call waits up to ${Math.round(BROWSER_WAIT.againMs / 1000)} seconds for their decision and goes on by itself once they decide.`
+      const goOn = `Then call this tool again right away, in this same turn, without waiting for their reply: that call waits up to ${Math.round(BROWSER_WAIT.againMs / 1000)} seconds for their decision and goes on by itself once they decide.`
+      if (d === null) {
+        if (again || o.elicit) return inTab
+          ? `site_needed: the user has not decided yet whether ${what} may be opened in their browser profile "${profile.label}". Tell them the question is waiting in a tab of that browser profile; if they closed it or do not see it, they can decide here: ${link} . Call this tool again when they reply.`
+          : `site_needed: the user has not decided yet whether ${what} may be opened in their browser profile "${profile.label}". Tell them it is waiting for them in ${APP} (the link again: ${link} ) and call this tool again when they reply.`
+        return inTab
+          ? `site_needed: ${what} is not allowed yet in the user's browser profile "${profile.label}". A tab asking the user to allow it opened in that browser profile: tell them to decide there (do not paste a link). ${goOn}`
+          : `site_needed: ${what} is not allowed yet in the user's browser profile "${profile.label}". Give the user this link to approve it in ${APP}: ${link} . ${goOn}`
+      }
       // (kept only while the team allows it: keepAsk saved it, read again here)
       if ((d === 'all' || d === 'all_profiles') && linkAllowsAll(db, { all_sites: d === 'all' ? 1 : 0, only_listed: profile.onlyListed ? 1 : 0, user_id: userId })) profile.allSites = true
       if (kind === 'office') { office.add(host); sites.add(host) } else if (kind === 'site') sites.add(d === 'always' && made.site ? made.site : host)

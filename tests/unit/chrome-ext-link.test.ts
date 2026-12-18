@@ -13,14 +13,18 @@ const store = (m: Map<string, unknown>) => ({
   remove: async (k: string | string[]) => { for (const x of Array.isArray(k) ? k : [k]) m.delete(x) },
 })
 const ev = () => ({ addListener: () => {} })
+/** tabs and windows the extension opened (ask.open) */
+const opened: { tabs: { windowId?: number; url?: string; active?: boolean }[]; windows: { url?: string; focused?: boolean; type?: string }[]; focused: number[]; ungrouped: number[]; lastFocused: { id?: number } | null; all: { id: number }[]; groupId: number } = { tabs: [], windows: [], focused: [], ungrouped: [], lastFocused: { id: 7 }, all: [{ id: 7 }], groupId: -1 }
 // set in beforeAll and put back in afterAll: other files in the same process (their own chrome, their runs.ts state) run
 // before or after this one in any order
 const realChrome = (globalThis as unknown as { chrome?: unknown }).chrome
 const fakeChrome = {
   storage: { local: store(local), session: store(new Map()) },
   permissions: { contains: async () => false, remove: async () => true, onAdded: ev(), onRemoved: ev() },
-  tabs: { query: async () => [], get: async () => ({}), remove: async () => {}, onUpdated: ev(), onRemoved: ev(), onActivated: ev(), onCreated: ev() },
-  windows: { get: async () => null, getAll: async () => [], remove: async () => {}, onRemoved: ev() },
+  tabs: { query: async () => [], get: async () => ({}), remove: async () => {}, create: async (p: { windowId?: number; url?: string; active?: boolean }) => { opened.tabs.push(p); return { id: 50 + opened.tabs.length, groupId: opened.groupId } }, ungroup: async (id: number) => { opened.ungrouped.push(id) }, onUpdated: ev(), onRemoved: ev(), onActivated: ev(), onCreated: ev() },
+  windows: { get: async (id: number) => (opened.all.some((w) => w.id === id) ? { id } : null), getAll: async () => opened.all, remove: async () => {}, onRemoved: ev(),
+    getLastFocused: async () => { if (!opened.lastFocused) throw new Error('no window'); return opened.lastFocused },
+    create: async (o: { url?: string; focused?: boolean; type?: string }) => { opened.windows.push(o); return {} }, update: async (id: number) => { opened.focused.push(id); return {} } },
   tabGroups: { query: async () => [], onRemoved: ev() },
   debugger: { getTargets: async () => [], detach: async () => {}, onEvent: ev(), onDetach: ev() },
   runtime: { id: 'ext', getURL: (p: string) => `chrome-extension://ext/${p}`, getManifest: () => ({ version: '0.13.0' }), onMessage: ev(), onConnect: ev() },
@@ -169,5 +173,63 @@ describe('review: team everything only while connected', () => {
     s.end(1006)
     await tick(20)
     expect(await rules.teamEverything()).toBe(false)
+  })
+})
+
+describe('ask.open: an MCP app\'s site ask opens as a tab here (the owner, 2026-12-18)', () => {
+  const frame = (f: unknown) => JSON.stringify(f)
+  let n = 0
+  const id = () => (++n).toString(16).padStart(32, 'a')
+  const connected = async () => { await link.connect(); const s = FakeSocket.all.at(-1)!; s.open(); s.hello(); return s }
+  const ask = async (s: FakeSocket, i: string, extra: Record<string, unknown> = {}) => { s.onmessage?.({ data: frame({ type: 'ask.open', id: i, ...extra }) }); await tick(30) }
+  beforeEach(() => { opened.tabs = []; opened.windows = []; opened.focused = []; opened.ungrouped = []; opened.lastFocused = { id: 7 }; opened.all = [{ id: 7 }]; opened.groupId = -1 })
+
+  test('says ask-tab; the page is built from the link\'s own origin, never the frame\'s; a bad id or the same id again opens nothing more', async () => {
+    const s = await connected()
+    expect((s.sent[0] as { features?: string[] }).features).toContain('ask-tab')
+    const a = id()
+    await ask(s, a, { url: 'https://evil.example/' })
+    expect(opened.tabs).toEqual([{ windowId: 7, url: `http://localhost:9/browser-ask/${a}`, active: true }])
+    // the first ask brings its window to the front
+    expect(opened.focused).toEqual([7])
+    await ask(s, '../../x')
+    await ask(s, a)
+    expect(opened.tabs.length).toBe(1)
+  })
+
+  test('never in an AI task\'s window: the person\'s other window, else a new one; a grouped tab leaves its group', async () => {
+    const runs = await import('../../chrome-extension/src/runs')
+    const r = await runs.runFor('mcp:test-run', 'Task')
+    r.windowId = 7
+    try {
+      opened.all = [{ id: 3 }, { id: 7 }]
+      opened.groupId = 12
+      const s = await connected()
+      await ask(s, id())
+      expect(opened.tabs.at(-1)!.windowId).toBe(3)
+      expect(opened.ungrouped).toEqual([50 + opened.tabs.length])
+      // only the AI's window: a new one
+      opened.all = [{ id: 7 }]
+      await ask(s, id())
+      expect(opened.windows.length).toBe(1)
+      expect(opened.windows[0]!.url).toContain('/browser-ask/')
+    } finally { r.windowId = null }
+  })
+
+  test('the window comes to the front at most once a minute; later asks only open their tab (runs after the first test of this block)', async () => {
+    const s = await connected()
+    await ask(s, id())
+    await ask(s, id())
+    // the first test's ask took the focus moments ago: these only open their tabs
+    expect(opened.tabs.length).toBe(2)
+    expect(opened.focused).toEqual([])
+    expect(link.ASK_FOCUS_MS).toBe(60_000)
+  })
+
+  test('askPageUrl: https teams and a developer\'s localhost only, 32 hex ids only', () => {
+    const ID = 'ab'.repeat(16)
+    expect(link.askPageUrl('https://team.example/', ID)).toBe(`https://team.example/browser-ask/${ID}`)
+    expect(link.askPageUrl('http://team.example', ID)).toBeNull()
+    expect(link.askPageUrl('https://team.example', 'x'.repeat(32))).toBeNull()
   })
 })

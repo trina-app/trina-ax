@@ -14,7 +14,7 @@ import { LOCAL_RUN_PREFIX } from '../../shared/src/chrome-local'
 setRunStoppedHandler((runId, closed) => { if (runId.startsWith(LOCAL_RUN_PREFIX)) return; if (runId.startsWith('mcp:') || live.link?.runStops) send({ type: 'run.stopped', runId, ...(closed ? { closed: true as const } : {}) }) })
 import { forgetLink, live, loadLink, refreshBadge, rememberLocale, saveLink } from './state'
 import { detachAll } from './tabs'
-import { closeAllRuns, finishRun } from './runs'
+import { allRuns, closeAllRuns, finishRun } from './runs'
 import { forgetRun } from './outline'
 import { forgetTeamHistoryYes, searchHistory, setHistoryAccess } from './history'
 import { HISTORY_PERMISSIONS } from './history-filter'
@@ -44,6 +44,47 @@ export function socketUrl(origin: string): string | null {
   return null
 }
 
+/** The team's ask page for one of the person's own AI apps (`ask.open`): built from this link's own origin and the
+ * ask's id, never from an address the frame carries. null: not an https team (or a developer's localhost), or a bad id. */
+export function askPageUrl(origin: string, id: string): string | null {
+  if (!/^[0-9a-f]{32}$/.test(id) || !socketUrl(origin)) return null
+  try { return `${new URL(origin).origin}/browser-ask/${id}` } catch { return null }
+}
+
+/** an ask tab brought its window to the front this recently: the next one opens without taking the focus again */
+export const ASK_FOCUS_MS = 60_000
+let askFocusedAt = -Infinity
+/** ask ids already opened here (the server sends one once; a frame sent twice opens one tab) */
+const askOpened = new Set<string>()
+
+/** The window for an ask tab: the person's own, never an AI task's window (a run's, `allRuns`), so it is not closed or
+ * handed to another task with the run. The last focused normal window when it is the person's, else their most recent
+ * other normal window; null: none (a new window). */
+async function askWindow(): Promise<number | null> {
+  const ai = new Set((await allRuns().catch(() => [])).filter((r) => !r.personal && r.windowId !== null).map((r) => r.windowId!))
+  const mine = (w: chrome.windows.Window | null | undefined) => w?.id !== undefined && w.id >= 0 && !ai.has(w.id)
+  const last = await chrome.windows.getLastFocused({ windowTypes: ['normal'] }).catch(() => null)
+  if (mine(last)) return last!.id!
+  const all = (await chrome.windows.getAll({ windowTypes: ['normal'] }).catch(() => [])).filter(mine)
+  return all.length ? all[all.length - 1]!.id! : null
+}
+
+/** Open the ask page as a tab in the person's own window (or a new window); it takes the focus at most once a minute
+ * (ASK_FOCUS_MS), so several asks in a row do not keep pulling the window to the front. */
+export async function openAskTab(id: string, url: string): Promise<void> {
+  if (askOpened.has(id)) return
+  if (askOpened.size >= 100) askOpened.delete(askOpened.values().next().value!)
+  askOpened.add(id)
+  const focus = Date.now() - askFocusedAt >= ASK_FOCUS_MS
+  if (focus) askFocusedAt = Date.now()
+  const win = await askWindow()
+  if (win === null) { await chrome.windows.create({ url, focused: focus, type: 'normal' }); return }
+  const t = await chrome.tabs.create({ windowId: win, url, active: true })
+  // a tab Chrome put into a tab group (opened beside grouped tabs) leaves it: it is the person's, not a task's
+  if (t.id !== undefined && t.groupId !== undefined && t.groupId !== -1) await chrome.tabs.ungroup(t.id).catch(() => {})
+  if (focus) await chrome.windows.update(win, { focused: true }).catch(() => {})
+}
+
 export function send(frame: ChromeClientFrame): void {
   if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(frame))
 }
@@ -71,9 +112,10 @@ async function open(): Promise<void> {
   const sock = new WebSocket(url, [CHROME_WS_PROTOCOL])
   ws = sock
   sock.onopen = () => {
-    // features: this version answers history.search, its window can ask for every site too (`sites`), and it takes the
-    // person's one Always allow for the AI apps here (`consent`); an older server ignores the field
-    sock.send(JSON.stringify({ type: 'auth', token: link.token, version: chrome.runtime.getManifest().version, features: ['history', 'history-sites', 'consent'] } satisfies ChromeClientFrame))
+    // features: this version answers history.search, its window can ask for every site too (`sites`), it takes the
+    // person's one Always allow for the AI apps here (`consent`), and it opens an MCP app's site ask as a tab
+    // (`ask-tab`); an older server ignores the field
+    sock.send(JSON.stringify({ type: 'auth', token: link.token, version: chrome.runtime.getManifest().version, features: ['history', 'history-sites', 'consent', 'ask-tab'] } satisfies ChromeClientFrame))
   }
   sock.onmessage = (ev) => {
     // a socket that is no longer the current one (replaced, closed by Disconnect) speaks for nothing
@@ -131,6 +173,11 @@ async function open(): Promise<void> {
       case 'consent':
         void setTeamEverything(frame.everything)
         break
+      case 'ask.open': {
+        const url = live.link ? askPageUrl(live.link.origin, frame.id) : null
+        if (url) void openAskTab(frame.id, url).catch(() => {})
+        break
+      }
       case 'pong':
         break
       case 'locale':
