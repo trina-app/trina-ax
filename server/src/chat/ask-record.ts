@@ -4,8 +4,9 @@
 // keeps text the person typed there. A picked option keeps its label (the AI's own words); typed text shows as a neutral
 // "(answered)" marker. The AI still gets the real answer as the call's result in the live answer (and in its session),
 // so it can type a password it was given; only what the app stores and shows on the step changes.
-import type { AskQuestion } from '@mycel/shared'
+import { isAskFormValue, type AskQuestion } from '@mycel/shared'
 import type { Locale, TurnRequest } from '@mycel/shared/api'
+import { formQuestions, formShown as formLabels } from './ask-form'
 import { TEXT, tr } from './i18n'
 
 /** The words the card writes for a question left blank (web i18n 'ask.formBlank', shared askFormAnswer's `blank`), in
@@ -93,6 +94,36 @@ export function cardAnswerLine(request: TurnRequest, value: unknown, L: Locale):
     return key ? `${host} → ${tr(key, L)}` : null
   }
   return null
+}
+
+/** One question's line on the step: the question (one line, cut at 200 characters) and what was chosen. */
+const qLine = (q: string, shown: string) => { const one = q.replace(/\s+/g, ' ').trim(); return `${one.length > 200 ? `${one.slice(0, 199)}…` : one} → ${shown}` }
+
+/**
+ * What an answered ask_user card leaves on the step of its call, the same however the answer came (inside the call:
+ * chat/tools.ts; after the call's wait, from the next message: settleAskStep): `detail` the picked labels (typed text as
+ * the marker), `answer` the question with what was chosen, one "question → choice" line per question (a card of several
+ * questions: each of its questions, a blank one as skipped). The web draws `answer` as the settled card where the
+ * question was asked (web lib/answerFlow.ts). Never the person's typed words (see the header).
+ */
+export function askStepAnswer(request: Extract<TurnRequest, { kind: 'ask_user' }>, value: unknown, L: Locale): { detail: string; answer: string | null } {
+  const form = formQuestions(request)
+  if (form) {
+    const detail = formLabels(form, value, L).slice(0, 4000)
+    if (!isAskFormValue(value)) return { detail, answer: qLine(request.intro ?? request.question, tr('questionAnswered', L)).slice(0, 4000) }
+    const lines = form.map((q, i) => {
+      const got = value.form[i]
+      const all = (Array.isArray(got) ? got : got === null || got === undefined ? [] : [got]).filter((x): x is string => typeof x === 'string' && !!x.trim())
+      const labels: string[] = []
+      let typed = false
+      for (const v of all) { const o = (q.options ?? []).find((x) => x.value === v); if (o) labels.push(o.label); else typed = true }
+      if (typed) labels.push(tr('questionAnswered', L))
+      return qLine(q.question, labels.length ? labels.join(', ') : tr('questionSkipped', L))
+    })
+    if (typeof value.extra === 'string' && value.extra.trim()) lines.push(tr('questionAnswered', L))
+    return { detail, answer: lines.join('\n').slice(0, 4000) }
+  }
+  return { detail: askShownAnswer(value, request.options ?? [], L).slice(0, 4000), answer: cardAnswerLine(request, value, L)?.slice(0, 4000) ?? null }
 }
 
 /** The call's result as the step record keeps it: {"answer": …} becomes the shown answer (`shown`: the step's detail),

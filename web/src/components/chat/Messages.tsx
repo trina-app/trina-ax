@@ -88,6 +88,7 @@ import { StepFixes } from './StepFix'
 import Steps, { StepMemoryOwn, StepPostView, stepsGotPast, stepsTriedAgain } from './Steps'
 import { AnswerUndo, AnswerUndoContext, undoableSteps, useRestoredTrash } from './stepUndo'
 import { answerFlow, type FlowItem } from '../../lib/answerFlow'
+import { AskSettled } from './AskSettled'
 import DeckProgress from './DeckProgress'
 import { SkillChip } from './SkillChip'
 import { copyRoomIds, WithRoomNames } from '../RoomNames'
@@ -723,6 +724,8 @@ function AnswerFlow({ m, chatId, streaming, receipt, between, hideSteps = false 
         return <div key={it.key} className={clsx(at(i + 1) !== 'steps' && i + 1 < items.length && 'mb-3', after && 'mt-3')} data-testid="answer-interim"><Markdown text={it.text} streaming={false} /></div>
       case 'text':
         return <Markdown key={it.key} text={it.text} streaming={it.streaming} copyQuotes />
+      case 'ask':
+        return <AskSettled key={it.key} step={it.step} className={clsx('mb-3', after && 'mt-3')} />
       case 'cards':
         return <ArtifactCards key={it.key} chatId={chatId} messageId={m.id} docSteps={docSteps} className={clsx(i > 0 && at(i - 1) !== 'steps' && 'mt-3', i + 1 < items.length && 'mb-3')} />
     }

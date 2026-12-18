@@ -141,8 +141,10 @@ const callOf = (r: Row, card: TurnRequest): WaitingCall | undefined => {
   return { tool: r.call_tool, args, card, window: r.window_id, ...metaOf(r.call_meta) }
 }
 
-export function saveQuestion(db: Database, o: { request: TurnRequest; chatId: string; messageId: string; turnId: string; userId: string; call?: { tool: string; args: unknown; window: string | null } & CallMeta }): void {
-  const meta: CallMeta | null = o.call ? { ...(o.call.asked ? { asked: o.call.asked } : {}), ...(o.call.always ? { always: o.call.always } : {}), ...(o.call.prior?.length ? { prior: o.call.prior } : {}) } : null
+/** `askStep`: the AI's question kept after its call's wait, the id of that call's step under the asking answer (kept in
+ * call_meta as `askStep`): settled with the answer when the question closes (settleAskStep) */
+export function saveQuestion(db: Database, o: { request: TurnRequest; chatId: string; messageId: string; turnId: string; userId: string; call?: { tool: string; args: unknown; window: string | null } & CallMeta; askStep?: string | null }): void {
+  const meta: (CallMeta & { askStep?: string }) | null = o.call ? { ...(o.call.asked ? { asked: o.call.asked } : {}), ...(o.call.always ? { always: o.call.always } : {}), ...(o.call.prior?.length ? { prior: o.call.prior } : {}) } : o.askStep ? { askStep: o.askStep } : null
   db.query('INSERT INTO open_questions (request_id, chat_id, message_id, turn_id, user_id, request, answer, created_at, call_tool, call_args, window_id, call_meta) VALUES (?,?,?,?,?,?,NULL,?,?,?,?,?)')
     .run(o.request.requestId, o.chatId, o.messageId, o.turnId, o.userId, JSON.stringify(o.request), new Date().toISOString(),
       o.call?.tool ?? null, o.call ? JSON.stringify(o.call.args ?? {}) : null, o.call?.window ?? null, meta && Object.keys(meta).length ? JSON.stringify(meta) : null)
@@ -296,6 +298,15 @@ function alwaysAlso(db: Database, r: Row, value: unknown): string[] {
 export interface ClosedQuestion {
   requestId: string; turnId: string; userId: string; answered: boolean; question: string | null
   movedOn?: { tool: string; args: unknown; messageId: string }
+  /** the AI's own question (no call): its card, its answer (null: none) and the step under the asking answer that
+   * showed it (settleAskStep), when that was kept (questions saved before 2026-12-18 have none) */
+  ask?: { card: Extract<TurnRequest, { kind: 'ask_user' }>; answer: unknown; messageId: string; stepId: string | null }
+}
+
+/** the step id a question kept after its call's wait remembers (saveQuestion `askStep`), or null */
+const askStepOf = (meta: string | null | undefined): string | null => {
+  if (!meta) return null
+  try { const v = (JSON.parse(meta) as { askStep?: unknown })?.askStep; return typeof v === 'string' && v ? v : null } catch { return null }
 }
 
 /** Waiting cards that only ask to read (docs/decisions/20261130-shared-chat-waiting-card.md): web_fetch's address card
@@ -316,7 +327,7 @@ export const READ_CARD_TOOLS: ReadonlySet<string> = new Set(['web_fetch'])
  * cards of an answer whose every waiting card only reads (READ_CARD_TOOLS; docs/decisions/20261130-shared-chat-waiting-
  * card.md): returned with `movedOn` and that person's `userId`. */
 export function closeChatQuestions(db: Database, chatId: string, under: string | null = null, movedOnBy: string | null = null): ClosedQuestion[] {
-  const rows = db.query('SELECT request_id, message_id, turn_id, user_id, answer, request, call_tool, call_args FROM open_questions WHERE chat_id = ?').all(chatId) as Pick<Row, 'request_id' | 'message_id' | 'turn_id' | 'user_id' | 'answer' | 'request' | 'call_tool' | 'call_args'>[]
+  const rows = db.query('SELECT request_id, message_id, turn_id, user_id, answer, request, call_tool, call_args, call_meta FROM open_questions WHERE chat_id = ?').all(chatId) as Pick<Row, 'request_id' | 'message_id' | 'turn_id' | 'user_id' | 'answer' | 'request' | 'call_tool' | 'call_args' | 'call_meta'>[]
   if (!rows.length) return []
   // a message whose waiting call's card is still open keeps its call cards (answered or not), while the new turn goes
   // on under its asking answer (`under`: the new turn's user message): an edit, a regenerate or another branch went on
@@ -341,7 +352,11 @@ export function closeChatQuestions(db: Database, chatId: string, under: string |
     if (r.call_tool) { try { args = JSON.parse(r.call_args ?? '{}') } catch {} }
     // (a card of a group still waiting: the person went past it, not the answer it belonged to)
     const movedOn = r.call_tool && own(r) && waiting.has(`${r.message_id}\u0000${r.user_id}`) ? { tool: r.call_tool, args, messageId: r.message_id } : undefined
-    return { requestId: r.request_id, turnId: r.turn_id, userId: r.user_id, answered: r.answer !== null, question: card?.kind === 'ask_user' && card.origin !== 'server' && !r.call_tool ? card.question : null, ...(movedOn ? { movedOn } : {}) }
+    const asked = card?.kind === 'ask_user' && card.origin !== 'server' && !r.call_tool ? card : null
+    let answer: unknown = null
+    if (asked && r.answer !== null) { try { answer = JSON.parse(r.answer) } catch { answer = null } }
+    return { requestId: r.request_id, turnId: r.turn_id, userId: r.user_id, answered: r.answer !== null, question: asked ? asked.question : null, ...(movedOn ? { movedOn } : {}),
+      ...(asked ? { ask: { card: asked, answer, messageId: r.message_id, stepId: askStepOf(r.call_meta) } } : {}) }
   })
 }
 

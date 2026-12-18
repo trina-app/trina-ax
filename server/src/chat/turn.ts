@@ -179,7 +179,7 @@ import { dummyAuthJson } from '../credentials/codex-home'
 import { afterUsage } from '../admin/budget-watch'
 import type { QueueTiming } from './fair-queue'
 import { nothingToHide, RedactingText, redactorFor, type Redactor } from '../integrations/connections/redact'
-import { askRecordOutput, cardAnswerLine } from './ask-record'
+import { askRecordOutput, askStepAnswer, cardAnswerLine } from './ask-record'
 import { givenSecrets, ownRecentMessages, redactorWithTyped, secretsGiven, typedValues } from './typed-secrets'
 import { pastedSecretValues } from './connect-paste'
 import { DraftPages, draftScopeOf, draftSystemPrompt, inWebScope, type DraftTurn } from '../onboarding/draft'
@@ -547,6 +547,32 @@ export function settleWaitingStep(rt: ChatRuntime, userId: string, messageId: st
     rt.hub.publish(userId, { type: 'message.step', data: { chatId: row.chat_id, messageId, step } })
     stepToOthers(rt, row.chat_id, messageId, userId, st)
   } catch (e) { rt.log.warn('settling a waiting step failed', { err: e, messageId }) }
+}
+
+/** The AI's question that waited after its call (chat/open-questions.ts) closed: its step under the asking answer
+ * stops waiting and holds what the person chose, as an answer inside the call leaves it (chat/ask-record.ts
+ * askStepAnswer: the web draws it as the settled card where the question was asked); a question nobody answered (the
+ * person wrote a new message instead, or a skip) says it was not answered. The step by the id the question kept
+ * (saveQuestion `askStep`), else the newest waiting ask_user step of that answer. */
+export function settleAskStep(rt: ChatRuntime, userId: string, ask: { card: Extract<TurnRequest, { kind: 'ask_user' }>; answer: unknown; messageId: string; stepId: string | null }, L: Locale): void {
+  try {
+    const row = rt.db.query('SELECT chat_id, steps FROM messages WHERE id = ?').get(ask.messageId) as { chat_id: string; steps: string | null } | null
+    if (!row?.steps) return
+    const steps = JSON.parse(row.steps) as StoredStep[]
+    const st = (ask.stepId ? steps.find((x) => x.id === ask.stepId && x.tool === 'ask_user') : undefined) ?? [...steps].reverse().find((x) => x.tool === 'ask_user' && x.waiting && !x.parentId)
+    if (!st || st.answer) return
+    delete st.waiting
+    if (ask.answer === null || ask.answer === undefined) st.detail = tr('notAnswered', L)
+    else {
+      const shown = askStepAnswer(ask.card, ask.answer, L)
+      st.detail = shown.detail
+      if (shown.answer) st.answer = shown.answer
+    }
+    rt.db.query('UPDATE messages SET steps = ? WHERE id = ?').run(JSON.stringify(steps), ask.messageId)
+    const step: Step = st.sv ? { ...publicStep(st), label: st.sv.label } : { ...st }
+    rt.hub.publish(userId, { type: 'message.step', data: { chatId: row.chat_id, messageId: ask.messageId, step } })
+    stepToOthers(rt, row.chat_id, ask.messageId, userId, st)
+  } catch (e) { rt.log.warn('settling a question step failed', { err: e, messageId: ask.messageId }) }
 }
 
 /** A settled step of a shared chat's finished answer for everyone else with an open window who sees that answer, as
@@ -6813,7 +6839,9 @@ export class TurnExec {
     const { expiresAt: _no, ...open } = request
     let kept = false
     const later = () => {
-      saveQuestion(this.rt.db, { request: open, chatId: this.spec.chatId, messageId: this.spec.assistantId, turnId: this.id, userId: this.spec.userId })
+      // (the call's step: settled with the answer, or as not answered, when the question closes: settleAskStep)
+      const askStep = this.requests.get(open.requestId)?.stepId ?? this.runningStepId('ask_user')
+      saveQuestion(this.rt.db, { request: open, chatId: this.spec.chatId, messageId: this.spec.assistantId, turnId: this.id, userId: this.spec.userId, askStep })
       this.questionsLeft++
       kept = true
       if (this.lastCard?.id === open.requestId) this.lastCard.waiting = true
