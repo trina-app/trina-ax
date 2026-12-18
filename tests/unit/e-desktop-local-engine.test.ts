@@ -61,13 +61,15 @@ describe('fixed arguments', () => {
     expect(localEnginePrompt({ text: 'hi', profile: 'Work', mcp: true })).not.toContain('open its address')
     expect(localEnginePrompt({ text: 'can I add one here?', page, mcp: false })).not.toContain(PANEL_ACT_RULE)
   })
-  test('a panel key: in every message (a new one each time), in place of "open its address"; never without the tools', () => {
+  test('a panel key: in every message (a new one each time), the tab in front first, its address as the fallback; never without the tools', () => {
     const page = { title: 'Settings', url: 'https://app.example/settings' }
     const key = 'c'.repeat(32)
     const first = localEnginePrompt({ text: 'turn it on here', page, profile: 'Work', mcp: true, panelKey: key })
     expect(first).toContain(panelKeyLine(key))
     expect(first).toContain(`pass panel: "${key}"`)
-    expect(first).not.toContain('open its address')
+    // the tab in front first; its address only as the fallback (a tab the key does not reach)
+    expect(first).not.toContain('Your browser tools work in tabs of your own')
+    expect(first).toContain('if tabs_context does not list it, open its address in that profile and act there')
     expect(localEnginePrompt({ text: 'and the next one', profile: 'Work', mcp: true, resume: true, panelKey: key })).toContain(panelKeyLine(key))
     expect(localEnginePrompt({ text: 'hi', page, mcp: false, panelKey: key })).not.toContain(key)
     // a malformed key is never written

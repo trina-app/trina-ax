@@ -17,6 +17,8 @@ export interface LinkInfo {
   locale?: string
   /** the team handles run.stopped for every run, a chat's too (hello) */
   runStops?: boolean
+  /** the server takes run.panelKey (its hello said so: docs/decisions/20261218-panel-local-tab.md) */
+  panelKeys?: boolean
 }
 
 const KEY = 'link'

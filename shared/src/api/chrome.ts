@@ -198,6 +198,9 @@ export const ChromeServerFrame = z.discriminatedUnion('type', [
     /** this server handles run.stopped for every run (a chat's too: its answer stops and the AI asks what next); without
      * it the extension reports only `mcp:` runs (an older server closes the socket on a frame it does not know) */
     runStops: z.boolean().optional(),
+    /** this server takes a side panel's key with an AI app's call (`run.panelKey`, docs/decisions/20261218-panel-local-tab.md):
+     * without it the extension makes no key (an older server would drop it and the AI would look for a tab it never gets) */
+    panelKeys: z.boolean().optional(),
     /** the person turned history search off for this profile (Settings › AI browser): the extension drops Chrome's
      * history permission. An older server leaves it out. */
     historyOff: z.boolean().optional(),

@@ -346,6 +346,7 @@ export class ChromeLinks implements WindowTransport {
           // the popup speaks the person's language (users.locale is the team default for people who follow it)
           ...(locale.success ? { locale: locale.data } : {}),
           runStops: true,
+          panelKeys: true,
           historyOff: link.history_off === 1,
           ...(s.features.has('consent') ? { everything: (s.everything = this.everythingOf(link.user_id, link.id)) } : {}),
         })

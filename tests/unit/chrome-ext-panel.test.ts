@@ -144,12 +144,17 @@ describe('a turn from the panel (run.here)', () => {
     onConnect!({ name: 'panel', sender: { id: 'ext', url: 'chrome-extension://ext/panel.html' }, onMessage: { addListener: (f: (m: unknown) => void) => { listeners.msg = f } }, onDisconnect: { addListener: (f: () => void) => { listeners.gone = f } } })
     listeners.msg!({ type: 'window', windowId: 11 })
     const chat = `local-${'a'.repeat(32)}`
-    // no send noted for it, or not a local engine's chat: no key
-    expect(targets.mintPanelKey(chat)).toBeNull()
-    await targets.notePanelSend('chat-9', 11)
-    expect(targets.mintPanelKey('chat-9')).toBeNull()
+    // a server that does not take keys, or not a local engine's chat: no key
+    expect(await targets.notePanelKey(chat, 11, false)).toBeNull()
+    expect(await targets.notePanelKey('chat-9', 11, true)).toBeNull()
+    // the tab lookup fails (no tab in front in that window): no key, and the earlier message's tab is not kept either
     await targets.notePanelSend(chat, 11)
-    const key = targets.mintPanelKey(chat)!
+    expect(targets.panelTargetOf(chat)).not.toBeNull()
+    expect(await targets.notePanelKey(chat, 12, true)).toBeNull()
+    expect(targets.panelTargetOf(chat)).toBeNull()
+    expect(targets.mintPanelKey(chat)).toBeNull()
+    // noted and made in one step
+    const key = (await targets.notePanelKey(chat, 11, true))!
     expect(key).toMatch(/^[0-9a-f]{32}$/)
     // an unknown key, then the first run that uses it gets the tab; another run never does
     expect(targets.panelTargetOfKey('0'.repeat(32), 'mcp-run-1')).toBeNull()
@@ -157,7 +162,7 @@ describe('a turn from the panel (run.here)', () => {
     expect(targets.panelTargetOfKey(key, 'mcp-run-2')).toBeNull()
     expect(targets.panelTargetOfKey(key, 'mcp-run-1')).toMatchObject({ windowId: 11, tabId: 4 })
     // the next send of the chat: a new key, the old one gone
-    const next = targets.mintPanelKey(chat)!
+    const next = (await targets.notePanelKey(chat, 11, true))!
     expect(next).not.toBe(key)
     expect(targets.panelTargetOfKey(key, 'mcp-run-1')).toBeNull()
     // the answer ended
@@ -165,10 +170,10 @@ describe('a turn from the panel (run.here)', () => {
     expect(targets.panelTargetOfKey(next, 'mcp-run-1')).toBeNull()
     // too old
     const t0 = Date.now()
-    const late = targets.mintPanelKey(chat, t0)!
+    const late = (await targets.notePanelKey(chat, 11, true, t0))!
     expect(targets.panelTargetOfKey(late, 'mcp-run-1', t0 + targets.PANEL_KEY_MS + 1)).toBeNull()
     // the panel closed: its keys go with it
-    const open = targets.mintPanelKey(chat)!
+    const open = (await targets.notePanelKey(chat, 11, true))!
     listeners.gone!()
     expect(targets.panelTargetOfKey(open, 'mcp-run-1')).toBeNull()
   })

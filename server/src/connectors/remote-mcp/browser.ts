@@ -472,8 +472,19 @@ export class RemoteBrowser {
   private async run(o: Parameters<RemoteBrowser['call']>[0], rt: ReturnType<typeof getChatRuntime>, sess: Session, withPanel: Record<string, unknown>): Promise<BrowserOut> {
     const { oauth, grant, name } = o
     // a side panel's key never reaches the tool's own arguments: it goes with the run, to an extension that takes it
-    const { panel, ...raw } = withPanel
+    const { panel, ...outer } = withPanel
     const panelKey = typeof panel === 'string' && PANEL_KEY.test(panel) ? panel : null
+    // a `panel` inside a batch's steps is not a key (only the call's own argument is) and never reaches a step's input
+    const raw = name === 'browser_batch' && Array.isArray(outer.actions)
+      ? { ...outer, actions: (outer.actions as unknown[]).map((a) => {
+        if (!a || typeof a !== 'object' || Array.isArray(a)) return a
+        const step = a as { input?: unknown }
+        if (!step.input || typeof step.input !== 'object' || Array.isArray(step.input) || !('panel' in step.input)) return a
+        const { panel: _p, ...input } = step.input as Record<string, unknown>
+        void _p
+        return { ...step, input }
+      }) }
+      : outer
     const db = this.ctx.db, userId = grant.user_id
     const fresh = oauth.authenticate(o.token)
     // every wait of this call comes out of one budget (an elicitation client's ask too)

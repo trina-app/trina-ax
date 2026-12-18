@@ -102,6 +102,33 @@ describe('the side panel', () => {
     expect(stepLine({ tool: 'navigate', label: '페이지 열기 · https://example.org/' }, 'ko')).toBe('페이지 열기 · example.org')
   })
 
+  test('a local engine\'s call reaches the panel\'s tab and its exact page site only by a key that resolves (#1539)', async () => {
+    state.live.link = { origin: 'https://acme.test', token: 't', linkId: 'l', user: { name: 'A', username: 'a' }, team: { name: 'Acme' }, teamHosts: ['acme.test'] }
+    const targets = await import('../../chrome-extension/src/panel-targets')
+    const c = (globalThis as unknown as { chrome: Record<string, any> }).chrome
+    let onConnect: ((p: unknown) => void) | null = null
+    c.runtime.onConnect = { addListener: (f: (p: unknown) => void) => { onConnect = f } }
+    c.tabs.query = async (q: { windowId?: number }) => (q.windowId === 21 ? [{ id: 8, windowId: 21, url: 'https://www.example.org/settings?x=1' }] : [])
+    targets.resetPanelTargets()
+    targets.installPanelPorts()
+    const l: { msg?: (m: unknown) => void } = {}
+    onConnect!({ name: 'panel', sender: { id: 'ext', url: 'chrome-extension://ext/panel.html' }, onMessage: { addListener: (f: (m: unknown) => void) => { l.msg = f } }, onDisconnect: { addListener: () => {} } })
+    l.msg!({ type: 'window', windowId: 21 })
+    const key = (await targets.notePanelKey(`local-${'f'.repeat(32)}`, 21, true))!
+    const run = (id: string, k: string) => ({ id, title: 'Claude Code · 1234', panelKey: k, pageSite: true as const })
+    // the key resolves: the tab (hereRun's target) and that exact host
+    expect(calls.callHere(run('mcp:run-a', key))).toEqual({ here: { windowId: 21, tabId: 8, url: 'https://www.example.org/settings?x=1' }, exact: ['example.org'] })
+    // another run's key, an unknown key: neither the tab nor the page site
+    expect(calls.callHere(run('mcp:run-b', key))).toEqual({ here: null, exact: null })
+    expect(calls.callHere(run('mcp:run-a', '0'.repeat(32)))).toEqual({ here: null, exact: null })
+    // without pageSite (a profile limited to its own sites): the tab, no page site
+    expect(calls.callHere({ id: 'mcp:run-a', title: 't', panelKey: key })).toEqual({ here: { windowId: 21, tabId: 8, url: 'https://www.example.org/settings?x=1' }, exact: null })
+    // an ended key: nothing
+    targets.endPanelKey(key)
+    expect(calls.callHere(run('mcp:run-a', key))).toEqual({ here: null, exact: null })
+    targets.resetPanelTargets()
+  })
+
   test('the page the person asked about counts as allowed, that host exactly; never an office, bank or team address (A-42)', async () => {
     state.live.link = { origin: 'https://acme.test', token: 't', linkId: 'l', user: { name: 'A', username: 'a' }, team: { name: 'Acme' }, teamHosts: ['acme.test'] }
     expect(calls.panelPageSite('https://www.example.org/docs?x=1')).toEqual(['example.org'])

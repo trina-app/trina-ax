@@ -32,9 +32,10 @@ export function installPanelPorts(): void {
 
 /** A panel is about to send a message in `chatId` about the active tab of its window: remember it (bounded). */
 export async function notePanelSend(chatId: string, windowId: number): Promise<number | null> {
+  // the earlier send's tab is never kept for this one, also when the lookup fails (security review, #1539)
+  targets.delete(chatId)
   const [tab] = await chrome.tabs.query({ active: true, windowId }).catch(() => [] as chrome.tabs.Tab[])
   if (tab?.id === undefined) return null
-  targets.delete(chatId)
   // the page they asked about (the call's page site is this one, not wherever the tab went since)
   targets.set(chatId, { windowId, tabId: tab.id, at: Date.now(), ...(tab.url ? { url: tab.url } : {}) })
   while (targets.size > 50) targets.delete(targets.keys().next().value!)
@@ -67,7 +68,17 @@ const randomKey = () => {
   return [...b].map((x) => x.toString(16).padStart(2, '0')).join('')
 }
 
-/** A key for a local engine's send in `chatId` (its panel just noted the tab in front); null: no such send here. */
+/** A local engine's send in `chatId` from the panel of `windowId`: note the tab in front now and make its key, in one
+ * step (never a key for a tab noted by an earlier message). Null: not a local chat, no tab found, the panel of that
+ * window not open, or a server that does not take keys (`serverTakes`: its hello's panelKeys). */
+export async function notePanelKey(chatId: string, windowId: number, serverTakes: boolean, now = Date.now()): Promise<string | null> {
+  if (!serverTakes || !LOCAL_CHAT.test(chatId)) return null
+  for (const [k, e] of [...keys]) if (e.chatId === chatId) keys.delete(k)
+  if ((await notePanelSend(chatId, windowId)) === null) return null
+  return mintPanelKey(chatId, now)
+}
+
+/** The key for the tab `notePanelKey` has just noted for `chatId` (exported for tests). */
 export function mintPanelKey(chatId: string, now = Date.now()): string | null {
   if (!LOCAL_CHAT.test(chatId) || !panelTargetOf(chatId)) return null
   // one live key per chat: the newer send's

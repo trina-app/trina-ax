@@ -186,6 +186,7 @@ async function send(starter?: string) {
       // a starter is the panel's own words, not typed by the person
       ...(starter !== undefined ? { notTyped: true as const } : {}),
       // the tab the AI works on for this answer: the one in front now, in this window (panel-targets.ts)
+      windowId: win,
       beforeSend: async (chatId) => { if (win !== null) await ask({ type: 'panel.send', chatId, windowId: win }).catch(() => null) },
     })
     if (!chat || chat.id !== r.chat.id) { messages = []; cards = [] }

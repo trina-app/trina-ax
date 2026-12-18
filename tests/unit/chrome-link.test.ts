@@ -313,6 +313,20 @@ describe('turns', () => {
     expect(relay.result('alice', { callId: c.callId, ok: true, content: [{ type: 'text', text: 'forged' }] })).toBe(false)
     e.send({ type: 'browser.result', result: { callId: c.callId, ok: true, content: [{ type: 'text', text: 'real' }] } })
     expect((await done).content[0]).toEqual({ type: 'text', text: 'real' })
+    // a side panel's key (docs/decisions/20261218-panel-local-tab.md): it goes alone, with its page site; with `here`
+    // (the team's own panel turn) it is dropped, and a malformed one never goes
+    const send = async (run: { id: string; title: string; here?: true; pageSite?: true; panelKey?: string }) => {
+      const p = relay.call({ userId: 'alice', windowId: `${CHROME_WINDOW_PREFIX}${linkId}`, turnId: crypto.randomUUID(), chatId: crypto.randomUUID(), tool: 'tabs_context', args: {}, run })
+      const before = e.calls().length
+      const got = await e.until(() => (e.calls().length > before ? e.calls().at(-1) : undefined))
+      e.send({ type: 'browser.result', result: { callId: got.callId, ok: true, content: [{ type: 'text', text: 'ok' }] } })
+      await p
+      return got.run
+    }
+    const key = 'a1'.repeat(16)
+    expect(await send({ id: 'r2', title: 't', panelKey: key, pageSite: true })).toEqual({ id: 'r2', title: 't', panelKey: key, pageSite: true })
+    expect(await send({ id: 'r3', title: 't', here: true, pageSite: true, panelKey: key })).toEqual({ id: 'r3', title: 't', here: true, pageSite: true })
+    expect(await send({ id: 'r4', title: 't', panelKey: 'nope' })).toEqual({ id: 'r4', title: 't' })
     // a Chrome call without a run is never sent
     const noRun = await relay.call({ userId: 'alice', windowId: `${CHROME_WINDOW_PREFIX}${linkId}`, turnId: crypto.randomUUID(), chatId: crypto.randomUUID(), tool: 'tabs_context', args: {} })
     expect(noRun.ok).toBe(false)

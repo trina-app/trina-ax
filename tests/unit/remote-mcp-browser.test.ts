@@ -315,6 +315,14 @@ describe('a side panel\'s local engine: its key (docs/decisions/20261218-panel-l
       const old = eo.calls().at(-1)!
       expect(old.args).not.toHaveProperty('panel')
       expect(old.run).toEqual({ id: expect.any(String), title: expect.any(String) })
+      // `panel` inside a batch's steps is not a key and never reaches a step
+      await call(c.token, 'browser_batch', { profile: 'Keyed', actions: [{ name: 'tabs_context', input: { panel: key } }] })
+      const batch = e.calls().at(-1)!
+      expect(batch.tool).toBe('browser_batch')
+      expect(batch.run).toEqual({ id: expect.any(String), title: expect.any(String) })
+      expect((batch.args as { actions: { input: Record<string, unknown> }[] }).actions[0]!.input).toEqual({})
+      // the server says it takes keys (the extension makes none for a server that does not)
+      expect(e.frames.find((f) => f.type === 'hello')).toMatchObject({ panelKeys: true })
     } finally { stop(); stopO(); e.ws.close(); eo.ws.close() }
   })
 })

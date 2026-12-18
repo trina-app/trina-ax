@@ -36,7 +36,7 @@ export type LocalEngineState = { ready: true } | { ready: false; title: string; 
 /** the line under the composer while browser tools are off: plain words, the Set up button (none while it runs), and
  * the last setup's result when it did not connect */
 export interface LocalNote { text: string; action?: string; running?: true; result?: string }
-export interface LocalSend { text: string; page?: { title: string; url: string; selection?: string; blocked?: true } | null; screenshot?: Blob | null; files?: File[]; beforeSend?: (chatId: string) => Promise<void> }
+export interface LocalSend { text: string; page?: { title: string; url: string; selection?: string; blocked?: true } | null; screenshot?: Blob | null; files?: File[]; beforeSend?: (chatId: string) => Promise<void>; windowId?: number | null }
 /** why it cannot answer yet, as the desktop app said (null: it can, or not asked yet) */
 export type LocalBlock = 'no_app' | 'old_app' | 'unsupported' | 'missing' | 'signed_out' | null
 
@@ -56,7 +56,7 @@ export interface LocalDeps {
   /** Chrome's name for this computer's system (chrome.runtime.getPlatformInfo: mac, win, linux, cros…) */
   platform?: () => Promise<string>
   /** a one-time key for this send's tab in front (panel-targets.ts mintPanelKey), and its end */
-  panelKey?: (chatId: string) => Promise<string | null>
+  panelKey?: (chatId: string, windowId: number) => Promise<string | null>
   panelKeyEnd?: (key: string) => void
 }
 const chromeDeps = (): LocalDeps => ({
@@ -65,7 +65,7 @@ const chromeDeps = (): LocalDeps => ({
   store: { get: (k) => chrome.storage.local.get(k), set: (o) => chrome.storage.local.set(o) },
   link: () => loadLink(),
   platform: () => chrome.runtime.getPlatformInfo().then((p) => p.os),
-  panelKey: (chatId) => chrome.runtime.sendMessage({ type: 'panel.key', chatId }).then((k: unknown) => (typeof k === 'string' ? k : null), () => null),
+  panelKey: (chatId, windowId) => chrome.runtime.sendMessage({ type: 'panel.key', chatId, windowId }).then((k: unknown) => (typeof k === 'string' ? k : null), () => null),
   panelKeyEnd: (key) => { void chrome.runtime.sendMessage({ type: 'panel.keyEnd', key }).catch(() => {}) },
 })
 
@@ -263,7 +263,8 @@ export class LocalEngine {
     const page: LocalEnginePage | undefined = m.page ? { title: cut(m.page.title, LOCAL_ENGINE_LIMITS.title), url: cut(m.page.url, LOCAL_ENGINE_LIMITS.url), ...(m.page.selection && !m.page.blocked ? { selection: cut(m.page.selection, LOCAL_ENGINE_LIMITS.selection) } : {}) } : undefined
     const runId = rand()
     // the tab in front for its browser calls: only with the team's browser tools, to an app that takes the key
-    const key = this.keys && this.mcp?.state === 'ready' ? await this.d.panelKey?.(chat.id).catch(() => null) ?? null : null
+    // (the worker notes the tab in front now and makes the key in one step: never a key for an earlier message's tab)
+    const key = this.keys && this.mcp?.state === 'ready' && typeof m.windowId === 'number' ? await this.d.panelKey?.(chat.id, m.windowId).catch(() => null) ?? null : null
     let port: NativePort
     try { port = this.d.connectNative() } catch { if (key) this.d.panelKeyEnd?.(key); return this.fail(chat, answer, lt('localAppGone')) }
     const run = { port, runId, message: answer, ended: false, ...(key ? { key } : {}) }

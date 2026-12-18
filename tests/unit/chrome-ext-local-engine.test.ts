@@ -51,18 +51,19 @@ describe('the tab in front (a panel key)', () => {
     const keys: string[] = [], ended: string[] = []
     const make = (status: unknown) => {
       const f = deps(status)
-      f.d.panelKey = async (chatId) => { const k = `${String(keys.length).padStart(2, '0')}${'b'.repeat(30)}`; keys.push(chatId); return k }
+      f.d.panelKey = async (chatId, windowId) => { const k = `${String(keys.length).padStart(2, '0')}${'b'.repeat(30)}`; keys.push(`${chatId}@${windowId}`); return k }
       f.d.panelKeyEnd = (k) => { ended.push(k) }
       return f
     }
     const f = make({ ...ready, panelKey: true })
     const e = new mod.LocalEngine('claude-code', f.d)
     await e.start()
-    await e.send(null, { text: 'can I add one here?', page: { title: 'Settings', url: 'https://app.example/settings' } })
+    await e.send(null, { text: 'can I add one here?', page: { title: 'Settings', url: 'https://app.example/settings' }, windowId: 7 })
     const port = f.ports[0]!
     const run = port.sent[0] as { runId: string; panelKey?: string }
     expect(run.panelKey).toBe(`00${'b'.repeat(30)}`)
-    expect(keys[0]).toMatch(/^local-[0-9a-f]{32}$/)
+    // asked with the panel's window: the worker notes that window's tab and makes the key in one step
+    expect(keys[0]).toMatch(/^local-[0-9a-f]{32}@7$/)
     port.emit({ type: 'engine.end', runId: run.runId, status: 'done', sessionId: SID })
     await tick()
     expect(ended).toEqual([run.panelKey!])
@@ -72,10 +73,17 @@ describe('the tab in front (a panel key)', () => {
       const o = new mod.LocalEngine('claude-code', g.d)
       await o.start()
       const before = keys.length
-      await o.send(null, { text: 'hi' })
+      await o.send(null, { text: 'hi', windowId: 7 })
       expect(keys.length).toBe(before)
       expect((g.ports[0]!.sent[0] as { panelKey?: string }).panelKey).toBeUndefined()
     }
+    // no window (a send not from a panel window): no key
+    const n = make({ ...ready, panelKey: true })
+    const ne = new mod.LocalEngine('claude-code', n.d)
+    await ne.start()
+    const before = keys.length
+    await ne.send(null, { text: 'hi' })
+    expect(keys.length).toBe(before)
   })
 })
 
