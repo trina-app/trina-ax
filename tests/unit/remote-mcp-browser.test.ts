@@ -561,9 +561,20 @@ describe('asks', () => {
         expect(Date.now() - t0).toBeLessThan(3000)
         expect(el.isError).toBe(true)
         expect(shown.length).toBe(1)
-        expect(textOf(el)).toContain('the user has not decided yet')
-        expect(textOf(el)).toContain('was opened in a tab of that browser profile')
-        expect(textOf(el)).toMatch(/\/browser-ask\/[0-9a-f]{32}/)
+        // its first call timed out: the AI calls again right away (that call waits), no "go on" from the person
+        expect(textOf(el)).toContain('A tab asking the user to allow it opened in that browser profile')
+        expect(textOf(el)).toContain('call this tool again right away')
+        expect(textOf(el)).not.toContain('call this tool again when they reply')
+        // the app's second call: it waited too, then the "not decided yet" answer with the link
+        const el2 = await tools().browser(c.token, 'navigate', { url: 'https://tab2.example/', profile: 'Tabbed' }, undefined, 'sess-el', (url: string) => { shown.push(url); return { complete() {} } })
+        expect(textOf(el2)).toContain('the user has not decided yet')
+        expect(textOf(el2)).toContain('was opened in a tab of that browser profile')
+        expect(textOf(el2)).toMatch(/\/browser-ask\/[0-9a-f]{32}/)
+        // no time left in the budget: no prompt the app would show only to have it cut off
+        MCP_CALL_BUDGET.ms = 0
+        const n = shown.length
+        await tools().browser(c.token, 'navigate', { url: 'https://tab3.example/', profile: 'Tabbed' }, undefined, 'sess-el0', (url: string) => { shown.push(url); return { complete() {} } })
+        expect(shown.length).toBe(n)
       } finally { BROWSER_WAIT.elicitMs = saved.elicit; MCP_CALL_BUDGET.ms = saved.budget }
       for (let i = 0; i < 100 && e.frames.filter((f) => f.type === 'ask.open').length === before; i++) await Bun.sleep(20)
       expect(e.frames.filter((f) => f.type === 'ask.open').length).toBe(before + 1)

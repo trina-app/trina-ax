@@ -569,13 +569,17 @@ export class RemoteBrowser {
       const wait = o.elicit ? Math.min(BROWSER_WAIT.elicitMs, left()) : again ? Math.min(BROWSER_WAIT.againMs, left()) : BROWSER_WAIT.noticeMs
       const decided = wait > 0 ? this.asks.wait(made.id, wait, o.signal) : Promise.resolve(null)
       let shown: { complete(): void } | null = null
-      try { shown = o.elicit?.(link, `${client} wants to open ${what.slice(0, 200)} in your browser profile "${profile.label}". Decide in ${APP}.`) ?? null } catch { shown = null }
+      // (no time left in the call's budget: no prompt that would only be cut off at once)
+      if (wait > 0) try { shown = o.elicit?.(link, `${client} wants to open ${what.slice(0, 200)} in your browser profile "${profile.label}". Decide in ${APP}.`) ?? null } catch { shown = null }
       const d = await decided
-      try { shown?.complete() } catch { /* the stream ended */ }
+      // the app's prompt closes only once the page decided: undecided, the person may still use it (the next call waits)
+      if (d !== null) try { shown?.complete() } catch { /* the stream ended */ }
       if (d === 'no') return refusedText(what, profile.label)
       const goOn = `Then call this tool again right away, in this same turn, without waiting for their reply: that call waits up to ${Math.round(BROWSER_WAIT.againMs / 1000)} seconds for their decision and goes on by itself once they decide.`
       if (d === null) {
-        if (again || o.elicit) return inTab
+        // the first call (an elicitation app's too: Codex shows nothing) tells the AI to call again at once, so the next
+        // call waits and goes on by itself; only a call that already waited hears "call again when they reply"
+        if (again) return inTab
           ? `site_needed: the user has not decided yet whether ${what} may be opened in their browser profile "${profile.label}". Tell them the question was opened in a tab of that browser profile; if they closed it or do not see it, they can decide here: ${link} . Call this tool again when they reply.`
           : `site_needed: the user has not decided yet whether ${what} may be opened in their browser profile "${profile.label}". Tell them it is waiting for them in ${APP} (the link again: ${link} ) and call this tool again when they reply.`
         return inTab

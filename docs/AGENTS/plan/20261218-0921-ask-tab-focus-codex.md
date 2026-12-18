@@ -56,3 +56,8 @@ decision.
 
 Built as planned, with one change: the extension is 0.18.3 (`chrome:bump patch`), not 0.18.2 re-recorded, because
 `chrome:check` takes no change at a version already on dev; 0.18.2 was never released. No tag.
+
+Review of #1536: an elicitation app's first call that times out gets the same "call again right away" answer as any
+app (Codex showed nothing, so "call again when they reply" still needed a "go on"); its prompt closes only once the
+page decided; no prompt when no time is left in the budget. `/browser-ask/<id>` has its own localized tab title
+(`browserAsk.docTitle`, six languages).
