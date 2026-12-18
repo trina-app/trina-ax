@@ -18,8 +18,15 @@
   the local engines' first prompt when they have browser tools: a request or a question about doing something on this
   page ("can I add X here?", "how do I change Y here?") means do it on the page now, step by step, checking each step,
   then say briefly what was done and what is left. A question the page answers: read it and answer. Explain how instead
-  only when they ask how it works, ask for steps or an explanation, or the page cannot be used. Buying, paying, sending a
-  message or post as them and deleting for good still ask first. General: never keyed to a site or a kind of task.
+  only when they ask how it works, ask for steps or an explanation, or the page cannot be used. General: never keyed to a
+  site or a kind of task.
+- **Rule, what counts as asked (review, 2026-12-18):** such a question or request is the person asking for it. In the
+  team AI's panel turn it also asks to open what it needs (the site's settings, a menu, another page of it), in the tab in
+  front or a new tab of the task: the "do not navigate their tab away" line no longer stops that. A save, submit or
+  confirm that only carries out what they asked is a step they asked for, done after the read-back of its fields; only
+  buying, paying, sending a message or post as them and deleting for good wait for their OK before the final click.
+  `WEB_ACTION_CHECK_RULE` (`chat/web-action-rule.ts`) is not changed: its read-back holds in the panel too, and every other
+  turn keeps "a step the user has not asked for yet: ask"; the panel rule only says what the person has asked for.
 - **What stays:** site cards, "Allow all sites in this profile", the banking, payment and crypto asks, hard blocks, the
   "only these sites" limit (no `pageSite` then), Stop. No new ask, setting or security rule.
 - **Local engines (Claude Code, Codex):** their MCP calls carry no `run.here`, so they are told to open the page's address

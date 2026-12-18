@@ -9,6 +9,7 @@ import { startHarness, testSessions, type Harness } from '../lib/b-harness'
 import { AuthService } from '../../server/src/auth/service'
 import { PANEL_ENDPOINTS, panelMayRequest } from '../../server/src/auth/panel-endpoints'
 import { buildTurnPrompt, type PromptInput } from '../../server/src/chat/prompt'
+import { WEB_ACTION_CHECK_RULE } from '../../server/src/chat/web-action-rule'
 import { PANEL_ACT_RULE } from '@mycel/shared/local-engine'
 
 setDefaultTimeout(40_000)
@@ -226,11 +227,19 @@ describe('a turn from the panel', () => {
     expect(PANEL_ACT_RULE).toContain('"can I add X here?"')
     expect(PANEL_ACT_RULE).toContain('do it on this page now with the browser tools')
     expect(PANEL_ACT_RULE).toContain('Explain how instead only when they ask how it works')
-    expect(PANEL_ACT_RULE).toContain('before buying, paying, sending a message or post as them, or deleting something for good')
+    // a question about doing it here asks for it: only the ask-first list waits before the final click (reconciled with
+    // the web action check, which keeps its read-back and stays as it is for every other turn)
+    expect(PANEL_ACT_RULE).toContain('counts as the person asking for it')
+    expect(PANEL_ACT_RULE).toContain('done after the read-back of its fields')
+    expect(PANEL_ACT_RULE).toContain('Only buying, paying, sending a message or post as them, or deleting something for good still waits for their OK before the final click')
     expect(PANEL_ACT_RULE).not.toMatch(/chatgpt|mcp/i)
     const inPanel = buildTurnPrompt(h.ctx.files, input({ browserPanel: 'Home' }))
     expect(inPanel).toContain('side panel in their browser profile "Home"')
     expect(inPanel).toContain(PANEL_ACT_RULE)
+    expect(inPanel).toContain('a request to do something here counts as asking you to open what it needs (the site\'s settings, a menu, another page of it), in this tab or in a new tab of this task')
+    // the web action check itself is unchanged, in a panel turn and in any other
+    expect(inPanel).toContain(WEB_ACTION_CHECK_RULE)
+    expect(buildTurnPrompt(h.ctx.files, input())).toContain(WEB_ACTION_CHECK_RULE)
     expect(buildTurnPrompt(h.ctx.files, input())).not.toContain(PANEL_ACT_RULE)
   })
   test('the panel answers only its own cards (a question, a site), never another kind', async () => {
