@@ -74,4 +74,11 @@ the chat browser tools.
 Built as planned, with two changes: a server restart does not count as a drop (a link seen just before a restart was
 counted as reconnecting even when it had never connected, which made a closed profile look connected for 2 minutes);
 the repeat ask waits 40 s, not 45 s, to leave the call's own time under Codex's 60 s. Tests:
-`tests/unit/browser-reconnect.test.ts` (new) and `tests/unit/remote-mcp-browser.test.ts` (repeat ask). PR: see the branch.
+`tests/unit/browser-reconnect.test.ts` (new) and `tests/unit/remote-mcp-browser.test.ts` (repeat ask). PR #1533.
+
+Review fixes (PR #1533): a reconnecting profile its desktop app can open is woken at once, not waited for (the turn keeps
+`opens` from the live set); one MCP call's waits (reconnect, wake, the repeat ask, the relay's reconnect wait) share one
+50 s budget (`MCP_CALL_BUDGET`); after a wait the MCP call reads the connection, the person, the links and sites again;
+Disconnect or the person's sessions ending while the socket is down end the reconnecting state; `list_browser_profiles`
+says connected for a dropped profile only for its first 15 s unless its desktop app opens it. Tests for each in
+`browser-reconnect.test.ts` and `chrome-profile-open.test.ts`.

@@ -25,7 +25,7 @@ const TOUCH_EVERY_MS = 5 * 60_000
  * back on its own (chrome-extension/src/link.ts: backoff up to 30 s, an alarm within a minute after Chrome put its worker
  * to sleep), so it still counts as connected and a call waits for it up to `waitMs` (under Codex's 60 s tool timeout)
  * instead of failing at once (the 2026-12-18 report: "the browser is disconnected again" mid-task). */
-export const RECONNECT = { recentMs: 2 * 60_000, waitMs: 30_000 }
+export const RECONNECT = { recentMs: 2 * 60_000, waitMs: 30_000, listMs: 15_000 }
 
 export const chromeWindowOf = (linkId: string) => `${CHROME_WINDOW_PREFIX}${linkId}`
 
@@ -59,7 +59,7 @@ export class ChromeLinks implements WindowTransport {
   onRunStopped(l: (userId: string, runId: string, closed: boolean) => void) { this.stopListeners.push(l) }
 
   /** link id -> when its socket went away (not revoked): it is reconnecting for RECONNECT.recentMs */
-  private droppedAt = new Map<string, number>()
+  private droppedAt = new Map<string, { at: number; userId: string }>()
   /** links that did not come back within a wait: not reconnecting any more until they connect again */
   private gaveUp = new Set<string>()
 
@@ -121,12 +121,30 @@ export class ChromeLinks implements WindowTransport {
   reconnecting(linkId: string): boolean {
     if (this.online(linkId) || this.gaveUp.has(linkId)) return false
     const t = this.clock()
-    const at = this.droppedAt.get(linkId)
+    const at = this.droppedAt.get(linkId)?.at
     if (at === undefined) return false
     if (t - at <= RECONNECT.recentMs) return true
     this.droppedAt.delete(linkId)
     return false
   }
+
+  /** Reconnecting, and dropped no longer than `ms` ago (the profile list says "connected" only then, unless its desktop
+   * app opens it: a profile the person closed reads as connected for a few seconds at most) */
+  droppedWithin(linkId: string, ms: number): boolean {
+    const at = this.droppedAt.get(linkId)?.at
+    return at !== undefined && this.reconnecting(linkId) && this.clock() - at <= ms
+  }
+
+  /** Not reconnecting any more (it did not come back, or its desktop app could not open it) until it connects again */
+  giveUp(linkId: string) {
+    if (!this.droppedAt.has(linkId)) return
+    this.droppedAt.delete(linkId)
+    if (this.gaveUp.size >= 4096) this.gaveUp.delete(this.gaveUp.values().next().value!)
+    this.gaveUp.add(linkId)
+  }
+
+  /** a link that ended (Disconnect, unlink, the person's sessions): never reconnecting, with or without a socket */
+  private forget(linkId: string) { this.droppedAt.delete(linkId); this.gaveUp.delete(linkId) }
 
   /** Wait until the link is online, at most `ms` (or until `signal`). true: online. A link that did not come back is no
    * longer reconnecting (the next call hears "not connected" at once, or its desktop app opens it). */
@@ -134,12 +152,7 @@ export class ChromeLinks implements WindowTransport {
     const end = this.clock() + ms
     while (!this.online(linkId)) {
       if (signal?.aborted) return false
-      if (this.clock() >= end) {
-        if (this.gaveUp.size >= 4096) this.gaveUp.delete(this.gaveUp.values().next().value!)
-        this.gaveUp.add(linkId)
-        this.droppedAt.delete(linkId)
-        return false
-      }
+      if (this.clock() >= end) { this.giveUp(linkId); return false }
       await Bun.sleep(100)
     }
     return true
@@ -151,6 +164,8 @@ export class ChromeLinks implements WindowTransport {
   drop(linkId: string, renewed = false) {
     const s = this.byLink.get(linkId)
     if (s) this.close(s, renewed ? ChromeWsClose.replaced : ChromeWsClose.revoked, renewed ? 'link renewed' : 'link ended')
+    // ended while its socket was down: not reconnecting either (a renewed one is: its extension comes back)
+    if (!renewed) this.forget(linkId)
     // its side panel's sessions and their sockets too (chrome/panel.ts)
     endPanelSessions(this.ctx, linkId)
   }
@@ -258,6 +273,7 @@ export class ChromeLinks implements WindowTransport {
 
   dropUser(userId: string) {
     for (const s of [...this.byLink.values()]) if (s.userId === userId) this.close(s, ChromeWsClose.revoked, 'link ended')
+    for (const [id, d] of [...this.droppedAt]) if (d.userId === userId) this.forget(id)
   }
 
   // ---------------- the extension's side ----------------
@@ -393,7 +409,7 @@ export class ChromeLinks implements WindowTransport {
       if (s.revoked) this.droppedAt.delete(s.linkId)
       else {
         if (this.droppedAt.size >= 4096) this.droppedAt.delete(this.droppedAt.keys().next().value!)
-        this.droppedAt.set(s.linkId, this.clock())
+        this.droppedAt.set(s.linkId, { at: this.clock(), userId: s.userId })
         this.gaveUp.delete(s.linkId)
       }
     }

@@ -8,6 +8,7 @@ import { startHarness, type Harness } from '../lib/b-harness'
 import { remoteOAuthOf, type RemoteOAuth } from '../../server/src/connectors/remote-mcp/oauth'
 import { remoteToolsOf } from '../../server/src/connectors/remote-mcp/tools'
 import { RECONNECT } from '../../server/src/chrome/links'
+import { BROWSER_WAIT, MCP_CALL_BUDGET } from '../../server/src/connectors/remote-mcp/browser'
 import { getChatRuntime } from '../../server/src/chat/runtime'
 import { mcpBrowserKit } from '../lib/mcp-browser-kit'
 
@@ -126,5 +127,133 @@ describe('reconnecting profile', () => {
       expect(e2.calls().filter((c) => c.turnId === r.turnId).length).toBe(1)
       expect(String(done.data.message.content)).not.toContain('not connected')
     } finally { stop(); win.close() }
+  })
+
+  test('Disconnect or the person\'s sessions ending while the socket is down: not reconnecting', async () => {
+    wipe('alice')
+    const a = await link('alice', 'DownA'), b = await link('alice', 'DownB')
+    const ea = await ext(a.token), eb = await ext(b.token)
+    ea.ws.close(); eb.ws.close()
+    await closed(a.linkId); await closed(b.linkId)
+    expect(chrome().reconnecting(a.linkId)).toBe(true)
+    expect(chrome().reconnecting(b.linkId)).toBe(true)
+    chrome().drop(a.linkId)
+    expect(chrome().reconnecting(a.linkId)).toBe(false)
+    expect(chrome().reconnecting(b.linkId)).toBe(true)
+    chrome().dropUser('alice')
+    expect(chrome().reconnecting(b.linkId)).toBe(false)
+  })
+
+  test('list_browser_profiles: a dropped profile its desktop app cannot open reads connected only for its first seconds', async () => {
+    wipe('alice')
+    const before = RECONNECT.listMs
+    RECONNECT.listMs = 200
+    try {
+      const a = await link('alice', 'Shut')
+      const e = await ext(a.token)
+      const c = connect('alice', true)
+      e.ws.close()
+      await closed(a.linkId)
+      const state = async () => (JSON.parse(textOf(await call(c.token, 'list_browser_profiles')).split('\n')[0]!) as { name: string; state: string }[]).find((p) => p.name === 'Shut')?.state
+      expect(await state()).toBe('connected')
+      await Bun.sleep(300)
+      expect(await state()).toBe('not connected')
+    } finally { RECONNECT.listMs = before }
+  })
+
+  test('MCP: the connection ends or the profile\'s sites change during the wait: the call reads them again after it', async () => {
+    wipe('alice')
+    const a = await link('alice', 'Sites')
+    const e = await ext(a.token)
+    let stop2 = () => {}
+    try {
+      // sites added while waiting go with the call
+      const c = connect('alice', true)
+      e.ws.close()
+      await closed(a.linkId)
+      const pending = call(c.token, 'get_page_text', { profile: 'Sites' })
+      await Bun.sleep(200)
+      h.ctx.db.query("INSERT INTO chrome_link_sites (link_id, site, created_at) VALUES (?, 'added.example', '2026-12-18T00:00:00Z')").run(a.linkId)
+      const e2 = await ext(a.token)
+      stop2 = serve(e2)
+      expect((await pending).isError).toBeFalsy()
+      expect(e2.calls()[0]!.sites).toContain('added.example')
+      // the app's connection ends while it waits: nothing goes on
+      stop2(); e2.ws.close()
+      await closed(a.linkId)
+      const c2 = connect('alice', true)
+      const pending2 = call(c2.token, 'get_page_text', { profile: 'Sites' })
+      await Bun.sleep(200)
+      oauth.disconnect(c2.grantId, (await import('../lib/mcp-browser-kit')).mcpBrowserKit(() => h, () => oauth).authOf('alice'))
+      const e3 = await ext(a.token)
+      const r = await pending2
+      expect(r.isError).toBe(true)
+      expect(textOf(r)).toContain('Access changed')
+      expect(e3.calls().length).toBe(0)
+      e3.ws.close()
+    } finally { stop2() }
+  })
+
+  test('MCP: every wait of one call shares one budget (reconnect, then the repeat site ask)', async () => {
+    wipe('alice')
+    const saved = { budget: MCP_CALL_BUDGET.ms, again: BROWSER_WAIT.againMs, wait: RECONNECT.waitMs }
+    MCP_CALL_BUDGET.ms = 1500
+    BROWSER_WAIT.againMs = 40_000
+    RECONNECT.waitMs = 30_000
+    const a = await link('alice', 'Budget')
+    const e = await ext(a.token)
+    const answer = (c: { sites?: string[] }) => ((c.sites ?? []).includes('pay.example') ? {} : { ok: false, needSite: { host: 'pay.example' } })
+    const stop = serve(e, answer)
+    let stop2 = () => {}
+    try {
+      const c = connect('alice', true)
+      const first = await call(c.token, 'navigate', { url: 'https://pay.example/' })
+      expect(textOf(first)).toContain('browser-ask/')
+      stop(); e.ws.close()
+      await closed(a.linkId)
+      const t0 = Date.now()
+      const pending = call(c.token, 'navigate', { url: 'https://pay.example/' })
+      await Bun.sleep(900)
+      const e2 = await ext(a.token)
+      stop2 = serve(e2, answer)
+      const r = await pending
+      // reconnected after ~0.9 s, then the ask waited only what was left of 1.5 s (not 40 s)
+      expect(Date.now() - t0).toBeLessThan(2500)
+      expect(textOf(r)).toContain('the user has not decided yet')
+      // and a profile that never comes back: the call ends within the budget, not RECONNECT.waitMs
+      stop2(); e2.ws.close()
+      await closed(a.linkId)
+      const t1 = Date.now()
+      const gone = await call(c.token, 'get_page_text', { profile: 'Budget' })
+      expect(Date.now() - t1).toBeLessThan(2500)
+      expect(textOf(gone)).toContain('is not connected now')
+    } finally { stop(); stop2(); MCP_CALL_BUDGET.ms = saved.budget; BROWSER_WAIT.againMs = saved.again; RECONNECT.waitMs = saved.wait }
+  })
+
+  test('Trina\'s own AI: after a profile did not come back, the next call without a profile name hears "not connected" at once', async () => {
+    wipe('alice')
+    const before = RECONNECT.waitMs
+    RECONNECT.waitMs = 400
+    const a = await link('alice', 'Gone Chrome')
+    const e = await ext(a.token)
+    e.ws.close()
+    await closed(a.linkId)
+    const win = await h.ws('alice', { windowId: 'win-reconnect-2', userAgent: MAC })
+    await win.next('hello')
+    try {
+      const chat = (await h.api('alice').call(API.createChat, { body: {} })).id
+      const step = '@fake ' + JSON.stringify({ tool: 'get_page_text', args: {}, sayResult: true })
+      const send = () => h.api('alice', { window: 'win-reconnect-2', client: 'web' }).call(API.sendMessage, { params: { id: chat }, body: { content: step, clientMessageId: 'cm-' + crypto.randomUUID(), attachmentIds: [] } })
+      const r1 = await send()
+      await win.next('message.done', (f) => f.data.messageId === r1.assistantMessage.id, 20_000)
+      expect(chrome().reconnecting(a.linkId)).toBe(false)
+      const t0 = Date.now()
+      const r2 = await send()
+      await win.next('message.done', (f) => f.data.messageId === r2.assistantMessage.id, 20_000)
+      expect(Date.now() - t0).toBeLessThan(3000)
+      const row = h.ctx.db.query('SELECT content, steps FROM messages WHERE id = ?').get(r2.assistantMessage.id) as { content: string; steps: string }
+      // no profile is connected or reconnecting: the turn offers no browser, as before the drop (nothing waits)
+      expect(row.content + row.steps).toMatch(/not connected|not run|unknown tool/)
+    } finally { RECONNECT.waitMs = before; win.close() }
   })
 })
