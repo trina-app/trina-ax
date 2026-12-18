@@ -2,11 +2,11 @@
 
 - Date (UTC): 2026-12-18 11:50
 - Branch: `feat/side-panel-acts`
-- Status: in progress
+- Status: done
 - Where: server/src/chat/prompt.ts and shared/src/local-engine.ts (Team AX core). Why: what the AI is told about a side
   panel turn lives in the two prompts, one per engine path (see docs/REPOSITORY-RULES.md)
-- Version impact: patch (the AI's instructions change for side panel turns; no new surface, setting, ask or migration;
-  the extension does not change)
+- Version impact: patch (the AI's instructions change for side panel turns; no new surface, setting, ask or migration).
+  Extension 0.18.4 (patch): `shared/src/local-engine.ts` is one of its build inputs; 0.18.3 is #1536's
 
 ## Goal
 
@@ -72,4 +72,7 @@ are as they were; page text stays material). Mac, Windows and Linux: the same pr
 
 ## Result
 
-(filled in at the end)
+Built as planned. `PANEL_ACT_RULE` in `shared/src/local-engine.ts`, used by `panelRule` (server) and
+`localEnginePrompt` (desktop). The extension's fingerprint covers `shared/src/local-engine.ts`, so the extension is
+bumped to 0.18.4 (after #1536's 0.18.3; whichever merges second merges dev and bumps again). The local engines' tab in
+front is an open question for the owner (decision file).

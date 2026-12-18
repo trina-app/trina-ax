@@ -30,4 +30,5 @@
   same tab as the team's AI. It lets an outside MCP session reach the person's live tab, so it waits for the owner.
 - **Tests:** `tests/unit/chrome-panel.test.ts` (the rule in a panel turn's prompt only, general words),
   `tests/unit/e-desktop-local-engine.test.ts` (the local prompt with and without browser tools).
-- **Version impact:** server and desktop patch (the AI's instructions); the extension does not change.
+- **Version impact:** server and desktop patch (the AI's instructions). The extension 0.18.4 (patch, no behaviour
+  change: `shared/src/local-engine.ts` is one of its build inputs; 0.18.3 is #1536's; no `chrome-v` tag).
