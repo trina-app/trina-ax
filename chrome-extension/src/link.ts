@@ -14,7 +14,7 @@ import { LOCAL_RUN_PREFIX } from '../../shared/src/chrome-local'
 setRunStoppedHandler((runId, closed) => { if (runId.startsWith(LOCAL_RUN_PREFIX)) return; if (runId.startsWith('mcp:') || live.link?.runStops) send({ type: 'run.stopped', runId, ...(closed ? { closed: true as const } : {}) }) })
 import { forgetLink, live, loadLink, refreshBadge, rememberLocale, saveLink } from './state'
 import { detachAll } from './tabs'
-import { closeAllRuns, finishRun } from './runs'
+import { allRuns, closeAllRuns, finishRun } from './runs'
 import { forgetRun } from './outline'
 import { forgetTeamHistoryYes, searchHistory, setHistoryAccess } from './history'
 import { HISTORY_PERMISSIONS } from './history-filter'
@@ -51,14 +51,38 @@ export function askPageUrl(origin: string, id: string): string | null {
   try { return `${new URL(origin).origin}/browser-ask/${id}` } catch { return null }
 }
 
-/** Open it as the active tab of this profile's last focused normal window (a new window when there is none), and bring
- * that window to the front: the person decides there, and the app's next call goes on by itself. */
-async function openAskTab(url: string): Promise<void> {
-  let win: chrome.windows.Window | null = null
-  try { win = await chrome.windows.getLastFocused({ windowTypes: ['normal'] }) } catch { win = null }
-  if (win?.id === undefined || win.id < 0) { await chrome.windows.create({ url, focused: true, type: 'normal' }); return }
-  await chrome.tabs.create({ windowId: win.id, url, active: true })
-  await chrome.windows.update(win.id, { focused: true }).catch(() => {})
+/** an ask tab brought its window to the front this recently: the next one opens without taking the focus again */
+export const ASK_FOCUS_MS = 60_000
+let askFocusedAt = -Infinity
+/** ask ids already opened here (the server sends one once; a frame sent twice opens one tab) */
+const askOpened = new Set<string>()
+
+/** The window for an ask tab: the person's own, never an AI task's window (a run's, `allRuns`), so it is not closed or
+ * handed to another task with the run. The last focused normal window when it is the person's, else their most recent
+ * other normal window; null: none (a new window). */
+async function askWindow(): Promise<number | null> {
+  const ai = new Set((await allRuns().catch(() => [])).filter((r) => !r.personal && r.windowId !== null).map((r) => r.windowId!))
+  const mine = (w: chrome.windows.Window | null | undefined) => w?.id !== undefined && w.id >= 0 && !ai.has(w.id)
+  const last = await chrome.windows.getLastFocused({ windowTypes: ['normal'] }).catch(() => null)
+  if (mine(last)) return last!.id!
+  const all = (await chrome.windows.getAll({ windowTypes: ['normal'] }).catch(() => [])).filter(mine)
+  return all.length ? all[all.length - 1]!.id! : null
+}
+
+/** Open the ask page as a tab in the person's own window (or a new window); it takes the focus at most once a minute
+ * (ASK_FOCUS_MS), so several asks in a row do not keep pulling the window to the front. */
+export async function openAskTab(id: string, url: string): Promise<void> {
+  if (askOpened.has(id)) return
+  if (askOpened.size >= 100) askOpened.delete(askOpened.values().next().value!)
+  askOpened.add(id)
+  const focus = Date.now() - askFocusedAt >= ASK_FOCUS_MS
+  if (focus) askFocusedAt = Date.now()
+  const win = await askWindow()
+  if (win === null) { await chrome.windows.create({ url, focused: focus, type: 'normal' }); return }
+  const t = await chrome.tabs.create({ windowId: win, url, active: true })
+  // a tab Chrome put into a tab group (opened beside grouped tabs) leaves it: it is the person's, not a task's
+  if (t.id !== undefined && t.groupId !== undefined && t.groupId !== -1) await chrome.tabs.ungroup(t.id).catch(() => {})
+  if (focus) await chrome.windows.update(win, { focused: true }).catch(() => {})
 }
 
 export function send(frame: ChromeClientFrame): void {
@@ -151,7 +175,7 @@ async function open(): Promise<void> {
         break
       case 'ask.open': {
         const url = live.link ? askPageUrl(live.link.origin, frame.id) : null
-        if (url) void openAskTab(url).catch(() => {})
+        if (url) void openAskTab(frame.id, url).catch(() => {})
         break
       }
       case 'pong':

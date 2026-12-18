@@ -556,7 +556,8 @@ export class RemoteBrowser {
         try { this.ctx.services.realtime.publish(userId, { type: 'notice', data: { level: 'info', code: 'browser_ask', message: client, link: `/browser-ask/${made.id}` } }) } catch { /* the link in the answer still works */ }
         // ...and the page opens as a tab in the profile the app uses, where the person is (the owner, 2026-12-18;
         // docs/decisions/20261218-mcp-ask-tab.md); once per ask. Not possible (offline, an older extension): the link.
-        if (rt.chrome.openAsk(userId, profile.linkId, made.id)) {
+        // Not for an app that shows the page itself (URL elicitation): one prompt, not two.
+        if (!o.elicit && rt.chrome.openAsk(userId, profile.linkId, made.id)) {
           this.tabbed.add(made.id)
           while (this.tabbed.size > SESSIONS_MAX) this.tabbed.delete(this.tabbed.values().next().value!)
         }
@@ -572,7 +573,7 @@ export class RemoteBrowser {
       const goOn = `Then call this tool again right away, in this same turn, without waiting for their reply: that call waits up to ${Math.round(BROWSER_WAIT.againMs / 1000)} seconds for their decision and goes on by itself once they decide.`
       if (d === null) {
         if (again || o.elicit) return inTab
-          ? `site_needed: the user has not decided yet whether ${what} may be opened in their browser profile "${profile.label}". Tell them the question is waiting in a tab of that browser profile, and call this tool again when they reply.`
+          ? `site_needed: the user has not decided yet whether ${what} may be opened in their browser profile "${profile.label}". Tell them the question is waiting in a tab of that browser profile; if they closed it or do not see it, they can decide here: ${link} . Call this tool again when they reply.`
           : `site_needed: the user has not decided yet whether ${what} may be opened in their browser profile "${profile.label}". Tell them it is waiting for them in ${APP} (the link again: ${link} ) and call this tool again when they reply.`
         return inTab
           ? `site_needed: ${what} is not allowed yet in the user's browser profile "${profile.label}". A tab asking the user to allow it opened in that browser profile: tell them to decide there (do not paste a link). ${goOn}`
