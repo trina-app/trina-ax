@@ -40,6 +40,7 @@ import { recordSent, webEcho } from '../tools/connection-urls'
 import { normUrl, rememberUrls } from '../tools/url-gate'
 import { FILE_SUMMARY_LIST_MAX } from '@mycel/shared/api'
 import type { ApiErrorBody, Attachment, ConfirmDetail as ConfirmDetailT, Effort, EngineId, FileChange, FileChangeSummary, Locale, MessageStatus, OpenTurnRequest, Step, TurnRequest, TurnStopReason } from '@mycel/shared/api'
+import { Locale as Locales } from '@mycel/shared/api'
 import { writeEngineModelUsage } from './turn-models'
 import { buildClaudeLaunch, CLAUDE_EFFORT, claudeToolSearch, SUBSCRIPTION_DEFAULT_MODEL, type ClaudeConf } from '../engine/claude'
 import { buildCodexLaunch, CODEX_VERSION, prepareCodexTurn, type CodexConf } from '../engine/codex'
@@ -549,6 +550,18 @@ export function settleWaitingStep(rt: ChatRuntime, userId: string, messageId: st
   } catch (e) { rt.log.warn('settling a waiting step failed', { err: e, messageId }) }
 }
 
+/** A question saved before it kept its step (no `askStep`): the answer's one waiting ask_user step, or the waiting one
+ * whose label is this question's (in any app language); two or more that could be it: none, never a guess (another
+ * question's step would show this answer). */
+function askStepFallback(steps: StoredStep[], card: NonNullable<ClosedQuestion['ask']>['card']): StoredStep | undefined {
+  const waiting = steps.filter((x) => x.tool === 'ask_user' && x.waiting && !x.parentId)
+  if (waiting.length === 1) return waiting[0]
+  const input = { question: card.question, ...(card.questions ? { questions: card.questions } : {}) }
+  const labels = new Set(Locales.options.map((l) => stepLabel('ask_user', input, l, BROWSER_TOOL_NAMES)))
+  const named = waiting.filter((x) => labels.has(x.label))
+  return named.length === 1 ? named[0] : undefined
+}
+
 /** The AI's question that waited after its call (chat/open-questions.ts) closed: its step under the asking answer
  * stops waiting and holds what the person chose, as an answer inside the call leaves it (chat/ask-record.ts
  * askStepAnswer: the web draws it as the settled card where the question was asked); a question nobody answered (the
@@ -559,7 +572,7 @@ export function settleAskStep(rt: ChatRuntime, userId: string, ask: NonNullable<
     const row = rt.db.query('SELECT chat_id, steps FROM messages WHERE id = ?').get(ask.messageId) as { chat_id: string; steps: string | null } | null
     if (!row?.steps) return
     const steps = JSON.parse(row.steps) as StoredStep[]
-    const st = (ask.stepId ? steps.find((x) => x.id === ask.stepId && x.tool === 'ask_user') : undefined) ?? [...steps].reverse().find((x) => x.tool === 'ask_user' && x.waiting && !x.parentId)
+    const st = ask.stepId ? steps.find((x) => x.id === ask.stepId && x.tool === 'ask_user') : askStepFallback(steps, ask.card)
     if (!st || st.answer) return
     delete st.waiting
     if (ask.answer === null || ask.answer === undefined) st.detail = tr('notAnswered', L)

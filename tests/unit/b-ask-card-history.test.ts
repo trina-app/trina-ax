@@ -18,21 +18,25 @@ const OPTS = [{ label: 'Send all', value: 'send' }, { label: 'Not yet', value: '
 const ASK = { tool: 'ask_user', args: { question: 'Send these 4 replies?', content: 'To: kim@example.com\nThanks, see you Monday.', options: OPTS }, sayResult: true }
 
 let fast: Harness, slow: Harness
-let wsFast: TestSocket, wsSlow: TestSocket
-let projectId: string
+let wsFast: TestSocket, wsSlow: TestSocket, wsBob: TestSocket
+let projectId: string, fastProject: string
 beforeAll(async () => {
   // fast: the card's wait inside the call runs out at once, so it stays open after the answer (chat/open-questions.ts)
   fast = await startHarness({ name: 'b-ask-card-history-later', askUserTimeoutMs: 1200, stallTimeoutMs: 60_000 })
   slow = await startHarness({ name: 'b-ask-card-history', stallTimeoutMs: 60_000 })
   wsFast = await fast.ws('alice'); await wsFast.next('hello')
   wsSlow = await slow.ws('alice'); await wsSlow.next('hello')
+  wsBob = await fast.ws('bob'); await wsBob.next('hello')
+  const fp = await oldProject(fast, 'alice', { name: 'Falcon', folderPath: 'projects/falcon', instructions: '' })
+  fastProject = fp.id
+  await fast.api('alice').call(API.updateProject, { params: { id: fastProject }, body: { shareChats: true } })
   const p = await oldProject(slow, 'alice', { name: 'Falcon', folderPath: 'projects/falcon', instructions: '' })
   projectId = p.id
   await slow.api('alice').call(API.updateProject, { params: { id: projectId }, body: { shareChats: true } })
 })
-afterAll(async () => { wsFast.close(); wsSlow.close(); await fast.close(); await slow.close() })
+afterAll(async () => { wsFast.close(); wsSlow.close(); wsBob.close(); await fast.close(); await slow.close() })
 
-const history = async (h: Harness, chatId: string): Promise<Message[]> => (await h.api('alice').call(API.listMessages, { params: { id: chatId }, query: {} } as never)).items as Message[]
+const history = async (h: Harness, chatId: string, user = 'alice'): Promise<Message[]> => (await h.api(user).call(API.listMessages, { params: { id: chatId }, query: {} } as never)).items as Message[]
 const askStep = (m: Message | undefined): Step | undefined => m?.steps.find((s) => s.tool === 'ask_user')
 const openCards = async (h: Harness, chatId: string) => (await h.api('alice').call(API.listTurnRequests, { params: { id: chatId } })).items
 const answer = (h: Harness, turnId: string, requestId: string, value: unknown) =>
@@ -120,5 +124,82 @@ describe('answered after the call\'s wait (the card stayed open after the answer
     expect(st?.answer).toBeUndefined()
     expect(st?.detail).toBe('Not answered')
     expect(await openCards(fast, s.chatId)).toEqual([])
+  })
+
+  test('a late typed answer: the words are nowhere in the stored step', async () => {
+    const s = await start(fast, wsFast, {}, [{ tool: 'ask_user', args: { question: 'Which subject line?', content: 'Draft A', allowText: true } }])
+    await wsFast.next('message.done', (f) => f.data.messageId === s.answerId, 40_000)
+    await idle(fast, s.chatId)
+    expect((await answer(fast, s.turnId, s.card.requestId, 'my late secret subject')).status).toBe(204)
+    expect(await waitFor(async () => !askStep((await history(fast, s.chatId)).find((m) => m.id === s.answerId))?.waiting, { timeoutMs: 20_000 })).toBe(true)
+    await idle(fast, s.chatId)
+    const stored = (fast.ctx.db.query('SELECT steps FROM messages WHERE id = ?').get(s.answerId) as { steps: string }).steps
+    expect(stored).not.toContain('my late secret subject')
+    expect(askStep((await history(fast, s.chatId)).find((m) => m.id === s.answerId))?.answer).toBe("Which subject line? → (Answered the AI's question)")
+  })
+
+  test('a project chat read by another member: the settled answer stays hidden from them, stored and live', async () => {
+    const s = await start(fast, wsFast, { projectId: fastProject }, [{ say: 'Here are the drafts.' }, ASK])
+    await wsFast.next('message.done', (f) => f.data.messageId === s.answerId, 40_000)
+    await idle(fast, s.chatId)
+    const live = wsBob.next('message.step', (f) => f.data.messageId === s.answerId && f.data.step.tool === 'ask_user' && !f.data.step.waiting, 20_000)
+    expect((await answer(fast, s.turnId, s.card.requestId, 'send')).status).toBe(204)
+    const frame = await live
+    expect(frame.data.step.answer).toBeUndefined()
+    expect(JSON.stringify(frame.data.step)).not.toContain('Send all')
+    await idle(fast, s.chatId)
+    // the asker sees it settled; Bob sees the step without its answer
+    expect(askStep((await history(fast, s.chatId)).find((m) => m.id === s.answerId))?.answer).toBe('Send these 4 replies? → Send all')
+    const bobs = askStep((await history(fast, s.chatId, 'bob')).find((m) => m.id === s.answerId))
+    expect(bobs).toBeDefined()
+    expect(bobs?.answer).toBeUndefined()
+    expect(JSON.stringify(bobs)).not.toContain('Send all')
+  })
+})
+
+describe('questions saved before they kept their step (no askStep)', () => {
+  const q = (question: string, options: { label: string; value: string }[]) => ({ tool: 'ask_user', args: { question, content: 'Draft', options } })
+  async function twoWaiting(qa: string, qb: string) {
+    const chatId = (await fast.api('alice').call(API.createChat, { body: {} })).id as string
+    const r = await fast.api('alice').call(API.sendMessage, { params: { id: chatId }, body: { content: `ask both\n${fake(q(qa, [{ label: 'Kim yes', value: 'k' }]), q(qb, [{ label: 'Lee yes', value: 'l' }]))}`, clientMessageId: cm(), attachmentIds: [] } })
+    await wsFast.next('message.done', (f) => f.data.messageId === r.assistantMessage.id, 40_000)
+    await idle(fast, chatId)
+    const rows = fast.ctx.db.query('SELECT request_id, request FROM open_questions WHERE chat_id = ?').all(chatId) as { request_id: string; request: string }[]
+    expect(rows.length).toBe(2)
+    // as an older server saved them: no step id
+    fast.ctx.db.query('UPDATE open_questions SET call_meta = NULL WHERE chat_id = ?').run(chatId)
+    const byQ = new Map(rows.map((x) => [(JSON.parse(x.request) as { question: string }).question, x.request_id]))
+    return { chatId, turnId: r.turnId as string, answerId: r.assistantMessage.id as string, byQ }
+  }
+  const settle = async (w: Awaited<ReturnType<typeof twoWaiting>>, a: string, b: string) => {
+    expect((await answer(fast, w.turnId, w.byQ.get(a)!, 'k')).status).toBe(204)
+    expect((await answer(fast, w.turnId, w.byQ.get(b) ?? [...w.byQ.values()].find((id) => id !== w.byQ.get(a))!, 'l')).status).toBe(204)
+    expect(await waitFor(async () => (await history(fast, w.chatId)).length >= 4, { timeoutMs: 20_000 })).toBe(true)
+    await idle(fast, w.chatId)
+    return (await history(fast, w.chatId)).find((m) => m.id === w.answerId)!.steps.filter((x) => x.tool === 'ask_user')
+  }
+
+  test('two closing together: each step gets its own answer by its question', async () => {
+    const w = await twoWaiting('Send to Kim?', 'Send to Lee?')
+    const steps = await settle(w, 'Send to Kim?', 'Send to Lee?')
+    expect(steps.map((x) => x.answer)).toEqual(['Send to Kim? → Kim yes', 'Send to Lee? → Lee yes'])
+    expect(steps.every((x) => !x.waiting)).toBe(true)
+  })
+
+  test('two that cannot be told apart: neither step is guessed', async () => {
+    const chatId = (await fast.api('alice').call(API.createChat, { body: {} })).id as string
+    const r = await fast.api('alice').call(API.sendMessage, { params: { id: chatId }, body: { content: `ask twice\n${fake(q('Send it?', [{ label: 'Kim yes', value: 'k' }]), q('Send it?', [{ label: 'Lee yes', value: 'l' }]))}`, clientMessageId: cm(), attachmentIds: [] } })
+    await wsFast.next('message.done', (f) => f.data.messageId === r.assistantMessage.id, 40_000)
+    await idle(fast, chatId)
+    const ids = (fast.ctx.db.query('SELECT request_id FROM open_questions WHERE chat_id = ? ORDER BY created_at').all(chatId) as { request_id: string }[]).map((x) => x.request_id)
+    expect(ids.length).toBe(2)
+    fast.ctx.db.query('UPDATE open_questions SET call_meta = NULL WHERE chat_id = ?').run(chatId)
+    expect((await answer(fast, r.turnId, ids[0]!, 'k')).status).toBe(204)
+    expect((await answer(fast, r.turnId, ids[1]!, 'l')).status).toBe(204)
+    expect(await waitFor(async () => (await history(fast, chatId)).length >= 4, { timeoutMs: 20_000 })).toBe(true)
+    await idle(fast, chatId)
+    const steps = (await history(fast, chatId)).find((m) => m.id === r.assistantMessage.id)!.steps.filter((x) => x.tool === 'ask_user')
+    expect(steps.length).toBe(2)
+    expect(steps.every((x) => x.answer === undefined)).toBe(true)
   })
 })
