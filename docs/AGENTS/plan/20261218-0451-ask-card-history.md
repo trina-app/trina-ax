@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-18 04:51
 - Branch: `fix/ask-card-history`
-- Status: in progress
+- Status: done
 - Where: server/src/chat (open questions, the ask_user step) and web/src (answer flow). Why: the card is the AI's
   question in a chat; the server keeps it on the call's step and the web draws the step (see docs/REPOSITORY-RULES.md)
 - Version impact: patch. A fix of what a chat shows; no new API field, no migration.
@@ -69,4 +69,13 @@ the answer flow.
 
 ## Result
 
-(filled in at the end)
+Built as planned. Server: `askStepAnswer` (chat/ask-record.ts) writes the step for both paths; `saveQuestion` keeps
+`askStep`; `closeChatQuestions` returns the question's card, answer and step; `settleAskStep` (chat/turn.ts) settles it
+when the runtime closes questions for a new turn. A card of several questions now gets one "question → choice" line per
+question on the step (it was the labels only). Web: `askSettled` / `askLines` (lib/answerFlow.ts) and
+`components/chat/AskSettled.tsx`. Tests: tests/unit/b-ask-card-history.test.ts (Claude, Codex, project chat; inside
+the call, after the wait, moved on; typed words; several questions), web/test/unit/answer-flow.test.tsx.
+
+Not found: the exact path the owner's chat took (no access to that team's data). Both server paths were checked with
+the fake engines; the later path is the one that left the step waiting with no answer, and both left the question only
+as a row of the folded step list.
