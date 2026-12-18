@@ -1,7 +1,7 @@
 # Claude Code and Codex in the side panel act on the tab in front, like the team's AI
 
 - Date (UTC): 2026-12-18 13:11
-- Branch: `feat/panel-local-tab` (stacked on `feat/side-panel-acts`, #1538, not merged yet)
+- Branch: `feat/panel-local-tab` (was stacked on #1538; into `dev` since #1538 merged)
 - Status: done
 - Where: chrome-extension/src (the key and the tab), shared/src (the wire), desktop/src/main/local-engines.ts (the
   prompt), server/src/connectors/remote-mcp/browser.ts (passing the key through). Why: the panel's local engines reach
@@ -61,5 +61,7 @@ path on each.
 ## Result
 
 Built as planned. The desktop app says `panelKey: true` in every status answer (the flag sits on the reply, not in the
-cached status). Extension 0.19.0 over #1538's 0.18.4 (stacked: when #1538 merges, this branch merges dev and bumps
-again).
+cached status). Security review (#1539): the worker notes the tab and makes the key in one step (a failed lookup leaves
+no tab and no key), keys only with a server whose hello says `panelKeys`, a fallback to the page's address in the
+prompt, `panel` inside batch steps removed, `callHere` in calls.ts; the decision says what a client without a session
+id gets. Extension 0.19.0 over dev's 0.18.4 after #1538 merged.
