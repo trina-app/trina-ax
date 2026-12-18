@@ -8,6 +8,9 @@ import { CHROME_EXTENSION_IDS } from '@mycel/shared/chrome-native'
 import { startHarness, testSessions, type Harness } from '../lib/b-harness'
 import { AuthService } from '../../server/src/auth/service'
 import { PANEL_ENDPOINTS, panelMayRequest } from '../../server/src/auth/panel-endpoints'
+import { buildTurnPrompt, type PromptInput } from '../../server/src/chat/prompt'
+import { WEB_ACTION_CHECK_RULE } from '../../server/src/chat/web-action-rule'
+import { PANEL_ACT_RULE } from '@mycel/shared/local-engine'
 
 setDefaultTimeout(40_000)
 const cm = () => 'cm-' + crypto.randomUUID()
@@ -215,6 +218,30 @@ describe('a turn from the panel', () => {
     } finally { clearInterval(t1); clearInterval(t2); sock.ws.close(); eWork.ws.close(); eHome.ws.close() }
   })
 
+  test('the AI is told to do it on the page, not explain it (the owner, 2026-12-18); only in a panel turn', () => {
+    const input = (extra: Partial<PromptInput> = {}): PromptInput => ({
+      user: h.ctx.files.principal('alice'), groupNames: [], locale: 'en', timeZone: 'UTC', memories: [], project: null,
+      browser: true, browserVia: 'chrome', tools: [], history: null, browserProfiles: [{ name: 'Home', id: 'p1', online: true }], ...extra,
+    })
+    // general: a question about doing something here means doing it; explaining only when asked how; the ask-first list
+    expect(PANEL_ACT_RULE).toContain('"can I add X here?"')
+    expect(PANEL_ACT_RULE).toContain('do it on this page now with the browser tools')
+    expect(PANEL_ACT_RULE).toContain('Explain how instead only when they ask how it works')
+    // a question about doing it here asks for it: only the ask-first list waits before the final click (reconciled with
+    // the web action check, which keeps its read-back and stays as it is for every other turn)
+    expect(PANEL_ACT_RULE).toContain('counts as the person asking for it')
+    expect(PANEL_ACT_RULE).toContain('done after the read-back of its fields')
+    expect(PANEL_ACT_RULE).toContain('Only buying, paying, sending a message or post as them, or deleting something for good still waits for their OK before the final click')
+    expect(PANEL_ACT_RULE).not.toMatch(/chatgpt|mcp/i)
+    const inPanel = buildTurnPrompt(h.ctx.files, input({ browserPanel: 'Home' }))
+    expect(inPanel).toContain('side panel in their browser profile "Home"')
+    expect(inPanel).toContain(PANEL_ACT_RULE)
+    expect(inPanel).toContain('a request to do something here counts as asking you to open what it needs (the site\'s settings, a menu, another page of it), in this tab or in a new tab of this task')
+    // the web action check itself is unchanged, in a panel turn and in any other
+    expect(inPanel).toContain(WEB_ACTION_CHECK_RULE)
+    expect(buildTurnPrompt(h.ctx.files, input())).toContain(WEB_ACTION_CHECK_RULE)
+    expect(buildTurnPrompt(h.ctx.files, input())).not.toContain(PANEL_ACT_RULE)
+  })
   test('the panel answers only its own cards (a question, a site), never another kind', async () => {
     const { token } = await link('alice', 'Panel E')
     const p = await panel(token)
