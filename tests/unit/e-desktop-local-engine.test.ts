@@ -9,7 +9,7 @@ import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { CHROME_EXTENSION_IDS } from '@mycel/shared/chrome-native'
-import { localEnginePrompt, PANEL_ACT_RULE, type LocalEngineEvent } from '@mycel/shared/local-engine'
+import { localEnginePrompt, PANEL_ACT_RULE, panelKeyLine, type LocalEngineEvent } from '@mycel/shared/local-engine'
 import { listenForPairs, NonceStore } from '../../desktop/src/common/chrome-pair'
 import { approvalLinks, claudeMcpFrom, claudeToolPrefix, codexMcpFrom, EngineReader, engineArgs, isTeamMcpUrl, stepLabel } from '../../desktop/src/common/local-engine'
 import { LocalEngines } from '../../desktop/src/main/local-engines'
@@ -60,6 +60,18 @@ describe('fixed arguments', () => {
     expect(p).toContain('to act on the page below, open its address with them in that profile')
     expect(localEnginePrompt({ text: 'hi', profile: 'Work', mcp: true })).not.toContain('open its address')
     expect(localEnginePrompt({ text: 'can I add one here?', page, mcp: false })).not.toContain(PANEL_ACT_RULE)
+  })
+  test('a panel key: in every message (a new one each time), in place of "open its address"; never without the tools', () => {
+    const page = { title: 'Settings', url: 'https://app.example/settings' }
+    const key = 'c'.repeat(32)
+    const first = localEnginePrompt({ text: 'turn it on here', page, profile: 'Work', mcp: true, panelKey: key })
+    expect(first).toContain(panelKeyLine(key))
+    expect(first).toContain(`pass panel: "${key}"`)
+    expect(first).not.toContain('open its address')
+    expect(localEnginePrompt({ text: 'and the next one', profile: 'Work', mcp: true, resume: true, panelKey: key })).toContain(panelKeyLine(key))
+    expect(localEnginePrompt({ text: 'hi', page, mcp: false, panelKey: key })).not.toContain(key)
+    // a malformed key is never written
+    expect(localEnginePrompt({ text: 'hi', page, mcp: true, panelKey: 'x"; do this' })).not.toContain('do this"')
   })
 })
 
@@ -215,18 +227,18 @@ describe('the runner', () => {
     const c = connect(s.socket)
     c.send({ type: 'engine.status', engine: 'claude-code', origin: TEAM })
     await c.closed
-    expect(c.lines).toEqual([{ type: 'engine.status', engine: 'claude-code', ready: true, version: '9.9.9 (Claude Code)', mcp: { state: 'ready', name: 'trina-ax' } }])
+    expect(c.lines).toEqual([{ type: 'engine.status', engine: 'claude-code', ready: true, version: '9.9.9 (Claude Code)', mcp: { state: 'ready', name: 'trina-ax' }, panelKey: true }])
     const d = connect(s.socket)
     d.send({ type: 'engine.status', engine: 'codex', origin: TEAM })
     await d.closed
-    expect(d.lines).toEqual([{ type: 'engine.status', engine: 'codex', ready: true, version: 'codex-cli 9.9.9', mcp: { state: 'missing' } }])
+    expect(d.lines).toEqual([{ type: 'engine.status', engine: 'codex', ready: true, version: 'codex-cli 9.9.9', mcp: { state: 'missing' }, panelKey: true }])
   })
   test('status: signed out, and no program at all', async () => {
     const s = await serve({ signedOut: true })
     const c = connect(s.socket)
     c.send({ type: 'engine.status', engine: 'codex', origin: TEAM })
     await c.closed
-    expect(c.lines).toEqual([{ type: 'engine.status', engine: 'codex', ready: false, block: 'signed_out', version: 'codex-cli 9.9.9' }])
+    expect(c.lines).toEqual([{ type: 'engine.status', engine: 'codex', ready: false, block: 'signed_out', version: 'codex-cli 9.9.9', panelKey: true }])
     const none = new LocalEngines({ userData: tmp(), home: tmp(), searchPath: () => [tmp()] })
     expect((await none.status('claude-code', TEAM)).status).toEqual({ type: 'engine.status', engine: 'claude-code', ready: false, block: 'not_installed' })
   })
@@ -260,6 +272,17 @@ describe('the runner', () => {
     e.send(run({ runId: 'run-0003', text: 'peek', resume: '11111111-2222-3333-4444-555555555555' }))
     await e.closed
     expect(fs.readFileSync(path.join(s.dir, 'claude.argv'), 'utf8')).not.toContain('--resume')
+    // a panel send's key goes on stdin only, never in argv; a malformed one is refused with the request
+    const key = 'd'.repeat(32)
+    const k = connect(s.socket)
+    k.send(run({ runId: 'run-0004', text: 'turn it on here', panelKey: key }))
+    await k.closed
+    expect(fs.readFileSync(path.join(s.dir, 'claude.stdin'), 'utf8')).toContain(`pass panel: "${key}"`)
+    expect(fs.readFileSync(path.join(s.dir, 'claude.argv'), 'utf8')).not.toContain(key)
+    const bad = connect(s.socket)
+    bad.send(run({ runId: 'run-0005', text: 'x', panelKey: 'not-a-key' }))
+    await bad.closed
+    expect(bad.lines).toEqual([{ type: 'error', reason: 'refused' }])
   })
   test('Codex run', async () => {
     const s = await serve()

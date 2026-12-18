@@ -46,6 +46,39 @@ function deps(status: unknown) {
 const ready = { type: 'engine.status', engine: 'claude-code', ready: true, version: '2.1.0', mcp: { state: 'ready', name: 'trina-ax' } }
 const tick = () => new Promise((r) => setTimeout(r, 5))
 
+describe('the tab in front (a panel key)', () => {
+  test('asked per send only from an app that takes it and with the browser tools; sent with the run; ended with it', async () => {
+    const keys: string[] = [], ended: string[] = []
+    const make = (status: unknown) => {
+      const f = deps(status)
+      f.d.panelKey = async (chatId) => { const k = `${String(keys.length).padStart(2, '0')}${'b'.repeat(30)}`; keys.push(chatId); return k }
+      f.d.panelKeyEnd = (k) => { ended.push(k) }
+      return f
+    }
+    const f = make({ ...ready, panelKey: true })
+    const e = new mod.LocalEngine('claude-code', f.d)
+    await e.start()
+    await e.send(null, { text: 'can I add one here?', page: { title: 'Settings', url: 'https://app.example/settings' } })
+    const port = f.ports[0]!
+    const run = port.sent[0] as { runId: string; panelKey?: string }
+    expect(run.panelKey).toBe(`00${'b'.repeat(30)}`)
+    expect(keys[0]).toMatch(/^local-[0-9a-f]{32}$/)
+    port.emit({ type: 'engine.end', runId: run.runId, status: 'done', sessionId: SID })
+    await tick()
+    expect(ended).toEqual([run.panelKey!])
+    // an older app (no panelKey in its status) or no browser tools: no key asked, none sent
+    for (const status of [ready, { ...ready, panelKey: true, mcp: { state: 'missing' } }]) {
+      const g = make(status)
+      const o = new mod.LocalEngine('claude-code', g.d)
+      await o.start()
+      const before = keys.length
+      await o.send(null, { text: 'hi' })
+      expect(keys.length).toBe(before)
+      expect((g.ports[0]!.sent[0] as { panelKey?: string }).panelKey).toBeUndefined()
+    }
+  })
+})
+
 describe('state', () => {
   test('ready, and the status asked with the team address', async () => {
     const f = deps(ready)

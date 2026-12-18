@@ -55,6 +55,9 @@ export interface LocalDeps {
   now?: () => number
   /** Chrome's name for this computer's system (chrome.runtime.getPlatformInfo: mac, win, linux, cros…) */
   platform?: () => Promise<string>
+  /** a one-time key for this send's tab in front (panel-targets.ts mintPanelKey), and its end */
+  panelKey?: (chatId: string) => Promise<string | null>
+  panelKeyEnd?: (key: string) => void
 }
 const chromeDeps = (): LocalDeps => ({
   sendNative: (m) => chrome.runtime.sendNativeMessage(CHROME_NATIVE_HOST, m),
@@ -62,6 +65,8 @@ const chromeDeps = (): LocalDeps => ({
   store: { get: (k) => chrome.storage.local.get(k), set: (o) => chrome.storage.local.set(o) },
   link: () => loadLink(),
   platform: () => chrome.runtime.getPlatformInfo().then((p) => p.os),
+  panelKey: (chatId) => chrome.runtime.sendMessage({ type: 'panel.key', chatId }).then((k: unknown) => (typeof k === 'string' ? k : null), () => null),
+  panelKeyEnd: (key) => { void chrome.runtime.sendMessage({ type: 'panel.keyEnd', key }).catch(() => {}) },
 })
 
 const NAMES: Record<LocalEngineId, string> = { 'claude-code': 'Claude Code', codex: 'Codex' }
@@ -96,7 +101,9 @@ export class LocalEngine {
   private st: LocalEngineState
   private mcp: LocalEngineMcp | null = null
   private listeners = new Set<(e: LocalEvent) => void>()
-  private runs = new Map<string, { port: NativePort; runId: string; message: LocalMessage; ended: boolean }>()
+  private runs = new Map<string, { port: NativePort; runId: string; message: LocalMessage; ended: boolean; key?: string }>()
+  /** the desktop app takes a panel key with engine.run (its status said so: docs/decisions/20261218-panel-local-tab.md) */
+  private keys = false
   private d: LocalDeps
   private origin: string | null = null
   private setupRunning = false
@@ -200,6 +207,7 @@ export class LocalEngine {
       return
     }
     this.mcp = s.data.mcp ?? null
+    this.keys = s.data.panelKey === true
     this.block = s.data.ready ? null : s.data.block === 'unsupported' ? 'unsupported' : s.data.block === 'signed_out' ? 'signed_out' : s.data.block === 'old_app' ? 'old_app' : 'missing'
     if (s.data.ready) return this.set({ ready: true })
     const cmd = COMMAND[this.id]
@@ -254,9 +262,11 @@ export class LocalEngine {
     const link = await this.d.link().catch(() => null)
     const page: LocalEnginePage | undefined = m.page ? { title: cut(m.page.title, LOCAL_ENGINE_LIMITS.title), url: cut(m.page.url, LOCAL_ENGINE_LIMITS.url), ...(m.page.selection && !m.page.blocked ? { selection: cut(m.page.selection, LOCAL_ENGINE_LIMITS.selection) } : {}) } : undefined
     const runId = rand()
+    // the tab in front for its browser calls: only with the team's browser tools, to an app that takes the key
+    const key = this.keys && this.mcp?.state === 'ready' ? await this.d.panelKey?.(chat.id).catch(() => null) ?? null : null
     let port: NativePort
-    try { port = this.d.connectNative() } catch { return this.fail(chat, answer, lt('localAppGone')) }
-    const run = { port, runId, message: answer, ended: false }
+    try { port = this.d.connectNative() } catch { if (key) this.d.panelKeyEnd?.(key); return this.fail(chat, answer, lt('localAppGone')) }
+    const run = { port, runId, message: answer, ended: false, ...(key ? { key } : {}) }
     this.runs.set(chat.id, run)
     port.onMessage.addListener((raw) => this.onEvent(chat, run, raw))
     port.onDisconnect.addListener(() => { if (!run.ended) void this.finish(chat, run, 'error', { message: lt('localAppGone') }) })
@@ -265,6 +275,7 @@ export class LocalEngine {
       ...(page ? { page } : {}),
       ...(link?.label ? { profile: cut(link.label, LOCAL_ENGINE_LIMITS.profile) } : {}),
       ...(chat.sessionId ? { resume: chat.sessionId } : {}),
+      ...(key ? { panelKey: key } : {}),
       ...(link?.locale && /^[a-z]{2}$/.test(link.locale) ? { locale: link.locale } : {}),
     })
     this.emit({ type: 'chat', chatId: chat.id, chat: this.view(chat) })
@@ -318,9 +329,11 @@ export class LocalEngine {
     }
   }
 
-  private async finish(chat: StoredChat, run: { port: NativePort; runId: string; message: LocalMessage; ended: boolean }, status: LocalMessage['status'], error: { message: string } | null) {
+  private async finish(chat: StoredChat, run: { port: NativePort; runId: string; message: LocalMessage; ended: boolean; key?: string }, status: LocalMessage['status'], error: { message: string } | null) {
     if (run.ended) return
     run.ended = true
+    // the answer is over: its key gives no tab any more
+    if (run.key) this.d.panelKeyEnd?.(run.key)
     if (this.runs.get(chat.id) === run) this.runs.delete(chat.id)
     const msg = run.message
     msg.status = status

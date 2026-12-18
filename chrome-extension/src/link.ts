@@ -116,8 +116,8 @@ async function open(): Promise<void> {
   sock.onopen = () => {
     // features: this version answers history.search, its window can ask for every site too (`sites`), it takes the
     // person's one Always allow for the AI apps here (`consent`), and it opens an MCP app's site ask as a tab
-    // (`ask-tab`); an older server ignores the field
-    sock.send(JSON.stringify({ type: 'auth', token: link.token, version: chrome.runtime.getManifest().version, features: ['history', 'history-sites', 'consent', 'ask-tab'] } satisfies ChromeClientFrame))
+    // (`ask-tab`), and it takes a side panel's key with an AI app's call (`panel-key`); an older server ignores the field
+    sock.send(JSON.stringify({ type: 'auth', token: link.token, version: chrome.runtime.getManifest().version, features: ['history', 'history-sites', 'consent', 'ask-tab', 'panel-key'] } satisfies ChromeClientFrame))
   }
   sock.onmessage = (ev) => {
     // a socket that is no longer the current one (replaced, closed by Disconnect) speaks for nothing

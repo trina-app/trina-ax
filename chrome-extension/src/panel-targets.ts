@@ -22,7 +22,10 @@ export function installPanelPorts(): void {
     port.onDisconnect.addListener(() => {
       const w = panels.get(port)
       panels.delete(port)
-      if (w !== undefined && !panelOpenIn(w)) for (const [chat, t] of [...targets]) if (t.windowId === w) targets.delete(chat)
+      if (w !== undefined && !panelOpenIn(w)) for (const [chat, t] of [...targets]) if (t.windowId === w) {
+        targets.delete(chat)
+        for (const [k, e] of [...keys]) if (e.chatId === chat) keys.delete(k)
+      }
     })
   })
 }
@@ -45,5 +48,51 @@ export function panelTargetOf(chatId: string): { windowId: number; tabId: number
   return { windowId: t.windowId, tabId: t.tabId, ...(t.url ? { url: t.url } : {}) }
 }
 
+// ---------------------------------------------------------------- a local engine's key (docs/decisions/20261218-panel-local-tab.md)
+// Claude Code or Codex in the panel reach the browser through the team's MCP, as an outside AI app: their calls carry no
+// run.here. Each of their sends gets a one-time key, made here for the tab that send just noted (notePanelSend). The CLI
+// passes it with its browser calls (run.panelKey); a call gets the tab in front only while that window's panel is open,
+// the key is live, and its run is the first one that used the key.
+
+/** a key's life: a local answer runs at most 15 minutes (desktop local-engines.ts), a little more here */
+export const PANEL_KEY_MS = 16 * 60_000
+const KEYS_MAX = 20
+interface KeyEntry { chatId: string; at: number; runId: string | null }
+const keys = new Map<string, KeyEntry>()
+const LOCAL_CHAT = /^local-[0-9a-f]{32}$/
+
+const randomKey = () => {
+  const b = new Uint8Array(16)
+  crypto.getRandomValues(b)
+  return [...b].map((x) => x.toString(16).padStart(2, '0')).join('')
+}
+
+/** A key for a local engine's send in `chatId` (its panel just noted the tab in front); null: no such send here. */
+export function mintPanelKey(chatId: string, now = Date.now()): string | null {
+  if (!LOCAL_CHAT.test(chatId) || !panelTargetOf(chatId)) return null
+  // one live key per chat: the newer send's
+  for (const [k, e] of [...keys]) if (e.chatId === chatId || now - e.at > PANEL_KEY_MS) keys.delete(k)
+  const key = randomKey()
+  keys.set(key, { chatId, at: now, runId: null })
+  while (keys.size > KEYS_MAX) keys.delete(keys.keys().next().value!)
+  return key
+}
+
+/** The answer of that send ended (done, error, Stop, the panel closed): its key does nothing from now on. */
+export function endPanelKey(key: string): void { keys.delete(key) }
+
+/** The panel's tab for a call of run `runId` that carries `key`, or null (unknown, ended or expired key, another run
+ * than the one that used it first, the panel closed). */
+export function panelTargetOfKey(key: string, runId: string, now = Date.now()): { windowId: number; tabId: number; url?: string } | null {
+  const e = keys.get(key)
+  if (!e) return null
+  if (now - e.at > PANEL_KEY_MS) { keys.delete(key); return null }
+  if (e.runId !== null && e.runId !== runId) return null
+  const t = panelTargetOf(e.chatId)
+  if (!t) return null
+  e.runId = runId
+  return t
+}
+
 /** for tests */
-export function resetPanelTargets() { panels.clear(); targets.clear() }
+export function resetPanelTargets() { panels.clear(); targets.clear(); keys.clear() }

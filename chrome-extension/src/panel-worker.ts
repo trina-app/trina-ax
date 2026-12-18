@@ -6,7 +6,7 @@ import { cdp } from './cdp'
 import { hardBlock } from './sites'
 import { live, loadLink, rememberedLocale } from './state'
 import { tabState } from './tabs'
-import { notePanelSend } from './panel-targets'
+import { endPanelKey, mintPanelKey, notePanelSend } from './panel-targets'
 import { stripMark } from './title-mark'
 
 export interface PanelStatus {
@@ -149,6 +149,9 @@ export async function panelMessage(msg: { type?: string; [k: string]: unknown })
     case 'panel.page': return Number.isInteger(msg.windowId) ? pageContext(msg.windowId as number, msg.selection === true) : null
     case 'panel.capture': return Number.isInteger(msg.windowId) ? captureTab(msg.windowId as number) : null
     case 'panel.send': return typeof msg.chatId === 'string' && Number.isInteger(msg.windowId) ? notePanelSend(msg.chatId, msg.windowId as number) : null
+    // a local engine's send (panel-local.ts): its one-time key for the tab just noted, and its end
+    case 'panel.key': return typeof msg.chatId === 'string' ? mintPanelKey(msg.chatId) : null
+    case 'panel.keyEnd': if (typeof msg.key === 'string') endPanelKey(msg.key); return null
     default: return undefined
   }
 }

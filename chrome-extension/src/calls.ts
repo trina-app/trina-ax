@@ -9,7 +9,7 @@ import { errorResult, resultBytes, toBrowserResult } from '../../desktop/src/com
 import { ToolError } from '../../desktop/src/common/input'
 import { live, refreshBadge } from './state'
 import { allRuns, endRun, hereRun, runFor } from './runs'
-import { panelTargetOf } from './panel-targets'
+import { panelTargetOf, panelTargetOfKey } from './panel-targets'
 import { takeNotices } from './tabs'
 import { stripMark } from './title-mark'
 import { hardBlock, hostKey, office, sensitive, type SiteRules } from './sites'
@@ -146,8 +146,9 @@ async function runOnce(call: BrowserCall, source?: CallSource): Promise<BrowserR
   const parsed = parseBrowserToolInput(call.tool, call.args)
   if (!parsed.ok) return errorResult(call.callId, parsed.error)
   const run = await runFor(runId, call.run.title)
-  // sent from this profile's side panel: the run works on the person's own tab there, while that panel is open
-  const here = call.run.here ? panelTargetOf(runId) : null
+  // sent from this profile's side panel: the run works on the person's own tab there, while that panel is open (a local
+  // engine's call: by its send's key, bound to the first run that used it; docs/decisions/20261218-panel-local-tab.md)
+  const here = call.run.here ? panelTargetOf(runId) : call.run.panelKey ? panelTargetOfKey(call.run.panelKey, runId) : null
   if (here) await hereRun(run, here, call.turnId)
   const ctx: CallCtx = {
     callId: call.callId, turnId: call.turnId, run, abort: new AbortController(), cancelled: false, notes: [], tabs: new Set(),

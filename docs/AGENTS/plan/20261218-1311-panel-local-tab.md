@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-18 13:11
 - Branch: `feat/panel-local-tab` (stacked on `feat/side-panel-acts`, #1538, not merged yet)
-- Status: in progress
+- Status: done
 - Where: chrome-extension/src (the key and the tab), shared/src (the wire), desktop/src/main/local-engines.ts (the
   prompt), server/src/connectors/remote-mcp/browser.ts (passing the key through). Why: the panel's local engines reach
   the browser only through the team's MCP, so each hop carries the key (see docs/REPOSITORY-RULES.md)
@@ -60,4 +60,6 @@ path on each.
 
 ## Result
 
-(filled in at the end)
+Built as planned. The desktop app says `panelKey: true` in every status answer (the flag sits on the reply, not in the
+cached status). Extension 0.19.0 over #1538's 0.18.4 (stacked: when #1538 merges, this branch merges dev and bumps
+again).
