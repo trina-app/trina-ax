@@ -14,7 +14,7 @@ const store = (m: Map<string, unknown>) => ({
 })
 const ev = () => ({ addListener: () => {} })
 /** tabs and windows the extension opened (ask.open) */
-const opened: { tabs: { windowId?: number; url?: string; active?: boolean }[]; windows: { url?: string }[]; focused: number[]; lastFocused: { id?: number } | null } = { tabs: [], windows: [], focused: [], lastFocused: { id: 7 } }
+const opened: { tabs: { windowId?: number; url?: string; active?: boolean }[]; windows: { url?: string; focused?: boolean; type?: string }[]; focused: number[]; lastFocused: { id?: number } | null } = { tabs: [], windows: [], focused: [], lastFocused: { id: 7 } }
 // set in beforeAll and put back in afterAll: other files in the same process (their own chrome, their runs.ts state) run
 // before or after this one in any order
 const realChrome = (globalThis as unknown as { chrome?: unknown }).chrome
@@ -24,7 +24,7 @@ const fakeChrome = {
   tabs: { query: async () => [], get: async () => ({}), remove: async () => {}, create: async (p: { windowId?: number; url?: string; active?: boolean }) => { opened.tabs.push(p); return {} }, onUpdated: ev(), onRemoved: ev(), onActivated: ev(), onCreated: ev() },
   windows: { get: async () => null, getAll: async () => [], remove: async () => {}, onRemoved: ev(),
     getLastFocused: async () => { if (!opened.lastFocused) throw new Error('no window'); return opened.lastFocused },
-    create: async (o: { url?: string }) => { opened.windows.push(o); return {} }, update: async (id: number) => { opened.focused.push(id); return {} } },
+    create: async (o: { url?: string; focused?: boolean; type?: string }) => { opened.windows.push(o); return {} }, update: async (id: number) => { opened.focused.push(id); return {} } },
   tabGroups: { query: async () => [], onRemoved: ev() },
   debugger: { getTargets: async () => [], detach: async () => {}, onEvent: ev(), onDetach: ev() },
   runtime: { id: 'ext', getURL: (p: string) => `chrome-extension://ext/${p}`, getManifest: () => ({ version: '0.13.0' }), onMessage: ev(), onConnect: ev() },
