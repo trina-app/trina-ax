@@ -3,8 +3,18 @@
 // walk, 2026-12-19). The routes stay signed-in ones (App.tsx), outside <Layout />. Its own area scrolls (the window
 // does not on every device), so a page can keep its buttons on the bottom edge (ConnectorConsent's sticky row).
 // From 640px the card sits in the middle; on a phone it has no frame and starts near the top, as AuthFrame does.
+// ConnectorConsent's sticky row reaches the edges with negative margins that match the card's p-6 and, on a phone, the
+// main's px-4 py-10: change those paddings and that row together.
 import type { ReactNode } from 'react'
+import { Link } from 'react-router-dom'
 import { PRODUCT } from '@mycel/shared'
+import { useT } from '../i18n'
+
+/** Under the card once the page is over (answered, expired, refused): with no sidebar or tab bar, the way into the app. */
+export function HomeLink({ testId }: { testId: string }) {
+  const t = useT()
+  return <Link to="/" className="mt-4 inline-flex min-h-11 items-center self-center text-sm text-muted hover:text-ink" data-testid={testId}>{t('notFound.home')}</Link>
+}
 
 export function FocusFrame({ children, testId, footer }: { children: ReactNode; testId?: string; footer?: ReactNode }) {
   return (

@@ -6,7 +6,7 @@ import { useLocale, useT } from '../i18n'
 import { Button, ErrorNote, Skeleton } from '../components/ui'
 import { isGuestMe } from '../lib/guests'
 import { useMe } from '../store/session'
-import { FocusFrame } from '../components/FocusFrame'
+import { FocusFrame, HomeLink } from '../components/FocusFrame'
 
 /** The connector scopes the person chooses here (server policy.ts OPTIONAL_SCOPES), whatever the app asked for. Group
  * management (mcp:admin) is no choice: an owner's or admin's connection gets it (`request.admin`). Reading the
@@ -39,7 +39,7 @@ export default function ConnectorConsent() {
 
 function GuestNotice() {
   const t = useT()
-  return <FocusFrame><section className="space-y-3" data-testid="connector-guest-notice">
+  return <FocusFrame footer={<HomeLink testId="connector-home" />}><section className="space-y-3" data-testid="connector-guest-notice">
     <h1 className="text-title font-semibold">{t('connectors.guestTitle')}</h1>
     <p className="text-sm text-muted">{t('connectors.guestBody')}</p>
   </section></FocusFrame>
@@ -100,7 +100,8 @@ function ConnectorConsentForm() {
   </fieldset> : null
   // a page of its own (components/FocusFrame.tsx: no sidebar, App.tsx outside <Layout />) that scrolls in its own area,
   // with Allow / Deny kept in view at the bottom: the page is longer than a 1280x720 window or a phone (QA TC-168)
-  return <FocusFrame testId="connector-consent-scroll">
+  // expired, decided elsewhere or failed to load: nothing left to decide here, so the way into the app
+  return <FocusFrame testId="connector-consent-scroll" footer={!request && error ? <HomeLink testId="connector-home" /> : undefined}>
   <section className="space-y-5" data-testid="connector-consent">
     <div><h1 className="text-title font-semibold">{t('connectors.consentTitle')}</h1><p className="mt-2 text-sm text-muted">{t('connectors.consentDescription')}</p></div>
     {error && <ErrorNote>{error}</ErrorNote>}

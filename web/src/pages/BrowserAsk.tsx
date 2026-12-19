@@ -6,7 +6,7 @@
 // consent page's (pages/ConnectorConsent.tsx): a page of its own in FocusFrame, no sidebar (App.tsx, outside <Layout />),
 // with a way Home once it is over.
 import { useEffect, useRef, useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { useParams } from 'react-router-dom'
 import { API, REMOTE_MCP, type BrowserAskView } from '@mycel/shared/api'
 import { PRODUCT } from '@mycel/shared'
 import { api, ApiError, errorText } from '../lib/api'
@@ -14,7 +14,7 @@ import { formatDate } from '../lib/format'
 import { useLocale, useT } from '../i18n'
 import { Button, ErrorNote, Skeleton } from '../components/ui'
 import { destructive } from '../lib/destructive'
-import { FocusFrame } from '../components/FocusFrame'
+import { FocusFrame, HomeLink } from '../components/FocusFrame'
 
 type Decision = 'once' | 'always' | 'all' | 'all_profiles' | 'no'
 type State = { kind: 'loading' } | { kind: 'open'; ask: BrowserAskView } | { kind: 'gone' } | { kind: 'done'; name: string; no?: { host: string; profile: string } } | { kind: 'disconnected'; name: string }
@@ -61,7 +61,7 @@ export default function BrowserAsk() {
     })
   }
   const over = state.kind === 'done' || state.kind === 'disconnected' || state.kind === 'gone'
-  const home = over ? <Link to="/" className="mx-auto mt-4 inline-flex min-h-11 items-center text-sm text-muted hover:text-ink" data-testid="browser-ask-home">{t('notFound.home')}</Link> : undefined
+  const home = over ? <HomeLink testId="browser-ask-home" /> : undefined
   return <FocusFrame testId="browser-ask-scroll" footer={home}>
     <section className="space-y-5" data-testid="browser-ask">
       {error && <ErrorNote>{error}</ErrorNote>}
