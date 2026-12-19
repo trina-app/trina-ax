@@ -24,7 +24,7 @@ const consent = (o: Partial<RemoteConsentInfo> = {}): RemoteConsentInfo => ({
   admin: false, resource: 'https://acme.example.com/mcp', expiresAt: '2099-01-01T00:00:00.000Z', browserProfiles: 1, ...o,
 })
 
-let answer = consent()
+let answer = consent(), expired = false
 const calls: { method: string; url: string; body: Record<string, unknown> | null }[] = []
 const assigned: string[] = []
 const realFetch = globalThis.fetch, status = useSession.getState().status
@@ -37,11 +37,12 @@ beforeAll(() => {
     const url = String(input), method = init?.method ?? 'GET'
     calls.push({ method, url, body: init?.body ? JSON.parse(String(init.body)) : null })
     const json = (v: unknown) => new Response(JSON.stringify(v), { status: 200, headers: { 'content-type': 'application/json' } })
+    if (url.startsWith('/api/connectors/remote/requests/') && expired) return new Response(JSON.stringify({ error: { code: 'not_found', message: 'Not found or no access.', params: { reason: 'request_expired' } } }), { status: 404, headers: { 'content-type': 'application/json' } })
     if (url.startsWith('/api/connectors/remote/requests/')) return json(method === 'GET' ? answer : { redirectUrl: 'http://127.0.0.1:5555/callback?code=x' })
     return json({})
   }) as unknown as typeof fetch
 })
-beforeEach(() => { calls.length = 0; assigned.length = 0; answer = consent(); useLocaleStore.setState({ locale: 'en' }); useSession.setState({ status: { kind: 'signed-in', me } } as never) })
+beforeEach(() => { calls.length = 0; assigned.length = 0; answer = consent(); expired = false; useLocaleStore.setState({ locale: 'en' }); useSession.setState({ status: { kind: 'signed-in', me } } as never) })
 afterEach(() => useSession.setState({ status }))
 afterAll(() => {
   globalThis.fetch = realFetch
@@ -130,5 +131,22 @@ test('the app did not ask for the browser: its box stays last, after the files',
     const text = m.get('connector-consent').textContent ?? ''
     expect(text.indexOf(en('connectors.browserOptIn'))).toBeGreaterThan(text.indexOf(en('connectors.roomsWriteOptIn')))
     expect(text.indexOf(en('connectors.read'))).toBeLessThan(text.indexOf(en('connectors.browserOptIn')))
+  } finally { await m.unmount() }
+})
+
+test('an open request has no way out but its answers; an expired one says so with a way Home (no sidebar here)', async () => {
+  const open = await mount(page())
+  try {
+    await open.until(() => open.find('connector-allow'), 'the answers')
+    expect(open.find('connector-home')).toBeNull()
+  } finally { await open.unmount() }
+  expired = true
+  const m = await mount(page())
+  try {
+    await m.until(() => m.find('connector-home'), 'the Home link')
+    expect(m.get('connector-consent').textContent).toContain(en('connectors.expired'))
+    expect(m.get('connector-home').textContent).toBe(en('notFound.home'))
+    expect(m.get('connector-home').getAttribute('href')).toBe('/')
+    expect(m.find('connector-allow')).toBeNull()
   } finally { await m.unmount() }
 })

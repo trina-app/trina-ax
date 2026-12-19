@@ -444,6 +444,12 @@ function Gate() {
       {/* a guest (lib/guests.ts): the pages that are not theirs go to Home (components/GuestView.tsx NotForGuests) */}
       <Routes location={settings.under}>
         <Route path="a/:id" element={<NotForGuests><ArtifactView /></NotForGuests>} />
+        {/* one decision each, opened by an outside app in a tab of its own: a page with only the brand mark and the
+            question (components/FocusFrame.tsx), no sidebar, still signed in. An outside AI app asks to use this server as
+            the person (Connectors itself is in Settings, below) */}
+        <Route path="connectors/authorize" element={<ConnectorConsent key={`${status.me.user.id}:${status.me.session.id}`} />} />
+        {/* one of my own MCP apps asks to open a site in my linked browser profile (the browser_ask notice's link) */}
+        <Route path="browser-ask/:id" element={<NotForGuests><BrowserAsk key={`${status.me.user.id}:${status.me.session.id}`} /></NotForGuests>} />
         <Route element={<Layout />}>
           <Route index element={<Home />} />
           {/* the new chat on its own page: a phone, where / is 트리나's list (lib/newChat.ts); a
@@ -497,10 +503,6 @@ function Gate() {
           <Route path="scheduled/:id" element={<NotForGuests><NotInFreeRoam><ScheduledTask /></NotInFreeRoam></NotForGuests>} />
           {/* the welcome steps after /setup (owner only; pages/Welcome.tsx) */}
           <Route path="welcome" element={<NotForGuests><Welcome /></NotForGuests>} />
-          {/* an outside AI app asks to use this server as the person (Connectors itself is in Settings, below) */}
-          <Route path="connectors/authorize" element={<ConnectorConsent key={`${status.me.user.id}:${status.me.session.id}`} />} />
-          {/* one of my own MCP apps asks to open a site in my linked browser profile (the browser_ask notice's link) */}
-          <Route path="browser-ask/:id" element={<NotForGuests><BrowserAsk key={`${status.me.user.id}:${status.me.session.id}`} /></NotForGuests>} />
           {/* the one-time link from Slack (docs/SLACK.md): signed out, the sign-in comes back here with it */}
           <Route path="slack/link" element={<NotForGuests><SlackLink key={`${status.me.user.id}:${status.me.session.id}`} /></NotForGuests>} />
           {/* "Sign in with Slack" back in a browser that had to sign in first, and its end page outside the app */}
