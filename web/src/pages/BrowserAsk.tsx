@@ -3,9 +3,10 @@
 // (server/src/chrome/asks.ts). The app sends me here (MCP URL elicitation, its tool error, or the realtime notice); I
 // answer once, Always (kept for that profile, as the site card's Always) or no. Only the person it is for sees it:
 // another person's, an answered or an expired question is the server's 404, said in plain words. The look is the
-// consent page's (pages/ConnectorConsent.tsx).
+// consent page's (pages/ConnectorConsent.tsx): a page of its own in FocusFrame, no sidebar (App.tsx, outside <Layout />),
+// with a way Home once it is over.
 import { useEffect, useRef, useState } from 'react'
-import { useParams } from 'react-router-dom'
+import { Link, useParams } from 'react-router-dom'
 import { API, REMOTE_MCP, type BrowserAskView } from '@mycel/shared/api'
 import { PRODUCT } from '@mycel/shared'
 import { api, ApiError, errorText } from '../lib/api'
@@ -13,6 +14,7 @@ import { formatDate } from '../lib/format'
 import { useLocale, useT } from '../i18n'
 import { Button, ErrorNote, Skeleton } from '../components/ui'
 import { destructive } from '../lib/destructive'
+import { FocusFrame } from '../components/FocusFrame'
 
 type Decision = 'once' | 'always' | 'all' | 'all_profiles' | 'no'
 type State = { kind: 'loading' } | { kind: 'open'; ask: BrowserAskView } | { kind: 'gone' } | { kind: 'done'; name: string; no?: { host: string; profile: string } } | { kind: 'disconnected'; name: string }
@@ -58,8 +60,10 @@ export default function BrowserAsk() {
       done: () => null,
     })
   }
-  return <div className="flex h-full flex-col overflow-y-auto" data-testid="browser-ask-scroll">
-    <section className="mx-auto w-full max-w-2xl space-y-5 p-6" data-testid="browser-ask">
+  const over = state.kind === 'done' || state.kind === 'disconnected' || state.kind === 'gone'
+  const home = over ? <Link to="/" className="mx-auto mt-4 inline-flex min-h-11 items-center text-sm text-muted hover:text-ink" data-testid="browser-ask-home">{t('notFound.home')}</Link> : undefined
+  return <FocusFrame testId="browser-ask-scroll" footer={home}>
+    <section className="space-y-5" data-testid="browser-ask">
       {error && <ErrorNote>{error}</ErrorNote>}
       {state.kind === 'loading' && !error && <Skeleton lines={4} />}
       {state.kind === 'gone' && <p className="text-sm text-muted" data-testid="browser-ask-gone">{t('browserAsk.gone')}</p>}
@@ -78,19 +82,20 @@ export default function BrowserAsk() {
           {ask.kind !== 'site' && <div><dd className="text-muted" data-testid="browser-ask-note">{t(ask.kind === 'office' ? 'browserAsk.officeNote' : 'browserAsk.addressNote')}</dd></div>}
         </dl>
         <p className="text-sm text-muted break-words" data-testid="browser-ask-app">{t('browserAsk.app', { name: ask.client.name, date: formatDate(ask.client.connectedAt, locale) })}</p>
-        <div className="flex flex-wrap gap-3" data-testid="browser-ask-actions">
-          <Button variant="primary" className="max-sm:w-full" busy={busy === 'once'} disabled={busy !== null} onClick={() => decide('once')} data-testid="browser-ask-once">{t('browserAsk.once')}</Button>
+        {/* one under another, the card's width, as a consent screen's (a long site name wraps, never cut) */}
+        <div className="flex flex-col gap-2.5" data-testid="browser-ask-actions">
+          <Button variant="primary" className="w-full" busy={busy === 'once'} disabled={busy !== null} onClick={() => decide('once')} data-testid="browser-ask-once">{t('browserAsk.once')}</Button>
           {/* names the site it keeps, as the chat's site card does: a long name wraps in the button, never cut (the site is
               what the person agrees to) */}
-          {ask.always && <Button className="h-auto! min-h-9 min-w-0 max-w-full py-1.5 whitespace-normal! max-sm:w-full" busy={busy === 'always'} disabled={busy !== null} onClick={() => decide('always')} data-testid="browser-ask-always"><span className="min-w-0 break-words">{t('ask.chromeAlways', { site: ask.site ?? ask.host })}</span></Button>}
-          {ask.allSites && <Button className="h-auto! min-h-9 min-w-0 max-w-full py-1.5 whitespace-normal! max-sm:w-full" busy={busy === 'all'} disabled={busy !== null} onClick={() => decide('all')} data-testid="browser-ask-all"><span className="min-w-0 break-words">{t('browserAsk.all')}</span></Button>}
-          <Button variant="ghost" className="max-sm:w-full" busy={busy === 'no'} disabled={busy !== null} onClick={() => decide('no')} data-testid="browser-ask-no">{t('browserAsk.no')}</Button>
+          {ask.always && <Button className="h-auto! min-h-9 w-full min-w-0 py-1.5 whitespace-normal!" busy={busy === 'always'} disabled={busy !== null} onClick={() => decide('always')} data-testid="browser-ask-always"><span className="min-w-0 break-words">{t('ask.chromeAlways', { site: ask.site ?? ask.host })}</span></Button>}
+          {ask.allSites && <Button className="h-auto! min-h-9 w-full min-w-0 py-1.5 whitespace-normal!" busy={busy === 'all'} disabled={busy !== null} onClick={() => decide('all')} data-testid="browser-ask-all"><span className="min-w-0 break-words">{t('browserAsk.all')}</span></Button>}
+          <Button variant="ghost" className="w-full" busy={busy === 'no'} disabled={busy !== null} onClick={() => decide('no')} data-testid="browser-ask-no">{t('browserAsk.no')}</Button>
         </div>
         {/* "모든 프로필에 적용": every profile of mine, now and later (docs/decisions/20261130-browser-all-profiles.md); a link,
             not a fifth button */}
         {ask.allProfiles && <button type="button" className="block text-sm font-medium text-accent-text hover:underline disabled:opacity-50 max-md:min-h-11" title={t('ask.chromeAllProfilesFull')} disabled={busy !== null} onClick={() => decide('all_profiles')} data-testid="browser-ask-all-profiles">{t('ask.chromeAllProfiles')}</button>}
-        <button type="button" className="text-xs text-muted underline underline-offset-2 hover:text-ink disabled:opacity-50 max-md:min-h-11" disabled={busy !== null} onClick={() => void disconnect()} data-testid="browser-ask-disconnect">{t('browserAsk.disconnect')}</button>
+        <button type="button" className="block text-xs text-muted underline underline-offset-2 hover:text-ink disabled:opacity-50 max-md:min-h-11" disabled={busy !== null} onClick={() => void disconnect()} data-testid="browser-ask-disconnect">{t('browserAsk.disconnect')}</button>
       </>}
     </section>
-  </div>
+  </FocusFrame>
 }

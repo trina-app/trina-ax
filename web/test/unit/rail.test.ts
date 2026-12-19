@@ -1,7 +1,7 @@
 // The rail (lib/rail.ts; docs/AGENTS/plan/20261112-1839-nav-rail.md §2.1):
 // - every route of the signed-in app (App.tsx, the routes under <Layout />) has a decision here: one rail place or
 //   none. A route added to App.tsx without one fails this test, so no page is left with nothing lit by mistake;
-// - the places: 트리나 (Home, chats, scheduled tasks, team skills, deleted history, connector consent, the
+// - the places: 트리나 (Home, chats, scheduled tasks, team skills, deleted history, the
 //   welcome steps), 대화 (rooms and threads, and Activity's 멘션·스레드), 프로젝트 (the projects' list and pages), 파일, 활동; none for Admin, the Slack pages
 //   and an unknown address;
 // - what each place remembers for this browser tab, and where a press goes (the last page there, or its start when it
@@ -71,8 +71,6 @@ const DECIDED: Record<string, RailItem | null> = {
   scheduled: 'ai',
   'scheduled/:id': 'ai',
   welcome: 'ai',
-  'connectors/authorize': 'ai',
-  'browser-ask/:id': 'ai',
   'slack/link': null,
   'slack/signin-return': null,
   'slack/done': null,

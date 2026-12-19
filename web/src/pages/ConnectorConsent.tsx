@@ -6,6 +6,7 @@ import { useLocale, useT } from '../i18n'
 import { Button, ErrorNote, Skeleton } from '../components/ui'
 import { isGuestMe } from '../lib/guests'
 import { useMe } from '../store/session'
+import { FocusFrame } from '../components/FocusFrame'
 
 /** The connector scopes the person chooses here (server policy.ts OPTIONAL_SCOPES), whatever the app asked for. Group
  * management (mcp:admin) is no choice: an owner's or admin's connection gets it (`request.admin`). Reading the
@@ -38,10 +39,10 @@ export default function ConnectorConsent() {
 
 function GuestNotice() {
   const t = useT()
-  return <section className="mx-auto w-full max-w-2xl space-y-3 p-6" data-testid="connector-guest-notice">
+  return <FocusFrame><section className="space-y-3" data-testid="connector-guest-notice">
     <h1 className="text-title font-semibold">{t('connectors.guestTitle')}</h1>
     <p className="text-sm text-muted">{t('connectors.guestBody')}</p>
-  </section>
+  </section></FocusFrame>
 }
 
 function ConnectorConsentForm() {
@@ -97,10 +98,10 @@ function ConnectorConsentForm() {
     {offers(ROOMS_SCOPE) && offers(ROOMS_WRITE_SCOPE) && <Choice testId="connector-rooms-write" checked={rooms && roomsWrite} disabled={busy || !rooms} onChange={setRoomsWrite} title={t('connectors.roomsWriteOptIn')} hint={t('connectors.roomsWrite')} />}
     {!browserFirst && browserBox}
   </fieldset> : null
-  // its own scroll inside the app shell (which does not scroll), with Allow / Deny kept in view at the bottom: the page
-  // is longer than a 1280x720 window or a phone (QA TC-168)
-  return <div className="flex h-full flex-col overflow-y-auto [scroll-padding-bottom:6rem]" data-testid="connector-consent-scroll">
-  <section className="mx-auto w-full max-w-2xl space-y-5 p-6 pb-0" data-testid="connector-consent">
+  // a page of its own (components/FocusFrame.tsx: no sidebar, App.tsx outside <Layout />) that scrolls in its own area,
+  // with Allow / Deny kept in view at the bottom: the page is longer than a 1280x720 window or a phone (QA TC-168)
+  return <FocusFrame testId="connector-consent-scroll">
+  <section className="space-y-5" data-testid="connector-consent">
     <div><h1 className="text-title font-semibold">{t('connectors.consentTitle')}</h1><p className="mt-2 text-sm text-muted">{t('connectors.consentDescription')}</p></div>
     {error && <ErrorNote>{error}</ErrorNote>}
     {!request && !error && <Skeleton lines={4} />}
@@ -121,9 +122,8 @@ function ConnectorConsentForm() {
       {!browserFirst && choices}
       {request.admin && <p className="text-sm" data-testid="connector-admin">{t('connectors.adminIncluded')}</p>}
       <p className="text-sm text-muted">{t('connectors.sessionBound')}</p><p className="text-sm text-muted">{t('connectors.scopeLimit')}</p>
-      <div className="sticky bottom-0 z-20 -mx-6 flex gap-3 border-t border-line bg-[var(--sticky-bg)] px-6 py-4" data-testid="connector-actions"><Button variant="primary" busy={busy} disabled={busy} onClick={() => void decide(true)} data-testid="connector-allow">{t('connectors.allow')}</Button><Button disabled={busy} onClick={() => void decide(false)} data-testid="connector-deny">{t('connectors.deny')}</Button></div>
+      <div className="sticky bottom-0 z-20 -mx-6 -mb-6 flex gap-3 rounded-b-2xl border-t border-line bg-surface px-6 py-4 max-sm:-mx-4 max-sm:-mb-10 max-sm:rounded-none max-sm:bg-canvas max-sm:px-4 max-sm:pb-[calc(1rem+var(--safe-bottom,0px))]" data-testid="connector-actions"><Button variant="primary" busy={busy} disabled={busy} onClick={() => void decide(true)} data-testid="connector-allow">{t('connectors.allow')}</Button><Button disabled={busy} onClick={() => void decide(false)} data-testid="connector-deny">{t('connectors.deny')}</Button></div>
     </>}
-    {!request && <div className="pb-6" />}
   </section>
-  </div>
+  </FocusFrame>
 }

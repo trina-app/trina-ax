@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-19 15:45
 - Branch: `fix/standalone-ask-pages`
-- Status: in progress
+- Status: done
 - Where: web/. Why: two single-decision pages opened by outside AI apps (see docs/REPOSITORY-RULES.md)
 - Version impact: patch, a layout fix of two existing pages (no API, no new feature)
 
@@ -45,3 +45,8 @@ screens; web e2e connectors.spec.ts consent scroll test.
 
 ## Result
 
+Built as planned: `components/FocusFrame.tsx` (brand mark, card, own scroll area), both pages in it, both routes
+outside `<Layout />` in the signed-in branch (auth, the forced password change and `NotForGuests` unchanged; no server
+change). The browser-ask buttons stack at the card's width; its end states (done, disconnected, gone) get a "Go to
+Home" link (`notFound.home`, no new string). Checked in 6 locales × 390/1440 × light/dark on the mock server.
+The extension side panel's placeholder name is left out (chrome-extension/, 0.19.1 in store review).

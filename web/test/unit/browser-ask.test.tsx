@@ -55,6 +55,8 @@ test('a new site: who asks, the profile, the full address, the app line and the 
     expect(m.get('browser-ask-always').textContent).toBe('Always allow this site (example.com)')
     expect(m.get('browser-ask-once').textContent).toBe(en('browserAsk.once'))
     expect(m.get('browser-ask-no').textContent).toBe(en('browserAsk.no'))
+    // the question is still open: no way out of it but its answers
+    expect(m.find('browser-ask-home')).toBeNull()
   } finally { await m.unmount() }
 })
 
@@ -98,6 +100,8 @@ for (const decision of ['once', 'always', 'no'] as const)
       // a heading and one line, like the question's page; a no says the site was not opened (QA run 3)
       expect(m.get('browser-ask-done-title').textContent).toBe(en(decision === 'no' ? 'browserAsk.refusedTitle' : 'browserAsk.allowedTitle'))
       const a = answer as { host: string; site: string | null; profile: string }
+      // a page of its own (no sidebar): a way Home once it is over
+      expect(m.get('browser-ask-home').getAttribute('href')).toBe('/')
       expect(m.get('browser-ask-done').textContent).toBe(decision === 'no' ? en('browserAsk.refused', { host: a.site ?? a.host, profile: a.profile, name: 'Claude Code' }) : en('browserAsk.done', { name: 'Claude Code' }))
       expect(calls.find((c) => c.method === 'POST')).toEqual({ method: 'POST', url: '/api/chrome/asks/ask-1', body: { decision } })
       expect(m.find('browser-ask-once')).toBeNull()
@@ -132,6 +136,7 @@ test('answered, expired or not mine (404): one plain line, no buttons', async ()
   try {
     await m.until(() => m.find('browser-ask-gone'), 'the line')
     expect(m.get('browser-ask-gone').textContent).toBe(en('browserAsk.gone'))
+    expect(m.get('browser-ask-home').textContent).toBe(en('notFound.home'))
     expect(m.find('browser-ask-once')).toBeNull()
   } finally { await m.unmount() }
 })
