@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-19 15:45
 - Branch: `fix/panel-confirm-final-step`
-- Status: in progress
+- Status: done
 - Where: `shared/src/local-engine.ts` (`PANEL_ACT_RULE`). Why: the panel's rule decides what counts as asked for
   (docs/REPOSITORY-RULES.md: one rule, one place)
 - Version impact: patch (the AI's instructions in the panel); the extension also takes a patch
@@ -31,7 +31,7 @@ Out: a code-level click check (would key on button words or sites; the rule is t
 1. Rewrite the rule's last two sentences, short and general.
 2. Update `tests/unit/chrome-panel.test.ts` wording checks.
 3. `bun run chrome:bump patch`.
-4. Decision file update (append to 20261218-side-panel-acts? no: new file), changes/ note.
+4. A new decision file and a changes/ note.
 
 ## Decisions
 
@@ -49,4 +49,7 @@ The panel becoming timid: the OK covers only the one final step; everything befo
 
 ## Result
 
-(at the end)
+Built as planned: the rule's last sentences, its test, the extension bump to 0.19.2 (source only, no tag), decision
+`docs/decisions/20261219-panel-confirm-final-step.md`. The run.here test failure reported with this QA walk was the
+worktree's stale native helpers (built 11-25, `native/` changed 12-07): after `bash native/build.sh` it passes on dev
+under Bun 1.3.12 and 1.4.4; no code fix.
