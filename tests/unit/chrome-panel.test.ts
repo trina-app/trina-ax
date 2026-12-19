@@ -231,7 +231,12 @@ describe('a turn from the panel', () => {
     // the web action check, which keeps its read-back and stays as it is for every other turn)
     expect(PANEL_ACT_RULE).toContain('counts as the person asking for it')
     expect(PANEL_ACT_RULE).toContain('done after the read-back of its fields')
-    expect(PANEL_ACT_RULE).toContain('Only buying, paying, sending a message or post as them, or deleting something for good still waits for their OK before the final click')
+    // the final step that goes out or cannot be undone waits for one OK whatever the wording (QA: "order it" clicked
+    // Submit order with no OK, "buy it" asked), and that one question also asks for the choices the person did not give
+    expect(PANEL_ACT_RULE).toContain('placing an order, buying or paying, sending a message, post or form as them, deleting for good) always waits for their OK before the click')
+    expect(PANEL_ACT_RULE).toContain('never by how they worded the request: the request itself is not that OK')
+    expect(PANEL_ACT_RULE).toContain('in that same question ask about every required choice or field they did not give')
+    expect(PANEL_ACT_RULE).not.toMatch(/pizza|httpbin|주문|submit order/i)
     expect(PANEL_ACT_RULE).not.toMatch(/chatgpt|mcp/i)
     const inPanel = buildTurnPrompt(h.ctx.files, input({ browserPanel: 'Home' }))
     expect(inPanel).toContain('side panel in their browser profile "Home"')
