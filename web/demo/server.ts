@@ -488,7 +488,8 @@ export class DemoServer extends MockServer {
     put(step)
     // long enough to read (about a second), never a dead wait
     await sleep(Math.min(2500, Math.max(900, st.ms ?? 1000)))
-    put({ ...step, status: 'ok', endedAt: now() })
+    // a refused step ends as the app shows a call the permission check turned down: an error with the tool's words
+    put(st.refused ? { ...step, status: 'error', detail: st.refused, endedAt: now() } : { ...step, status: 'ok', endedAt: now() })
   }
 
   /** the card; the option picked (its index), or null */

@@ -1,0 +1,1 @@
+- **Hands-on demo (English): the permission check in Leo's chat.** Right after Mina opens Leo's shared chat, the guide offers one question about the launch budget in the Finance folder. The read step is refused as the app shows a refused call, and the answer says the chat now runs as Mina, who can't open Finance. Then the story goes on to the banner.
