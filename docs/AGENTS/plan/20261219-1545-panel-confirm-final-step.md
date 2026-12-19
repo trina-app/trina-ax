@@ -35,7 +35,7 @@ Out: a code-level click check (would key on button words or sites; the rule is t
 
 ## Decisions
 
-`docs/decisions/20261219-panel-final-step-ok.md` (adds to 20261218-side-panel-acts).
+`docs/decisions/20261219-panel-confirm-final-step.md` (adds to 20261218-side-panel-acts).
 
 ## Risks
 

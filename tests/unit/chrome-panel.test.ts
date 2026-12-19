@@ -235,7 +235,7 @@ describe('a turn from the panel', () => {
     // Submit order with no OK, "buy it" asked), and that one question also asks for the choices the person did not give
     expect(PANEL_ACT_RULE).toContain('placing an order, buying or paying, sending a message, post or form as them, deleting for good) always waits for their OK before the click')
     expect(PANEL_ACT_RULE).toContain('never by how they worded the request: the request itself is not that OK')
-    expect(PANEL_ACT_RULE).toContain('in that same question ask about every choice or required field they did not give')
+    expect(PANEL_ACT_RULE).toContain('in that same question ask about every required choice or field they did not give')
     expect(PANEL_ACT_RULE).not.toMatch(/pizza|httpbin|주문|submit order/i)
     expect(PANEL_ACT_RULE).not.toMatch(/chatgpt|mcp/i)
     const inPanel = buildTurnPrompt(h.ctx.files, input({ browserPanel: 'Home' }))
