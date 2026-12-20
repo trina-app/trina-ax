@@ -98,8 +98,15 @@ async function askPermission(id: string, untilMs: number, audience: string, mode
   // the one whose words the person read (review of #1511)
   while (asking && (asking.audience !== audience || asking.mode !== mode || asking.sites !== sites)) {
     const other = asking
-    await Promise.race([other.answer, new Promise((r) => setTimeout(r, Math.max(0, untilMs - Date.now())))])
-    if (Date.now() >= untilMs) return { got: 'none', waited: true }
+    // which one came first decides, not the clock read after it: a timer may fire a moment before Date.now() reaches
+    // its time (Linux), and waiting on for the other window's answer then would miss this search's own deadline
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const late = await Promise.race([
+      other.answer.then(() => false),
+      new Promise<boolean>((r) => { timer = setTimeout(() => r(true), Math.max(0, untilMs - Date.now())) }),
+    ])
+    clearTimeout(timer)
+    if (late || Date.now() >= untilMs) return { got: 'none', waited: true }
     if (asking === other) await other.answer
   }
   // Chrome's permission already there (given for another audience): only the window's own Allow is a yes here

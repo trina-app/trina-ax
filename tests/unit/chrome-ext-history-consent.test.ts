@@ -221,11 +221,40 @@ describe('history search: one yes for all profiles (`all`)', () => {
     const frames: Frame[] = []
     const base = { type: 'history.search' as const, text: '', max: 5, closed: false, ask: true }
     const first = mod.searchHistory({ ...base, id: 'P', deadline: Date.now() + 60_000 }, [], 0, (x) => frames.push(x as Frame), { team: 'link-1' })
-    for (let i = 0; i < 200 && opened < 1; i++) await new Promise((r) => setTimeout(r, 5))
-    await mod.searchHistory({ ...base, id: 'W', all: 'ask', deadline: Date.now() + 1600 }, [], 0, (x) => frames.push(x as Frame), { team: 'link-1' })
-    expect(frames.find((f) => f.id === 'W' && f.type === 'history.result')).toMatchObject({ outcome: 'needed', waited: true })
-    expect(opened).toBe(1)
-    mod.answerAsk('P', false)
-    await first
+    try {
+      for (let i = 0; i < 200 && opened < 1; i++) await new Promise((r) => setTimeout(r, 5))
+      await mod.searchHistory({ ...base, id: 'W', all: 'ask', deadline: Date.now() + 1600 }, [], 0, (x) => frames.push(x as Frame), { team: 'link-1' })
+      expect(frames.find((f) => f.id === 'W' && f.type === 'history.result')).toMatchObject({ outcome: 'needed', waited: true })
+      expect(opened).toBe(1)
+    } finally {
+      // never left open: its 60 s timer would fire in a later test file, after chrome.* is gone
+      mod.answerAsk('P', false)
+      await first
+    }
+  })
+
+  // the merge queue of 12-20: on Linux a timer may fire a moment before Date.now() reaches its time; the waiting search
+  // then waited on for the other window's answer and missed its own deadline (here: every timer fires at once, before the
+  // clock reaches its time)
+  test('a timer that fires a moment early still ends the wait: `waited`, the other window untouched', async () => {
+    permission = true
+    store.set('historyTeamYesMigrated', true)
+    const frames: Frame[] = []
+    const base = { type: 'history.search' as const, text: '', max: 5, closed: false, ask: true }
+    const first = mod.searchHistory({ ...base, id: 'P', deadline: Date.now() + 60_000 }, [], 0, (x) => frames.push(x as Frame), { team: 'link-1' })
+    const real = globalThis.setTimeout
+    try {
+      for (let i = 0; i < 200 && opened < 1; i++) await new Promise((r) => setTimeout(r, 5))
+      globalThis.setTimeout = ((fn: () => void) => real(fn, 0)) as typeof setTimeout
+      const w = mod.searchHistory({ ...base, id: 'W', all: 'ask', deadline: Date.now() + 1600 }, [], 0, (x) => frames.push(x as Frame), { team: 'link-1' })
+      const ended = await Promise.race([w.then(() => true), new Promise<boolean>((r) => real(() => r(false), 2000))])
+      expect(ended).toBe(true)
+      expect(frames.find((f) => f.id === 'W' && f.type === 'history.result')).toMatchObject({ outcome: 'needed', waited: true })
+      expect(frames.find((f) => f.id === 'P' && f.type === 'history.result')).toBeUndefined()
+    } finally {
+      globalThis.setTimeout = real
+      mod.answerAsk('P', false)
+      await first
+    }
   })
 })
