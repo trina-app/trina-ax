@@ -65,6 +65,9 @@ describe('words', () => {
     }
     expect(MESSAGES.ko.panelEngineButton).toBe('답하는 AI: $1')
     expect(MESSAGES.en.panelEngineTrina).toBe('{app}')
+    // the box's placeholder names the team's AI as the web app does, per language (web i18n rooms.aiName)
+    const web: Record<string, string> = { en: 'en', ko: 'ko', ja: 'ja', zh_CN: 'zh', es: 'es', id: 'id' }
+    for (const l of LOCALES) expect({ l, name: MESSAGES[l].panelAiName }).toEqual({ l, name: read(`web/src/i18n/${web[l]}.ts`).match(/"rooms\.aiName": "([^"]+)"/)![1]! })
   })
 })
 

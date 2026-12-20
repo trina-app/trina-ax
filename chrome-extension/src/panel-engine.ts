@@ -3,6 +3,7 @@
 // person's own Claude Code or Codex on their computer, through the desktop app) implements the same interface and is
 // added to the list in panel.ts; the screen shows a picker once there is more than one.
 import type { PageContext } from './panel-worker'
+import type { AskFormValue, AskQuestion } from '../../shared/src/ask-questions'
 
 export interface PanelAttachment { id: string; name: string; kind: string }
 /** `tool`: the team's step tool (its line names a team path: the panel says the folder in words, never the path) */
@@ -27,13 +28,15 @@ export interface PanelChat {
   /** others see it (a shared or project chat): "this page" starts off there */
   shared: boolean
 }
-/** a card the AI waits on; the screen shows ask_user and browser_site, anything else opens the engine's own app */
+/** a card the AI waits on; the screen shows ask_user and browser_site, anything else opens the engine's own app.
+ * `questions` (2-4): a card that asks several at once, each with its own options; `question` then names them all and
+ * `intro` is the line above them (shared/src/ask-questions.ts) */
 export type PanelCard =
-  | { kind: 'ask_user'; requestId: string; turnId: string; question: string; options?: { label: string; value: string }[]; multiple?: boolean; allowText?: boolean }
+  | { kind: 'ask_user'; requestId: string; turnId: string; question: string; options?: { label: string; value: string }[]; multiple?: boolean; allowText?: boolean; intro?: string; questions?: AskQuestion[] }
   | { kind: 'browser_site'; requestId: string; turnId: string; host: string; site?: string; profile?: string; noAlways?: true; allSites?: true; allProfiles?: true; everything?: true }
   | { kind: string; requestId: string; turnId: string }
 export type PanelCardAnswer =
-  | { kind: 'ask_user'; answer: string | string[] | null }
+  | { kind: 'ask_user'; answer: string | string[] | AskFormValue | null }
   | { kind: 'browser_site'; decision: 'once' | 'always' | 'all' | 'all_profiles' | 'everything' | 'deny' }
 
 /** What an engine tells the screen, for any of its chats (the screen keeps only the open chat's). */

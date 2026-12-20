@@ -16,6 +16,7 @@ import { plainSpaces, t, uiLanguage, useLocale } from './i18n'
 import { parse, stepLine, withoutImages, type Block, type Inline } from './panel-md'
 import { icon, type IconName } from './panel-icons'
 import { SMALL_UPLOAD_MAX } from '../../shared/src/api/common'
+import type { AskFormAnswer, AskQuestion } from '../../shared/src/ask-questions'
 
 const app = document.getElementById('app')!
 const trina = new TrinaEngine()
@@ -313,9 +314,71 @@ function messageNode(m: PanelMessage): HTMLElement {
   return el('div', { cls: 'msg ai' }, ...stepsNode(m), el('div', { cls: 'md' }, ...body), ...out, ...end)
 }
 
+/** The AI's card that asks several things at once (2-4, shared/src/ask-questions.ts), like the web app's: each question
+ * with its own option buttons and, where it takes typing, its own box; one Answer sends them together (`{ form }`: the
+ * server writes the text the AI reads), so one answer settles the missing choices and the go-ahead (QA 2026-12-20: the
+ * panel showed only the numbered text and took one typed line, and an answer that left a line out asked again). */
+function formCardNode(c: Extract<PanelCard, { kind: 'ask_user' }>, questions: AskQuestion[]): HTMLElement {
+  const picks = questions.map(() => new Set<string>())
+  const inputs: (HTMLInputElement | null)[] = questions.map(() => null)
+  const values = (): AskFormAnswer[] => questions.map((q, i) => {
+    const own = inputs[i]?.value.trim() ?? ''
+    const p = [...picks[i]!]
+    return q.multiple ? (p.length || own ? [...p, ...(own ? [own] : [])] : null) : own || p[0] || null
+  })
+  const box = el('form', { cls: 'card', onsubmit: (e: Event) => {
+    e.preventDefault()
+    const form = values()
+    // nothing picked or typed: Answer sends nothing (Skip is the way to skip)
+    if (!form.some((v) => v !== null)) { (inputs.find(Boolean) ?? box.querySelector<HTMLElement>('.card-actions .btn'))?.focus(); return }
+    void answer(c, { kind: 'ask_user', answer: { form } })
+  } })
+  box.dataset.testid = 'panel-ask-form'
+  if (c.intro?.trim()) box.append(el('div', { cls: 'card-intro', textContent: c.intro.trim() }))
+  questions.forEach((q, i) => {
+    const field = el('fieldset', { cls: 'card-field' }, el('legend', { cls: 'card-q', textContent: q.question }))
+    const opts = q.options ?? []
+    if (opts.length) {
+      const row = el('div', { cls: 'card-actions' })
+      const buttons: HTMLButtonElement[] = []
+      for (const o of opts) {
+        const b = el('button', { type: 'button', cls: 'btn', textContent: o.label, onclick: () => {
+          const p = picks[i]!
+          if (p.has(o.value)) p.delete(o.value)
+          else { if (!q.multiple) p.clear(); p.add(o.value) }
+          // one choice: a pick takes the place of words typed for that question
+          if (!q.multiple && p.size && inputs[i]) inputs[i]!.value = ''
+          for (const [j, x] of buttons.entries()) { const on = p.has(opts[j]!.value); x.classList.toggle('on', on); x.setAttribute('aria-pressed', String(on)) }
+        } })
+        b.setAttribute('aria-pressed', 'false')
+        buttons.push(b)
+        row.append(b)
+      }
+      field.append(row)
+      if (q.allowText || q.multiple) field.append(textBox(i, buttons))
+    } else field.append(textBox(i, []))
+    box.append(field)
+  })
+  function textBox(i: number, buttons: HTMLButtonElement[]): HTMLInputElement {
+    const input = el('input', { type: 'text', placeholder: t('panelAnswerPlaceholder'), ariaLabel: questions[i]!.question, oninput: () => {
+      // one choice: typing takes the place of a pick
+      if (questions[i]!.multiple || !input.value.trim()) return
+      picks[i]!.clear()
+      for (const b of buttons) { b.classList.remove('on'); b.setAttribute('aria-pressed', 'false') }
+    } })
+    input.dataset.key = `card-${c.requestId}-${i}`
+    inputs[i] = input
+    return input
+  }
+  box.append(el('div', { cls: 'card-text' }, el('button', { type: 'submit', cls: 'btn primary', textContent: t('panelAnswer') })),
+    el('button', { type: 'button', cls: 'link', textContent: t('panelSkip'), onclick: () => void answer(c, { kind: 'ask_user', answer: null }) }))
+  return box
+}
+
 function cardNode(c: PanelCard): HTMLElement {
   if (c.kind === 'ask_user' && 'question' in c) {
     const q = c as Extract<PanelCard, { kind: 'ask_user' }>
+    if (q.questions && q.questions.length > 1) return formCardNode(q, q.questions)
     const box = el('div', { cls: 'card' }, el('div', { cls: 'card-q', textContent: q.question }))
     const picked = new Set<string>()
     const opts = q.options ?? []
@@ -485,7 +548,8 @@ function actButton(): HTMLButtonElement {
 
 function composer(): HTMLElement {
   const ready = engine.state().ready === true
-  const ph = t('panelPlaceholder', [engine.label()])
+  // the team's AI by its name in the web app (트리나, トリナ, Trina), not the product's; Claude Code and Codex by theirs
+  const ph = t('panelPlaceholder', [engine.id === 'trina' ? t('panelAiName') : engine.label()])
   // not ready: the box waits (the screen above says what it needs), only the picker works
   const box = el('textarea', { value: draft, rows: 1, placeholder: ph, ariaLabel: ph, disabled: !ready, oninput: () => {
     draft = box.value

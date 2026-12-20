@@ -235,7 +235,12 @@ describe('a turn from the panel', () => {
     // Submit order with no OK, "buy it" asked), and that one question also asks for the choices the person did not give
     expect(PANEL_ACT_RULE).toContain('placing an order, buying or paying, sending a message, post or form as them, deleting for good) always waits for their OK before the click')
     expect(PANEL_ACT_RULE).toContain('never by how they worded the request: the request itself is not that OK')
-    expect(PANEL_ACT_RULE).toContain('in that same question ask about every required choice or field they did not give')
+    // one card settles it (QA 2026-12-20: the OK came as a numbered line of a free-text question; a typed answer that
+    // left it out led to a second question or no send): each missing choice its own question with options, and a yes/no
+    expect(PANEL_ACT_RULE).toContain('on one ask_user card when you have it, each required choice or field they did not give as its own question (the page\'s choices as options; never send one blank or guessed)')
+    expect(PANEL_ACT_RULE).toContain('last a yes/no question to go ahead with that step, so one answer settles all')
+    // the person's language, not the page's (QA 2026-12-20: a Korean chat on an English page got an English reply)
+    expect(PANEL_ACT_RULE).toContain('in the language of the person\'s message, not the page\'s')
     expect(PANEL_ACT_RULE).not.toMatch(/pizza|httpbin|주문|submit order/i)
     expect(PANEL_ACT_RULE).not.toMatch(/chatgpt|mcp/i)
     const inPanel = buildTurnPrompt(h.ctx.files, input({ browserPanel: 'Home' }))

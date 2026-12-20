@@ -90,6 +90,9 @@ a.file:hover { background: var(--c-hover); color: var(--c-ink); }
 /* the AI's question cards */
 .card { border: 1px solid var(--c-line); border-radius: 14px; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; background: var(--c-surface); box-shadow: var(--c-shadow); }
 .card-q { font-weight: 600; white-space: pre-wrap; }
+.card-intro { white-space: pre-wrap; }
+.card-field { border: 0; margin: 0; padding: 0; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.card-field legend { padding: 0; margin-bottom: 6px; }
 .card-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .card-actions .btn.on { border-color: var(--c-accent); background: var(--c-accent-soft); }
 .card-text { display: flex; gap: 6px; }

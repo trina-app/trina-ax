@@ -197,6 +197,40 @@ test('a card\'s typed answer survives the AI\'s stream; an empty Answer sends no
   await p.close()
 })
 
+test('a card that asks several: each question with its options, one Answer sends them together (QA 2026-12-20)', async () => {
+  const p = await openFakePanel(ctx, extId, pricingFixture('ko'), { width: 360, height: 720 })
+  await p.locator('textarea').fill('이 폼 채우고 보내줘')
+  await p.locator('.round.send').click()
+  await p.locator('.round.stop').waitFor()
+  const chatId = await p.evaluate(() => (window as unknown as { __sent: { chatId?: string }[] }).__sent.find((x) => x.chatId)!.chatId!)
+  const push = (type: string, data: unknown) => p.evaluate(([t, d]) => (window as unknown as { __push(t: string, d: unknown): void }).__push(t as string, d), [type, data] as const)
+  const questions = [
+    { question: '크기는?', options: [{ label: '작게', value: 'small' }, { label: '크게', value: 'large' }] },
+    { question: '이대로 보낼까요?', options: [{ label: '네, 보내 주세요', value: 'yes' }, { label: '아니요', value: 'no' }] },
+  ]
+  await push('turn.request', { chatId, turnId: 't-2', request: { kind: 'ask_user', requestId: 'rq-2', question: '1. 크기는?\n2. 이대로 보낼까요?', intro: '이름과 연락처를 넣었어요.', questions } })
+  const form = p.locator('[data-testid=panel-ask-form]')
+  await form.waitFor()
+  await expect(form.locator('legend').allInnerTexts()).resolves.toEqual(['크기는?', '이대로 보낼까요?'])
+  // nothing picked: Answer sends nothing
+  await form.locator('button[type=submit]').click()
+  expect((await sent(p)).filter((x) => 'answer' in x)).toEqual([])
+  await form.locator('.card-field').nth(0).getByRole('button', { name: '작게' }).click()
+  await form.locator('.card-field').nth(0).getByRole('button', { name: '크게' }).click()
+  // a stream redraw keeps the picks
+  await push('message.delta', { chatId, messageId: await lastAssistantId(p), offset: 0, text: '확인해 주세요' })
+  await form.locator('.card-field').nth(1).getByRole('button', { name: '네, 보내 주세요' }).click()
+  await expect(form.locator('.btn.on').allInnerTexts()).resolves.toEqual(['크게', '네, 보내 주세요'])
+  await shot(p, 'ko-ask-form')
+  await noSideways(p)
+  await form.locator('button[type=submit]').click()
+  expect((await sent(p)).filter((x) => 'answer' in x)).toEqual([{ turnId: 't-2', answer: { requestId: 'rq-2', kind: 'ask_user', answer: { form: ['large', 'yes'] } } }])
+  await expect(p.locator('.card').count()).resolves.toBe(0)
+  // the box names the team's AI as the web app does
+  expect(plain(await p.locator('textarea').getAttribute('placeholder') ?? '')).toContain('트리나')
+  await p.close()
+})
+
 test('attach: a screenshot of the tab or files, shown in the box with a way to take them out', async () => {
   const p = await openFakePanel(ctx, extId, pricingFixture('en'), { width: 360, height: 720 })
   await p.locator('[data-testid=panel-attach]').click()
