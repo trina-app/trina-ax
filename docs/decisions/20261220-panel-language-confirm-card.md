@@ -2,7 +2,7 @@
 
 - Date: 2026-12-20
 - Status: accepted
-- Adds to: [20261219-panel-confirm-final-step](20261219-panel-confirm-final-step.md)
+- Supersedes: none (adds to [20261219-panel-confirm-final-step](20261219-panel-confirm-final-step.md))
 - Branch: fix/panel-language-confirm-card (real QA of the side panel on qa.trina.app after #1542; plan
   [20261220-0709-panel-language-confirm-card](../AGENTS/plan/20261220-0709-panel-language-confirm-card.md))
 
