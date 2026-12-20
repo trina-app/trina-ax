@@ -23,5 +23,5 @@
 - **What stays:** the OK itself and what needs it (20261219), `WEB_ACTION_CHECK_RULE`, every non-panel turn.
 - **Tests:** `tests/unit/chrome-panel.test.ts` (the rule's words), `tests/unit/chrome-ext-panel-look.test.ts` (the AI's
   name per language), `tests/e2e/chrome-panel-look.test.ts` (the card that asks several).
-- **Version impact:** server and desktop patch (the AI's instructions). Extension: patch inside the untagged 0.19.2
-  (its fingerprint refreshed, no new bump).
+- **Version impact:** server and desktop patch (the AI's instructions). Extension: patch, 0.19.2 -> 0.19.3 (0.19.2 was
+  never tagged; `chrome:check` wants a higher version whenever the extension changes).

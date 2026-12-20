@@ -6,8 +6,8 @@
 - Where: `shared/src/local-engine.ts` (`PANEL_ACT_RULE`, `localEnginePrompt`), `chrome-extension/src/panel.ts` (the
   panel's ask card), `chrome-extension/src/messages.ts`. Why: the panel's rule is one place for every engine; the
   panel draws the cards of the team's AI (docs/REPOSITORY-RULES.md)
-- Version impact: patch (the AI's instructions in the panel and the panel's card). Extension: the source is already
-  0.19.2 and untagged, so only `chrome-extension/shipped.json`'s fingerprint is refreshed, no new bump
+- Version impact: patch (the AI's instructions in the panel and the panel's card). Extension: patch 0.19.2 -> 0.19.3
+  (0.19.2 was never tagged; `chrome:check` wants a higher version for any change)
 
 ## Goal
 
@@ -35,7 +35,7 @@ In:
   writes the text the AI reads, as for the web app), and Skip.
 - The panel's placeholder names the web app's AI name per language (트리나 / トリナ / Trina) when the team's engine is
   picked; Claude Code and Codex keep their names.
-- `chrome-extension/shipped.json` fingerprint refreshed.
+- `bun run chrome:bump patch` (0.19.3).
 
 Out: a code-level click check; any phrase- or site-specific fix; more questions than before.
 
@@ -64,4 +64,4 @@ app sends (`TurnAnswerBody`), checked by test.
 
 Rule: two sentences changed in `PANEL_ACT_RULE` (one card: each missing choice with options, a yes/no last; the
 person's language, not the page's). Panel: `formCardNode` draws a card that asks several and sends `{ form }`.
-Placeholder: `panelAiName` per locale, checked against web `rooms.aiName`. Fingerprint refreshed, 0.19.2 kept.
+Placeholder: `panelAiName` per locale, checked against web `rooms.aiName`. Extension bumped to 0.19.3.
