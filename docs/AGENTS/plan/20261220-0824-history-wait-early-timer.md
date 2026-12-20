@@ -5,7 +5,7 @@
 - Status: done
 - Where: chrome-extension/src/history.ts, tests/unit/chrome-ext-history-consent.test.ts. Why: the merge queue
   (run 50597190135, unit tests 4/6) dropped unrelated PRs on these two tests (see docs/REPOSITORY-RULES.md)
-- Version impact: patch (Chrome extension 0.19.2 -> 0.19.3, `chrome:bump patch`; 0.19.2 was never tagged): a waiting
+- Version impact: patch (Chrome extension 0.19.3 -> 0.19.4 over dev, `chrome:bump patch`; 0.19.3 was never tagged): a waiting
   history search now always ends at its own deadline
 
 ## Goal
