@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-20 07:09
 - Branch: `fix/panel-language-confirm-card`
-- Status: in progress
+- Status: done
 - Where: `shared/src/local-engine.ts` (`PANEL_ACT_RULE`, `localEnginePrompt`), `chrome-extension/src/panel.ts` (the
   panel's ask card), `chrome-extension/src/messages.ts`. Why: the panel's rule is one place for every engine; the
   panel draws the cards of the team's AI (docs/REPOSITORY-RULES.md)
@@ -61,3 +61,7 @@ app sends (`TurnAnswerBody`), checked by test.
 `tests/unit/chrome-ext-version.test.ts`.
 
 ## Result
+
+Rule: two sentences changed in `PANEL_ACT_RULE` (one card: each missing choice with options, a yes/no last; the
+person's language, not the page's). Panel: `formCardNode` draws a card that asks several and sends `{ form }`.
+Placeholder: `panelAiName` per locale, checked against web `rooms.aiName`. Fingerprint refreshed, 0.19.2 kept.
