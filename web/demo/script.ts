@@ -196,6 +196,10 @@ export interface DemoStep {
   tool?: string
   /** how long it runs (default 700 ms) */
   ms?: number
+  /** the step ends refused, as a real file call the permission check turned down: the tool's own error text, shown
+   * under the step as the app shows it ("not found or no access: '<path>'", server/src/policy/authorize.ts). The
+   * answer goes on after it */
+  refused?: string
 }
 
 /** Something that happened in the story. */

@@ -233,3 +233,17 @@ export const en = {
 
 /** the shape every locale's strings file has */
 export type Strings = typeof en
+
+/** The step where the permission check says no (English first; other languages after the owner's review, README.md):
+ * in Leo's shared chat Mina asks about the budget in Finance, a folder she can't open, and the answer says the chat now
+ * runs as her. Kept out of `Strings`, so the other languages build without it until they have it */
+export const enRefusal = {
+  /** the folder the question names (the permission check answers for it as for any path it hides) */
+  folder: 'groups/Finance',
+  prompt: 'What\'s our budget for this launch? It\'s in the Finance folder',
+  text: 'I can\'t open the Finance folder with your access, so I can\'t check the budget. This is Leo\'s chat, but every answer in it runs as you. Sara can share the numbers with you, or ask here herself.',
+  guide: { text: 'Ask Trina about the launch budget in Finance →', away: 'Leo\'s chat is waiting in the project →' },
+}
+
+/** the refusal step's words in one language */
+export type Refusal = typeof enRefusal

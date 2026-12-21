@@ -21,6 +21,8 @@ const loaded = (await import(contentFile())) as { default: DemoScript | { defaul
 const script = ('default' in loaded.default ? loaded.default.default : loaded.default) as DemoScript
 const shots = process.env.DEMO_SHOTS
 const step = (id: string) => script.guide.find((s) => s.id === id)!
+// the first prompt in Leo's chat: the permission check's question when the story has it, else the banner
+const FIRST_IN_CHAT = script.guide.some((g) => g.id === 'budget') ? 'budget' : 'banner'
 const answer = (id: string) => script.answers.find((a) => a.id === id)!
 // the story's language: the demo's own words, the app's own words (the everyone room's name), the story's messages
 const L = script.locale
@@ -130,6 +132,22 @@ for (const { branch, byGuide } of runs) {
     if (byGuide) await follow(page, demoWord('openChat', L).replace('{title}', leoChat))
     else await page.locator('a[href^="/c/"]:visible').filter({ hasText: leoChat }).first().click()
     await expect(page.locator('[data-testid="assistant-message"] img[src*="/api/files/download"]').first()).toBeVisible()
+    // the permission check says no (when the story has the step): Mina asks about Finance in Leo's chat, the read is
+    // refused with the tool's own words, and the answer says the chat runs as her
+    if (script.guide.some((g) => g.id === 'budget')) {
+      await expect(guide(page)).toHaveText(PRESS_SEND, { timeout: 15_000 })
+      await prompt(page, 'budget', 'budget', byGuide, 'composer-input', 'send')
+      await expect(page.locator('[data-testid="assistant-message"]').last()).toContainText(answer('budget').text.slice(0, 40), { timeout: 40_000 })
+      // the step is folded under the answer as the app folds it; opened, it shows the read and the tool's refusal
+      const last = page.locator('[data-testid="assistant-message"]').last()
+      await last.getByRole('button', { name: /\b1\b/ }).first().click()
+      // (the app names the folder in words, "Read · Finance folder", and marks the call as not worked)
+      const row = last.getByRole('button', { name: /Finance/ }).first()
+      await expect(row).toBeVisible()
+      await row.click()
+      await expect(last.getByText(/no access/).first()).toBeVisible()
+      await shot(page, `${branch}-4b-refused`)
+    }
     // ② the step's prompt: its choice buttons in the guide line, or (one prompt) the guide line itself
     if (banner.length > 1) await expect(page.getByTestId(`demo-suggest-${branch}`)).toBeVisible()
     else await expect(page.getByTestId('demo-suggest')).toHaveCount(0)
@@ -288,7 +306,7 @@ test('Stop while the guide line\'s prompt streams: the guide line sends it again
   await page.getByTestId('stop').first().click()
   await expect(page.getByTestId('stop')).toHaveCount(0)
   // the prompt is back on the guide line: pressing it fills the box at once (no second typing), then send
-  await expect(guide(page)).toHaveText(step('banner').text)
+  await expect(guide(page)).toHaveText(step(FIRST_IN_CHAT).text)
   const sent = await page.getByTestId('user-message').count()
   await guide(page).click()
   await expect(guide(page)).toHaveText(PRESS_SEND)
@@ -306,7 +324,7 @@ test('reduced motion: the prompt is filled at once and the ring on send stands s
   await follow(page, step('project').text)
   const leoChat = script.projects[0]!.chats![0]!.title
   await follow(page, demoWord('openChat', L).replace('{title}', leoChat))
-  await expect(page.locator('[data-testid="composer-input"]:visible').last()).toHaveValue(answer(step('banner').suggest![0]!).prompt, { timeout: 2000 })
+  await expect(page.locator('[data-testid="composer-input"]:visible').last()).toHaveValue(answer(step(FIRST_IN_CHAT).suggest![0]!).prompt, { timeout: 2000 })
   await expect(guide(page)).toHaveText(PRESS_SEND)
   expect(await ring(page).evaluate((el) => getComputedStyle(el).animationName)).toBe('none')
 })
@@ -327,7 +345,7 @@ test('a slow phone: Leo\'s prompt still types itself when the visitor arrives', 
   await follow(page, demoWord('openChat', L).replace('{title}', leoChat))
   // no press of the guide line here: the arrival alone types the prompt
   await expect(guide(page)).toHaveText(PRESS_SEND, { timeout: 60_000 })
-  await expect(page.locator('[data-testid="composer-input"]:visible').last()).toHaveValue(answer(step('banner').suggest![0]!).prompt)
+  await expect(page.locator('[data-testid="composer-input"]:visible').last()).toHaveValue(answer(step(FIRST_IN_CHAT).suggest![0]!).prompt)
 })
 
 // DEMO_OTHER: the other language's demo on the same server (test/demo/serve.ts DEMO_MOUNTS), e.g. /demo/ko/ for /demo/
