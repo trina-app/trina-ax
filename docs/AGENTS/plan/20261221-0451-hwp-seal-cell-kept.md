@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-21 04:51
 - Branch: `fix/hwp-seal-cell-kept`
-- Status: in progress
+- Status: done
 - Where: server/src/files (hwp-picture.ts, hwp-changes.ts, hwp-edit.ts, hwpx-edit.ts), tests. Why: follow-up to #1549
   ([plan](20261221-0219-hwp-stamp-placement.md)); its cell case was wrong in Hancom Docs.
 - Version impact: patch: a bug fix in edit_hwp's picture placement, no new feature or setting.
@@ -48,4 +48,18 @@ check:prepush.
 
 ## Result
 
-(filled in at the end)
+- Root cause, seen in Hancom Docs web with variant files: Hangul places a floating object that a cell paragraph holds from
+  that paragraph, on that paragraph's page, only when the object is kept in the cell (HWPX `flowWithText="1"`, HWP
+  attribute bit 13, "keep in the page area"). With it off (what #1549 wrote) Hangul places it from the paragraph that holds
+  the table, on the table's first page: from the paper, the page or the paragraph alike, and `holdAnchorAndSO` does not
+  change that. The 3.5 mm was ours: inCell() made the seal as small as the row.
+- Fix: such a picture is written kept in the cell, from its paragraph both ways, at the size asked (narrower only to the
+  paragraph's width), never above its paragraph's top. A seal taller than its row makes the row grow (Hangul and the
+  preview both do); the note says so. The anchor is a paragraph of the cell that starts on this page.
+- Reviewer notes on #1549: the anchor paragraph is now one that starts on this page (cellAnchor). The renderer's text
+  line box is the paragraph's box whatever its alignment or indent (checked with a centred, indented paragraph), and
+  Hancom drew the seal at ㊞ in a centred cell. The renderer test runs in CI: the unit shards run `prepare:hwp`.
+- tests/lib/hwp.ts: Hancom Docs refused its files because the section definition lacked the footnote/endnote shapes
+  and the three page border fills Hangul writes under it; added. Its text then opens one character per line in Hancom
+  (the kit's DocInfo character and paragraph shapes are zeros): not fixed. Its tables also do not split across pages
+  in the renderer (it reads them as a floating shape), so the new renderer test is .hwpx only.

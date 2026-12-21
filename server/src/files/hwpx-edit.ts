@@ -493,8 +493,9 @@ class Editor extends ChangeEditor<Para, Cell, Table> {
       `<hp:imgClip left="0" right="${dw}" top="0" bottom="${dh}"/><hp:inMargin left="0" right="0" top="0" bottom="0"/><hp:imgDim dimwidth="${dw}" dimheight="${dh}"/>` +
       `<hc:img binaryItemIDRef="${item}" bright="0" contrast="0" effect="REAL_PIC" alpha="0"/><hp:effects/>` +
       `<hp:sz width="${w}" widthRelTo="ABSOLUTE" height="${h}" heightRelTo="ABSOLUTE" protect="0"/>` +
-      // from the paper, or vertically from the anchor paragraph (an offset above it written as Hangul does: 32-bit unsigned)
-      `<hp:pos treatAsChar="0" affectLSpacing="0" flowWithText="0" allowOverlap="1" holdAnchorAndSO="0" vertRelTo="${spot.fromPara === undefined ? 'PAPER' : 'PARA'}" horzRelTo="${spot.fromParaX === undefined ? 'PAPER' : 'PARA'}" vertAlign="TOP" horzAlign="LEFT" vertOffset="${(spot.fromPara ?? spot.box.y) >>> 0}" horzOffset="${(spot.fromParaX ?? spot.box.x) >>> 0}"/>` +
+      // from the paper, or vertically from the anchor paragraph (an offset above it written as Hangul does: 32-bit
+      // unsigned); a picture a cell holds: from its paragraph both ways, kept in the cell (flowWithText, see inCell)
+      `<hp:pos treatAsChar="0" affectLSpacing="0" flowWithText="${spot.inCell ? 1 : 0}" allowOverlap="1" holdAnchorAndSO="0" vertRelTo="${spot.fromPara === undefined ? 'PAPER' : 'PARA'}" horzRelTo="${spot.fromParaX === undefined ? 'PAPER' : 'PARA'}" vertAlign="TOP" horzAlign="LEFT" vertOffset="${(spot.fromPara ?? spot.box.y) >>> 0}" horzOffset="${(spot.fromParaX ?? spot.box.x) >>> 0}"/>` +
       '<hp:outMargin left="0" right="0" top="0" bottom="0"/></hp:pic>'
   }
 

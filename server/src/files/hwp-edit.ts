@@ -660,9 +660,10 @@ class Editor extends ChangeEditor<Para, Cell, Table> {
     const inst = ((crc32(image.bytes) ^ (bin << 16) ^ sec) >>> 1) || 1
     // attribute: floating (not a character), vertical and horizontal from the paper, other objects may overlap (bit
     // 14), width and height absolute (4 << 15, 2 << 18), behind (2) or in front of (3) the text (bits 21-23)
-    // (vertically from the anchor paragraph instead, bits 3-4 = 2, when the document has no layout cache)
+    // (vertically from the anchor paragraph instead, bits 3-4 = 2, when the document has no layout cache; and a picture
+    // a cell holds: both ways from its paragraph, bits 8-9 = 3, kept in the cell, bit 13, see inCell)
     const para = spot.fromPara !== undefined, paraX = spot.fromParaX !== undefined
-    const attr = ((para ? 2 << 3 : 0) | (paraX ? 3 << 8 : 0) | (1 << 14) | (4 << 15) | (2 << 18) | ((layer === 'front' ? 3 : 2) << 21)) >>> 0
+    const attr = ((para ? 2 << 3 : 0) | (paraX ? 3 << 8 : 0) | (spot.inCell ? 1 << 13 : 0) | (1 << 14) | (4 << 15) | (2 << 18) | ((layer === 'front' ? 3 : 2) << 21)) >>> 0
     const ch = new Uint8Array(46)
     put32(ch, 0, 0x67736f20); put32(ch, 4, attr); put32(ch, 8, para ? spot.fromPara! : y); put32(ch, 12, paraX ? spot.fromParaX! : x); put32(ch, 16, w); put32(ch, 20, h)
     put32(ch, 24, this.zOrder(sec)); put32(ch, 36, inst) // margins 0; then "prevent page break" 0, description: none

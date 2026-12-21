@@ -9,9 +9,8 @@
 //   the same occurrence in the layout; the picture floats over the page at the label's place on the paper (anchored in
 //   a body paragraph on its page: the label's, another one, or for a page that is one table the table's own, before
 //   the table), behind or in front of the text, so the text around it does not move. Only where no body paragraph
-//   starts on the page (a table going on from the page before) is it anchored in the cell: from its paragraph, inside
-//   the cell (inCell). For a
-//   document Hangul saved, the renderer takes the vertical layout from Hangul's own layout cache.
+//   starts on the page (a table going on from the page before) is it anchored in the cell: from its paragraph, kept
+//   inside the cell (inCell). For a document Hangul saved, the renderer takes the vertical layout from Hangul's own layout cache.
 // Runs in the office worker (the editors) and the server (the limits, the engine's parse); nothing here writes a file.
 import { ToolError } from '../policy/errors'
 import { imageKind, imageSize, STAMP_IMAGE_MAX, STAMP_IMAGE_SIDE_MAX } from './pdf-stamp'
@@ -311,10 +310,12 @@ export interface PictureSpot {
   /** set when the picture is placed vertically from its anchor paragraph's top (HWPUNIT, may be negative) instead of
    * from the paper: a document without Hangul's layout cache, which Hangul lays out again its own way */
   fromPara?: number
-  /** set when the picture is placed horizontally from its anchor paragraph's left edge (HWPUNIT, may be negative)
-   * instead of from the paper: a picture anchored in a table cell, whose place Hangul and the renderer reckon from the
-   * cell's paragraph, never from the paper */
+  /** set when the picture is placed horizontally from its anchor paragraph's left edge (HWPUNIT) instead of from the
+   * paper: a picture anchored in a table cell (inCell) */
   fromParaX?: number
+  /** a picture anchored in a table cell paragraph, kept inside the cell (Hangul's "keep in the page area", HWPX
+   * flowWithText): only so does Hangul reckon it from that paragraph, on its page (inCell) */
+  inCell?: boolean
 }
 export interface PictureSize { width_mm?: number; height_mm?: number }
 
@@ -349,30 +350,39 @@ export function placePicture(page: LPage, pageIndex: number, target: { x: number
   return { page: pageIndex, box: { x: hu(x), y: hu(y), w: Math.max(1, hu(w)), h: Math.max(1, hu(h)) } }
 }
 
-/** Hangul's cell margin at the top and bottom (0.5 mm), and the least size a picture kept in a cell is made (1 mm) */
+/** Hangul's cell margin at the bottom (0.5 mm), and the least width a picture kept in a cell is made (1 mm) */
 const CELL_PAD = 141, MIN_SIDE = HU_PER_MM
 
 /**
- * A picture anchored in a table cell: its box (`spot`, from the paper) moved inside the cell `cell` (px, as drawn) and
- * written as offsets from the top-left of its paragraph's first line `own` (px), which is how Hangul places an object a
- * cell holds and where it keeps it. Left and right: the paragraph's own width (the cell less its side margins); top and
- * bottom: the cell less Hangul's 0.5 mm margins. A picture larger than that is made smaller, its shape kept.
+ * A picture anchored in a table cell's paragraph: its box (`spot`, from the paper) moved inside the cell `cell` (px, as
+ * drawn) and written as offsets from the top-left of that paragraph's first line `own` (px), kept in the cell.
+ *
+ * Hangul (Hancom Docs, checked 2026-12-21 on a table on two pages) places an object a cell paragraph holds from that
+ * paragraph, on that paragraph's page, only when it is kept in the cell (flowWithText, "keep in the page area"). Not
+ * kept, it is placed from the paragraph that holds the table, on the table's first page: a seal for ㊞ on page 2 was
+ * drawn at the table's top on page 1, from the paper, the page or the paragraph alike. Kept in the cell, it never
+ * starts above its paragraph nor passes the paragraph's sides, and a cell too low for it grows (the row below moves).
+ * So: as wide as the paragraph at most (made smaller, its shape kept), at the paragraph's top at the highest, and the
+ * size asked otherwise. Returns true when the picture is taller than the room below its top: the row grows.
  */
-export function inCell(spot: PictureSpot, cell: { x: number; y: number; w: number; h: number }, own: { x: number; y: number; w: number }): void {
+export function inCell(spot: PictureSpot, cell: { x: number; y: number; w: number; h: number }, own: { x: number; y: number; w: number }): boolean {
   const hu = (px: number) => Math.round(px * HU_PER_PX)
-  const left = hu(own.x), right = hu(own.x + own.w), top = hu(cell.y) + CELL_PAD, bottom = hu(cell.y + cell.h) - CELL_PAD
+  const left = hu(own.x), right = hu(own.x + own.w), top = hu(own.y), bottom = hu(cell.y + cell.h) - CELL_PAD
   const b = spot.box
-  const fit = Math.min(1, Math.max(MIN_SIDE, right - left) / b.w, Math.max(MIN_SIDE, bottom - top) / b.h)
-  if (fit < 1) {
-    // smaller about its centre
-    const cx = b.x + b.w / 2, cy = b.y + b.h / 2
+  const room = Math.max(MIN_SIDE, right - left)
+  if (b.w > room) {
+    // narrower about its centre
+    const cx = b.x + b.w / 2, cy = b.y + b.h / 2, fit = room / b.w
     b.w = Math.max(1, Math.floor(b.w * fit)); b.h = Math.max(1, Math.floor(b.h * fit))
     b.x = Math.round(cx - b.w / 2); b.y = Math.round(cy - b.h / 2)
   }
   b.x = Math.max(left, Math.min(b.x, right - b.w))
+  // inside the cell when it fits below its paragraph's top, else at that top (the row grows)
   b.y = Math.max(top, Math.min(b.y, bottom - b.h))
   spot.fromParaX = b.x - left
-  spot.fromPara = b.y - hu(own.y)
+  spot.fromPara = b.y - top
+  spot.inCell = true
+  return b.y + b.h > bottom
 }
 
 /** A picture's place for the AI, in mm from the page's top-left. */

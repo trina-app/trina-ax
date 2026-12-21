@@ -60,6 +60,10 @@ export const sectionDef = (page: PageSpec = {}): Piece => ({
     Buffer.concat([
       rec(TAG.CTRL_HEADER, 1, Buffer.concat([chid('secd'), Buffer.from('000000006e0400000000401f00000100000000000000000000000000000000000000000000000000000000', 'hex').subarray(0, 43)])),
       pageDef(page),
+      // the footnote and endnote shapes and the page border fills (both, even and odd pages) Hangul writes under every
+      // section definition: without them Hancom Docs refuses the file ("The document cannot be opened")
+      rec(74, 2, Buffer.alloc(28)), rec(74, 2, Buffer.alloc(28)),
+      ...[0, 1, 2].map(() => rec(75, 2, Buffer.from('0000000000000000000000000100', 'hex'))),
     ]),
     rec(TAG.CTRL_HEADER, 1, Buffer.concat([chid('cold'), Buffer.from('1000000000000000', 'hex')])),
   ],
