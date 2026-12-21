@@ -113,7 +113,7 @@ export const stepRepeatsCard = (step: { kind: string; tool?: string }, pathKept 
 export const CARD_LATER_ARGS_MAX = 1024 * 1024
 
 /** Turns of these apps keep the card inside the tool call (see the header): null is a turn the server started itself. */
-export const questionsWaitInCall = (clientKind: string | null): boolean => clientKind === null || clientKind === 'schedule' || clientKind === 'slack'
+export const questionsWaitInCall = (clientKind: string | null): boolean => clientKind === null || clientKind === 'schedule' || clientKind === 'slack' || clientKind === 'mcp'
 
 const parse = (s: string): TurnRequest | null => {
   try { const v = JSON.parse(s) as TurnRequest; return v && typeof v.kind === 'string' && typeof v.requestId === 'string' ? v : null } catch { return null }

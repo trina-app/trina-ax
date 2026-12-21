@@ -64,7 +64,8 @@ export function alwaysHere(p: AlwaysPlace | null | undefined, kind: CardAlwaysKi
   const scheduled = p.clientKind === 'schedule'
   // a question from Slack (parity audit B15): the person's own Always holds there too, as in their scheduled runs; no
   // card of ours shows in Slack, so it is never offered there
-  const away = scheduled || p.clientKind === 'slack'
+  // a question from an outside AI app over MCP (connectors/remote-mcp/agent): the same, nobody of ours sees a card there
+  const away = scheduled || p.clientKind === 'slack' || p.clientKind === 'mcp'
   if (!away && !LIVE_CLIENTS.has(p.clientKind ?? '')) return null
   if (!teamAllowsAlways(p.db) || isConfidentialChat(p.db, p.chatId)) return null
   // one Always for the person, for good, in every chat and in their scheduled runs: also in a shared chat with a guest
