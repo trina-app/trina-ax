@@ -9,6 +9,11 @@
 // link, which the host opens (`ui/open-link`); the iframe itself never navigates. No external script, font or request:
 // the resource declares no CSP domains, so the host's restrictive default applies (connect-src 'none').
 
+import fs from 'node:fs'
+import path from 'node:path'
+import { PRODUCT } from '@mycel/shared'
+import { REPO_ROOT } from '../../../app-config'
+
 export const UI_EXTENSION = 'io.modelcontextprotocol/ui'
 export const UI_MIME = 'text/html;profile=mcp-app'
 export const ASK_UI_URI = 'ui://trina/ask-answer'
@@ -162,5 +167,21 @@ export const ASK_UI_HTML = `<!DOCTYPE html>
 <body><div id="root" role="status" aria-live="polite"></div><script>${SCRIPT}</script></body></html>
 `
 
+/** The card the web build makes with the MCP Apps SDK (web/mcp-apps/ask-answer, web/scripts/build-mcp-apps.ts): one
+ * self-contained file in web/dist/mcp-apps/. Read once per file version; without it (a dev server or a test without a
+ * web build) the page above. */
+export const builtAskUiPath = (): string =>
+  path.join(process.env[PRODUCT.envPrefix + 'WEB_DIST'] ?? path.join(REPO_ROOT, 'web', 'dist'), 'mcp-apps', 'ask-answer.html')
+let built: { key: string; html: string } | null = null
+export function askUiHtml(file = builtAskUiPath()): string {
+  try {
+    const st = fs.statSync(file)
+    if (!st.isFile() || st.size > 8 * 1024 * 1024) return ASK_UI_HTML
+    const key = `${file}:${st.size}:${st.mtimeMs}`
+    if (built?.key !== key) built = { key, html: fs.readFileSync(file, 'utf8') }
+    return built.html
+  } catch { return ASK_UI_HTML }
+}
+
 /** The one content of `resources/read` for ASK_UI_URI. */
-export const askUiContent = () => ({ uri: ASK_UI_URI, mimeType: UI_MIME, text: ASK_UI_HTML, _meta: resourceMeta })
+export const askUiContent = () => ({ uri: ASK_UI_URI, mimeType: UI_MIME, text: askUiHtml(), _meta: resourceMeta })

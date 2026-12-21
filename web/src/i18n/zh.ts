@@ -4313,6 +4313,8 @@ export const zh: Record<MessageKey, string> = {
   "audit.act.remote_mcp.browser_paused": "AI 应用的浏览器操作被停止",
   "audit.act.remote_mcp.browser_resumed": "允许 AI 应用再次使用浏览器",
   "audit.act.remote_mcp.agent.ask": "AI 应用向团队 AI 提问",
+  "audit.act.remote_mcp.agent.card_answer": "在 AI 应用的回答卡片中回复了团队 AI",
+  "audit.act.remote_mcp.agent.file": "在 AI 应用中打开了团队 AI 回答里的文件",
   "audit.act.remote_mcp.agent.decided": "决定了 AI 应用向团队 AI 提的问题",
   "audit.act.company_agent.settings": "更改了公司智能体设置",
   "audit.act.company_agent.jev_key": "更改了判定模型的 API 密钥",

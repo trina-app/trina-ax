@@ -4318,6 +4318,8 @@ export const es: Record<MessageKey, string> = {
   "audit.act.remote_mcp.browser_paused": "Se detuvo el trabajo en el navegador de una aplicación de IA",
   "audit.act.remote_mcp.browser_resumed": "Permitió que una aplicación de IA vuelva a usar el navegador",
   "audit.act.remote_mcp.agent.ask": "Una aplicación de IA preguntó a la IA del equipo",
+  "audit.act.remote_mcp.agent.card_answer": "Respondió a la IA del equipo desde la tarjeta de respuesta de una aplicación de IA",
+  "audit.act.remote_mcp.agent.file": "Abrió un archivo de la respuesta de la IA del equipo en una aplicación de IA",
   "audit.act.remote_mcp.agent.decided": "Decidió una pregunta de una aplicación de IA a la IA del equipo",
   "audit.act.company_agent.settings": "Cambió los ajustes del agente de la empresa",
   "audit.act.company_agent.jev_key": "Cambió la clave de API del modelo de decisión",

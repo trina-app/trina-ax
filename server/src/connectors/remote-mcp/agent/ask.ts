@@ -17,9 +17,12 @@ import { AGENT_SCOPE } from '../policy'
 import { agentSettings } from './settings'
 import { decide, type GateResult } from './gate'
 import { listSkills } from '../../../chat/skills'
+import { answerFiles, previewsOf, PREVIEW_META, type MadeFile } from './outputs'
+import { ASK_FILE, askFileTool, fileCall, fileTokens, FILE_TOKENS_META } from './file-view'
+import { answerChoice, ASK_CARD_ANSWER, askCardAnswerTool, choicesOf, CHOICES_META } from './card-answer'
 
 export const ASK = 'ask', ASK_RESULT = 'ask_result'
-export const AGENT_TOOLS: ReadonlySet<string> = new Set([ASK, ASK_RESULT])
+export const AGENT_TOOLS: ReadonlySet<string> = new Set([ASK, ASK_RESULT, ASK_CARD_ANSWER, ASK_FILE])
 /** the client kind of these turns: the person is away from the app, as for Slack (cards wait inside the call) */
 export const MCP_CLIENT = 'mcp'
 export const QUESTION_MAX = 8000
@@ -44,7 +47,7 @@ export const askResultTool = {
 }
 
 export type AskStatus = 'done' | 'running' | 'needs_you' | 'waiting_approval' | 'refused' | 'failed'
-export interface AskOut { status: AskStatus; ask_id: string; answer?: string; reason?: string; url?: string }
+export interface AskOut { status: AskStatus; ask_id: string; answer?: string; reason?: string; url?: string; sources?: string[]; files?: MadeFile[] }
 export interface AskRow {
   id: string; grant_id: string; user_id: string; state: string; decision: string; decided_by: string; reason: string | null
   confidence: number | null; route: string | null; question: string | null; chat_id: string | null; turn_id: string | null
@@ -52,11 +55,31 @@ export interface AskRow {
 }
 
 /** The MCP tool result: text for every client, the same as structuredContent for clients that read it (MCP Apps). */
-export const toolResult = (out: AskOut) => ({
+export const toolResult = (out: AskOut, meta?: Record<string, unknown>) => ({
   content: [{ type: 'text' as const, text: JSON.stringify(out) }],
   structuredContent: out as unknown as Record<string, unknown>,
   ...(out.status === 'refused' || out.status === 'failed' ? { isError: true } : {}),
+  // for the answer card only (MCP Apps gives a result's _meta to the page, not the model)
+  ...(meta && Object.keys(meta).length ? { _meta: meta } : {}),
 })
+
+/** the tool result of an answer, with what only the card gets: previews of the small pictures it made (outputs.ts), and
+ * the buttons of the question it waits on, each with its one-time token (card-answer.ts) */
+const answerResult = (ctx: AppContext, grant: Grant, user: Principal, out: AskOut) => {
+  const meta: Record<string, unknown> = {}
+  if (out.status === 'done' && out.files?.length) {
+    const p = previewsOf(ctx, user, out.files)
+    if (Object.keys(p).length) meta[PREVIEW_META] = p
+  }
+  if (out.status === 'done' && (out.files?.length || out.sources?.length))
+    meta[FILE_TOKENS_META] = fileTokens(grant, out.ask_id, user.id, [...(out.files ?? []), ...(out.sources ?? []).map(path => ({ path }))])
+  if (out.status === 'needs_you' || out.status === 'waiting_approval') {
+    const row = askRow(ctx, out.ask_id, user.id)
+    const c = row ? choicesOf(ctx, grant, user, row) : []
+    if (c.length) meta[CHOICES_META] = c
+  }
+  return toolResult(out, meta)
+}
 const error = (text: string) => ({ content: [{ type: 'text' as const, text }], isError: true })
 
 export const askRow = (ctx: AppContext, id: string, userId: string) =>
@@ -70,17 +93,29 @@ export function askOff(ctx: AppContext, grant: Grant): string | null {
 }
 
 /** The tools this connection lists: none while the switch is off or the scope was not granted. */
-export const agentTools = (ctx: AppContext, grant: Grant) => askOff(ctx, grant) ? [] : [askTool, askResultTool]
+export const agentTools = (ctx: AppContext, grant: Grant) => askOff(ctx, grant) ? [] : [askTool, askResultTool, askCardAnswerTool, askFileTool]
 
 export async function agentCall(ctx: AppContext, oauth: RemoteOAuth, grant: Grant, user: Principal, name: string, args: unknown, signal?: AbortSignal) {
   const off = askOff(ctx, grant)
   if (off) return error(off)
   const a = (args && typeof args === 'object' && !Array.isArray(args) ? args : {}) as Record<string, unknown>
+  if (name === ASK_FILE) {
+    const ok = typeof a.ask_id === 'string' && typeof a.path === 'string' && typeof a.token === 'string' && (a.mode === 'page' || a.mode === 'text' || a.mode === 'download')
+      && (a.page === undefined || (Number.isInteger(a.page) && (a.page as number) >= 1)) && Object.keys(a).every(k => ['ask_id', 'path', 'token', 'mode', 'page'].includes(k))
+    if (!ok) return error('Invalid tool input: ask_file takes { ask_id, path, token, mode: page | text | download, page? }.')
+    return fileCall(ctx, grant, user, a as { ask_id: string; path: string; token: string; mode: string; page?: number }, signal)
+  }
+  if (name === ASK_CARD_ANSWER) {
+    const ok = typeof a.ask_id === 'string' && typeof a.request_id === 'string' && typeof a.token === 'string' && typeof a.value === 'string' && Object.keys(a).every(k => ['ask_id', 'request_id', 'token', 'value'].includes(k))
+    if (!ok) return error('Invalid tool input: ask_card_answer takes { ask_id, request_id, token, value }.')
+    const why = answerChoice(ctx, grant, user, a as { ask_id: string; request_id: string; token: string; value: string })
+    return why ? error(why) : { content: [{ type: 'text' as const, text: JSON.stringify({ answered: true, ask_id: a.ask_id }) }] }
+  }
   if (name === ASK_RESULT) {
     if (typeof a.ask_id !== 'string' || Object.keys(a).some(k => k !== 'ask_id')) return error('Invalid tool input: ask_result takes { ask_id }.')
     const row = askRow(ctx, a.ask_id, user.id)
     if (!row) return error('No such ask_id for you.')
-    return toolResult(await waitFor(ctx, oauth, row, signal))
+    return answerResult(ctx, grant, user, await waitFor(ctx, oauth, row, signal))
   }
   const question = typeof a.question === 'string' ? a.question.trim() : ''
   if (!question || question.length > QUESTION_MAX || Object.keys(a).some(k => k !== 'question' && k !== 'follow_up_of') || (a.follow_up_of !== undefined && typeof a.follow_up_of !== 'string')) return error(`Invalid tool input: ask takes { question (1-${QUESTION_MAX} characters), follow_up_of? }.`)
@@ -102,7 +137,7 @@ export async function agentCall(ctx: AppContext, oauth: RemoteOAuth, grant: Gran
   }
   const started = startTurn(ctx, askRow(ctx, id, user.id)!)
   if (started) return toolResult({ status: 'failed', ask_id: id, reason: started })
-  return toolResult(await waitFor(ctx, oauth, askRow(ctx, id, user.id)!, signal))
+  return answerResult(ctx, grant, user, await waitFor(ctx, oauth, askRow(ctx, id, user.id)!, signal))
 }
 
 export function auditAsk(ctx: AppContext, actor: string, grantId: string, askId: string, g: Pick<GateResult, 'decision' | 'by' | 'reason' | 'confidence' | 'logged' | 'route'>) {
@@ -187,5 +222,7 @@ export function statusOf(ctx: AppContext, oauth: RemoteOAuth, r: AskRow): AskOut
   if (!m) return { ...base, status: 'failed', reason: 'The answer is gone.', url }
   if (m.status !== 'done' || !m.content.trim()) return { ...base, status: 'failed', reason: m.status === 'stopped' ? 'The answer was stopped.' : 'The team\'s AI could not finish the answer. Open the chat to see why.', url }
   if (r.state !== 'done') ctx.db.query("UPDATE mcp_agent_asks SET state = 'done' WHERE id = ? AND state = 'running'").run(r.id)
-  return { ...base, status: 'done', answer: redactorFor(ctx, r.user_id).hide(m.content), url }
+  let used: ReturnType<typeof answerFiles> = { sources: [], files: [] }
+  try { used = answerFiles(ctx, ctx.files.principal(r.user_id), r.message_id, r.turn_id) } catch { /* the answer without them */ }
+  return { ...base, status: 'done', answer: redactorFor(ctx, r.user_id).hide(m.content), url, ...(used.sources.length ? { sources: used.sources } : {}), ...(used.files.length ? { files: used.files } : {}) }
 }

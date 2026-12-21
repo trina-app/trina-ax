@@ -4359,6 +4359,8 @@ export const id: Record<MessageKey, string> = {
   "audit.act.remote_mcp.browser_paused": "Pekerjaan browser aplikasi AI dihentikan",
   "audit.act.remote_mcp.browser_resumed": "Mengizinkan aplikasi AI memakai browser lagi",
   "audit.act.remote_mcp.agent.ask": "Aplikasi AI bertanya ke AI tim",
+  "audit.act.remote_mcp.agent.card_answer": "Menjawab AI tim dari kartu jawaban aplikasi AI",
+  "audit.act.remote_mcp.agent.file": "Membuka file dari jawaban AI tim di aplikasi AI",
   "audit.act.remote_mcp.agent.decided": "Memutuskan pertanyaan aplikasi AI ke AI tim",
   "audit.act.company_agent.settings": "Mengubah pengaturan agen perusahaan",
   "audit.act.company_agent.jev_key": "Mengubah kunci API model keputusan",

@@ -4318,6 +4318,8 @@ export const ja: Record<MessageKey, string> = {
   "audit.act.remote_mcp.browser_paused": "AIアプリのブラウザー作業を停止",
   "audit.act.remote_mcp.browser_resumed": "AIアプリのブラウザー利用を再開",
   "audit.act.remote_mcp.agent.ask": "AIアプリがチームのAIに質問",
+  "audit.act.remote_mcp.agent.card_answer": "AIアプリの回答カードからチームのAIに回答",
+  "audit.act.remote_mcp.agent.file": "AIアプリでチームのAIの回答のファイルを開いた",
   "audit.act.remote_mcp.agent.decided": "AIアプリからチームのAIへの質問を判断",
   "audit.act.company_agent.settings": "会社のエージェントの設定を変更",
   "audit.act.company_agent.jev_key": "判定モデルのAPIキーを変更",

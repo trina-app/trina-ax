@@ -4359,6 +4359,8 @@ export const ko = {
   "audit.act.remote_mcp.browser_paused": "AI 앱의 브라우저 작업이 멈춤",
   "audit.act.remote_mcp.browser_resumed": "AI 앱이 다시 브라우저를 쓰게 함",
   "audit.act.remote_mcp.agent.ask": "AI 앱이 팀 AI에게 질문",
+  "audit.act.remote_mcp.agent.card_answer": "AI 앱의 답변 카드에서 팀 AI에 답함",
+  "audit.act.remote_mcp.agent.file": "AI 앱에서 팀 AI 답변의 파일을 엶",
   "audit.act.remote_mcp.agent.decided": "AI 앱이 팀 AI에게 한 질문을 결정",
   "audit.act.company_agent.settings": "회사 에이전트 설정 변경",
   "audit.act.company_agent.jev_key": "판단 모델 API 키 변경",
