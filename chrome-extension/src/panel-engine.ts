@@ -77,6 +77,8 @@ export interface PanelSend {
   screenshot?: Blob | null
   /** files the person attached from their computer (only to an engine with `takesFiles`) */
   files?: File[]
+  /** files the engine has uploaded for it already (a message the panel holds: never uploaded twice) */
+  attached?: { id: string; name: string }[]
   /** call once the chat's id is known, before the message goes: the browser work of this answer then happens on the tab
    * the person is on (panel-targets.ts) */
   beforeSend?: (chatId: string) => Promise<void>

@@ -191,6 +191,8 @@ async function send(starter?: string) {
   render()
   // an answer runs: the message waits and goes when it ends (the web's "send ahead"), never a refusal
   const later = running() ? chat!.id : null
+  // what the box held when it went: words typed meanwhile (the next message) stay in the box
+  const sentDraft = draft
   try {
     const got = aboutPage && chromeWindow !== null ? await ask<PageContext | null>({ type: 'panel.page', windowId: chromeWindow, selection: true }).catch(() => null) : null
     // a page the AI never uses (the team's own, a browser page) is never attached (QA TC-9608: the team's page went with
@@ -216,7 +218,7 @@ async function send(starter?: string) {
       // it arrived while the chat was still answering: it waits
       if (r.queue) queue = r.queue
     }
-    if (starter === undefined) draft = ''
+    if (starter === undefined && draft === sentDraft) draft = ''
     shot = null
     files = []
     aboutPage = false

@@ -115,12 +115,14 @@ function trinaWith(answer: (c: Call) => { status: number; body?: unknown }) {
   return { e, calls }
 }
 const CHAT = { id: 'chat-1', title: 'T', updatedAt: '2026-12-21T00:00:00.000Z', runState: 'running', projectId: null, deletedAt: null }
+const IDLE = { ...CHAT, runState: 'idle' }
 const wireQueue = (items: string[], paused: string | null = null) => ({ chatId: 'chat-1', items: items.map((c, i) => ({ id: `q${i}`, content: c, attachments: [], createdAt: CHAT.updatedAt })), paused })
 
 describe('the team\'s AI: the server\'s send queue', () => {
   test('a send refused because the chat still answers waits in the queue, never a failure', async () => {
     const { e, calls } = trinaWith((c) => {
-      if (c.method === 'GET' && c.path === '/api/chats/chat-1') return { status: 200, body: CHAT }
+      // the panel had not heard the answer run yet: the chat looked idle, the send meets 409
+      if (c.method === 'GET' && c.path === '/api/chats/chat-1') return { status: 200, body: IDLE }
       if (c.path === '/api/uploads') return { status: 201, body: { id: 'up-1' } }
       if (c.path === '/api/chats/chat-1/messages') return { status: 409, body: { error: { code: 'conflict', message: 'An answer is in progress.' } } }
       if (c.method === 'POST' && c.path === '/api/chats/chat-1/queued') return { status: 201, body: wireQueue([c.body.content]) }
@@ -136,7 +138,7 @@ describe('the team\'s AI: the server\'s send queue', () => {
     expect(calls.filter((c) => c.path === '/api/uploads')).toHaveLength(1)
     // a refusal that will not pass by itself is still a refusal
     const other = trinaWith((c) => {
-      if (c.method === 'GET') return { status: 200, body: CHAT }
+      if (c.method === 'GET') return { status: 200, body: IDLE }
       return { status: 409, body: { error: { code: 'conflict', params: { reason: 'shared_chat_upload' } } } }
     })
     await other.e.start()
@@ -187,6 +189,96 @@ describe('the team\'s AI: the server\'s send queue', () => {
     const sends = calls.filter((c) => c.path === '/api/chats/chat-1/messages')
     expect(sends.map((c) => c.body.content)).toEqual(['one\n\ntwo'])
     expect((await e.queued('chat-1')).items).toEqual([])
+  })
+})
+
+describe('the team\'s AI: the tab a running answer works on', () => {
+  test('a message queued after switching tabs never moves the running answer: its tab is noted only when it goes', async () => {
+    const noted: string[] = []
+    let front = 'tab-A'
+    const beforeSend = async (chatId: string) => { noted.push(`${chatId}@${front}`) }
+    const { e, calls } = trinaWith((c) => {
+      if (c.method === 'GET' && c.path === '/api/chats/chat-1') return { status: 200, body: CHAT }
+      if (c.method === 'POST' && c.path === '/api/chats/chat-1/queued') return { status: 201, body: wireQueue([c.body.content]) }
+      return { status: 404 }
+    })
+    await e.start()
+    // the running answer was sent from tab A (noted then); the person switches to tab B and queues the next one
+    noted.push('chat-1@tab-A')
+    front = 'tab-B'
+    await e.enqueue('chat-1', { text: 'next', beforeSend })
+    // a send that finds the chat answering waits too, without a note
+    const r = await e.send('chat-1', { text: 'and this', beforeSend })
+    expect(r.queue).toBeTruthy()
+    expect(calls.some((c) => c.path === '/api/chats/chat-1/messages')).toBe(false)
+    expect(noted).toEqual(['chat-1@tab-A'])
+    // the server sends it (its user message comes in): now the tab in front is noted for its answer
+    front = 'tab-C'
+    ;(e as unknown as { onWire(t: string, d: unknown): void }).onWire('message.created', { message: { id: 'u2', chatId: 'chat-1', role: 'user', content: 'next', attachments: [], steps: [], status: 'done', createdAt: CHAT.updatedAt } })
+    await tick()
+    expect(noted).toEqual(['chat-1@tab-A', 'chat-1@tab-C'])
+  })
+})
+
+describe('the team\'s AI on a server without the panel\'s queue', () => {
+  const started = (content: string) => ({ status: 202, body: { userMessage: { id: 'u', chatId: 'chat-1', role: 'user', content, attachments: [], steps: [], status: 'done', createdAt: CHAT.updatedAt }, assistantMessage: { id: 'a', chatId: 'chat-1', role: 'assistant', content: '', attachments: [], steps: [], status: 'streaming', createdAt: CHAT.updatedAt } } })
+
+  test('files go up once: a send that meets the busy chat keeps the uploaded ids', async () => {
+    let busy = true
+    const { e, calls } = trinaWith((c) => {
+      if (c.method === 'GET' && c.path === '/api/chats/chat-1') return { status: 200, body: IDLE }
+      if (c.path === '/api/uploads') return { status: 201, body: { id: `up-${calls.filter((x) => x.path === '/api/uploads').length}` } }
+      if (c.path.startsWith('/api/chats/chat-1/queued')) return { status: 403, body: { error: { code: 'forbidden' } } }
+      if (c.path === '/api/chats/chat-1/messages') return busy ? { status: 409, body: { error: { code: 'conflict' } } } : started(c.body.content)
+      return { status: 404 }
+    })
+    await e.start()
+    const r = await e.send('chat-1', { text: 'with a file', files: [new File(['x'], 'a.txt')] })
+    expect(r.queue!.items[0]!.attachments.map((a) => a.name)).toEqual(['a.txt'])
+    busy = false
+    ;(e as unknown as { onWire(t: string, d: unknown): void }).onWire('message.done', { chatId: 'chat-1', message: { role: 'assistant', status: 'done' } })
+    ;(e as unknown as { onWire(t: string, d: unknown): void }).onWire('chat.updated', { chatId: 'chat-1', chat: IDLE })
+    await tick(); await tick()
+    const sends = calls.filter((c) => c.path === '/api/chats/chat-1/messages')
+    expect(sends.at(-1)!.body.attachmentIds).toEqual(['up-1'])
+    expect(calls.filter((c) => c.path === '/api/uploads')).toHaveLength(1)
+  })
+
+  test('a held send that keeps meeting a busy chat is tried again, then waits for Send now (never stuck)', async () => {
+    const { e, calls } = trinaWith((c) => {
+      if (c.method === 'GET' && c.path === '/api/chats/chat-1') return { status: 200, body: IDLE }
+      if (c.path.startsWith('/api/chats/chat-1/queued')) return { status: 403, body: { error: { code: 'forbidden' } } }
+      if (c.path === '/api/chats/chat-1/messages') return { status: 409, body: { error: { code: 'conflict', params: { reason: 'earlier_answer_ending' } } } }
+      return { status: 404 }
+    })
+    await e.start()
+    await e.queued('chat-1') // learns the server has no queue for the panel
+    await e.enqueue('chat-1', { text: 'held' })
+    const wire = e as unknown as { onWire(t: string, d: unknown): void }
+    wire.onWire('message.done', { chatId: 'chat-1', message: { role: 'assistant', status: 'done' } })
+    wire.onWire('chat.updated', { chatId: 'chat-1', chat: IDLE })
+    for (let i = 0; i < 100 && (await e.queued('chat-1')).paused === null; i++) await Bun.sleep(100)
+    expect(await e.queued('chat-1')).toMatchObject({ paused: 'error', items: [{ content: 'held' }] })
+    expect(calls.filter((c) => c.path === '/api/chats/chat-1/messages')).toHaveLength(3)
+  }, 15_000)
+
+  test('the chat goes idle before its answer\'s end is heard: an answer that failed still pauses them', async () => {
+    const { e, calls } = trinaWith((c) => {
+      if (c.path.startsWith('/api/chats/chat-1/queued')) return { status: 403, body: { error: { code: 'forbidden' } } }
+      return { status: 404 }
+    })
+    await e.start()
+    await e.queued('chat-1')
+    const wire = e as unknown as { onWire(t: string, d: unknown): void }
+    // an earlier answer ended well; then a new answer starts (its end not known yet)
+    wire.onWire('message.done', { chatId: 'chat-1', message: { role: 'assistant', status: 'done' } })
+    wire.onWire('message.created', { message: { id: 'a2', chatId: 'chat-1', role: 'assistant', content: '', attachments: [], steps: [], status: 'streaming', createdAt: CHAT.updatedAt } })
+    await e.enqueue('chat-1', { text: 'held' })
+    wire.onWire('chat.updated', { chatId: 'chat-1', chat: IDLE })
+    wire.onWire('message.done', { chatId: 'chat-1', message: { role: 'assistant', status: 'error' } })
+    await tick()
+    expect((await e.queued('chat-1')).paused).toBe('error')
+    expect(calls.filter((c) => c.path === '/api/chats/chat-1/messages')).toHaveLength(0)
   })
 })
 

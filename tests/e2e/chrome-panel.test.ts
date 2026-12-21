@@ -141,6 +141,7 @@ test('send ahead: a message sent while the answer runs waits under the conversat
   // the clock "send when the answer is done" next to Stop; Enter does the same
   await panel.locator('[data-testid="panel-send-later"]').waitFor()
   await panel.locator('textarea').press('Enter')
+  await panel.locator('[data-testid="panel-queue"] .bubble', { hasText: 'next one' }).waitFor({ timeout: 10_000 })
   await panel.locator('textarea').fill('take me back')
   await panel.locator('[data-testid="panel-send-later"]').click()
   const queue = panel.locator('[data-testid="panel-queue"]')

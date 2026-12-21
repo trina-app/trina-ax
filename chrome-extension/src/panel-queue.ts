@@ -17,9 +17,11 @@ interface Held { id: string; send: PanelSend }
  * as they are, a later screenshot as a file */
 export function combine(list: PanelSend[]): PanelSend {
   const files: File[] = []
+  const attached: { id: string; name: string }[] = []
   let screenshot: Blob | null = null
   for (const s of list) {
     files.push(...(s.files ?? []))
+    attached.push(...(s.attached ?? []))
     if (s.screenshot) {
       if (!screenshot) screenshot = s.screenshot
       else files.push(new File([s.screenshot], `screenshot-${files.length + 1}.png`, { type: 'image/png' }))
@@ -31,6 +33,7 @@ export function combine(list: PanelSend[]): PanelSend {
     page: list.find((s) => s.page)?.page ?? null,
     screenshot,
     ...(files.length ? { files } : {}),
+    ...(attached.length ? { attached } : {}),
     // all of it was the panel's own words only when every part was
     ...(list.every((s) => s.notTyped) ? { notTyped: true as const } : {}),
     ...(first.windowId !== undefined ? { windowId: first.windowId } : {}),
@@ -46,7 +49,10 @@ export class HeldQueue {
 
   view(chatId: string): PanelQueue {
     const q = this.held.get(chatId)
-    return { items: (q?.items ?? []).map((h) => ({ id: h.id, content: h.send.text, attachments: [...(h.send.files ?? []).map((f, i) => ({ id: `${h.id}-${i}`, name: f.name, kind: 'file' }))] })), paused: q?.paused ?? null, error: null }
+    return { items: (q?.items ?? []).map((h) => ({ id: h.id, content: h.send.text, attachments: [
+      ...(h.send.attached ?? []).map((a) => ({ id: a.id, name: a.name, kind: 'file' })),
+      ...(h.send.files ?? []).map((f, i) => ({ id: `${h.id}-${i}`, name: f.name, kind: 'file' })),
+    ] })), paused: q?.paused ?? null, error: null }
   }
 
   has(chatId: string) { return (this.held.get(chatId)?.items.length ?? 0) > 0 }
@@ -74,6 +80,14 @@ export class HeldQueue {
     if (!q?.items.length || q.paused) return
     if (status === 'error') { q.paused = 'error'; this.changed(chatId); return }
     void this.flush(chatId)
+  }
+
+  /** they wait for "Send now" (a send that met a busy chat more than once) */
+  pause(chatId: string): void {
+    const q = this.held.get(chatId)
+    if (!q?.items.length || q.paused) return
+    q.paused = 'error'
+    this.changed(chatId)
   }
 
   /** a paused hold goes when the running answer ends (Send now while one runs) */
