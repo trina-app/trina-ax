@@ -183,6 +183,7 @@ export function statusOf(ctx: AppContext, oauth: RemoteOAuth, r: AskRow): AskOut
     return open ? { ...base, status: 'needs_you', url, reason: 'The team\'s AI is waiting for your answer or OK in the Trina app. Open the url, decide there, then call ask_result again.' } : { ...base, status: 'running', url }
   }
   const m = ctx.db.query('SELECT content, status FROM messages WHERE id = ?').get(r.message_id) as { content: string; status: string } | null
+  if (!m || m.status !== 'done' || !m.content.trim()) ctx.db.query("UPDATE mcp_agent_asks SET state = 'failed' WHERE id = ? AND state = 'running'").run(r.id)
   if (!m) return { ...base, status: 'failed', reason: 'The answer is gone.', url }
   if (m.status !== 'done' || !m.content.trim()) return { ...base, status: 'failed', reason: m.status === 'stopped' ? 'The answer was stopped.' : 'The team\'s AI could not finish the answer. Open the chat to see why.', url }
   if (r.state !== 'done') ctx.db.query("UPDATE mcp_agent_asks SET state = 'done' WHERE id = ? AND state = 'running'").run(r.id)
