@@ -7,7 +7,10 @@
 //   with caps, numbers checked);
 // - where the picture goes: the label the change names, found in the document model (hwp-changes.ts) and paired with
 //   the same occurrence in the layout; the picture floats over the page at the label's place on the paper (anchored in
-//   the label's paragraph, so on its page), behind or in front of the text, so the text around it does not move. For a
+//   a body paragraph on its page: the label's, another one, or for a page that is one table the table's own, before
+//   the table), behind or in front of the text, so the text around it does not move. Only where no body paragraph
+//   starts on the page (a table going on from the page before) is it anchored in the cell: from its paragraph, inside
+//   the cell (inCell). For a
 //   document Hangul saved, the renderer takes the vertical layout from Hangul's own layout cache.
 // Runs in the office worker (the editors) and the server (the limits, the engine's parse); nothing here writes a file.
 import { ToolError } from '../policy/errors'
@@ -308,6 +311,10 @@ export interface PictureSpot {
   /** set when the picture is placed vertically from its anchor paragraph's top (HWPUNIT, may be negative) instead of
    * from the paper: a document without Hangul's layout cache, which Hangul lays out again its own way */
   fromPara?: number
+  /** set when the picture is placed horizontally from its anchor paragraph's left edge (HWPUNIT, may be negative)
+   * instead of from the paper: a picture anchored in a table cell, whose place Hangul and the renderer reckon from the
+   * cell's paragraph, never from the paper */
+  fromParaX?: number
 }
 export interface PictureSize { width_mm?: number; height_mm?: number }
 
@@ -340,6 +347,32 @@ export function placePicture(page: LPage, pageIndex: number, target: { x: number
   y = Math.max(0, Math.min(y, page.h - h))
   const hu = (px: number) => Math.round(px * HU_PER_PX)
   return { page: pageIndex, box: { x: hu(x), y: hu(y), w: Math.max(1, hu(w)), h: Math.max(1, hu(h)) } }
+}
+
+/** Hangul's cell margin at the top and bottom (0.5 mm), and the least size a picture kept in a cell is made (1 mm) */
+const CELL_PAD = 141, MIN_SIDE = HU_PER_MM
+
+/**
+ * A picture anchored in a table cell: its box (`spot`, from the paper) moved inside the cell `cell` (px, as drawn) and
+ * written as offsets from the top-left of its paragraph's first line `own` (px), which is how Hangul places an object a
+ * cell holds and where it keeps it. Left and right: the paragraph's own width (the cell less its side margins); top and
+ * bottom: the cell less Hangul's 0.5 mm margins. A picture larger than that is made smaller, its shape kept.
+ */
+export function inCell(spot: PictureSpot, cell: { x: number; y: number; w: number; h: number }, own: { x: number; y: number; w: number }): void {
+  const hu = (px: number) => Math.round(px * HU_PER_PX)
+  const left = hu(own.x), right = hu(own.x + own.w), top = hu(cell.y) + CELL_PAD, bottom = hu(cell.y + cell.h) - CELL_PAD
+  const b = spot.box
+  const fit = Math.min(1, Math.max(MIN_SIDE, right - left) / b.w, Math.max(MIN_SIDE, bottom - top) / b.h)
+  if (fit < 1) {
+    // smaller about its centre
+    const cx = b.x + b.w / 2, cy = b.y + b.h / 2
+    b.w = Math.max(1, Math.floor(b.w * fit)); b.h = Math.max(1, Math.floor(b.h * fit))
+    b.x = Math.round(cx - b.w / 2); b.y = Math.round(cy - b.h / 2)
+  }
+  b.x = Math.max(left, Math.min(b.x, right - b.w))
+  b.y = Math.max(top, Math.min(b.y, bottom - b.h))
+  spot.fromParaX = b.x - left
+  spot.fromPara = b.y - hu(own.y)
 }
 
 /** A picture's place for the AI, in mm from the page's top-left. */

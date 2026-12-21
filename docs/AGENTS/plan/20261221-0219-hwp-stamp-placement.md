@@ -2,13 +2,13 @@
 
 - Date (UTC): 2026-12-21 02:19
 - Branch: `fix/hwp-stamp-placement`
-- Status: in progress
+- Status: done
 - Where: server/src/files (edit_hwp's image change). Why: the picture placement lives there (see docs/REPOSITORY-RULES.md)
 - Version impact: patch: a bug fix in edit_hwp, no new feature or setting
 
 ## Goal
 
-The owner asked Trina to put a company seal next to "대표이사 남 대 현 ㊞" in a 주주명부 .hwp. edit_hwp said the
+A person asked Trina to put a company seal next to "대표이사 ○ ○ ○ ㊞" in a 주주명부 .hwp. edit_hwp said the
 picture was at ㊞, the preview drew it at the table's bottom-right corner, and moving it changed nothing; Trina gave up
 and told the person to drag it in Hangul. A picture placed next to a text must land there in Hangul and in the preview,
 so the AI can check it on the preview.
@@ -58,4 +58,9 @@ tests/unit/hwpx-edit.test.ts tests/unit/hwpx-float.test.ts tests/unit/places-hwp
 
 ## Result
 
-Filled in at the end.
+Built as planned. The new renderer test fails on the old code (the seal drawn 124 px off the note) and passes now for
+.hwp with and without Hangul's stored layout and for .hwpx. The earlier test "a page that is one table: the picture is
+in the cell" now checks the table-paragraph anchor instead. Not checked in real Hangul or Hancom Docs: the Hancom Docs
+web page did not load in the browser used for checks (2026-12-21); the place from the paragraph and the anchor before
+the table have one meaning in Hangul, so they do not depend on how Hangul treats a paper place inside a cell.
+The ㊞ glyph stays a follow-up (Scope, Out).

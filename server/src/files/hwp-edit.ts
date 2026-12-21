@@ -27,7 +27,9 @@
 // Pictures (an image change, files/hwp-picture.ts): the image as a new stream BinData/BIN%04X.png|jpg (raw-deflated
 // when the document is), a BIN_DATA record for it after the last one in DocInfo and the picture count of ID_MAPPINGS
 // one up (every other DocInfo record keeps its bytes), and in the anchor paragraph the 8-WCHAR 'gso ' control with its
-// CTRL_HEADER (common object properties: floating on the paper, behind or in front of the text, absolute size),
+// CTRL_HEADER (common object properties: floating on the paper, or from its paragraph in a cell, behind or in front of
+// the text, absolute size; at the end of the paragraph's text, or right before the table a page-filling form's paragraph
+// holds),
 // SHAPE_COMPONENT ('$pic' twice, original = current size, identity matrices) and SHAPE_COMPONENT_PICTURE (the picture
 // rectangle, the crop and the original size in pixels x 75, the BIN_DATA id) records, as Hangul and the pinned
 // renderer write them. The paragraph's header (character count, control mask bit 11), character shape positions and
@@ -597,7 +599,7 @@ class Editor extends ChangeEditor<Para, Cell, Table> {
     return this.tops![p.sec]?.indexOf(p) ?? -1
   }
 
-  protected pictureAt(p: Para, spot: PictureSpot, image: CleanImage, layer: 'behind' | 'front', i: number): string {
+  protected pictureAt(p: Para, spot: PictureSpot, image: CleanImage, layer: 'behind' | 'front', i: number, before?: Table): string {
     const di = this.doc.docInfo
     if (!di || di.idMappings < 0) refuseChange(i, 'the document has no picture list (DocInfo) a picture could be added to')
     // the pictures' records were written from documents of Hangul 2007 and later (HWP 5.0.3)
@@ -620,11 +622,16 @@ class Editor extends ChangeEditor<Para, Cell, Table> {
     }
     const { id, path } = bin
     // the control at the end of the text (before the paragraph's end): every line of the layout cache still starts where
-    // it did, so the cache stays
-    const wpos = wOf(p, recs).length - 1
+    // it did, so the cache stays. Before a table: right before the table's control, its records before the table's (the
+    // controls' records go in the order of their characters); the lines after it start 8 WCHARs later (finish)
+    let wpos = wOf(p, recs).length - 1, offset = recs.offset(p.end)
+    if (before) {
+      const k = p.ctrls.indexOf(before.ctrl)
+      const u = p.units.filter((x) => x.kind === 'ctrl' && EXTENDED.has(x.code))[k]
+      if (k < 0 || !u || u.id !== 'tbl ') refuseChange(i, 'the table\'s place in its paragraph could not be found')
+      wpos = u.w; offset = recs.offset(before.ctrl)
+    }
     this.touch(p, false).edits.push({ wfrom: wpos, wto: wpos, text: '', raw: Uint16Array.of(GSO, 0x6f20, 0x6773, 0, 0, 0, 0, GSO), change: i })
-    // its records after the paragraph's own (it is the last control in the text)
-    const offset = recs.offset(p.end)
     const L = recs.level[p.rec]!
     this.splice(p.sec, offset, offset, Buffer.concat(this.pictureRecords(p.sec, L, spot, image, layer, id)), i, L + 1)
     return path
@@ -654,10 +661,10 @@ class Editor extends ChangeEditor<Para, Cell, Table> {
     // attribute: floating (not a character), vertical and horizontal from the paper, other objects may overlap (bit
     // 14), width and height absolute (4 << 15, 2 << 18), behind (2) or in front of (3) the text (bits 21-23)
     // (vertically from the anchor paragraph instead, bits 3-4 = 2, when the document has no layout cache)
-    const para = spot.fromPara !== undefined
-    const attr = ((para ? 2 << 3 : 0) | (1 << 14) | (4 << 15) | (2 << 18) | ((layer === 'front' ? 3 : 2) << 21)) >>> 0
+    const para = spot.fromPara !== undefined, paraX = spot.fromParaX !== undefined
+    const attr = ((para ? 2 << 3 : 0) | (paraX ? 3 << 8 : 0) | (1 << 14) | (4 << 15) | (2 << 18) | ((layer === 'front' ? 3 : 2) << 21)) >>> 0
     const ch = new Uint8Array(46)
-    put32(ch, 0, 0x67736f20); put32(ch, 4, attr); put32(ch, 8, para ? spot.fromPara! : y); put32(ch, 12, x); put32(ch, 16, w); put32(ch, 20, h)
+    put32(ch, 0, 0x67736f20); put32(ch, 4, attr); put32(ch, 8, para ? spot.fromPara! : y); put32(ch, 12, paraX ? spot.fromParaX! : x); put32(ch, 16, w); put32(ch, 20, h)
     put32(ch, 24, this.zOrder(sec)); put32(ch, 36, inst) // margins 0; then "prevent page break" 0, description: none
     const ctrl = ch.subarray(0, 46)
     // SHAPE_COMPONENT: '$pic' twice, offset in a group, group level, local version 1, original and current size, flip,
@@ -950,6 +957,16 @@ class Editor extends ChangeEditor<Para, Cell, Table> {
         if (textRec !== undefined) this.splice(p.sec, recs.start[textRec]!, recs.end(textRec), w.length > 1 ? hwpRecord(TAG.PARA_TEXT, L + 1, wbytes(w)) : new Uint8Array(0), change)
         else if (w.length > 1) this.splice(p.sec, recs.end(p.rec), recs.end(p.rec), hwpRecord(TAG.PARA_TEXT, L + 1, wbytes(w)), change)
         this.splice(p.sec, recs.start[p.shapes[0]!]!, recs.end(p.shapes[0]!), hwpRecord(TAG.PARA_CHAR_SHAPE, L + 1, nb), change)
+        // a kept layout cache (only pictures' controls were added): each line's first WCHAR moved with the text
+        if (!x.lines) for (const r of p.lines) {
+          const b = recs.body(r).slice()
+          let moved = false
+          for (let k = 0; k + 36 <= b.length; k += 36) {
+            const at = move(u32(b, k))
+            if (at !== null && at !== u32(b, k)) { put32(b, k, at); moved = true }
+          }
+          if (moved) this.splice(p.sec, recs.start[r]!, recs.end(r), hwpRecord(TAG.PARA_LINE_SEG, L + 1, b), change)
+        }
       }
       const change = edits[0]?.change ?? -1
       if (x.lines) put16(h, 16, 0)
