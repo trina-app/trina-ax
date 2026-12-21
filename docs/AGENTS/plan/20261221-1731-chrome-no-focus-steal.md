@@ -2,8 +2,8 @@
 
 - Date (UTC): 2026-12-21 17:31
 - Branch: `fix/chrome-no-focus-steal`
-- Status: in progress
-- Where: `chrome-extension/src/` (runs, tabs, tools, link). Why: window and tab handling of the extension's runs (see
+- Status: done
+- Where: `chrome-extension/src/` (focus-guard, runs, link, worker). Why: window and tab handling of the extension's runs (see
   docs/REPOSITORY-RULES.md).
 - Version impact: extension **patch** (0.20.1 is not shipped, so `chrome:bump patch` makes 0.20.2 and drops the 0.20.1
   protocol file): a fix, no new screen or permission. App: none.
@@ -55,4 +55,22 @@ after.
 
 ## Result
 
-(filled in at the end)
+Measured on this Mac (Playwright Chromium 156, headed, throwaway profile, test pages; every focus change recorded with
+`chrome.windows.onFocusChanged` in the worker, the frontmost app with `osascript`):
+
+- No focus change: `windows.create({ focused: false })` (with Chrome in front and with another app in front),
+  `tabs.create`/`tabs.update` active in the task window, debugger attach, focus emulation, `Page.captureScreenshot`,
+  `window.focus()` in the task page.
+- Focus taken, every time: a page in the task window opening a tab or a window from the AI's click: a link with
+  `target=_blank` (also as a Cmd click, also from a minimized task window), `window.open(url, '_blank')`, and a popup
+  (`window.open` with features). The task window (or the popup) became Chrome's focused window over the person's, and
+  Chrome came in front of another app. Reproduced with the real 0.20.1 build through the server: the AI's click on a
+  `target=_blank` link left the task window focused.
+- Fix: `chrome-extension/src/focus-guard.ts`. A window the AI's work made (`createRunTab`) or opened a tab or window in
+  (`tabs.onCreated` with an opener in a background run) that takes the focus within 1.5 s (or took it up to 0.5 s before
+  the opening was known) gives it back to the window the person was in. With the fix the person's window had the focus
+  back after 14-26 ms in all three cases (`tests/e2e/chrome-focus-real.test.ts`).
+- Not fixable from an extension: when the person is in another app, Chrome comes to the front for such a page-opened
+  tab or popup; no Chrome API hands the focus back to another app, so the guard leaves that alone.
+- Kept: the ask tab (once a minute; the time now survives a worker restart in `chrome.storage.session`), the ask and
+  history pop-ups, pairing, and panel runs (the person's own window).

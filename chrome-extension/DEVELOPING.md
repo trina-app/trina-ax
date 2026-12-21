@@ -56,7 +56,8 @@ Use a test profile and test data only (QA team on qa.trina.app). Never a custome
   the desktop app opened a closed profile for the AI; the page minimises its window or closes itself
   (docs/decisions/20261207-browser-profile-opens-itself.md).
 - **Tasks.** Every call names its run (a chat or a scheduled run). Each run gets its own background window (never
-  focused) with one tab group "<app> · <task>"; it sees and drives only that group's tabs. At most 8 runs have a
+  focused; Chrome raises a window when a page in it opens a tab or a popup, and `focus-guard.ts` then gives the focus
+  straight back to the person's window) with one tab group "<app> · <task>"; it sees and drives only that group's tabs. At most 8 runs have a
   window at once: a new run takes the window of a finished run (the server's `run.end`) at once, else of the run idle
   longest past 15 s (that run is told on its next call), else waits up to 45 s, then says busy. An MCP app's run closes when the server says its session
   ended (two minutes without a call); any run's window closes after 10 minutes without a call. Closing a task's window
