@@ -184,3 +184,14 @@ iframe.popup { border: none; width: 100%; flex: 1; min-height: 360px; background
 .unlinked { padding: 24px 18px 8px; display: flex; flex-direction: column; gap: 10px; }
 .unlinked h1 { margin: 0; font-size: 17px; line-height: 1.4; font-weight: 600; }
 .unlinked p { margin: 0; color: var(--c-muted); }
+
+/* ---- my messages waiting for the answer to end (the web app's QueuedMessages): dimmed, each with "Don't send" */
+.queue { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
+.queue ul { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; margin: 0; padding: 0; list-style: none; width: 100%; }
+.queued-row { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.msg.queued .bubble { opacity: .7; border: 1px dashed var(--c-line-strong); }
+.icon.sm { width: 28px; height: 28px; flex: none; }
+.queue-status { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px 10px; }
+.queue-status .note { display: inline-flex; align-items: center; gap: 6px; }
+.btn.sm { min-height: 28px; padding: 4px 10px; font-size: 13px; }
+.act { display: inline-flex; align-items: center; gap: 4px; }

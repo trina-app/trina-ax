@@ -119,3 +119,47 @@ test('ask about this page in the panel: the AI acts in the same tab, the answer 
   const audit = h.ctx.db.query("SELECT COUNT(*) AS n FROM audit_log WHERE action = 'chrome.panel_session' AND target = ?").get(linkId) as { n: number }
   expect(audit.n).toBeGreaterThan(0)
 })
+
+test('send ahead: a message sent while the answer runs waits under the conversation (Don\'t send works) and goes when it ends', async () => {
+  const sw = ctx.serviceWorkers()[0]!
+  const shopWindow = await sw.evaluate(async () => (await (globalThis as unknown as { chrome: { tabs: { query(q: unknown): Promise<{ windowId: number }[]> } } }).chrome.tabs.query({ active: true }))[0]!.windowId)
+  const panelP = ctx.waitForEvent('page')
+  await sw.evaluate(async (w) => { await (globalThis as unknown as { chrome: { windows: { create(o: unknown): Promise<unknown> } } }).chrome.windows.create({ url: `panel.html?window=${w}`, type: 'popup', width: 400, height: 720, focused: false }) }, shopWindow)
+  const panel = await panelP
+  await panel.waitForLoadState()
+  await panel.locator('textarea:not([disabled])').waitFor({ timeout: 20_000 })
+  // a new chat, without the page: a slow answer
+  await panel.locator('[data-testid="panel-new"]').click()
+  if (await panel.locator('.chip.on .x').count()) await panel.locator('.chip.on .x').first().click()
+  await panel.locator('textarea').fill(`slow one\n${'@fake ' + JSON.stringify({ sleep: 6000 })}\n${'@fake ' + JSON.stringify({ say: 'first answer' })}`)
+  await panel.locator('button.send').click()
+  await panel.locator('button.stop').waitFor({ timeout: 20_000 })
+  // the box keeps working, with the web app's hint
+  const hint = await panel.locator('textarea').getAttribute('placeholder')
+  expect(['Sends after this answer', '답이 끝나면 보낼 메시지']).toContain(hint!)
+  await panel.locator('textarea').fill(`next one\n${'@fake ' + JSON.stringify({ say: 'second answer' })}`)
+  // the clock "send when the answer is done" next to Stop; Enter does the same
+  await panel.locator('[data-testid="panel-send-later"]').waitFor()
+  await panel.locator('textarea').press('Enter')
+  await panel.locator('[data-testid="panel-queue"] .bubble', { hasText: 'next one' }).waitFor({ timeout: 10_000 })
+  await panel.locator('textarea').fill('take me back')
+  await panel.locator('[data-testid="panel-send-later"]').click()
+  const queue = panel.locator('[data-testid="panel-queue"]')
+  await queue.locator('.bubble', { hasText: 'take me back' }).waitFor({ timeout: 10_000 })
+  expect(await queue.locator('li').count()).toBe(2)
+  // never a failure
+  expect(await panel.locator('footer .error').count()).toBe(0)
+  if (SHOTS) await panel.screenshot({ path: path.join(SHOTS, 'e2e-4-queue.png') })
+  // Don't send
+  await queue.locator('li', { hasText: 'take me back' }).locator('[data-testid="panel-queue-remove"]').click()
+  await queue.locator('li', { hasText: 'take me back' }).waitFor({ state: 'detached', timeout: 10_000 })
+  // the answer ends: the waiting one goes as the next message, and its answer comes
+  await panel.locator('.msg.user .bubble', { hasText: 'next one' }).waitFor({ timeout: 30_000 })
+  await panel.locator('.msg.ai .md', { hasText: 'second answer' }).waitFor({ timeout: 30_000 })
+  expect(await queue.count()).toBe(0)
+  const chat = (await h.api('alice').call(API.listChats, { query: {} })).items[0]!
+  const msgs = (await h.api('alice').call(API.listMessages, { params: { id: chat.id }, query: {} })).items
+  expect(msgs.filter((m) => m.role === 'user').map((m) => m.content.split('\n')[0])).toEqual(['slow one', 'next one'])
+  if (SHOTS) await panel.screenshot({ path: path.join(SHOTS, 'e2e-5-queue-sent.png') })
+  await panel.close()
+})
