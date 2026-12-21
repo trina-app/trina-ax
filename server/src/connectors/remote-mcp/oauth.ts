@@ -8,7 +8,8 @@ import type { AuthInfo } from '../../services'
 import { audit } from '../../admin/audit'
 import { mfaEligible, mfaOff } from '../../auth/mfa'
 import type { Role } from '@mycel/shared/api'
-import { ACCESS_MS, ADMIN_SCOPE, CODE_MS, ROOMS_SCOPE, ROOMS_WRITE_SCOPE, GRANT_MS, MCP_PATH, OAuthError, OPTIONAL_SCOPES, REFRESH_REUSE_MS, REQUEST_MS, SCOPES, challenge, hash, redirectAllowed, redirectMatches, resourceMatches, scopes, secret, validOrigin, BROWSER_SCOPE } from './policy'
+import { ACCESS_MS, ADMIN_SCOPE, CODE_MS, ROOMS_SCOPE, ROOMS_WRITE_SCOPE, GRANT_MS, MCP_PATH, OAuthError, OPTIONAL_SCOPES, REFRESH_REUSE_MS, REQUEST_MS, SCOPES, challenge, hash, redirectAllowed, redirectMatches, resourceMatches, scopes, secret, validOrigin, BROWSER_SCOPE, AGENT_SCOPE } from './policy'
+import { agentEnabled } from './agent/settings'
 import { pruneScopes } from './scope'
 
 type Client = { id: string; name: string; redirects: string }
@@ -189,12 +190,14 @@ export class RemoteOAuth {
   resource() { return this.enabled() + MCP_PATH }
   metadata() {
     const issuer = this.enabled()
-    return { issuer, authorization_endpoint: issuer + '/oauth/authorize', token_endpoint: issuer + '/oauth/token', registration_endpoint: issuer + '/oauth/register', revocation_endpoint: issuer + '/oauth/revoke', response_types_supported: ['code'], grant_types_supported: ['authorization_code', 'refresh_token'], token_endpoint_auth_methods_supported: ['none'], code_challenge_methods_supported: ['S256'], scopes_supported: [...SCOPES],
+    return { issuer, authorization_endpoint: issuer + '/oauth/authorize', token_endpoint: issuer + '/oauth/token', registration_endpoint: issuer + '/oauth/register', revocation_endpoint: issuer + '/oauth/revoke', response_types_supported: ['code'], grant_types_supported: ['authorization_code', 'refresh_token'], token_endpoint_auth_methods_supported: ['none'], code_challenge_methods_supported: ['S256'], scopes_supported: this.supported(),
       // decide() puts iss in every authorization response (allowed or denied); saying so lets Codex use its plain
       // loopback /callback and ChatGPT its stable callback (RFC 9207; MCP 2026-07-28 requires it when iss is sent)
       authorization_response_iss_parameter_supported: true }
   }
-  protectedMetadata() { return { resource: this.resource(), authorization_servers: [this.enabled()], scopes_supported: [...SCOPES], bearer_methods_supported: ['header'], resource_name: `${PRODUCT.displayName} files` } }
+  /** the scopes this server offers now: mcp:agent only while the team's switch is on (agent/settings.ts) */
+  private supported(): string[] { return SCOPES.filter(s => s !== AGENT_SCOPE || agentEnabled(this.db)) }
+  protectedMetadata() { return { resource: this.resource(), authorization_servers: [this.enabled()], scopes_supported: this.supported(), bearer_methods_supported: ['header'], resource_name: `${PRODUCT.displayName} files` } }
   /** Durable hashed identities. `window`: a whole number of minutes; the row keeps the minute its window ends, so
    * housekeep() can drop finished windows of any length. */
   rate(area: string, identity: string, limit: number, window = 60_000) {
@@ -355,7 +358,7 @@ export class RemoteOAuth {
    */
   consent(id: string, auth: AuthInfo) {
     const r = this.pending(id, auth), c = this.client(r.client_id)
-    return { id, clientName: c.name, redirectOrigin: new URL(r.redirect_uri).origin, scopes: this.offered(JSON.parse(r.scopes), auth), optional: [...OPTIONAL_SCOPES] as string[], admin: this.mayGrantAdmin(auth), resource: r.resource, expiresAt: iso(r.expires_at), browserProfiles: (this.db.query('SELECT COUNT(*) AS n FROM chrome_links WHERE user_id=?').get(auth.user.id) as { n: number }).n }
+    return { id, clientName: c.name, redirectOrigin: new URL(r.redirect_uri).origin, scopes: this.offered(JSON.parse(r.scopes), auth), optional: OPTIONAL_SCOPES.filter(s => s !== AGENT_SCOPE || agentEnabled(this.db)) as string[], admin: this.mayGrantAdmin(auth), resource: r.resource, expiresAt: iso(r.expires_at), browserProfiles: (this.db.query('SELECT COUNT(*) AS n FROM chrome_links WHERE user_id=?').get(auth.user.id) as { n: number }).n }
   }
   /**
    * The grant: mcp:read, plus mcp:write when `write` (left out: when the app asked for it), plus mcp:rooms when
@@ -366,7 +369,7 @@ export class RemoteOAuth {
    * did not ask for; the token answer's `scope` names exactly what was granted (RFC 6749 3.3), and a refresh can only
    * narrow it.
    */
-  decide(id: string, auth: AuthInfo, allow: boolean, o: { write?: boolean; rooms?: boolean; roomsWrite?: boolean; browser?: boolean } = {}) {
+  decide(id: string, auth: AuthInfo, allow: boolean, o: { write?: boolean; rooms?: boolean; roomsWrite?: boolean; browser?: boolean; agent?: boolean } = {}) {
     return this.db.transaction(() => {
       const r = this.pending(id, auth), url = new URL(r.redirect_uri)
       this.db.query('DELETE FROM remote_mcp_requests WHERE id=?').run(id)
@@ -395,6 +398,8 @@ export class RemoteOAuth {
       if (o.rooms === true && o.roomsWrite === true) chosen.add(ROOMS_WRITE_SCOPE)
       // the person's browser profiles: only when ticked (an app's request never ticks it), never a guest (none signs in here)
       if (o.browser === true) chosen.add(BROWSER_SCOPE)
+      // ask the team's AI: only when ticked and while the team's switch is on (agent/settings.ts)
+      if (o.agent === true && agentEnabled(this.db)) chosen.add(AGENT_SCOPE)
       if (this.mayGrantAdmin(auth)) chosen.add(ADMIN_SCOPE)
       chosen.add('offline_access')
       const selected = SCOPES.filter(s => chosen.has(s))

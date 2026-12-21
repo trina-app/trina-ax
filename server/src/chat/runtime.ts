@@ -1626,7 +1626,7 @@ export class ChatRuntime {
       if (!reason) continue
       // looked at once: a later pass (the launcher back again) leaves it to the person, whatever happens below
       tried.run(new Date(now).toISOString(), t.id)
-      if (t.client_kind === 'slack' || t.client_kind === 'schedule') continue
+      if (t.client_kind === 'slack' || t.client_kind === 'schedule' || t.client_kind === 'mcp') continue
       if (this.activeTurn(t.chat_id) || this.endingUnconfirmed(t.chat_id)) continue
       // the AI asked the person something there that still waits (ask_user, kept over the restart: open-questions.ts):
       // their answer starts the next turn, which goes on from it; a continue now would drop the question

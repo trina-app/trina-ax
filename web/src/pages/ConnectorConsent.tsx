@@ -15,6 +15,8 @@ const WRITE_SCOPE = 'mcp:write', ROOMS_SCOPE = 'mcp:rooms', ROOMS_WRITE_SCOPE = 
 /** the person's linked browser profiles (Chrome, Edge, Brave): the strongest box, unticked at first; tickable without a
  * linked profile too (the line then says to link one first) */
 const BROWSER_SCOPE = 'mcp:browser'
+/** ask the team's AI (tools ask / ask_result): offered only while the team's switch is on, unticked at first */
+const AGENT_SCOPE = 'mcp:agent'
 /** where a decision may send the browser: Claude's and ChatGPT's own callbacks (server policy.ts HOSTED), or an app on
  * this computer */
 const HOSTED_CALLBACKS = ['https://claude.ai/api/mcp/auth_callback', 'https://chatgpt.com/connector_platform_oauth_redirect']
@@ -50,11 +52,11 @@ function ConnectorConsentForm() {
   const [request, setRequest] = useState<RemoteConsentInfo | null>(null), [error, setError] = useState<string | null>(null), [busy, setBusy] = useState(false)
   // Reading files is always granted. Writing starts ticked only when the app asked for it; reading conversations
   // starts ticked, writing in them unticked
-  const [write, setWrite] = useState(false), [rooms, setRooms] = useState(true), [roomsWrite, setRoomsWrite] = useState(false), [browser, setBrowser] = useState(false)
+  const [write, setWrite] = useState(false), [rooms, setRooms] = useState(true), [roomsWrite, setRoomsWrite] = useState(false), [browser, setBrowser] = useState(false), [agent, setAgent] = useState(false)
   const life = useRef(0), writing = useRef(false)
   useEffect(() => {
     const generation = ++life.current
-    setRequest(null); setError(null); setBusy(false); setWrite(false); setRooms(true); setRoomsWrite(false); setBrowser(false); writing.current = false
+    setRequest(null); setError(null); setBusy(false); setWrite(false); setRooms(true); setRoomsWrite(false); setBrowser(false); setAgent(false); writing.current = false
     if (!/^[A-Za-z0-9_-]{43}$/.test(id)) { setError(t('connectors.expired')); return () => { life.current++ } }
     void api.call(REMOTE_MCP.getRemoteConnectorConsent, { params: { id } }).then(value => {
       if (generation === life.current) { setRequest(value); setWrite(value.scopes.includes(WRITE_SCOPE)) }
@@ -73,7 +75,9 @@ function ConnectorConsentForm() {
       const talk = offers(ROOMS_SCOPE) ? { rooms, roomsWrite: rooms && offers(ROOMS_WRITE_SCOPE) && roomsWrite } : {}
       // the browser box likewise only when offered
       const drive = offers(BROWSER_SCOPE) ? { browser } : {}
-      const body = allow ? { allow, write: offers(WRITE_SCOPE) && write, ...talk, ...drive } : { allow }
+      // and the team's AI only while the team's switch is on
+      const ask = offers(AGENT_SCOPE) ? { agent } : {}
+      const body = allow ? { allow, write: offers(WRITE_SCOPE) && write, ...talk, ...drive, ...ask } : { allow }
       const result = await api.call(REMOTE_MCP.decideRemoteConnectorConsent, { params: { id }, body })
       if (generation !== life.current) return
       const target = new URL(result.redirectUrl)
@@ -96,6 +100,7 @@ function ConnectorConsentForm() {
     {offers(WRITE_SCOPE) && <Choice testId="connector-write" checked={write} disabled={busy} onChange={setWrite} title={t('connectors.writeOptIn')} hint={t('connectors.write')} />}
     {offers(ROOMS_SCOPE) && <Choice testId="connector-rooms" checked={rooms} disabled={busy} onChange={(v) => { setRooms(v); if (!v) setRoomsWrite(false) }} title={t('connectors.roomsOptIn')} hint={t('connectors.rooms')} />}
     {offers(ROOMS_SCOPE) && offers(ROOMS_WRITE_SCOPE) && <Choice testId="connector-rooms-write" checked={rooms && roomsWrite} disabled={busy || !rooms} onChange={setRoomsWrite} title={t('connectors.roomsWriteOptIn')} hint={t('connectors.roomsWrite')} />}
+    {offers(AGENT_SCOPE) && <Choice testId="connector-agent" checked={agent} disabled={busy} onChange={setAgent} title={t('connectors.agentOptIn')} hint={t('connectors.agent')} />}
     {!browserFirst && browserBox}
   </fieldset> : null
   // a page of its own (components/FocusFrame.tsx: no sidebar, App.tsx outside <Layout />) that scrolls in its own area,

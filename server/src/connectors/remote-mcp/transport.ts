@@ -11,6 +11,8 @@ import { connectorInstructions } from './guide'
 import { SESSION_ID } from './scope'
 import { BROWSER_GUIDE, BROWSER_TOOL_NAMES, remoteBrowserOf, type BrowserOut, type Elicit } from './browser'
 import { BROWSER_SCOPE } from './policy'
+import { askOff } from './agent/ask'
+import { ASK_UI_URI, UI_EXTENSION, UI_MIME, askUiContent, askUiResource } from './agent/ui'
 
 /** Ordinary /mcp messages stay at 1 MiB. Only an upload_file call (base64 bytes plus a JSON envelope) and a share_skills
  * call (the skills' files) may be larger. */
@@ -99,10 +101,19 @@ export async function mcpRequest(ctx: AppContext, request: Request, ip: string |
       // what this session's client can do (URL elicitation: the browser's asks, browser.ts)
       remoteBrowserOf(ctx).noteSession(grant.id, sid, msg.params?.capabilities)
       const browser = (JSON.parse(grant.scopes) as string[]).includes(BROWSER_SCOPE)
-      return json({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: PROTOCOLS.includes(msg.params?.protocolVersion) ? msg.params.protocolVersion : PROTOCOLS.at(-1), capabilities: { tools: {} }, serverInfo: { name: 'team-ax', version: ctx.version }, instructions: connectorInstructions(ctx, grant.user_id) + (browser ? ' ' + BROWSER_GUIDE : '') } }, 200, { 'mcp-session-id': sid })
+      // MCP Apps (agent/ui.ts): the answer page of ask / ask_result, only for a connection that may ask
+      const apps = askOff(ctx, grant) === null ? { resources: {}, extensions: { [UI_EXTENSION]: { mimeTypes: [UI_MIME] } } } : {}
+      return json({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: PROTOCOLS.includes(msg.params?.protocolVersion) ? msg.params.protocolVersion : PROTOCOLS.at(-1), capabilities: { tools: {}, ...apps }, serverInfo: { name: 'team-ax', version: ctx.version }, instructions: connectorInstructions(ctx, grant.user_id) + (browser ? ' ' + BROWSER_GUIDE : '') } }, 200, { 'mcp-session-id': sid })
     }
     if (msg.method === 'ping') return reply({})
     if (msg.method === 'tools/list') return reply({ tools: remoteToolsOf(ctx).list(grant) })
+    // the one MCP Apps resource (agent/ui.ts), only to a connection that may ask; anything else is unknown (-32002)
+    // (a connection that may not ask gets "Method not found" for both, as before this feature)
+    if ((msg.method === 'resources/list' || msg.method === 'resources/read') && askOff(ctx, grant) === null) {
+      if (msg.method === 'resources/list') return reply({ resources: [askUiResource] })
+      if (msg.params?.uri === ASK_UI_URI) return reply({ contents: [askUiContent()] })
+      return json({ jsonrpc: '2.0', id: msg.id, error: { code: -32002, message: 'Resource not found', data: { uri: typeof msg.params?.uri === 'string' ? msg.params.uri.slice(0, 200) : null } } })
+    }
     if (msg.method === 'tools/call') {
       if (typeof msg.params?.name !== 'string' || msg.params.name.length > 80) return json({ jsonrpc: '2.0', id: msg.id, error: { code: -32602, message: 'Invalid params' } })
       if (BROWSER_TOOL_NAMES.has(msg.params.name)) {

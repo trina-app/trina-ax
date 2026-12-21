@@ -39,6 +39,10 @@ team app changes them only after its own confirmation, which an outside model ca
 `room_read` and `room_file` (the reader of their own AI chat, `rooms/reader.ts`), and with `mcp:rooms.write` also
 `room_send`, a message as the person through `Rooms.send` (`remote-mcp/rooms.ts`; docs/DECISIONS.md "AI 앱에서 대화
 읽고 쓰기").
+With `mcp:agent` (the box **Ask the team's AI**, offered only while **Admin › AI apps** is on, off by default) also
+`ask` and `ask_result`: the team's AI answers as the person, a turn like a question from Slack, behind a gate (quota,
+blocked words, an optional decision model, escalations an admin decides) (`remote-mcp/agent/`,
+[decision](decisions/20261221-mcp-agent-ask.md)).
 
 - Consent: the person chooses, whatever the app asked (MCP clients ask for the 401 header's `mcp:read` only). Reading
   and `offline_access` (a refresh token, so the connection stays until disconnected) are always granted, asked or not; **파일 쓰기** (`mcp:write`) is a checkbox for everyone, ticked at the

@@ -140,6 +140,7 @@ export const FEATURE_SCOPE: Record<string, Scope> = {
   'connectors.google-own-app': { reach: 'explains' },
   'connectors.slack': { reach: 'acts', tools: ['slack_read_channel', 'slack_read_thread'] },
   'connectors.ai-apps': { reach: 'explains' },
+  'connectors.company-agent': { reach: 'none', why: 'it is the outside AI app that asks the team\'s AI; the team\'s own chat has nothing to do here (an admin switches it on in Admin)' },
   'providers.mine': { reach: 'explains' },
   'providers.team': { reach: 'explains' },
   // Onboarding and home

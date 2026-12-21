@@ -31,6 +31,7 @@ const GROUP_TITLES: Record<keyof typeof API_GROUPS, string> = {
   NOTIFICATIONS: 'Notifications',
   PUSH: 'Push notifications',
   REMOTE_MCP: 'MCP connector (app connections)',
+  COMPANY_AGENT: 'Company agent (AI apps asking the team AI)',
   SYSTEM: 'System',
   OFFICE_UPDATE: 'Office Mac updates',
   PLUGINS: 'Plugins',

@@ -155,6 +155,8 @@ export function registerAccountsCleanup(ctx: AppContext): void {
   registerAccountCleanup(ctx, {
     name: 'accounts',
     rows: [
+      // questions the person's AI apps asked the team's AI (connectors/remote-mcp/agent/)
+      'mcp_agent_asks.user_id',
       'remote_mcp_grants.user_id', 'remote_mcp_requests.user_id', 'remote_mcp_upload_links.user_id', 'remote_mcp_download_links.user_id',
       'sessions.user_id', 'app_signin_codes.user_id', 'login_nets.user_id', 'login_identities.user_id', 'google_signin_flows.user_id', 'card_always_allow.user_id', 'user_web_access.user_id',
       'member_welcome.user_id', 'group_member_since.user_id',

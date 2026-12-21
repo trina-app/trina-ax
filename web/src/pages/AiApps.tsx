@@ -70,7 +70,7 @@ export default function AiApps() {
     finally { writing.current = false; if (generation === life.current) setBusy(null) }
   }
   const label = (scope: string) => scope === 'mcp:write' ? t('connectors.write') : scope === 'offline_access' ? t('connectors.offline') : scope === 'mcp:admin' ? t('connectors.admin')
-    : scope === 'mcp:rooms' ? t('connectors.roomsOptIn') : scope === 'mcp:rooms.write' ? t('connectors.roomsWriteOptIn') : scope === 'mcp:browser' ? t('aiApps.browserScope') : t('connectors.read')
+    : scope === 'mcp:rooms' ? t('connectors.roomsOptIn') : scope === 'mcp:rooms.write' ? t('connectors.roomsWriteOptIn') : scope === 'mcp:browser' ? t('aiApps.browserScope') : scope === 'mcp:agent' ? t('aiApps.agentScope') : t('connectors.read')
   const on = configured && !!resource
   const isAdmin = me.user.role === 'owner' || me.user.role === 'admin'
   const [openApp, setOpenApp] = useState<AiApp | null>(null)
