@@ -10,6 +10,7 @@ let renameFailed = false
 import { browserLabel } from './ids'
 import { installRunListeners, setBusyRuns, setRunClosedHandler, sweepRuns, sweepStray, tasksActive } from './runs'
 import { installTabListeners, setUserStopHandler } from './tabs'
+import { installFocusGuard } from './focus-guard'
 import { answerAsk } from './history'
 import { PANEL_COMMAND, panelMessage } from './panel-worker'
 import { installPanelPorts } from './panel-targets'
@@ -54,6 +55,7 @@ installTabListeners()
 // a link made from the icon: the desktop app learns which profile holds it
 installPairingListeners(async () => { await linked(); void tellApp() })
 installRunListeners()
+installFocusGuard()
 installPanelPorts()
 // the shortcut opens the side panel of the window it was pressed in (a user gesture, as Chrome requires)
 chrome.commands.onCommand.addListener((command, tab) => {
