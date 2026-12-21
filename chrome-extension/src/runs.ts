@@ -13,7 +13,7 @@ import { PRODUCT } from '../../shared/src/product'
 import { LOCAL_RUN_PREFIX, LOCAL_RUNS_MAX } from '../../shared/src/chrome-local'
 import { ToolError } from '../../desktop/src/common/input'
 import { aiTabId, parseAiTabId } from './ids'
-import { detach, LET_GO_MS, sweepDebugger, tabState } from './tabs'
+import { addNotice, detach, LET_GO_MS, sweepDebugger, tabState } from './tabs'
 import { markTab } from './title-mark'
 import { aiOpened } from './focus-guard'
 
@@ -112,6 +112,9 @@ export async function allRuns(): Promise<Run[]> {
   await load()
   return [...runs.values()]
 }
+
+/** what the AI hears when its click made the page open a popup window (often a sign-in or a permission step) */
+export const POPUP_LEFT = 'The page opened a pop-up window (often a sign-in or a permission step). The AI cannot see or use pop-up windows; it is open in the user\'s Chrome for them. Ask the user to finish it there and tell you when it is done; do not click the button again.'
 
 /** windows a run is making now (between its slot and windows.create): they count, so two waiting runs never open a
  * fifth */
@@ -440,10 +443,20 @@ export function installRunListeners() {
   // popup window cannot hold a tab group and stays the person's. Other new tabs never join a run.
   chrome.tabs.onCreated.addListener((tab) => {
     if (tab.openerTabId === undefined || tab.id === undefined) return
-    // opened by a background run's tab (the AI's click on a link to a new tab, window.open, a popup): Chrome raised the
-    // window it opened in over the person's; the focus goes back (focus-guard.ts). A panel run works in the person's own
-    // window, where they are watching: Chrome's way there.
-    void runOfTab(tab.openerTabId).then((r) => { if (r && !r.personal) aiOpened(tab.windowId) }, () => {})
+    // opened by a background run's tab while a call of the run works (the AI's click on a link to a new tab, window.open,
+    // a popup): Chrome raised the window it opened in over the person's; the focus goes back (focus-guard.ts). Between
+    // calls it is the person's own click there. A panel run works in the person's own window, where they are watching:
+    // Chrome's way there.
+    void (async () => {
+      const r = await runOfTab(tab.openerTabId!)
+      if (!r || r.personal || !busyRuns().has(r.id)) return
+      const opener = await chrome.tabs.get(tab.openerTabId!).catch(() => null)
+      const popup = !!opener && tab.windowId !== opener.windowId
+      aiOpened(tab.windowId, { opener: opener?.windowId, popup })
+      // the AI cannot use a popup window (it holds no tab group): the person finishes it (a sign-in), the AI tells them
+      const st = tabState(tab.openerTabId!)
+      if (popup && st && !st.scripted) addNotice(st, POPUP_LEFT)
+    })().catch(() => {})
     void (async () => {
       if (tabState(tab.openerTabId!)?.scripted) return // closed instead (tabs.ts)
       const opener = await chrome.tabs.get(tab.openerTabId!).catch(() => null)

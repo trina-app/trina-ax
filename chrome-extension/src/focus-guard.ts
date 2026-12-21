@@ -22,17 +22,26 @@ const NONE = -1
 let focus = { id: NONE, at: 0 }
 /** the last window that had the focus before the current one, and when it lost it */
 let before = { id: NONE, leftAt: 0 }
-/** windows the AI's work made or opened something in: until when their taking the focus goes back */
-const opened = new Map<number, number>()
+/** windows the AI's work made or opened something in: until when their taking the focus goes back, the window of the
+ * tab that opened it, and whether it is a page's popup window */
+const opened = new Map<number, { until: number; opener?: number; popup?: boolean }>()
 
-const isOpened = (id: number, now: number) => (opened.get(id) ?? 0) >= now
+const isOpened = (id: number, now: number) => (opened.get(id)?.until ?? 0) >= now
 
 function giveBack(now: number): void {
   const to = before.id
+  const took = opened.get(focus.id)
   if (to === NONE || to === focus.id || isOpened(to, now)) return
+  // the person was in the window that opened it (the run's window, finishing a sign-in there): nothing was taken
+  if (took?.opener === to) return
   // Chrome was the app in front: the AI's window took the focus straight from the person's window
   if (focus.at - before.leftAt > HANDOVER_MS) return
-  void chrome.windows.update(to, { focused: true }).catch(() => {})
+  const popup = took?.popup ? focus.id : NONE
+  void chrome.windows.update(to, { focused: true }).then(async () => {
+    // a page's popup (a sign-in, a permission step) waits for the person behind their window: its taskbar button or
+    // Dock icon calls them without taking the focus (the AI's call says so too: runs.ts POPUP_LEFT)
+    if (popup !== NONE) await chrome.windows.update(popup, { drawAttention: true })
+  }).catch(() => {})
 }
 
 /** chrome.windows.onFocusChanged */
@@ -44,11 +53,12 @@ export function focusChanged(id: number, now = Date.now()): void {
 }
 
 /** The AI's work just made window `id` or opened a tab or window there (Chrome may raise it): its focus goes back, also
- * when Chrome raised it before this was known. */
-export function aiOpened(id: number | undefined, now = Date.now()): void {
+ * when Chrome raised it before this was known. `from`: the window of the tab that opened it; `popup`: a page's popup
+ * window. */
+export function aiOpened(id: number | undefined, from: { opener?: number; popup?: boolean } = {}, now = Date.now()): void {
   if (id === undefined || id < 0) return
-  opened.set(id, now + FOCUS_GRACE_MS)
-  for (const [w, until] of opened) if (until < now) opened.delete(w)
+  opened.set(id, { until: now + FOCUS_GRACE_MS, ...from })
+  for (const [w, o] of opened) if (o.until < now) opened.delete(w)
   if (focus.id === id && now - focus.at <= LATE_MS) giveBack(now)
 }
 

@@ -70,6 +70,11 @@ Measured on this Mac (Playwright Chromium 156, headed, throwaway profile, test p
   (`tabs.onCreated` with an opener in a background run) that takes the focus within 1.5 s (or took it up to 0.5 s before
   the opening was known) gives it back to the window the person was in. With the fix the person's window had the focus
   back after 14-26 ms in all three cases (`tests/e2e/chrome-focus-real.test.ts`).
+- Review fixes: an opening counts only while a call of that run works (between calls a popup from the run's window is
+  the person's own click), and nothing goes back when the person was in the window that opened it (finishing a sign-in
+  in the run's window). A popup sent behind the person's window flashes (`drawAttention`) and the AI's call hears
+  `POPUP_LEFT` ("The page opened a pop-up window … ask the user to finish it there"), so it tells them instead of
+  stalling.
 - Not fixable from an extension: when the person is in another app, Chrome comes to the front for such a page-opened
   tab or popup; no Chrome API hands the focus back to another app, so the guard leaves that alone.
 - Kept: the ask tab (once a minute; the time now survives a worker restart in `chrome.storage.session`), the ask and

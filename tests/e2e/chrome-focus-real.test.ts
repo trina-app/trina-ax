@@ -137,6 +137,9 @@ test.skipIf(!ready)('the AI\'s window, a link to a new tab, a popup and window.o
     expect(r.lastFocused).toBe('person')
     expect(r.focused).toBe(true)
     expect(r.after).toBe('Google Chrome for Testing')
+    // a popup waits for the person (a sign-in): the AI hears so and tells them (runs.ts POPUP_LEFT)
+    if (what === 'popup window') expect(r.said).toContain('The page opened a pop-up window')
+    else expect(r.said).not.toContain('pop-up window')
   }
   // the run's window opened without taking the focus at all
   expect(open.events.filter((e) => e !== 'person')).toEqual([])

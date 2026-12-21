@@ -11,6 +11,10 @@ const onFocusChanged = ev<(id: number) => void>()
 const onCreated = ev<(t: { id?: number; windowId: number; openerTabId?: number; groupId: number }) => void>()
 /** windows the extension focused (chrome.windows.update focused: true) */
 const focused: number[] = []
+/** windows that were made to flash (drawAttention) */
+const attention: number[] = []
+/** runs with a call working now (runs.setBusyRuns) */
+const busy = new Set<string>()
 let nextWin = 500, nextTab = 5000, nextGroup = 50
 const tabs = new Map<number, { id: number; windowId: number; groupId: number }>()
 const wins = new Set<number>()
@@ -28,7 +32,7 @@ const fake = {
     create: async () => { const id = nextWin++, t = nextTab++; wins.add(id); tabs.set(t, { id: t, windowId: id, groupId: -1 }); return { id, tabs: [{ id: t }] } },
     get: async (id: number) => { if (!wins.has(id)) throw new Error('no window'); return { id } },
     getLastFocused: async () => ({ id: 1, focused: true }),
-    update: async (id: number, o: { focused?: boolean }) => { if (o.focused) focused.push(id); return { id } },
+    update: async (id: number, o: { focused?: boolean; drawAttention?: boolean }) => { if (o.focused) focused.push(id); if (o.drawAttention) attention.push(id); return { id } },
     remove: async (id: number) => { wins.delete(id) },
     onRemoved: noop, onFocusChanged,
   },
@@ -40,7 +44,8 @@ const fake = {
     onCreated, onRemoved: noop, onUpdated: noop,
   },
   tabGroups: { update: async () => {}, onRemoved: noop },
-  debugger: { getTargets: async () => [], detach: async () => {}, onEvent: noop, onDetach: noop },
+  debugger: { getTargets: async () => [], attach: async () => {}, detach: async () => {}, onEvent: noop, onDetach: noop,
+    sendCommand: async (_t: unknown, m: string) => (m === 'Page.getFrameTree' ? { frameTree: { frame: { id: 'f', url: 'about:blank' } } } : {}) },
   action: { setBadgeText: async () => {}, setBadgeBackgroundColor: async () => {}, setTitle: async () => {} },
   runtime: { getManifest: () => ({ version: '0.0.0' }) },
 }
@@ -53,15 +58,16 @@ beforeAll(async () => {
   runs = await import('../../chrome-extension/src/runs')
   guard.installFocusGuard()
   runs.installRunListeners()
+  runs.setBusyRuns(() => busy)
 })
 afterAll(() => { (globalThis as unknown as { chrome: unknown }).chrome = realChrome })
-beforeEach(() => { guard.resetFocusGuard(); focused.length = 0 })
+beforeEach(() => { guard.resetFocusGuard(); focused.length = 0; attention.length = 0; busy.clear() })
 const tick = (ms = 10) => new Promise((r) => setTimeout(r, ms))
 
 describe('focus guard', () => {
   test('a window the AI opened something in takes the focus from the person\'s window: theirs gets it back', () => {
     guard.focusChanged(1, 1000)
-    guard.aiOpened(9, 2000)
+    guard.aiOpened(9, {}, 2000)
     guard.focusChanged(9, 2010)
     expect(focused).toEqual([1])
   })
@@ -70,13 +76,13 @@ describe('focus guard', () => {
     guard.focusChanged(1, 1000)
     guard.focusChanged(9, 2000)
     expect(focused).toEqual([])
-    guard.aiOpened(9, 2020)
+    guard.aiOpened(9, {}, 2020)
     expect(focused).toEqual([1])
   })
 
   test('Linux window managers report "no window" between two windows: the person was still in Chrome', () => {
     guard.focusChanged(1, 1000)
-    guard.aiOpened(9, 2000)
+    guard.aiOpened(9, {}, 2000)
     guard.focusChanged(-1, 2005)
     guard.focusChanged(9, 2010)
     expect(focused).toEqual([1])
@@ -85,10 +91,10 @@ describe('focus guard', () => {
   test('the person clicked into the AI\'s window themselves (no opening, or one long after): left alone', () => {
     guard.focusChanged(1, 1000)
     guard.focusChanged(9, 2000)
-    guard.aiOpened(9, 2000 + guard.LATE_MS + 1)
+    guard.aiOpened(9, {}, 2000 + guard.LATE_MS + 1)
     expect(focused).toEqual([])
     // an opening long before: its grace is over
-    guard.aiOpened(8, 3000)
+    guard.aiOpened(8, {}, 3000)
     guard.focusChanged(8, 3000 + guard.FOCUS_GRACE_MS + 1)
     expect(focused).toEqual([])
   })
@@ -96,15 +102,38 @@ describe('focus guard', () => {
   test('the person was in another app (Chrome had no focus for a while): no Chrome window is pushed to the front', () => {
     guard.focusChanged(1, 1000)
     guard.focusChanged(-1, 2000)
-    guard.aiOpened(9, 9000)
+    guard.aiOpened(9, {}, 9000)
     guard.focusChanged(9, 9010)
     expect(focused).toEqual([])
   })
 
+  test('the person was in the window that opened it (finishing a sign-in in the run\'s window): nothing was taken', () => {
+    guard.focusChanged(7, 1000)
+    guard.focusChanged(9, 2000)
+    guard.aiOpened(9, { opener: 7, popup: true }, 2010)
+    expect(focused).toEqual([])
+  })
+
+  test('a popup sent behind the person\'s window flashes (drawAttention) without taking the focus', async () => {
+    guard.focusChanged(1, 1000)
+    guard.focusChanged(9, 2000)
+    guard.aiOpened(9, { opener: 7, popup: true }, 2010)
+    await tick()
+    expect(focused).toEqual([1])
+    expect(attention).toEqual([9])
+    // a tab in the run's own window: no flashing
+    guard.focusChanged(1, 3000)
+    guard.focusChanged(7, 3500)
+    guard.aiOpened(7, { opener: 7 }, 3510)
+    await tick()
+    expect(focused).toEqual([1, 1])
+    expect(attention).toEqual([9])
+  })
+
   test('never back to another AI window, never to the window that has the focus', () => {
-    guard.aiOpened(8, 1000)
+    guard.aiOpened(8, {}, 1000)
     guard.focusChanged(8, 1000)
-    guard.aiOpened(9, 1100)
+    guard.aiOpened(9, {}, 1100)
     guard.focusChanged(9, 1110)
     expect(focused).toEqual([])
   })
@@ -114,6 +143,7 @@ describe('wired into the runs', () => {
   test('a background run\'s tab opens a tab or a popup (the AI\'s click): the person\'s window gets the focus back', async () => {
     guard.focusChanged(1, Date.now())
     const r = await runs.runFor('mcp:focus-1', 'Task')
+    busy.add(r.id)
     const first = await runs.createRunTab(r, 'turn-1', false)
     const task = r.windowId!
     // the run's own window: opened without focus, and should Chrome raise it anyway, back
@@ -128,6 +158,52 @@ describe('wired into the runs', () => {
     for (const f of onCreated.l) f({ id: nextTab++, windowId: popup, openerTabId: first, groupId: -1 })
     await tick()
     expect(focused).toEqual([1])
+    expect(attention).toEqual([popup])
+  })
+
+  test('the AI\'s call hears that a popup opened for the person (a sign-in): it tells them instead of waiting', async () => {
+    const tabsMod = await import('../../chrome-extension/src/tabs')
+    guard.focusChanged(1, Date.now())
+    const r = await runs.runFor('mcp:focus-4', 'Task')
+    busy.add(r.id)
+    const first = await runs.createRunTab(r, 'turn-1', false)
+    await tabsMod.attach(first, { allSites: true } as never)
+    const popup = nextWin++
+    guard.focusChanged(popup, Date.now())
+    for (const f of onCreated.l) f({ id: nextTab++, windowId: popup, openerTabId: first, groupId: -1 })
+    await tick()
+    expect(tabsMod.takeNotices([first])).toEqual([runs.POPUP_LEFT])
+  })
+
+  test('between calls a popup from the run\'s window is the person\'s own click there: Chrome\'s focus stays', async () => {
+    const r = await runs.runFor('mcp:focus-3', 'Task')
+    const first = await runs.createRunTab(r, 'turn-1', false)
+    const task = r.windowId!
+    // well after the window was made (its own grace is over)
+    guard.resetFocusGuard()
+    // the person clicked into the run's window (to finish a sign-in) and opens a popup from its page
+    guard.focusChanged(1, Date.now() - 3000)
+    guard.focusChanged(task, Date.now() - 2000)
+    const popup = nextWin++
+    guard.focusChanged(popup, Date.now())
+    for (const f of onCreated.l) f({ id: nextTab++, windowId: popup, openerTabId: first, groupId: -1 })
+    await tick()
+    expect(focused).toEqual([])
+    // no call works: whatever opened it was not the AI's click, even with the person in another window
+    guard.focusChanged(1, Date.now())
+    const popup3 = nextWin++
+    guard.focusChanged(popup3, Date.now())
+    for (const f of onCreated.l) f({ id: nextTab++, windowId: popup3, openerTabId: first, groupId: -1 })
+    await tick()
+    expect(focused).toEqual([])
+    // during a call with the person in the window that opened it: nothing was taken either
+    busy.add(r.id)
+    guard.focusChanged(task, Date.now())
+    const popup2 = nextWin++
+    guard.focusChanged(popup2, Date.now())
+    for (const f of onCreated.l) f({ id: nextTab++, windowId: popup2, openerTabId: first, groupId: -1 })
+    await tick()
+    expect(focused).toEqual([])
   })
 
   test('a panel run works in the person\'s own window: a popup its page opens keeps Chrome\'s focus', async () => {
