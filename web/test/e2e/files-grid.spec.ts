@@ -195,9 +195,11 @@ for (const [label, viewport] of [['1440', { width: 1440, height: 900 }], ['390',
     // a name of several words breaks at its spaces, never under the ⋯ (phone review 12-11: "SyncQA Sol|o", the end of
     // "Solo" under the 44 px ⋯ of a touch screen), and a long single word that fits the line keeps it whole
     // ("Presentatio|ns": overflow-wrap anywhere broke it with room for it; it breaks only when wider than the line):
-    // each word on one line, inside the name's box and clear of the ⋯
+    // each word on one line, inside the name's box and, on a touch screen, clear of the ⋯. Where a pointer hovers the
+    // ⋯ is hidden until hovered and then shows over the name's end on purpose (FileGrid.tsx cardFocusClass), so at
+    // 1440 the name only keeps inside its own box (CI's Linux fonts set "Edit" under the hidden ⋯, the Mac's did not)
     const wordsOf = async (name: string) => {
-      const menuLeft = (await card(page, name).getByTestId('file-menu').boundingBox())!.x
+      const menuLeft = label === '390' ? (await card(page, name).getByTestId('file-menu').boundingBox())!.x : Number.POSITIVE_INFINITY
       return card(page, name).getByTestId('file-card-name').evaluate((el, menu) => {
         const text = el.firstChild as Text
         const box = el.getBoundingClientRect()

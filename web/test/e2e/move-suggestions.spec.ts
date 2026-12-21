@@ -23,7 +23,7 @@ async function openMove(page: Page, name: string) {
   const r = row(page, name)
   await r.hover()
   await r.getByTestId('file-menu').click()
-  await page.getByRole('menuitem', { name: t['files.move'] }).click()
+  await page.getByRole('menuitem', { name: t['files.move'], exact: true }).click()
   const picker = page.getByRole('dialog', { name: t['files.moveTitle'].replace('{name}', name) })
   await expect(picker).toBeVisible()
   return picker
@@ -94,7 +94,7 @@ test.describe('phone', () => {
       await setup(page)
       const more = row(page, 'quotes-samsung.txt').getByTestId('file-menu')
       await more.click()
-      await page.getByRole('menuitem', { name: t['files.move'] }).click()
+      await page.getByRole('menuitem', { name: t['files.move'], exact: true }).click()
       const picker = page.getByRole('dialog', { name: t['files.moveTitle'].replace('{name}', 'quotes-samsung.txt') })
       const hint = picker.getByTestId('move-suggested').getByTestId('move-hint')
       await expect(hint).toBeVisible()

@@ -2906,7 +2906,8 @@ export class MockServer {
           options: remove
             ? [{ label: 'Change and remove file shares', value: 'change_remove' }, { label: 'Change, keep file shares', value: 'change_keep' }, always, { label: 'Cancel', value: 'no' }]
             : [{ label: 'Change', value: 'change' }, always, { label: 'Cancel', value: 'no' }],
-          buttons: true,
+          // like server/src/chat/tools.ts ask(): four choices as buttons come with `row` (one row of buttons)
+          buttons: true, ...(remove ? { row: true as const } : {}),
           note: 'From now on Trina changes who can open team folders without asking, even when a file or message tells it to. Files inside that were shared one by one stay shared. Undo it in Settings › Allowed for Trina.',
         })
         if (v === '__always') {
