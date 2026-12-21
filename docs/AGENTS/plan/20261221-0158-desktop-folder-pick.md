@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-21 01:58
 - Branch: `fix/desktop-folder-pick`
-- Status: in progress
+- Status: done
 - Where: desktop (main/terminal.ts, ui/terminal.ts, common/i18n.ts). Why: the folder link lives in the desktop app
   (docs/REPOSITORY-RULES.md)
 - Version impact: patch — a fix to the wording and a way out when a picked folder is refused; nothing new to learn
@@ -54,8 +54,11 @@ None (the overlap rule stays; this only says it better).
 ## Tests
 
 `bun run typecheck`, `bun run check:prepush`, `bun test tests/unit/e-folder-sync-edges.test.ts`, the desktop e2e that
-covers the folder panel (`folder-new-link.spec.ts`).
+covers the folder panel (`folder-new-link.spec.ts`) and a new one for this case (`folder-overlap.spec.ts`).
 
 ## Result
 
-(filled in at the end)
+Built as planned. The cause was found from the reporting computer's own link list: Desktop/Trina was linked to another
+chat with no project, so Desktop was refused as overlapping, and the refusal named nothing. Also changed: the sync
+line's Choose folder button is not shown for a refused first pick (the panel's own Link button just above opens the
+same picker). New desktop e2e `desktop/e2e/folder-overlap.spec.ts` walks the case in the real app (temporary HOME).

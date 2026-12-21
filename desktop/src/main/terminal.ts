@@ -646,7 +646,7 @@ export class TerminalHost {
     const key = projectKey(this.team, p.id)
     if (path) {
       const overlap = this.overlapOf(this.team, p.id, path)
-      if (overlap) { this.pickRefused = key; this.tell(); return { overlap } }
+      if (overlap) { this.pickRefused = { key, folder: overlap }; this.tell(); return { overlap } }
     }
     this.pickRefused = null
     if (path) this.saved.projects[projectKey(this.team, p.id)] = path
@@ -701,8 +701,9 @@ export class TerminalHost {
   private notes = new Map<string, string>()
 
 
-  /** the project whose last folder pick was refused as overlapping (the folder panel's sync line says so until the next pick) */
-  private pickRefused: string | null = null
+  /** the project whose last folder pick was refused as overlapping, and the linked folder in the way (the folder
+   * panel's sync line names it until the next pick) */
+  private pickRefused: { key: string; folder: string } | null = null
 
   /** Another project's linked folder on this computer (any team) that is `folder`, is inside it or holds it, by real
    * paths; null: none. */
@@ -713,6 +714,17 @@ export class TerminalHost {
       if (k !== mine && typeof f === 'string' && foldersMeet(realFolder(f), real)) return f
     }
     return null
+  }
+
+  /** The sync line's words for a folder in the way (plan 20261221-0158-desktop-folder-pick.md: a picked Desktop that
+   * holds another chat's Desktop/Trina read as "nothing happened" with a sentence naming neither): where it is, said as
+   * the panel says folders ("~/Desktop/Trina"), and the chat to open when it is a chat of this team with no project
+   * (saved as `<team>/chat-<chat id>`) */
+  private overlapWords(folder: string, mine: string): { overlap: string; overlapChat?: string } {
+    const real = realFolder(folder)
+    const k = Object.entries(this.saved.projects).find(([key, f]) => key !== mine && typeof f === 'string' && realFolder(f) === real)?.[0]
+    const chat = k?.startsWith(`${this.team}/chat-`) ? k.slice(`${this.team}/chat-`.length) : ''
+    return { overlap: shortFolder(folder, homedir()), ...(/^[A-Za-z0-9_-]{1,100}$/.test(chat) ? { overlapChat: chat } : {}) }
   }
 
   // ------------------------------------------------------------ the folder sync (docs/decisions/20261202-folder-sync.md)
@@ -1011,14 +1023,15 @@ export class TerminalHost {
     if (!p) return undefined
     const base0 = { folder: '', at: null, unsent: 0, held: 0, media: 0, problems: [], badNames: [], caseClash: [], readOnly: false, leftOut: [], trashed: 0, combine: 0, notDeleted: 0, localOnly: 0, onlineOnly: [], limitedHere: [] }
     // the folder just chosen overlaps another project's: nothing was linked
-    if (this.pickRefused === projectKey(this.team, p.id)) return { ...base0, state: 'off', off: 'overlap' }
+    if (this.pickRefused?.key === projectKey(this.team, p.id)) return { ...base0, state: 'off', off: 'overlap', ...this.overlapWords(this.pickRefused.folder, this.pickRefused.key) }
     // the folder chosen for this project is gone (moved, deleted, a drive unplugged): said, with Choose folder
     if (!f.chosen || !f.path) return f.missing ? { ...base0, state: 'off', off: 'missing' } : undefined
     const real = realFolder(f.path)
     const base = base0
     // a cloud app's folder (iCloud Drive, ~/Library/CloudStorage: Dropbox, OneDrive, Google Drive on a Mac) has its own words
     if (syncRefusedFolder(real, { home: homedir(), userData: this.o.userData })) return { ...base, state: 'off', off: cloudFolder(real, homedir()) ? 'cloud' : 'refused' }
-    if (this.overlapOf(this.team, p.id, real)) return { ...base, state: 'off', off: 'overlap' }
+    const inTheWay = this.overlapOf(this.team, p.id, real)
+    if (inTheWay) return { ...base, state: 'off', off: 'overlap', ...this.overlapWords(inTheWay, projectKey(this.team, p.id)) }
     const s = [...this.syncs.values()].find((x) => x.root === real)
     if (!s) return undefined
     const r = this.syncReports.get(real)

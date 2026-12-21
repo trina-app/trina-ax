@@ -222,6 +222,41 @@ describe('what can be linked', () => {
     expect(t.state().panel?.sync).toMatchObject({ state: 'off', off: 'overlap' })
   })
 
+  test('picking a folder that holds another chat\'s folder (Desktop around Desktop/Trina) says which folder and offers that chat', () => {
+    // the owner, 0.53.1: a new chat, the system picker, Desktop — and "nothing happened", because Desktop/Trina was
+    // another chat's folder and the refusal named neither the folder nor a way on
+    const ud = path.join(base, `host${++n}`)
+    fs.mkdirSync(ud, { recursive: true })
+    const t = new TerminalHost({ userData: ud, helper: null, program: 'test', version: '0', send: () => {} })
+    const desktop = fresh('Desktop')
+    const trina = path.join(desktop, 'Trina')
+    fs.mkdirSync(trina)
+    // a chat with no project linked Desktop/Trina before (its own folder sync: 20261205-folder-sync-solo.md)
+    t.setContext('team', 'c-old', { id: 'chat-c-old', name: 'Old chat', chat: true })
+    expect(t.setProjectFolder(trina)).toBeNull()
+    // a new chat with no folder picks Desktop: refused, nothing linked, and the panel names the folder and that chat
+    t.setContext('team', 'c-new', { id: 'chat-c-new', name: '', chat: true })
+    t.openPanel('chat')
+    expect(t.setProjectFolder(desktop)).toEqual({ overlap: trina })
+    expect(t.folder().chosen).toBe(false)
+    expect(t.state().panel?.sync).toMatchObject({ state: 'off', off: 'overlap', overlap: trina, overlapChat: 'c-old' })
+    // a project's folder in the way: named, no chat to open (a project is not one chat)
+    t.setContext('team', 'c-p', { id: 'p9', name: 'Nine' })
+    const site = fresh('Site')
+    expect(t.setProjectFolder(site)).toBeNull()
+    t.setContext('team', 'c-new', { id: 'chat-c-new', name: '', chat: true })
+    expect(t.setProjectFolder(path.dirname(site))).toEqual({ overlap: site })
+    const v = t.state().panel?.sync
+    expect(v).toMatchObject({ off: 'overlap', overlap: site })
+    expect(v?.overlapChat).toBeUndefined()
+    // another folder links: the line goes
+    const other = fresh('Other')
+    expect(t.setProjectFolder(other)).toBeNull()
+    expect(t.state().panel?.sync?.off).not.toBe('overlap')
+    // the sentence names the folder in every language
+    for (const [lang, words] of Object.entries(STRINGS)) expect(`${lang}: ${(words as Record<string, string>)['sync.offOverlap']}`).toContain('{folder}')
+  })
+
   test('a cloud app\'s folder has its own words', () => {
     const home = '/Users/x'
     expect(cloudFolder('/Users/x/Library/Mobile Documents/com~apple~CloudDocs/Site', home)).toBe(true)

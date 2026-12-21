@@ -14,6 +14,10 @@ export interface TermSyncView {
   off?: 'busy' | 'bad_path' | 'read_only' | 'old_server' | 'git_missing' | 'github_mode' | 'repo_gone' | 'left_out' | 'no_project' | 'guest' | 'no_access' | 'bad_subfolder' | 'repo_full' | 'storage_full' | 'too_many_roots' | 'nested_root' | 'too_many_files' | 'not_now' | 'not_linked' | 'refused' | 'missing' | 'cloud_check' | 'too_large' | 'other' | 'cloud' | 'overlap'
   /** the team server's own plain sentence for an off state (a person removed: "You're no longer a member of …") */
   message?: string
+  /** off 'overlap': the other chat's or project's linked folder that is in the way ("~/Desktop/Trina"), and that chat's
+   * id when it is a chat with no project (the panel's "Open the chat") */
+  overlap?: string
+  overlapChat?: string
   /** the team folder ("Projects/Promo") */
   folder: string
   /** when it last synced (epoch ms) */
