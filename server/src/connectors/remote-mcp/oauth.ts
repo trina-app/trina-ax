@@ -190,12 +190,14 @@ export class RemoteOAuth {
   resource() { return this.enabled() + MCP_PATH }
   metadata() {
     const issuer = this.enabled()
-    return { issuer, authorization_endpoint: issuer + '/oauth/authorize', token_endpoint: issuer + '/oauth/token', registration_endpoint: issuer + '/oauth/register', revocation_endpoint: issuer + '/oauth/revoke', response_types_supported: ['code'], grant_types_supported: ['authorization_code', 'refresh_token'], token_endpoint_auth_methods_supported: ['none'], code_challenge_methods_supported: ['S256'], scopes_supported: [...SCOPES],
+    return { issuer, authorization_endpoint: issuer + '/oauth/authorize', token_endpoint: issuer + '/oauth/token', registration_endpoint: issuer + '/oauth/register', revocation_endpoint: issuer + '/oauth/revoke', response_types_supported: ['code'], grant_types_supported: ['authorization_code', 'refresh_token'], token_endpoint_auth_methods_supported: ['none'], code_challenge_methods_supported: ['S256'], scopes_supported: this.supported(),
       // decide() puts iss in every authorization response (allowed or denied); saying so lets Codex use its plain
       // loopback /callback and ChatGPT its stable callback (RFC 9207; MCP 2026-07-28 requires it when iss is sent)
       authorization_response_iss_parameter_supported: true }
   }
-  protectedMetadata() { return { resource: this.resource(), authorization_servers: [this.enabled()], scopes_supported: [...SCOPES], bearer_methods_supported: ['header'], resource_name: `${PRODUCT.displayName} files` } }
+  /** the scopes this server offers now: mcp:agent only while the team's switch is on (agent/settings.ts) */
+  private supported(): string[] { return SCOPES.filter(s => s !== AGENT_SCOPE || agentEnabled(this.db)) }
+  protectedMetadata() { return { resource: this.resource(), authorization_servers: [this.enabled()], scopes_supported: this.supported(), bearer_methods_supported: ['header'], resource_name: `${PRODUCT.displayName} files` } }
   /** Durable hashed identities. `window`: a whole number of minutes; the row keeps the minute its window ends, so
    * housekeep() can drop finished windows of any length. */
   rate(area: string, identity: string, limit: number, window = 60_000) {
