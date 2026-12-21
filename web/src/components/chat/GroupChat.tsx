@@ -11,7 +11,7 @@
 //   - `ChatNotifyMenu`: my notice level for the chat (all, mentions, off), opened from the chat's title menu.
 import clsx from 'clsx'
 import { AlertTriangle, BellOff, Loader2 } from 'lucide-react'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { Chat, ChatNotifyLevel, NotificationPreferences, ReplyQuote } from '@mycel/shared/api'
 import { useLocale, useT } from '../../i18n'
 
@@ -29,6 +29,8 @@ import { toast } from '../../store/ui'
 import { AiMark } from '../rooms/AiFace'
 import { MenuButton } from '../rooms/MenuButton'
 import { MentionedText } from '../rooms/MessageText'
+import { MENTION_ALL_WORDS } from '../rooms/useMentionMenu'
+import { allMentionNames } from '../../lib/rooms'
 import { Button, inputCls } from '../ui'
 import { Tooltip } from '../Tooltip'
 import { enterSends } from '../composer/keys'
@@ -157,6 +159,8 @@ export function PeopleMessageView({ p, chatId, mentioned, people = [], meId, onR
   const press = useMessagePress(!p.local && !editing && !p.deleted, ROOM_PRESS_SKIP)
   const store = usePeopleMessages.getState()
   const mine = !!p.author && p.author.id === meId
+  // its "@전체" (mentionsAll: docs/decisions/20261221-comment-mention-everyone.md) stands out as a room's does
+  const withAll = useMemo(() => [...mentioned, ...allMentionNames(p, MENTION_ALL_WORDS)], [mentioned, p])
   // the directory: the names its mentions show (Chat.tsx mentionedOf) and the run's face and name
   usePeopleList()
   const startEdit = () => { setDraft(p.content); setEditing(true) }
@@ -208,7 +212,7 @@ export function PeopleMessageView({ p, chatId, mentioned, people = [], meId, onR
           {p.replyTo && <QuoteBlock q={p.replyTo} onJump={onJump} className="my-1" />}
           {(p.content || (!files.length && p.editedAt)) && (
             <p className={clsx('text-reading leading-reading break-words whitespace-pre-wrap [overflow-wrap:anywhere]', WORDS)} data-testid="people-text">
-              {p.content && <MentionedText text={p.content} mentioned={mentioned} meId={meId} />}
+              {p.content && <MentionedText text={p.content} mentioned={withAll} meId={meId} allStrong={!mine} />}
               {edited}
             </p>
           )}

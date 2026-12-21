@@ -125,6 +125,9 @@ export const SendPeopleMessageBody = z.object({
   clientId: z.string().min(8).max(64),
   /** the people picked with "@" (ids). The server keeps only those who see the chat now, never the sender */
   mentions: z.array(UserId).max(ROOM_MENTIONS_MAX).optional(),
+  /** "@전체" (@everyone; docs/decisions/20261221-comment-mention-everyone.md): tell everyone who sees the chat, each as a
+   * mention. The text must show it (roomMentionAllIn, else 400); a chat the whole team sees: owners and admins only (403) */
+  mentionsAll: z.boolean().optional(),
   replyTo: ReplyTo.optional(),
   /** its photos and files: uploads of mine in this chat (POST /api/attachments, the same as a message to Trina here), or
    * team files I attached. Kept where the chat's messages to Trina keep theirs */
@@ -145,7 +148,12 @@ export type PeopleMessagesPage = z.infer<typeof PeopleMessagesPage>
  * else the chat's kind) */
 export const SetChatNotifyLevelBody = z.object({ level: ChatNotifyLevel.nullable() }).strict()
 /** GET /api/chats/:id/mention-people: who "@" may mention here (the people who see the chat now, never me) */
-export const ChatMentionPeople = z.object({ people: z.array(UserRef) })
+export const ChatMentionPeople = z.object({
+  people: z.array(UserRef),
+  /** I may use "@전체" here (a send's mentionsAll); absent: not (no other people, or a chat the whole team sees and I am
+   * not an owner or admin) */
+  everyone: z.literal(true).optional(),
+})
 export type ChatMentionPeople = z.infer<typeof ChatMentionPeople>
 /** GET /api/chats/:id/viewers: who else has this shared chat open now (the work card; server chat/people-messages.ts
  * chatWatchers). Polled while the card is shown. */

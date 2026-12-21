@@ -78,7 +78,7 @@ import type { Unsent } from '../composer/ComposerNotices'
 import { AutoModePill, autoModeSaved } from './AutoModePill'
 import { useDemoOut } from '../../store/demo'
 import { desktop } from '../../lib/desktop'
-import { useChatMentionMenu } from './ChatMentionMenu'
+import { everyoneCount, useChatMentionMenu } from './ChatMentionMenu'
 
 /** effort: the depth (빠르게 · 보통 · 꼼꼼하게); undefined / null = not chosen (the person's or the team's default) */
 export interface EngineChoice { engine: EngineId | undefined; model: string | null | undefined; effort?: Effort | null }
@@ -90,7 +90,10 @@ export interface ComposerHandle { prepareDraft: (request: string, base?: string)
  * now; a mention makes their notice), and, for a comment box (`comment`: under an answer, on the chat, a guest whose AI
  * is off), that it goes to the people at once with its own placeholder. Without `comment` the box asks Trina, as in any
  * chat. `above`: a line above the text (the chatter hint) */
-export interface ComposerGroup { people: readonly UserRef[]; meId: string; comment?: boolean; placeholder?: string; above?: (text: string, clear: () => void) => ReactNode }
+export interface ComposerGroup { people: readonly UserRef[]; meId: string; comment?: boolean; placeholder?: string; above?: (text: string, clear: () => void) => ReactNode
+  /** a comment box may offer "@전체" (docs/decisions/20261221-comment-mention-everyone.md): the server said I may use it
+   * here (GET …/mention-people `everyone`); shown with 2+ other people */
+  everyone?: boolean }
 
 
 export default function Composer({
@@ -232,7 +235,7 @@ export default function Composer({
   const wired = roomMenu.wire(text)
   // "@" in a group chat's box: Trina first, then the people who see the chat (ChatMentionMenu.tsx); not while the box
   // answers the AI's question
-  const mention = useChatMentionMenu({ text, setText, input: taRef, people: group?.people ?? [], meId: group?.meId ?? '', enabled: !!group && !answering, ai: false })
+  const mention = useChatMentionMenu({ text, setText, input: taRef, people: group?.people ?? [], meId: group?.meId ?? '', enabled: !!group && !answering, ai: false, everyone: everyoneCount(group) })
   // every token of the box, in order: the "#" rooms and the "@" mentions (never overlapping: a mention starts with "@")
   const tokenList = [...roomMenu.ranges.map((r) => ({ start: r.start, end: r.end, kind: 'room' })), ...mention.tokens.filter((m) => !roomMenu.ranges.some((r) => m.start < r.end && m.end > r.start))].sort((a, b) => a.start - b.start)
   // a comment box (docs/decisions/20261211-comments-under-answers.md): it goes to the people at once, also while Trina

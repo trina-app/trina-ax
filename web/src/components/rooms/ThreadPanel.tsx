@@ -201,15 +201,16 @@ export function ThreadPanel({ roomId, rootId, roomTitle, members, meId, onClose,
  * here (their events keep them live while loaded), the people "@" may mention in that chat, the card on top. */
 function AnswerCommentsThread({ roomId, root, chatId, answerId, writable, members, meId, onClose, onAskTrina, onAskFile, highlight, head }: { roomId: string; root: RoomMessage; chatId: string; answerId: string; writable: boolean; members: UserRef[]; meId: string | null; onClose: () => void; onAskTrina?: (m: RoomMessage, ask?: string) => void; onAskFile?: (seed: SideSeed) => void; highlight: string | null; head: React.ReactNode }) {
   const [people, setPeople] = useState<UserRef[]>([])
+  const [everyone, setEveryone] = useState(false)
   useEffect(() => {
     if (!usePeopleMessages.getState().byChat[chatId]?.loaded) void usePeopleMessages.getState().load(chatId)
     let live = true
-    api.call(API.chatMentionPeople, { params: { id: chatId } }).then((r) => { if (live) setPeople(r.people) }, () => {})
+    api.call(API.chatMentionPeople, { params: { id: chatId } }).then((r) => { if (live) { setPeople(r.people); setEveryone(!!r.everyone) } }, () => {})
     return () => { live = false }
   }, [chatId])
   const mentionedOf = (ids: readonly string[]) => ids.map((id) => ({ id, name: people.find((p) => p.id === id)?.name ?? members.find((p) => p.id === id)?.name ?? '' })).filter((x) => x.name)
   return (
-    <CommentsPanel chat={{ id: chatId }} answer={null} answerId={answerId} meId={meId ?? ''} people={people} writable={writable && !!meId} mentionedOf={mentionedOf} onClose={onClose} head={head}
+    <CommentsPanel chat={{ id: chatId }} answer={null} answerId={answerId} meId={meId ?? ''} people={people} everyone={everyone} writable={writable && !!meId} mentionedOf={mentionedOf} onClose={onClose} head={head}
       top={<div className="pt-2 pb-1" data-testid="thread-answer-card"><RoomMessages roomId={roomId} messages={[root]} pending={NO_PENDING} meId={meId} members={members} variant="root" onAskTrina={onAskTrina} onAskFile={onAskFile} highlight={highlight} /></div>} />
   )
 }

@@ -14,6 +14,9 @@
 //   - `AllComments`: the header ⋯'s "이 채팅의 댓글" (and the work card's 모두 보기): every comment grouped by answer, the
 //     newest first; a click goes to the answer and opens its comments. A computer: the right column, as an answer's
 //     comments (Google Docs' comment sidebar), whose comments then have ← back to the list; a phone: the bottom sheet;
+//   - "@전체" in the box (docs/decisions/20261221-comment-mention-everyone.md): `everyone` (GET …/mention-people) offers
+//     the rooms' row (ChatMentionMenu.tsx); a comment whose text then has the word goes with mentionsAll and shows it as
+//     a mention (rooms/MessageText.tsx MentionedText, CommentPreview);
 //   - `chatterHint`: whether the box's words look like talk to people ("댓글로 남길까요?" above the box, the mockup's one
 //     button);
 //   - previews (the panel's head, "이 채팅의 댓글", the chat's own card) read as the panel does: lib/groupChat.ts
@@ -21,10 +24,11 @@
 import clsx from 'clsx'
 import { ArrowLeft, Hash, MessageCircle, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, type ReactNode } from 'react'
-import { API, type Attachment, type Chat, type CommentSummary, type UserRef } from '@mycel/shared/api'
+import { API, roomMentionAllIn, type Attachment, type Chat, type CommentSummary, type UserRef } from '@mycel/shared/api'
 import { useT } from '../../i18n'
 import { commentPreview, quotePlain, sentFilesText } from '../../lib/groupChat'
-import { mentionClass } from '../../lib/rooms'
+import { ALL_MENTION_ID, allMentionNames, mentionClass } from '../../lib/rooms'
+import { MENTION_ALL_WORDS } from '../rooms/useMentionMenu'
 import { api } from '../../lib/api'
 import { aiName } from '../../lib/tabs'
 import { navigateTo } from '../../lib/nav'
@@ -40,6 +44,7 @@ import { AiMark } from '../rooms/AiFace'
 import { MessageRuns } from '../rooms/MessageRun'
 import { SENDER_NAME } from '../messages/senderName'
 import Composer, { type ComposerHandle } from './Composer'
+import { everyoneCount } from './ChatMentionMenu'
 import { composerInset } from './composerBox'
 import { PeopleMessageView } from './GroupChat'
 
@@ -105,12 +110,13 @@ export function CommentLine({ summary, onOpen }: { summary: CommentSummary | und
 
 /** A comment's one-line preview (lib/groupChat.ts commentPreview): its words with no leftover call to Trina, its
  * "@name"s as names, or "Sent a photo" for a photo sent alone */
-export function CommentPreview({ p, mentioned, meId }: { p: Pick<ViewPeople, 'content' | 'attachments'>; mentioned: { id: string; name: string }[]; meId: string }) {
+export function CommentPreview({ p, mentioned, meId }: { p: Pick<ViewPeople, 'content' | 'attachments'> & Partial<Pick<ViewPeople, 'mentionsAll' | 'author'>>; mentioned: { id: string; name: string }[]; meId: string }) {
   const t = useT()
-  const parts = commentPreview(p, mentioned, [aiName(t), t('rooms.aiName')], (f) => sentFilesText(t, f))
+  // its "@전체" (mentionsAll) reads as a mention too, strong for everyone but its writer (as a room's message)
+  const parts = commentPreview(p, [...mentioned, ...allMentionNames(p, MENTION_ALL_WORDS)], [aiName(t), t('rooms.aiName')], (f) => sentFilesText(t, f))
   return (
     <span data-testid="comment-preview">
-      {parts.map((x, i) => (x.userId ? <span key={i} className={clsx(mentionClass(x.userId === meId))}>{x.text}</span> : <span key={i}>{x.text}</span>))}
+      {parts.map((x, i) => (x.userId ? <span key={i} className={clsx(mentionClass(x.userId === ALL_MENTION_ID ? p.author?.id !== meId : x.userId === meId))} data-mention={x.userId === ALL_MENTION_ID ? 'all' : undefined}>{x.text}</span> : <span key={i}>{x.text}</span>))}
     </span>
   )
 }
@@ -138,7 +144,7 @@ export function ChatCommentsCard({ items, onOpen, meId, mentionedOf }: { items: 
  * may mention (the people who see the chat). In a room's thread (rooms/ThreadPanel.tsx): `answerId` names the answer
  * (the room has no ViewMessage of it), `head` replaces the header, `top` (the answer card) goes above the comments and
  * `placeholder` is the room thread's own words for the box ("답글 남기기": it reads as a reply there). */
-export function CommentsPanel({ chat, answer, answerId: answerIdIn, head, top, placeholder: placeholderIn, meId, people, writable, mentionedOf, onClose, onBack, write = false }: {
+export function CommentsPanel({ chat, answer, answerId: answerIdIn, head, top, placeholder: placeholderIn, meId, people, everyone = false, writable, mentionedOf, onClose, onBack, write = false }: {
   chat: Pick<Chat, 'id'>
   answer: ViewMessage | null
   answerId?: string
@@ -147,6 +153,8 @@ export function CommentsPanel({ chat, answer, answerId: answerIdIn, head, top, p
   placeholder?: string
   meId: string
   people: readonly UserRef[]
+  /** I may use "@전체" here (GET …/mention-people `everyone`) */
+  everyone?: boolean
   writable: boolean
   mentionedOf: (ids: readonly string[]) => { id: string; name: string }[]
   onClose: () => void
@@ -209,11 +217,12 @@ export function CommentsPanel({ chat, answer, answerId: answerIdIn, head, top, p
   // the answer's first words as one plain line (no Markdown marks: "**B안**으로" reads "B안으로")
   const firstLine = answer ? quotePlain(answer.content) : ''
   // (`uploads`: files still uploading, handed over by the box: the comment is posted once they are up; lib/sendUploads.ts)
+  const group = { people, meId, comment: true, placeholder, everyone }
   const send = async (text: string, attachments: Attachment[], _p: unknown, plain?: string, uploads?: string[]) => {
     const words = (plain ?? text).trim() ? plain ?? text : ''
     if (!words && !attachments.length && !uploads?.length) return
     list.stick.current = true
-    void usePeopleMessages.getState().send({ author: { id: meId, name: '' }, chatId, content: words, mentions: mentionIdsIn(words, people, meId), answerId, ...(attachments.length ? { attachments } : {}), ...(uploads?.length ? { uploads } : {}) })
+    void usePeopleMessages.getState().send({ author: { id: meId, name: '' }, chatId, content: words, mentions: mentionIdsIn(words, people, meId), ...(mentionsAllIn(words, group) ? { mentionsAll: true } : {}), answerId, ...(attachments.length ? { attachments } : {}), ...(uploads?.length ? { uploads } : {}) })
   }
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-testid="comments-panel" data-answer-id={answerId ?? ''}>
@@ -251,11 +260,17 @@ export function CommentsPanel({ chat, answer, answerId: answerIdIn, head, top, p
         // (a bottom bar: a toast such as "보냈어요" sits above the box, never over it)
         <div className={clsx('shrink-0 pb-[var(--box-bottom)]', composerInset)} data-bottom-bar data-testid="comments-foot">
           <Composer ref={box} draftId={`${chatId}:comments:${answerId ?? 'chat'}`} ensureChat={async () => chatId} running={false} onSend={send} sendWhileUploading onStop={async () => {}} engine={{ engine: undefined, model: undefined, effort: null }} placeholder={placeholder}
-            group={{ people, meId, comment: true, placeholder }} />
+            group={group} />
         </div>
       )}
     </div>
   )
+}
+
+/** A comment's "@전체": the box offers it (ChatMentionMenu.tsx everyoneCount) and the text has "@<word>" where a mention
+ * may start (the server's own check, roomMentionAllIn) */
+export function mentionsAllIn(text: string, group: Parameters<typeof everyoneCount>[0]): boolean {
+  return everyoneCount(group) > 0 && roomMentionAllIn(text)
 }
 
 /** The ids of the people an "@name" of the text names (people who see the chat, never me), the longest name first */
