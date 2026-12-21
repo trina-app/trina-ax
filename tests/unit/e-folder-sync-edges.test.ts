@@ -28,6 +28,7 @@ import { storedZip } from '../../desktop/src/main/sync/zip'
 import { FolderSync, type FolderSyncOptions, type SyncAsk, type SyncHttp, type SyncReport } from '../../desktop/src/main/sync/engine'
 import { cloudFolder, TerminalHost } from '../../desktop/src/main/terminal'
 import { STRINGS } from '../../desktop/src/common/i18n'
+import { overlapSentence, shortFolder } from '../../desktop/src/common/terminal'
 import { tr } from '../../server/src/chat/i18n'
 import { personLocale } from '../../server/src/files/media-text'
 
@@ -240,6 +241,7 @@ describe('what can be linked', () => {
     expect(t.setProjectFolder(desktop)).toEqual({ overlap: trina })
     expect(t.folder().chosen).toBe(false)
     expect(t.state().panel?.sync).toMatchObject({ state: 'off', off: 'overlap', overlap: trina, overlapChat: 'c-old' })
+    expect(overlapSentence(t.state().panel!.sync!)).toBe('sync.offOverlap')
     // a project's folder in the way: named, no chat to open (a project is not one chat)
     t.setContext('team', 'c-p', { id: 'p9', name: 'Nine' })
     const site = fresh('Site')
@@ -249,12 +251,32 @@ describe('what can be linked', () => {
     const v = t.state().panel?.sync
     expect(v).toMatchObject({ off: 'overlap', overlap: site })
     expect(v?.overlapChat).toBeUndefined()
+    // …and the neutral sentence ("another chat or project"), never "unlink it in that chat"
+    expect(overlapSentence(v!)).toBe('sync.offOverlapOther')
+    // another team's chat in the way: no chat of this team to open, the neutral sentence too
+    t.setContext('team2', 'c-x', { id: 'chat-c-x', name: '', chat: true })
+    const far = fresh('Far')
+    expect(t.setProjectFolder(far)).toBeNull()
+    t.setContext('team', 'c-new', { id: 'chat-c-new', name: '', chat: true })
+    expect(t.setProjectFolder(path.dirname(far))).toEqual({ overlap: far })
+    const w = t.state().panel?.sync
+    expect(w).toMatchObject({ off: 'overlap', overlap: far })
+    expect(w?.overlapChat).toBeUndefined()
+    expect(overlapSentence(w!)).toBe('sync.offOverlapOther')
     // another folder links: the line goes
     const other = fresh('Other')
     expect(t.setProjectFolder(other)).toBeNull()
     expect(t.state().panel?.sync?.off).not.toBe('overlap')
     // the sentence names the folder in every language
-    for (const [lang, words] of Object.entries(STRINGS)) expect(`${lang}: ${(words as Record<string, string>)['sync.offOverlap']}`).toContain('{folder}')
+    for (const [lang, words] of Object.entries(STRINGS)) {
+      const w = words as Record<string, string>
+      expect(`${lang}: ${w['sync.offOverlap']}`).toContain('{folder}')
+      expect(`${lang}: ${w['sync.offOverlapOther']}`).toContain('{folder}')
+      expect(w['sync.offOverlapOther']).not.toBe(w['sync.offOverlap'])
+    }
+    // the folder is shown from ~ also when Windows gives the home in another letter case
+    expect(shortFolder('c:\\users\\x\\Desktop\\Trina', 'C:\\Users\\x')).toBe('~\\Desktop\\Trina')
+    expect(shortFolder('/Users/X/Desktop', '/Users/x')).toBe('/Users/X/Desktop')
   })
 
   test('a cloud app\'s folder has its own words', () => {

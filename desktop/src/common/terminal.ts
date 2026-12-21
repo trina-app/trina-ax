@@ -378,8 +378,19 @@ export class TailText {
 
 /** A short form of a folder for the dock: the home folder as ~. */
 export function shortFolder(folder: string, home: string): string {
-  if (home && (folder === home || folder.startsWith(home + '/') || folder.startsWith(home + '\\'))) return '~' + folder.slice(home.length)
+  // a Windows home (C:\Users\x) is compared without letter case: a path may come back as c:\users\x\…
+  const fold = /^[A-Za-z]:[\\/]/.test(home) ? (p: string) => p.toLowerCase() : (p: string) => p
+  const f = fold(folder)
+  const h = fold(home)
+  if (home && (f === h || f.startsWith(h + '/') || f.startsWith(h + '\\'))) return '~' + folder.slice(home.length)
   return folder
+}
+
+/** The folder panel's sentence for a folder in the way (TermSyncView.overlap): "another chat … unlink it in that chat"
+ * only when that chat is known (overlapChat); a project's folder, another team's or one not found again gets the
+ * neutral "another chat or project" (review of #1547) */
+export function overlapSentence(v: Pick<TermSyncView, 'overlapChat'>): 'sync.offOverlap' | 'sync.offOverlapOther' {
+  return v.overlapChat ? 'sync.offOverlap' : 'sync.offOverlapOther'
 }
 
 // ------------------------------------------------------------------ the AI's run question (client review D1, D2)
