@@ -168,6 +168,41 @@ describe('the panel session', () => {
 })
 
 describe('a turn from the panel', () => {
+  test('a message sent from the panel while its answer runs waits on the server and goes when it ends (the web\'s queue)', async () => {
+    const { token } = await link('alice', 'Panel Q')
+    const p = await panel(token)
+    const win = 'panel-queue-0001'
+    const sock = await open(`${h.url.replace('http', 'ws')}${WS_PATH}?windowId=${win}`, [WS_PROTOCOL, `mycel.bearer.${p}`])
+    await sock.until(() => sock.frames.find((f) => f.type === 'hello'))
+    try {
+      const chat = ((await (await as(p, API.createChat.path, { method: 'POST', ...json({}) })).json()) as { id: string }).id
+      const slow = await as(p, API.sendMessage.path.replace(':id', chat), { method: 'POST', win, ...json({ content: 'slow\n' + fakeLines({ sleep: 2500 }, { say: 'first' }), clientMessageId: cm(), attachmentIds: [] }) })
+      expect(slow.status).toBe(202)
+      // a send now is refused (409: an answer runs); the panel queues it instead
+      const busy = await as(p, API.sendMessage.path.replace(':id', chat), { method: 'POST', win, ...json({ content: 'too soon', clientMessageId: cm(), attachmentIds: [] }) })
+      expect(busy.status).toBe(409)
+      const base = API.listQueued.path.replace(':id', chat)
+      const add = (content: string) => as(p, base, { method: 'POST', win, ...json({ id: crypto.randomUUID(), content, attachmentIds: [], provenance: { kind: 'typed' } }) })
+      const r1 = await add('one')
+      expect(r1.status).toBe(201)
+      const r2 = await add('drop me')
+      const dropId = ((await r2.json()) as { items: { id: string; content: string }[] }).items.find((i) => i.content === 'drop me')!.id
+      // the panel hears its own queue
+      await sock.until(() => sock.frames.find((f) => f.type === 'chat.queue' && f.data?.chatId === chat && f.data.queue.items.length === 2))
+      // "Don't send"
+      const del = await as(p, `${base}/${dropId}`, { method: 'DELETE', win })
+      expect(del.status).toBe(200)
+      expect(((await (await as(p, base)).json()) as { items: { content: string }[] }).items.map((i) => i.content)).toEqual(['one'])
+      // when the answer ends the server sends it as the person
+      const sent = await sock.until(() => sock.frames.find((f) => f.type === 'message.created' && f.data?.message?.chatId === chat && f.data.message.role === 'user' && f.data.message.content === 'one'), 25_000)
+      expect(sent).toBeTruthy()
+      // send-now and stop-sends are open to the panel too
+      expect(panelMayRequest('POST', API.sendQueuedNow.path.replace(':id', chat))).toBe(true)
+      expect(panelMayRequest('POST', API.queueStopSends.path.replace(':id', chat))).toBe(true)
+      expect(panelMayRequest('PATCH', `${base}/${dropId}`)).toBe(false)
+    } finally { sock.ws.close() }
+  })
+
   test('drives that profile first, on the person\'s tab (run.here); the AI is told it is in that profile\'s panel', async () => {
     h.ctx.db.query("DELETE FROM chrome_links WHERE user_id = 'alice'").run()
     const work = await link('alice', 'Work')

@@ -71,9 +71,10 @@ interface Socket {
   device?: DeviceFacts
 }
 
-/** What a side panel's window hears: its chats, their answers and cards (docs/decisions/20261129-chrome-side-panel.md).
+/** What a side panel's window hears: its chats, their answers and cards, and the person's own waiting messages
+ * (chat.queue) (docs/decisions/20261129-chrome-side-panel.md).
  * Never rooms, files, people, notifications or presence. */
-const PANEL_EVENTS: ReadonlySet<string> = new Set(['message.created', 'message.delta', 'message.step', 'message.done', 'message.attachments', 'turn.busy', 'queue.position', 'chat.updated', 'turn.request', 'turn.request.closed'])
+const PANEL_EVENTS: ReadonlySet<string> = new Set(['message.created', 'message.delta', 'message.step', 'message.done', 'message.attachments', 'turn.busy', 'queue.position', 'chat.updated', 'chat.queue', 'turn.request', 'turn.request.closed'])
 const panelHears = (s: Socket, type: string) => !s.panel || PANEL_EVENTS.has(type)
 
 /** Events of the administrative interface (auth/mfa.ts): a TEAM AI sign-in's steps (credential.login without

@@ -249,7 +249,7 @@ describe('an answer', () => {
     await tick()
     expect((await e.openChat(c.chat.id)).messages.at(-1)!.error?.message).toBe('Claude Code on this computer is not signed in.')
   })
-  test('a picture alone is not sent; a running chat takes no second message', async () => {
+  test('a picture alone is not sent; a running chat\'s second message waits for its end (never a refusal)', async () => {
     const f = deps(ready)
     const e = new mod.LocalEngine('codex', f.d)
     await e.start()
@@ -257,9 +257,8 @@ describe('an answer', () => {
     try { await e.send(null, { text: ' ', screenshot: new Blob(['x']) }) } catch (x) { err = x }
     expect(e.sendError(err)).toBe('Codex cannot take pictures from this panel yet: send words.')
     const r = await e.send(null, { text: 'hi' })
-    err = null
-    try { await e.send(r.chat.id, { text: 'again' }) } catch (x) { err = x }
-    expect(e.sendError(err)).toContain('Two answers')
+    const again = await e.send(r.chat.id, { text: 'again' })
+    expect(again.queue!.items.map((i) => i.content)).toEqual(['again'])
     expect(f.ports).toHaveLength(1)
   })
 })
