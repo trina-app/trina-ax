@@ -226,6 +226,10 @@ describe('ask.open: an MCP app\'s site ask opens as a tab here (the owner, 2026-
     expect(opened.focused).toEqual([])
     expect(opened.tabs.map((t) => t.active)).toEqual([false, false])
     expect(link.ASK_FOCUS_MS).toBe(60_000)
+    // kept in session storage too: a worker Chrome restarted (put to sleep, an update applied) keeps the minute
+    const kept = (await fakeChrome.storage.session.get('askFocusedAt')).askFocusedAt
+    expect(typeof kept).toBe('number')
+    expect(Date.now() - (kept as number)).toBeLessThan(link.ASK_FOCUS_MS)
   })
 
   test('askPageUrl: https teams and a developer\'s localhost only, 32 hex ids only', () => {

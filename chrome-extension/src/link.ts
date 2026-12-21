@@ -54,6 +54,13 @@ export function askPageUrl(origin: string, id: string): string | null {
 /** an ask tab brought its window to the front this recently: the next one opens without taking the focus again */
 export const ASK_FOCUS_MS = 60_000
 let askFocusedAt = -Infinity
+/** kept in session storage too: a worker that restarted (Chrome put it to sleep, an update applied) keeps the minute */
+const ASK_FOCUS_KEY = 'askFocusedAt'
+let askFocusLoaded: Promise<void> | null = null
+const loadAskFocus = () => (askFocusLoaded ??= chrome.storage.session.get(ASK_FOCUS_KEY).then((v) => {
+  const at = (v as Record<string, unknown>)[ASK_FOCUS_KEY]
+  if (typeof at === 'number' && at <= Date.now()) askFocusedAt = Math.max(askFocusedAt, at)
+}, () => {}))
 /** ask ids already opened here (the server sends one once; a frame sent twice opens one tab) */
 const askOpened = new Set<string>()
 
@@ -75,8 +82,12 @@ export async function openAskTab(id: string, url: string): Promise<void> {
   if (askOpened.has(id)) return
   if (askOpened.size >= 100) askOpened.delete(askOpened.values().next().value!)
   askOpened.add(id)
+  await loadAskFocus()
   const focus = Date.now() - askFocusedAt >= ASK_FOCUS_MS
-  if (focus) askFocusedAt = Date.now()
+  if (focus) {
+    askFocusedAt = Date.now()
+    void chrome.storage.session.set({ [ASK_FOCUS_KEY]: askFocusedAt }).catch(() => {})
+  }
   const win = await askWindow()
   if (win === null) { await chrome.windows.create({ url, focused: focus, type: 'normal' }); return }
   // inactive when the focus is not due: Chrome raises the window for an active tab (QA walk of 0.18.2), so a later ask

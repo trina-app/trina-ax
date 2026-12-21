@@ -26,7 +26,7 @@ let onMessage: Listener | null = null
   alarms: { onAlarm: noop, create: async () => {} },
   commands: { onCommand: noop },
   permissions: { contains: async () => false, onAdded: noop },
-  windows: { onRemoved: noop, getAll: async () => [] },
+  windows: { onRemoved: noop, onFocusChanged: noop, getAll: async () => [], getLastFocused: async () => ({ focused: false }) },
   tabGroups: { onRemoved: noop },
   tabs: { onCreated: noop, onRemoved: noop, onUpdated: noop, get: async () => { throw new Error('no tab') } },
   debugger: { onEvent: noop, onDetach: noop, getTargets: async () => [], detach: async () => {} },

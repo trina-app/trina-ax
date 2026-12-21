@@ -15,6 +15,7 @@ import { ToolError } from '../../desktop/src/common/input'
 import { aiTabId, parseAiTabId } from './ids'
 import { detach, LET_GO_MS, sweepDebugger, tabState } from './tabs'
 import { markTab } from './title-mark'
+import { aiOpened } from './focus-guard'
 
 export interface Run {
   id: string
@@ -210,6 +211,8 @@ export async function createRunTab(r: Run, turnId: string, active: boolean, sign
     await slotFor(r, signal)
     let w: Awaited<ReturnType<typeof chrome.windows.create>>
     try { w = await chrome.windows.create({ focused: false, state: 'normal', url: 'about:blank' }) } finally { reserved--; if (isLocal(r)) reservedLocal-- }
+    // never focused: should Chrome raise it anyway, the person's window gets the focus back (focus-guard.ts)
+    aiOpened(w.id)
     if (!kept(r)) {
       // the run ended while Chrome made the window: it goes again
       await chrome.windows.remove(w.id!).catch(() => {})
@@ -437,6 +440,10 @@ export function installRunListeners() {
   // popup window cannot hold a tab group and stays the person's. Other new tabs never join a run.
   chrome.tabs.onCreated.addListener((tab) => {
     if (tab.openerTabId === undefined || tab.id === undefined) return
+    // opened by a background run's tab (the AI's click on a link to a new tab, window.open, a popup): Chrome raised the
+    // window it opened in over the person's; the focus goes back (focus-guard.ts). A panel run works in the person's own
+    // window, where they are watching: Chrome's way there.
+    void runOfTab(tab.openerTabId).then((r) => { if (r && !r.personal) aiOpened(tab.windowId) }, () => {})
     void (async () => {
       if (tabState(tab.openerTabId!)?.scripted) return // closed instead (tabs.ts)
       const opener = await chrome.tabs.get(tab.openerTabId!).catch(() => null)
