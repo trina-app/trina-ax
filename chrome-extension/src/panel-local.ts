@@ -10,6 +10,8 @@ import { fill, uiLanguage } from './i18n'
 import { LOCAL_MESSAGES, type LocalMessageKey } from './local-messages'
 import { LOCALES, type Locale } from './messages'
 import { loadLink, type LinkInfo } from './state'
+import { HeldQueue } from './panel-queue'
+import type { PanelQueue, PanelSend } from './panel-engine'
 
 // ---------------------------------------------------------------- the panel's engine shape (panel-engine.ts)
 export interface LocalStep { id: string; label: string; status: 'running' | 'ok' | 'error' }
@@ -31,6 +33,7 @@ export type LocalEvent =
   | { type: 'step'; chatId: string; messageId: string; step: LocalStep }
   | { type: 'done'; chatId: string; message: LocalMessage }
   | { type: 'chat'; chatId: string; chat: LocalChat | null }
+  | { type: 'queue'; chatId: string; queue: PanelQueue }
   | { type: 'state' }
 export type LocalEngineState = { ready: true } | { ready: false; title: string; body?: string; steps?: string[]; retry?: boolean }
 /** the line under the composer while browser tools are off: plain words, the Set up button (none while it runs), and
@@ -111,6 +114,8 @@ export class LocalEngine {
   private block: LocalBlock = null
   /** words only: no screenshot or file goes to the CLI from the panel */
   readonly takesFiles = false
+  /** messages sent while an answer runs: held here (no server) and sent as one when it ends (panel-queue.ts) */
+  private readonly held = new HeldQueue((chatId, m) => this.send(chatId, m as LocalSend), (chatId, queue) => this.emit({ type: 'queue', chatId, queue }))
 
   constructor(readonly id: LocalEngineId, deps?: Partial<LocalDeps>) {
     this.d = { ...chromeDeps(), ...deps } as LocalDeps
@@ -245,12 +250,13 @@ export class LocalEngine {
   }
 
   // ---------------------------------------------------------------- an answer
-  async send(chatId: string | null, m: LocalSend): Promise<{ chat: LocalChat; messages: LocalMessage[] }> {
+  async send(chatId: string | null, m: LocalSend): Promise<{ chat: LocalChat; messages: LocalMessage[]; queue?: PanelQueue }> {
     if (!this.st.ready || !this.origin) throw new Error('not_ready')
     const text = cut(m.text.trim(), LOCAL_ENGINE_LIMITS.text)
     if (!text) throw new Error(m.screenshot ? 'no_screenshot' : 'empty')
-    if (chatId && this.runs.has(chatId)) throw new Error('busy')
     const all = await this.chats()
+    // still answering: the message waits and goes when the answer ends (never "busy")
+    if (chatId && this.runs.has(chatId) && all.some((c) => c.id === chatId)) return { chat: this.view(all.find((c) => c.id === chatId)!), messages: [], queue: this.held.add(chatId, { ...m, text } as PanelSend) }
     const nowIso = new Date(this.now()).toISOString()
     const chat: StoredChat = (chatId && all.find((c) => c.id === chatId)) || { id: `local-${rand()}`, title: cut(text.replace(/\s+/g, ' '), 60), updatedAt: nowIso, messages: [] }
     await m.beforeSend?.(chat.id).catch(() => {})
@@ -350,6 +356,23 @@ export class LocalEngine {
     await this.save(stored)
     this.emit({ type: 'done', chatId: chat.id, message: msg })
     this.emit({ type: 'chat', chatId: chat.id, chat: this.view(stored) })
+    // what waited for this answer goes now (an error pauses it: Send now)
+    this.held.ended(chat.id, status)
+  }
+
+  // ---------------------------------------------------------------- messages that wait for the answer
+  async queued(chatId: string): Promise<PanelQueue> { return this.held.view(chatId) }
+  async enqueue(chatId: string, m: LocalSend): Promise<PanelQueue> {
+    const text = cut(m.text.trim(), LOCAL_ENGINE_LIMITS.text)
+    if (!text) throw new Error('empty')
+    // no answer runs any more (it ended a moment ago): it goes now
+    if (!this.runs.has(chatId)) { await this.send(chatId, m); return this.held.view(chatId) }
+    return this.held.add(chatId, { ...m, text } as PanelSend)
+  }
+  async unqueue(chatId: string, itemId: string): Promise<PanelQueue> { return this.held.remove(chatId, itemId) }
+  async sendQueuedNow(chatId: string): Promise<PanelQueue> {
+    // an answer runs: they go when it ends
+    return this.runs.has(chatId) ? this.held.resume(chatId) : this.held.sendNow(chatId)
   }
 
   /** Stop: the app ends the CLI and answers `stopped`; no answer in a moment: the port closes (the app stops it too) */
@@ -370,7 +393,6 @@ export class LocalEngine {
   sendError(e: unknown): string | null {
     const m = String((e as Error)?.message ?? e)
     if (m === 'no_screenshot') return lt('localNoScreenshot', [NAMES[this.id]])
-    if (m === 'busy') return lt('localBusy')
     if (m === 'not_ready') return this.st.ready ? null : this.st.title
     return null
   }

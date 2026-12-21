@@ -6,10 +6,13 @@
 // attach, whose AI answers, send/stop), the AI's cards (a question, a site), and "Open in <app>" for everything else.
 // In <app>'s look (theme.css = the web app's tokens; panel.css), the web app's chat pieces: answers as plain text,
 // steps folded into "N steps" once an answer ends, a round send. All words from messages.ts (i18n.ts). Never innerHTML.
+// A message sent while an answer runs waits and goes when it ends, as in the web app (the engine's queue: the team's
+// server for Trina, panel-queue.ts for the others), shown under the conversation with "Don't send".
 import type { PanelStatus, PageContext } from './panel-worker'
 import { pageToAttach } from './panel-page'
 import { HISTORY_PERMISSIONS } from './history-filter'
-import type { PanelCard, PanelCardAnswer, PanelChat, PanelEngine, PanelEvent, PanelMessage } from './panel-engine'
+import type { PanelCard, PanelCardAnswer, PanelChat, PanelEngine, PanelEvent, PanelMessage, PanelQueue } from './panel-engine'
+import { QueueFull } from './panel-queue'
 import { TrinaEngine } from './panel-trina'
 import { LocalEngine } from './panel-local'
 import { plainSpaces, t, uiLanguage, useLocale } from './i18n'
@@ -34,6 +37,8 @@ let chats: PanelChat[] = []
 let chat: PanelChat | null = null
 let messages: PanelMessage[] = []
 let cards: PanelCard[] = []
+/** my messages of the open chat that wait for its answer to end */
+let queue: PanelQueue | null = null
 let view: 'chat' | 'list' | 'menu' = 'chat'
 let draft = ''
 let aboutPage = true
@@ -79,12 +84,17 @@ function onEvent(e: PanelEvent) {
     case 'cardClosed':
       cards = cards.filter((c) => c.requestId !== e.requestId)
       return renderMessages()
+    case 'queue':
+      if (chat && e.chatId === chat.id) { queue = e.queue; renderMessages() }
+      return
   }
   const chatId = e.type === 'message' ? e.message.chatId : e.chatId
   if (!chat || chatId !== chat.id) return
   switch (e.type) {
     case 'message':
       if (!messages.some((m) => m.id === e.message.id)) messages.push(e.message)
+      // a message of mine came in while some wait: ask what still waits (an answer to an add can come after its event)
+      if (e.message.role === 'user' && queue?.items.length) { const id = chatId, en = engine; void en.queued(id).then((q) => { if (engine === en && chat?.id === id) { queue = q; renderMessages() } }).catch(() => {}) }
       break
     case 'delta': {
       const m = messages.find((x) => x.id === e.messageId)
@@ -130,6 +140,8 @@ async function openChat(id: string, quiet = false) {
     chat = got.chat
     messages = got.messages
     cards = got.cards
+    queue = await e.queued(id).catch(() => null)
+    if (engine !== e || chat?.id !== id) return
     if (got.chat.shared) aboutPage = false
     view = 'chat'
   } catch {
@@ -142,6 +154,7 @@ function newChat() {
   chat = null
   messages = []
   cards = []
+  queue = null
   view = 'chat'
   aboutPage = true
   render(true)
@@ -176,29 +189,39 @@ async function send(starter?: string) {
   note = ''
   menu = null
   render()
+  // an answer runs: the message waits and goes when it ends (the web's "send ahead"), never a refusal
+  const later = running() ? chat!.id : null
   try {
     const got = aboutPage && chromeWindow !== null ? await ask<PageContext | null>({ type: 'panel.page', windowId: chromeWindow, selection: true }).catch(() => null) : null
     // a page the AI never uses (the team's own, a browser page) is never attached (QA TC-9608: the team's page went with
     // the first message unasked)
     const p = pageToAttach(got)
     const win = chromeWindow
-    const r = await engine.send(chat?.id ?? null, {
+    const m = {
       text, page: p, screenshot: shot?.blob ?? null, ...(files.length ? { files } : {}),
       // a starter is the panel's own words, not typed by the person
       ...(starter !== undefined ? { notTyped: true as const } : {}),
       // the tab the AI works on for this answer: the one in front now, in this window (panel-targets.ts)
       windowId: win,
-      beforeSend: async (chatId) => { if (win !== null) await ask({ type: 'panel.send', chatId, windowId: win }).catch(() => null) },
-    })
-    if (!chat || chat.id !== r.chat.id) { messages = []; cards = [] }
-    chat = r.chat
-    for (const m of r.messages) if (!messages.some((x) => x.id === m.id)) messages.push(m)
+      beforeSend: async (chatId: string) => { if (win !== null) await ask({ type: 'panel.send', chatId, windowId: win }).catch(() => null) },
+    }
+    if (later) {
+      const q = await engine.enqueue(later, m)
+      if (chat?.id === later) queue = q
+    } else {
+      const r = await engine.send(chat?.id ?? null, m)
+      if (!chat || chat.id !== r.chat.id) { messages = []; cards = []; queue = null }
+      chat = r.chat
+      for (const x of r.messages) if (!messages.some((y) => y.id === x.id)) messages.push(x)
+      // it arrived while the chat was still answering: it waits
+      if (r.queue) queue = r.queue
+    }
     if (starter === undefined) draft = ''
     shot = null
     files = []
     aboutPage = false
   } catch (e) {
-    note = engine.sendError?.(e) ?? t('panelSendFailed')
+    note = e instanceof QueueFull ? t('panelQueueFull') : engine.sendError?.(e) ?? t('panelSendFailed')
   } finally {
     busySending = false
   }
@@ -207,6 +230,24 @@ async function send(starter?: string) {
 
 async function stop() {
   if (chat) await engine.cancel(chat.id)
+}
+
+/** "Don't send": one waiting message goes back (never sent); the focus moves to the next one's button, else the box */
+async function unqueue(itemId: string) {
+  if (!chat) return
+  const id = chat.id
+  const left = queue?.items.filter((i) => i.id !== itemId) ?? []
+  focusNext = left.length ? `queue-x-${left[0]!.id}` : 'composer'
+  try { const q = await engine.unqueue(id, itemId); if (chat?.id === id) queue = q } catch { /* the queue's own event says what is left */ }
+  renderMessages()
+}
+
+async function sendQueuedNow() {
+  if (!chat) return
+  const id = chat.id
+  focusNext = 'composer'
+  try { const q = await engine.sendQueuedNow(id); if (chat?.id === id) queue = q } catch { note = t('panelSendFailed'); return render() }
+  renderMessages()
 }
 
 async function answer(c: PanelCard, a: PanelCardAnswer) {
@@ -260,9 +301,10 @@ function tableNode(b: Extract<Block, { t: 'table' }>): HTMLElement {
 const appUrl = (chatId?: string) => engine.appUrl(chatId) ?? '#'
 
 /** a button with only an icon: its words are its label and tooltip */
-function iconButton(name: IconName, label: string, onclick: () => void, o: { cls?: string; testId?: string; pressed?: boolean } = {}): HTMLButtonElement {
+function iconButton(name: IconName, label: string, onclick: () => void, o: { cls?: string; testId?: string; pressed?: boolean; key?: string } = {}): HTMLButtonElement {
   const b = el('button', { type: 'button', cls: o.cls ?? 'icon', title: label, ariaLabel: label, onclick }, icon(name))
   if (o.testId) { b.dataset.testid = o.testId; b.dataset.key = o.testId }
+  if (o.key) b.dataset.key = o.key
   if (o.pressed !== undefined) b.setAttribute('aria-pressed', String(o.pressed))
   return b
 }
@@ -312,6 +354,29 @@ function messageNode(m: PanelMessage): HTMLElement {
   const end = m.status === 'error' ? [el('p', { cls: 'error', textContent: m.error?.message || t('panelError') })] : m.status === 'stopped' ? [el('p', { cls: 'dim', textContent: t('panelStopped') })] : []
   const out = m.attachments.length ? [el('div', { cls: 'files' }, ...m.attachments.map((a) => fileChip(a.name, engine.appUrl(m.chatId))))] : []
   return el('div', { cls: 'msg ai' }, ...stepsNode(m), el('div', { cls: 'md' }, ...body), ...out, ...end)
+}
+
+/** My waiting messages under the conversation, as the web app's (QueuedMessages): each a dimmed bubble with "Don't
+ * send", then one line that says when they go, or why they wait, with "Send now". */
+function queueNode(): HTMLElement | null {
+  const q = queue
+  if (!chat || !q?.items.length) return null
+  const status = q.paused === 'stopped' ? t('panelQueueStopped')
+    : q.paused === 'error' ? (q.error ? t('panelQueueErrorWhy', [q.error]) : t('panelQueueError'))
+    : q.paused === 'away' ? t('panelQueueAway')
+    : q.items.length > 1 ? t('panelQueueMany', [String(q.items.length)]) : t('panelQueueOne')
+  const box = el('section', { cls: 'queue', ariaLabel: t('panelQueueLabel') },
+    el('ul', {}, ...q.items.map((it) => el('li', { cls: 'msg user queued' },
+      el('div', { cls: 'queued-row' },
+        iconButton('x', t('panelQueueRemove'), () => void unqueue(it.id), { cls: 'icon sm', testId: 'panel-queue-remove', key: `queue-x-${it.id}` }),
+        ...(it.content ? [el('div', { cls: 'bubble', textContent: it.content })] : [])),
+      ...(it.attachments.length ? [el('div', { cls: 'files' }, ...it.attachments.map((a) => fileChip(a.name)))] : [])))),
+    el('div', { cls: 'queue-status' },
+      el('p', { cls: 'note', role: 'status', ariaLive: 'polite' }, icon('clock', 'sm'), el('span', { textContent: status })),
+      ...(q.paused ? [(() => { const b = el('button', { type: 'button', cls: 'btn primary sm', textContent: t('panelQueueSendNow'), onclick: () => void sendQueuedNow() }); b.dataset.testid = 'panel-queue-send-now'; return b })()] : [])))
+  box.dataset.testid = 'panel-queue'
+  if (q.paused) box.dataset.paused = q.paused
+  return box
 }
 
 /** The AI's card that asks several things at once (2-4, shared/src/ask-questions.ts), like the web app's: each question
@@ -539,23 +604,40 @@ function attachMenu(): HTMLElement {
     picker)
 }
 
-function actButton(): HTMLButtonElement {
-  if (running()) { const b = iconButton('stop', t('panelStop'), () => void stop(), { cls: 'round stop' }); b.classList.add('stop'); return b }
+const canSend = () => !busySending && engine.state().ready === true && (!!draft.trim() || !!shot || !!files.length)
+
+/** Send; while an answer runs, Stop and, once something is typed, the clock "Send when the answer is done" (the web's) */
+function actButtons(): HTMLButtonElement[] {
+  if (running()) {
+    const stopB = iconButton('stop', t('panelStop'), () => void stop(), { cls: 'round stop' })
+    if (!canSend()) return [stopB]
+    const later = iconButton('clock', t('panelSendLater'), () => void send(), { cls: 'round send', testId: 'panel-send-later' })
+    return [later, stopB]
+  }
   const b = iconButton('arrowUp', t('panelSend'), () => void send(), { cls: 'round send' })
-  b.disabled = busySending || engine.state().ready !== true || (!draft.trim() && !shot && !files.length)
-  return b
+  b.disabled = !canSend()
+  return [b]
 }
+
+/** the box's hint: while an answer runs, the next message waits for its end (the web's words; choose first while the AI
+ * waits on a card) */
+const placeholder = () => (running() ? t(cards.length ? 'panelQueuePlaceholderChoice' : 'panelQueuePlaceholder')
+  // the team's AI by its name in the web app (트리나, トリナ, Trina), not the product's; Claude Code and Codex by theirs
+  : t('panelPlaceholder', [engine.id === 'trina' ? t('panelAiName') : engine.label()]))
 
 function composer(): HTMLElement {
   const ready = engine.state().ready === true
-  // the team's AI by its name in the web app (트리나, トリナ, Trina), not the product's; Claude Code and Codex by theirs
-  const ph = t('panelPlaceholder', [engine.id === 'trina' ? t('panelAiName') : engine.label()])
+  const ph = placeholder()
   // not ready: the box waits (the screen above says what it needs), only the picker works
   const box = el('textarea', { value: draft, rows: 1, placeholder: ph, ariaLabel: ph, disabled: !ready, oninput: () => {
+    const had = canSend()
     draft = box.value
     const b = app.querySelector<HTMLButtonElement>('.act button.send')
-    if (b) b.disabled = busySending || engine.state().ready !== true || (!draft.trim() && !shot && !files.length)
+    if (b) b.disabled = !canSend()
+    // the clock comes and goes with the text while an answer runs
+    if (running() && had !== canSend()) app.querySelector('.act')?.replaceChildren(...actButtons())
   } })
+  box.dataset.key = 'composer'
   box.onkeydown = (e: KeyboardEvent) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); void send() } }
   const chips = el('div', { cls: 'chips' })
   // no "this page" chip on a page the AI never uses (the team's own, a browser page): nothing of it goes with a message
@@ -579,7 +661,7 @@ function composer(): HTMLElement {
     b.setAttribute('aria-expanded', String(menu === 'attach'))
     return b
   })()] : []
-  const bar = el('div', { cls: 'bar' }, ...attach, ...(engines.length > 1 ? [enginePicker()] : []), el('span', { cls: 'spacer' }), el('span', { cls: 'act' }, actButton()))
+  const bar = el('div', { cls: 'bar' }, ...attach, ...(engines.length > 1 ? [enginePicker()] : []), el('span', { cls: 'spacer' }), el('span', { cls: 'act' }, ...actButtons()))
   const frame = el('div', { cls: 'box' }, chips, box, bar, ...(menu === 'engine' ? [engineMenu()] : menu === 'attach' && engine.takesFiles ? [attachMenu()] : []))
   const out = el('footer', {})
   if (aboutPage && chat?.shared) out.append(el('p', { cls: 'note', textContent: t('panelSharedNote') }))
@@ -693,6 +775,8 @@ function fillMessages(body: HTMLElement) {
   const first = shown.find((n) => n.parentNode === body) ?? null
   if (!messages.length) body.insertBefore(emptyNode(), first)
   for (const m of messages) body.insertBefore(messageNode(m), first)
+  const waiting = queueNode()
+  if (waiting) body.insertBefore(waiting, first)
   for (const n of shown) if (n.parentNode !== body) body.append(n)
 }
 
@@ -707,7 +791,13 @@ function renderMessages() {
   if (atEnd) body.scrollTop = body.scrollHeight
   restoreFocus(before)
   const slot = app.querySelector<HTMLElement>('.act')
-  if (slot) slot.replaceChildren(actButton())
+  if (slot) slot.replaceChildren(...actButtons())
+  // the hint follows the answer (running: the next message waits)
+  const ta = app.querySelector<HTMLTextAreaElement>('footer textarea')
+  if (ta && engine.state().ready === true) {
+    const ph = placeholder()
+    if (ta.placeholder !== ph) { ta.placeholder = ph; ta.ariaLabel = ph }
+  }
 }
 
 // a menu over the composer closes on a click elsewhere (after that click did its own work) and on Escape (the focus goes

@@ -39,6 +39,12 @@ export type PanelCardAnswer =
   | { kind: 'ask_user'; answer: string | string[] | AskFormValue | null }
   | { kind: 'browser_site'; decision: 'once' | 'always' | 'all' | 'all_profiles' | 'everything' | 'deny' }
 
+/** My messages that wait for the running answer of a chat and go as one message when it ends
+ * (docs/decisions/20261207-server-send-queue.md; panel-queue.ts). `paused`: stopped / error (`error` says why when the
+ * server knows) / away: they wait for "Send now". */
+export interface PanelQueued { id: string; content: string; attachments: PanelAttachment[] }
+export interface PanelQueue { items: PanelQueued[]; paused: 'stopped' | 'error' | 'away' | null; error?: string | null }
+
 /** What an engine tells the screen, for any of its chats (the screen keeps only the open chat's). */
 export type PanelEvent =
   | { type: 'message'; message: PanelMessage }
@@ -50,6 +56,8 @@ export type PanelEvent =
   | { type: 'cardClosed'; chatId: string; requestId: string }
   /** a chat changed (null: gone) */
   | { type: 'chat'; chatId: string; chat: PanelChat | null }
+  /** my waiting messages of a chat changed */
+  | { type: 'queue'; chatId: string; queue: PanelQueue }
   /** the engine reconnected: the open chat is read again */
   | { type: 'reload' }
   /** the engine's state changed (ready, needs a step, offline): the screen asks `state()` again */
@@ -96,9 +104,18 @@ export interface PanelEngine {
   recentChats(): Promise<PanelChat[]>
   /** one chat with its messages (oldest first) and its open cards */
   openChat(id: string): Promise<{ chat: PanelChat; messages: PanelMessage[]; cards: PanelCard[] }>
-  /** send in `chatId` (null: a new chat); the new chat and the messages the send made */
-  send(chatId: string | null, m: PanelSend): Promise<{ chat: PanelChat; messages: PanelMessage[] }>
-  /** stop the running answer of this chat */
+  /** send in `chatId` (null: a new chat); the new chat and the messages the send made. `queue`: the chat was still
+   * answering when it arrived, so the message waits instead (never a failure) */
+  send(chatId: string | null, m: PanelSend): Promise<{ chat: PanelChat; messages: PanelMessage[]; queue?: PanelQueue }>
+  /** my waiting messages of this chat */
+  queued(chatId: string): Promise<PanelQueue>
+  /** the message waits for the running answer of `chatId` and goes when it ends */
+  enqueue(chatId: string, m: PanelSend): Promise<PanelQueue>
+  /** take one waiting message back (never sent) */
+  unqueue(chatId: string, itemId: string): Promise<PanelQueue>
+  /** paused ones go now (or when the running answer ends) */
+  sendQueuedNow(chatId: string): Promise<PanelQueue>
+  /** stop the running answer of this chat (the waiting messages then go, as on the web) */
   cancel(chatId: string): Promise<void>
   answer(card: PanelCard, a: PanelCardAnswer): Promise<void>
   /** "Open in …": the chat in the engine's own app, or its home */

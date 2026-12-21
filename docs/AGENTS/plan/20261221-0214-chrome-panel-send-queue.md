@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-21 02:14
 - Branch: `feat/chrome-panel-send-queue`
-- Status: in progress
+- Status: done
 - Where: `chrome-extension/src/` (panel), `server/src/auth/panel-endpoints.ts` and `server/src/realtime/hub.ts` (what a
   panel session may call and hear). Why: the panel is the extension's screen; the queue is the server's (see
   docs/REPOSITORY-RULES.md).
@@ -74,4 +74,19 @@ engine), the existing `chrome-ext-*` tests. Walk in the built extension against 
 
 ## Result
 
-(filled in at the end)
+Built as planned. The failure came from Enter in the still-enabled box calling `POST /messages` during the answer
+(409 → the generic `panelSendFailed`). Now:
+- `panel.ts`: while an answer runs, Enter and the clock button (next to Stop, once something is typed) put the message
+  in the engine's queue; the box shows the web's hint; waiting messages show under the conversation with Don't send,
+  one status line and Send now when paused. A send that still meets a busy chat (409 that passes by itself) waits too.
+- `panel-trina.ts`: the server's queue routes, `chat.queue` events, stop-sends before Stop; a 403 from an older team
+  server falls back to the panel's hold. `Refused` now carries `params.reason` (the old `shared_chat_next` check
+  compared the code, which is always `conflict`, so it never matched; that case now waits instead).
+- `panel-local.ts`: a second message during a CLI answer waits (`HeldQueue`) instead of throwing `busy`.
+- Server: five queue routes on `PANEL_ENDPOINTS`, `chat.queue` on `PANEL_EVENTS`.
+- `panelSharedWait` removed (unused now); 13 new words in en, ko, ja, zh_CN, es (tú, as the rest of the extension), id.
+- Extension 0.19.3 → 0.20.0 (`bun run chrome:bump minor`).
+
+Tests: `tests/unit/chrome-ext-panel-queue.test.ts` (new), `chrome-panel.test.ts` (a queued send through a panel
+session), `chrome-ext-local-engine.test.ts` (busy → waits), and a new case in `tests/e2e/chrome-panel.test.ts` that
+walks it in the built extension in Chromium against the real server (scripted engine).
