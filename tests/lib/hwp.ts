@@ -151,8 +151,9 @@ export interface CellSpec { text?: string | [number, string | Piece | (string | 
 /** A table in its own paragraph, as Hangul writes one: the paragraph with the table control, CTRL_HEADER 'tbl ' (with
  * the table's size), TABLE (rows, columns, cells per row, zones), then each cell's LIST_HEADER and paragraphs. By default
  * it floats and splits at a page boundary; `inline` places it as a character (글자처럼 취급, as Hangul's statutory
- * forms do), `split` sets TABLE's bits 0-1 (0 not split, 1 by cell, 2 split). */
-export function table(rows: CellSpec[][], o: { level?: number; zones?: [number, number, number, number, number][]; caption?: string; tableHeight?: number; tail?: Buffer; inline?: boolean; split?: 0 | 1 | 2 } = {}): Buffer {
+ * forms do), `split` sets TABLE's bits 0-1 (0 not split, 1 by cell, 2 split). `lead`: a control before the table in its
+ * paragraph (the section setting of a page that is one table), `lines`: its layout cache lines (default 1). */
+export function table(rows: CellSpec[][], o: { level?: number; zones?: [number, number, number, number, number][]; caption?: string; tableHeight?: number; tail?: Buffer; inline?: boolean; split?: 0 | 1 | 2; lead?: Piece; lines?: number } = {}): Buffer {
   const L = o.level ?? 0
   const occupied = new Set<string>()
   const cells: Buffer[] = []
@@ -190,7 +191,7 @@ export function table(rows: CellSpec[][], o: { level?: number; zones?: [number, 
   t.writeUInt16LE(3, z); t.writeUInt16LE(zones.length, z + 2)
   zones.forEach(([sc, sr, ec, er, bf], k) => { const o2 = z + 4 + 10 * k; t.writeUInt16LE(sc, o2); t.writeUInt16LE(sr, o2 + 2); t.writeUInt16LE(ec, o2 + 4); t.writeUInt16LE(er, o2 + 6); t.writeUInt16LE(bf, o2 + 8) })
   const caption = o.caption === undefined ? [] : [rec(TAG.LIST_HEADER, L + 2, Buffer.from('010000000000000003000000382100005203e0a300000000000000000000', 'hex')), para(o.caption, { level: L + 2, last: true })]
-  return para([[0, { w: ctrl8(11, 'tbl '), ctrl: [Buffer.concat([rec(TAG.CTRL_HEADER, 1, ch), ...caption.map((b) => relevel(b, 2)), rec(TAG.TABLE, 2, o.tail ? Buffer.concat([t, o.tail]) : t), ...cells.map((b) => relevel(b, 2))])] }]], { level: L })
+  return para([...(o.lead ? [[0, o.lead] as [number, Piece]] : []), [0, { w: ctrl8(11, 'tbl '), ctrl: [Buffer.concat([rec(TAG.CTRL_HEADER, 1, ch), ...caption.map((b) => relevel(b, 2)), rec(TAG.TABLE, 2, o.tail ? Buffer.concat([t, o.tail]) : t), ...cells.map((b) => relevel(b, 2))])] }]], { level: L, lines: o.lines })
 }
 
 // ---------------------------------------------------------------- the document

@@ -429,13 +429,21 @@ class Editor extends ChangeEditor<Para, Cell, Table> {
     return this.tops![p.sec]?.indexOf(p) ?? -1
   }
 
-  protected pictureAt(p: Para, spot: PictureSpot, image: CleanImage, layer: 'behind' | 'front', i: number): string {
+  protected pictureAt(p: Para, spot: PictureSpot, image: CleanImage, layer: 'behind' | 'front', i: number, before?: Table): string {
     const xml = this.doc.sections[p.sec]!.xml
     if (p.el.name !== 'hp:p') refuseChange(i, 'the place is not in an ordinary paragraph')
     const tracked = p.segs.find((s) => s.kind === 'other' && TRACKED.has(s.el!.local))
     if (tracked) refuseChange(i, `the paragraph ${clip(p.text, 60)} has tracked changes; accept or reject them in Hangul first`)
     const part = this.newParts.find((x) => x.image === image) ?? this.newPart(image, i)
     const pic = this.picXml(p.sec, spot, image, layer, part.id)
+    // right before the table the paragraph holds, in the table's run; the paragraph's text positions after it move, so
+    // its layout cache goes (Hangul lays the paragraph out again; the table stays where it was)
+    if (before) {
+      if (before.para !== p || before.el.parent?.name !== 'hp:run' || before.el.parent.parent !== p.el) refuseChange(i, 'the table\'s place in its paragraph could not be found')
+      this.edit(p, before.el.start, before.el.start, pic, i)
+      this.dropCache.add(p)
+      return part.name
+    }
     // at the end of the paragraph's last run: its text and layout cache stay as they are
     const runs = kidEls(p.el, 'hp:run')
     const run = runs[runs.length - 1] ?? refuseChange(i, `the paragraph ${clip(p.text, 60)} has no text run to hold a picture`)
@@ -486,7 +494,7 @@ class Editor extends ChangeEditor<Para, Cell, Table> {
       `<hc:img binaryItemIDRef="${item}" bright="0" contrast="0" effect="REAL_PIC" alpha="0"/><hp:effects/>` +
       `<hp:sz width="${w}" widthRelTo="ABSOLUTE" height="${h}" heightRelTo="ABSOLUTE" protect="0"/>` +
       // from the paper, or vertically from the anchor paragraph (an offset above it written as Hangul does: 32-bit unsigned)
-      `<hp:pos treatAsChar="0" affectLSpacing="0" flowWithText="0" allowOverlap="1" holdAnchorAndSO="0" vertRelTo="${spot.fromPara === undefined ? 'PAPER' : 'PARA'}" horzRelTo="PAPER" vertAlign="TOP" horzAlign="LEFT" vertOffset="${(spot.fromPara ?? spot.box.y) >>> 0}" horzOffset="${spot.box.x}"/>` +
+      `<hp:pos treatAsChar="0" affectLSpacing="0" flowWithText="0" allowOverlap="1" holdAnchorAndSO="0" vertRelTo="${spot.fromPara === undefined ? 'PAPER' : 'PARA'}" horzRelTo="${spot.fromParaX === undefined ? 'PAPER' : 'PARA'}" vertAlign="TOP" horzAlign="LEFT" vertOffset="${(spot.fromPara ?? spot.box.y) >>> 0}" horzOffset="${(spot.fromParaX ?? spot.box.x) >>> 0}"/>` +
       '<hp:outMargin left="0" right="0" top="0" bottom="0"/></hp:pic>'
   }
 
