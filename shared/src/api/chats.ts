@@ -125,6 +125,9 @@ export const SendPeopleMessageBody = z.object({
   clientId: z.string().min(8).max(64),
   /** the people picked with "@" (ids). The server keeps only those who see the chat now, never the sender */
   mentions: z.array(UserId).max(ROOM_MENTIONS_MAX).optional(),
+  /** "@전체" (@everyone; docs/decisions/20261221-comment-mention-everyone.md): tell everyone who sees the chat, each as a
+   * mention. The text must show it (roomMentionAllIn, else 400); a chat the whole team sees: owners and admins only (403) */
+  mentionsAll: z.boolean().optional(),
   replyTo: ReplyTo.optional(),
   /** its photos and files: uploads of mine in this chat (POST /api/attachments, the same as a message to Trina here), or
    * team files I attached. Kept where the chat's messages to Trina keep theirs */
@@ -145,7 +148,16 @@ export type PeopleMessagesPage = z.infer<typeof PeopleMessagesPage>
  * else the chat's kind) */
 export const SetChatNotifyLevelBody = z.object({ level: ChatNotifyLevel.nullable() }).strict()
 /** GET /api/chats/:id/mention-people: who "@" may mention here (the people who see the chat now, never me) */
-export const ChatMentionPeople = z.object({ people: z.array(UserRef) })
+export const ChatMentionPeople = z.object({
+  people: z.array(UserRef),
+  /** "@전체" is mine to use here (a send's mentionsAll) and tells this many people (under `answerId`: without those the
+   * answer is hidden from); absent: not offered (fewer than 2 to tell, or a chat the whole team sees and I am not an
+   * owner or admin) */
+  everyone: z.number().int().min(2).optional(),
+})
+/** GET /api/chats/:id/mention-people?answerId=: count "@전체" for the comments under this answer (one of the chat's I
+ * see; any other: no `everyone`) */
+export const ChatMentionPeopleQuery = z.object({ answerId: Uuid7.optional() })
 export type ChatMentionPeople = z.infer<typeof ChatMentionPeople>
 /** GET /api/chats/:id/viewers: who else has this shared chat open now (the work card; server chat/people-messages.ts
  * chatWatchers). Polled while the card is shown. */
@@ -940,7 +952,7 @@ export const CHATS = {
   readComments: endpoint({ method: 'POST', path: '/api/chats/:id/comments/read', auth: 'user', owner: 'B', body: ReadCommentsBody, response: z.object({ ok: z.literal(true) }), summary: 'I have read the comments under an answer of a shared chat I see (answerId null: the chat\'s own comments) up to now: its "N comments" line stops being orange for me (docs/decisions/20261211-comments-under-answers.md). Anyone who cannot see the chat: the 404 of a missing chat; an answer not of this chat: 404.' }),
   editPeopleMessage: endpoint({ method: 'PATCH', path: '/api/chats/:id/people-messages/:messageId', auth: 'user', owner: 'B', body: EditPeopleMessageBody, response: PeopleMessage, summary: 'Its author changes a people message, any time ("(edited)"); what Trina was given before is not changed. Anyone else: 403 people_message_not_yours. A deleted one: 409.' }),
   deletePeopleMessage: endpoint({ method: 'DELETE', path: '/api/chats/:id/people-messages/:messageId', auth: 'user', owner: 'B', response: PeopleMessage, summary: 'Delete a people message for everyone (a "deleted message" stub stays; its notices go): its author, or whoever moderates the chat (its creator; a project chat\'s project editors). A moderator\'s delete is audited with ids only.' }),
-  chatMentionPeople: endpoint({ method: 'GET', path: '/api/chats/:id/mention-people', auth: 'user', owner: 'B', response: ChatMentionPeople, summary: 'Who "@" may mention in this shared chat: the people who see it now, never me. A chat of one person: none.' }),
+  chatMentionPeople: endpoint({ method: 'GET', path: '/api/chats/:id/mention-people', auth: 'user', owner: 'B', query: ChatMentionPeopleQuery, response: ChatMentionPeople, summary: 'Who "@" may mention in this shared chat: the people who see it now, never me. A chat of one person: none. everyone: how many "@everyone" would tell when I may use it (2+ people; a chat the whole team sees: owners and admins only); with answerId, without those that answer is hidden from.' }),
   chatWatchers: endpoint({ method: 'GET', path: '/api/chats/:id/viewers', auth: 'user', owner: 'B', response: ChatWatchers, summary: 'The work card\'s "who has it open now" of a shared chat I see: the people other than me whose app shows this chat now (the window report the apps send for the AI\'s looking_at, in memory only), each one in the chat\'s audience now and passing its gate. A chat of one person: none. A chat I do not see: the 404 of a missing chat.' }),
   setChatNotifyLevel: endpoint({ method: 'PUT', path: '/api/chats/:id/notify-level', auth: 'user', owner: 'B', body: SetChatNotifyLevelBody, response: Chat, summary: 'My notice level for a shared chat I see (as chat rooms have): all, mentions or off (quiet: no number in totals, no push); null: my room default, else the chat\'s kind (a chat shared with people: all; a project\'s chat: mentions). Mine only. A chat of one person: 400 chat_mute_people_only.' }),
   markStepsUndone: endpoint({ method: 'POST', path: '/api/chats/:id/messages/:messageId/undone', auth: 'user', owner: 'B', body: MarkStepsUndoneBody, response: empty, status: 204, summary: 'After the app took back steps of my own answer with Undo (a memory, a skill, items put in the trash; through their own routes), record them as undone (Step.undone) so the step and the answer say "Undone" after a reload, and the answer\'s file line no longer says those files are in the trash. Only the answer\'s asker; a step with nothing to undo is skipped; the steps go to the chat\'s open windows.' }),

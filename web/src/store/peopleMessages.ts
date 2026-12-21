@@ -35,6 +35,8 @@ interface SendInput {
   author: { id: string; name: string }
   content: string
   mentions?: string[]
+  /** "@전체": everyone who sees the chat (the server checks the text shows it and that I may) */
+  mentionsAll?: boolean
   replyTo?: ReplyTo
   /** the answer it is a comment under; null: on the chat itself (docs/decisions/20261211-comments-under-answers.md) */
   answerId?: string | null
@@ -105,7 +107,7 @@ export const usePeopleMessages = create<State>((set, get) => {
     if (!m) return
     try {
       const ids = idsOf(m.attachments)
-      const sent = await api.call(API.sendPeopleMessage, { params: { id: chatId }, body: { content: m.content, clientId, ...(m.mentions.length ? { mentions: m.mentions } : {}), ...(m.local!.replyTo ? { replyTo: m.local!.replyTo } : {}), ...(ids.length ? { attachmentIds: ids } : {}), answerId: m.answerId ?? null } })
+      const sent = await api.call(API.sendPeopleMessage, { params: { id: chatId }, body: { content: m.content, clientId, ...(m.mentions.length ? { mentions: m.mentions } : {}), ...(m.mentionsAll ? { mentionsAll: true } : {}), ...(m.local!.replyTo ? { replyTo: m.local!.replyTo } : {}), ...(ids.length ? { attachmentIds: ids } : {}), answerId: m.answerId ?? null } })
       patch(chatId, (v) => ({ ...v, items: withOne(v.items, sent, clientId) }))
     } catch (e) {
       if (!localOf(chatId, clientId)) return
@@ -161,7 +163,7 @@ export const usePeopleMessages = create<State>((set, get) => {
     async send(o) {
       const clientId = `pm-${uuidv7()}`
       const m: ViewPeople = {
-        id: `local:${clientId}`, chatId: o.chatId, author: { id: o.author.id, name: o.author.name }, content: o.content, mentions: o.mentions ?? [],
+        id: `local:${clientId}`, chatId: o.chatId, author: { id: o.author.id, name: o.author.name }, content: o.content, mentions: o.mentions ?? [], ...(o.mentionsAll ? { mentionsAll: true as const } : {}),
         ...(o.quote ? { replyTo: o.quote } : {}), ...(o.attachments?.length ? { attachments: o.attachments } : {}), createdAt: new Date().toISOString(), editedAt: null, canEdit: false, canDelete: false, answerId: o.answerId ?? null,
         local: { clientId, state: 'sending', ...(o.replyTo ? { replyTo: o.replyTo } : {}), ...(o.uploads?.length ? { uploads: [...o.uploads] } : {}) },
       }

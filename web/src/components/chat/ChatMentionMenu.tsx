@@ -5,18 +5,25 @@
 // keeps plain text (the AI chat's box draws its "#" room tokens itself): what is sent mentions the people of the list
 // whose "@name" is in the text (lib/groupChat.ts mentionIds); the server keeps only people who see the chat. An "@name"
 // of anyone else stays plain text, and only the sender is told (pages/Chat.tsx).
+// A comment box (`everyone`: docs/decisions/20261221-comment-mention-everyone.md) also lists the rooms' "@전체" (the same
+// row, word and hint as rooms/useMentionMenu.tsx): first for a bare "@", after the people once something is typed; the
+// send then mentions everyone who sees the chat (Comments.tsx mentionsAllIn).
 import clsx from 'clsx'
+import { Users } from 'lucide-react'
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
 import type { UserRef } from '@mycel/shared/api'
 import { useT } from '../../i18n'
-import { insertMention, matchMembers, mentionAt } from '../../lib/rooms'
+import { ALL_MENTION_ID, allMatches, insertMention, matchMembers, mentionAt } from '../../lib/rooms'
 import { aiName } from '../../lib/tabs'
 import { useOverlayEntry } from '../../lib/backCloses'
 import { usePeople } from '../../store/people'
 import { Avatar } from '../Avatar'
 import { GuestTagFor } from '../GuestTag'
 import { AiMark } from '../rooms/AiFace'
+import { MENTION_ALL_WORDS } from '../rooms/useMentionMenu'
 import { scrollToShow } from './SkillMenu'
+
+const NO_WORDS: readonly string[] = []
 
 /** Trina's row in the list (no person has this id) */
 export const AI_MENTION_ID = '@ai'
@@ -25,7 +32,7 @@ export const AI_MENTION_ID = '@ai'
  * TokenTextarea.tsx): each "@<name>" of `names` (Trina's and the people's who see the chat) where a mention may start
  * (the text's start or after a space) and the name ends (no ASCII letter or digit right after: "@Bob" in "@Bobby" is
  * none; a Korean particle after "@트리나" is outside the token), the longest name first, never overlapping. */
-export function chatMentionTokens(text: string, names: readonly { name: string; kind: 'ai' | 'person' }[]): { start: number; end: number; kind: string }[] {
+export function chatMentionTokens(text: string, names: readonly { name: string; kind: 'ai' | 'person' | 'all' }[]): { start: number; end: number; kind: string }[] {
   const out: { start: number; end: number; kind: string }[] = []
   const sorted = [...names].filter((n) => n.name).sort((a, b) => b.name.length - a.name.length)
   const low = text.toLocaleLowerCase()
@@ -42,7 +49,14 @@ export function chatMentionTokens(text: string, names: readonly { name: string; 
   return out.sort((a, b) => a.start - b.start)
 }
 
-export function useChatMentionMenu({ text, setText, input, people, meId, enabled, ai: callable = true }: { text: string; setText: (s: string) => void; input: RefObject<HTMLTextAreaElement | null>; people: readonly UserRef[]; meId: string; enabled: boolean; ai?: boolean }) {
+/** How many people "@전체" tells in a comment box, or 0 where it is not offered: only a comment box, with the server's
+ * count (ComposerGroup.everyone: GET …/mention-people, 2+ people, without those the answer is hidden from). */
+export function everyoneCount(group: { comment?: boolean; everyone?: number } | undefined): number {
+  return group?.comment && (group.everyone ?? 0) >= 2 ? group.everyone! : 0
+}
+
+/** `everyone`: the box offers "@전체", which tells this many people (0 or absent: not offered) */
+export function useChatMentionMenu({ text, setText, input, people, meId, enabled, ai: callable = true, everyone = 0 }: { text: string; setText: (s: string) => void; input: RefObject<HTMLTextAreaElement | null>; people: readonly UserRef[]; meId: string; enabled: boolean; ai?: boolean; everyone?: number }) {
   const t = useT()
   const id = useId()
   const ai = aiName(t)
@@ -53,16 +67,21 @@ export function useChatMentionMenu({ text, setText, input, people, meId, enabled
   const caretNext = useRef<number | null>(null)
   const listRef = useRef<HTMLUListElement>(null)
   const shown = useMemo(() => people.filter((p) => p.id !== meId).map((p) => ({ ...p, name: byId[p.id]?.name || p.name })), [people, byId, meId])
-  const at = useMemo(() => (enabled && caret !== null ? mentionAt(text, caret, [ai, ...shown.map((p) => p.name)]) : null), [enabled, text, caret, ai, shown])
+  const allName = t('rooms.mentionAll')
+  const allWords = everyone > 0 ? MENTION_ALL_WORDS : NO_WORDS
+  const names = [ai, ...shown.map((p) => p.name), ...allWords]
+  const at = useMemo(() => (enabled && caret !== null ? mentionAt(text, caret, names) : null), [enabled, text, caret, names.join('\n')]) // eslint-disable-line react-hooks/exhaustive-deps
   const hitsFor = (a: { query: string } | null) => {
     if (!a || closedFor === text) return []
     const q = a.query.toLowerCase()
     // (a guest whose AI is off: no Trina to call)
     const trina = callable && (!q || ai.toLowerCase().startsWith(q)) ? [{ id: AI_MENTION_ID, name: ai }] : []
-    return [...trina, ...matchMembers(shown, a.query, meId)]
+    const all = everyone > 0 && allMatches(a.query, MENTION_ALL_WORDS) ? [{ id: ALL_MENTION_ID, name: allName }] : []
+    // "@전체" first for a bare "@"; once something is typed, after the people it fits (as a room's box)
+    return a.query ? [...trina, ...matchMembers(shown, a.query, meId), ...all] : [...trina, ...all, ...matchMembers(shown, a.query, meId)]
   }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const hits = useMemo(() => hitsFor(at), [at, closedFor, text, ai, shown, meId, callable])
+  const hits = useMemo(() => hitsFor(at), [at, closedFor, text, ai, shown, meId, callable, everyone, allName])
   const open = hits.length > 0
   useOverlayEntry(open, () => setClosedFor(text))
   useEffect(() => setActive(0), [at])
@@ -94,7 +113,7 @@ export function useChatMentionMenu({ text, setText, input, people, meId, enabled
     // stands now; it picks, never sends
     if (!open && e.key === 'Enter' && !e.shiftKey && enabled) {
       const c = input.current?.selectionStart ?? null
-      const now = c === null ? null : mentionAt(text, c, [ai, ...shown.map((p) => p.name)])
+      const now = c === null ? null : mentionAt(text, c, names)
       const list = hitsFor(now)
       if (!now || !list.length) return false
       e.preventDefault()
@@ -135,8 +154,17 @@ export function useChatMentionMenu({ text, setText, input, people, meId, enabled
               className={clsx('flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm max-md:min-h-11', i === active && 'bg-accent-soft')}
               data-testid="mention-option"
               data-ai={u.id === AI_MENTION_ID ? '' : undefined}
+              data-all={u.id === ALL_MENTION_ID ? '' : undefined}
             >
-              {u.id === AI_MENTION_ID ? (
+              {u.id === ALL_MENTION_ID ? (
+                <>
+                  <span aria-hidden className="flex size-[22px] shrink-0 items-center justify-center rounded-full bg-accent-soft text-accent-text">
+                    <Users size={12} />
+                  </span>
+                  <span className="truncate font-medium text-ink">{u.name}</span>
+                  <span className="truncate text-xs text-muted">{t('rooms.mentionAllHint', { n: everyone })}</span>
+                </>
+              ) : u.id === AI_MENTION_ID ? (
                 <>
                   <span aria-hidden className="flex size-[22px] shrink-0 items-center justify-center"><AiMark place="menu" /></span>
                   <span className="truncate font-medium text-ink">{u.name}</span>
@@ -157,7 +185,7 @@ export function useChatMentionMenu({ text, setText, input, people, meId, enabled
     </div>
   ) : null
   // what stands out in the box: Trina (where she may be called) and the people who see the chat
-  const tokens = useMemo(() => (enabled ? chatMentionTokens(text, [...(callable ? [{ name: ai, kind: 'ai' as const }] : []), ...shown.map((p) => ({ name: p.name, kind: 'person' as const }))]) : []), [enabled, text, callable, ai, shown])
+  const tokens = useMemo(() => (enabled ? chatMentionTokens(text, [...(callable ? [{ name: ai, kind: 'ai' as const }] : []), ...shown.map((p) => ({ name: p.name, kind: 'person' as const })), ...allWords.map((name) => ({ name, kind: 'all' as const }))]) : []), [enabled, text, callable, ai, shown, allWords])
   return {
     list,
     open,

@@ -25,13 +25,14 @@
 //     (ChatFiles.carriers), so everyone who sees the chat now opens it, and nobody else; each sees them by their own
 //     rule (ChatStore.attachmentsOf). Trina is told their names and places, never their contents (peopleForPrompt).
 import type { Database } from 'bun:sqlite'
-import { type Attachment, type CommentSummary, type Locale, type PeopleMessage, type PeopleMessagesPage, type ReplyQuote, type ReplyTo, type UserRef } from '@mycel/shared/api'
+import { roomMentionAllIn, type Attachment, type CommentSummary, type Locale, type PeopleMessage, type PeopleMessagesPage, type ReplyQuote, type ReplyTo, type UserRef } from '@mycel/shared/api'
 import type { AppContext } from '../context'
 import { newId } from '../db'
 import { fail } from '../http/errors'
 import { audit } from '../admin/audit'
 import { loadPrincipal } from '../policy/access'
 import { roomsOf } from '../rooms/service'
+import { isOwnerOrAdmin } from '../rooms/store'
 import { mayEditProject } from './projects'
 import type { ChatRuntime } from './runtime'
 import { Audiences, chatFor, isProjectSharedRow, labelName, messageView, type ChatAccess } from './shared'
@@ -41,6 +42,7 @@ import { mayQuote, quoteFor, quoteForTrina, quotePromptLine, staticFor, type Rep
 import { neutralizeTags } from './prompt'
 import { notePeopleMessage, readChatNotices, type Ring } from './message-notices'
 import { tr } from './i18n'
+import { answerHiddenFrom } from './shared-answers'
 import { confidentialChat } from '../safe-ops/confidential'
 import { noteChatWriter } from './solo-chat'
 import { attachmentLines } from './attachment-lines'
@@ -55,8 +57,10 @@ export interface PeopleRow extends ReplyCols {
   attachments: string
   /** the answer it is a comment under (migration 489); null: a comment on the chat itself */
   answer_id: string | null
+  /** 1: it mentions everyone who sees the chat ("@전체", migration 494) */
+  mentions_all: number
 }
-export const PEOPLE_COLS = 'id, chat_id, author_id, content, mentions, reply_kind, reply_id, reply_quote, client_id, fork_copy, created_at, edited_at, deleted_at, via, attachments, answer_id'
+export const PEOPLE_COLS = 'id, chat_id, author_id, content, mentions, reply_kind, reply_id, reply_quote, client_id, fork_copy, created_at, edited_at, deleted_at, via, attachments, answer_id, mentions_all'
 
 /** A people message's files as `viewer` may see them (ChatStore.attachmentsOf: a chat file while they see the chat's
  * files, a team file by their own access, blanked otherwise); a file from someone's computer they may not open is left
@@ -130,6 +134,7 @@ export function peopleOut(rt: ChatRuntime, row: ChatRow, r: PeopleRow, viewer: s
     id: r.id, chatId: r.chat_id, author, content: r.content, mentions: parseMentions(r.mentions), ...(replyTo ? { replyTo } : {}), ...(attachments ? { attachments } : {}),
     createdAt: r.created_at, editedAt: r.edited_at, canEdit: writable && own && !r.fork_copy, canDelete: writable && (own || o.moderator),
     ...(r.via === 'slack' ? { via: 'slack' as const } : {}),
+    ...(r.mentions_all ? { mentionsAll: true as const } : {}),
     answerId: r.answer_id ?? null,
   }
 }
@@ -210,6 +215,63 @@ export function validMentions(rt: ChatRuntime, row: ChatRow, sender: string, ids
   })
 }
 
+/** "@전체" in a shared chat's comments (docs/decisions/20261221-comment-mention-everyone.md): it needs 2+ other people
+ * it would tell (below that a single "@name" says it, and the box does not offer it: web ChatMentionMenu.tsx
+ * everyoneCount). */
+export const MENTION_ALL_MIN = 2
+
+/** Whether `sender` may use "@전체" with these people to tell (`audience`: everyone who sees the chat, for the team-wide
+ * check): 2+ of them, and, as the rooms' everyone room (rooms/service.ts mayMentionAll), a chat that every active member
+ * of the team sees takes it only from an owner or admin. */
+function mentionAllRule(db: Database, sender: string, audience: readonly string[], told: readonly string[]): 'ok' | 'few' | 'forbidden' {
+  if (told.length < MENTION_ALL_MIN) return 'few'
+  return !teamWide(db, audience) || isOwnerOrAdmin(db, sender) ? 'ok' : 'forbidden'
+}
+
+/** The people of `ids` an answer is hidden from taken out (a comment under it tells nobody who cannot see it:
+ * message-notices.ts note); `answerId` null: the chat's own comments, nobody taken out. */
+function withoutHidden(rt: ChatRuntime, row: ChatRow, answerId: string | null, ids: string[]): string[] {
+  if (!answerId || !ids.length) return ids
+  const hidden = answerHiddenFrom(rt.db, rt.files, row.id, answerId, ids)
+  return hidden.size ? ids.filter((id) => !hidden.has(id)) : ids
+}
+
+/** GET …/mention-people `everyone`: how many people "@전체" would tell for `viewer` (under `answerId`, else on the chat),
+ * or null where it is not offered. Cheap per open: the people the menu lists (mentionPeople: the chat's audience, no
+ * gate per person), the hidden-answer check only with an answer; the send's own check (checkMentionAll) is the strict
+ * one. */
+export function mentionAllCount(rt: ChatRuntime, row: ChatRow, viewer: string, people: readonly UserRef[], answerId: string | null, locale: Locale): number | null {
+  if (!isSharedRow(row)) return null
+  // (an answer that is not one of this chat's I see: not offered, nothing said about it)
+  if (answerId) {
+    const m = rt.store.messageRow(answerId)
+    if (!m || m.chat_id !== row.id || m.role !== 'assistant' || lazyWithheld(rt, row, viewer, locale)(answerId)) return null
+  }
+  const told = withoutHidden(rt, row, answerId, people.map((p) => p.id))
+  if (told.length < MENTION_ALL_MIN) return null
+  return mentionAllRule(rt.db, viewer, new Audiences(rt.db, rt.files).ofChat(row), told) === 'ok' ? told.length : null
+}
+
+/** Does the chat reach the whole team: every active member (not a guest) is in its audience. */
+function teamWide(db: Database, audience: readonly string[]): boolean {
+  const members = db.query("SELECT id FROM users WHERE status = 'active' AND deleted_at IS NULL AND guest = 0").all() as { id: string }[]
+  const seen = new Set(audience)
+  return members.length > 0 && members.every((m) => seen.has(m.id))
+}
+
+/** A send's "@전체": the word in the text (else 400), then the people it tells: everyone a single "@name" may mention
+ * (who sees the chat now and passes its gate, never the sender), less anyone the answer is hidden from. Fewer than
+ * MENTION_ALL_MIN: null, the comment goes as plain text (someone left since the box offered it); a team-wide chat and
+ * not an owner or admin: 403, as a room's send. */
+function checkMentionAll(rt: ChatRuntime, row: ChatRow, sender: string, content: string, answerId: string | null, locale: Locale): string[] | null {
+  if (!roomMentionAllIn(content)) return fail('validation', undefined, { fields: { 'body.mentionsAll': 'no @everyone mention in the text' } })
+  const audience = new Audiences(rt.db, rt.files).ofChat(row)
+  const told = withoutHidden(rt, row, answerId, validMentions(rt, row, sender, audience))
+  const rule = mentionAllRule(rt.db, sender, audience, told)
+  if (rule === 'forbidden') return fail('forbidden', tr('chatMentionAll', locale), { params: { reason: 'chat_mention_all' } })
+  return rule === 'ok' ? told : null
+}
+
 /** A send's quote (replyTo): a message of this chat the sender sees now, else the 404 of a missing message. */
 export function checkReply(rt: ChatRuntime, row: ChatRow, sender: string, replyTo: ReplyTo | undefined, locale: Locale): { reply_kind: string; reply_id: string } | null {
   if (!replyTo) return null
@@ -259,7 +321,7 @@ export interface PeopleFiles {
  * both (the body's check; with no files given, no text is a 400 there).
  * `o.via`: 'slack' for a reply written in a notice's Slack DM thread (integrations/slack/notices.ts noticeReply: the
  * same gate, the same checks, as the person). `o.files`: what its photos and files need from the route. */
-export async function sendPeople(ctx: AppContext, rt: ChatRuntime, userId: string, chatId: string, body: { content?: string; clientId: string; mentions?: string[]; replyTo?: ReplyTo; attachmentIds?: string[]; answerId?: string | null }, locale: Locale, o: { via?: 'slack'; files?: PeopleFiles } = {}): Promise<PeopleMessage> {
+export async function sendPeople(ctx: AppContext, rt: ChatRuntime, userId: string, chatId: string, body: { content?: string; clientId: string; mentions?: string[]; mentionsAll?: boolean; replyTo?: ReplyTo; attachmentIds?: string[]; answerId?: string | null }, locale: Locale, o: { via?: 'slack'; files?: PeopleFiles } = {}): Promise<PeopleMessage> {
   const files = o.files
   const a = postGate(rt, userId, chatId, locale)
   const db = rt.db
@@ -279,6 +341,8 @@ export async function sendPeople(ctx: AppContext, rt: ChatRuntime, userId: strin
   const reply = checkReply(rt, a.row, userId, body.replyTo, locale)
   const mentioned = validMentions(rt, a.row, userId, body.mentions)
   const content = (body.content ?? '').trimEnd()
+  // "@전체": everyone a mention may reach, told as a mention each (the stored mentions stay the picked people)
+  const everyone = body.mentionsAll ? checkMentionAll(rt, a.row, userId, content, answerId, locale) : null
   const ids = body.attachmentIds ?? []
   if (ids.length && !files) return fail('validation', tr('attachmentsUnavailable', locale), { fields: { 'body.attachmentIds': 'unknown attachment' } })
   if (!content.trim() && !ids.length) return fail('validation', undefined, { fields: { 'body.content': 'empty message' } })
@@ -286,7 +350,7 @@ export async function sendPeople(ctx: AppContext, rt: ChatRuntime, userId: strin
   const atts = picked.length ? await files!.copy(a, picked) : picked
   const at = new Date().toISOString()
   const r: PeopleRow = { id: newId(), chat_id: a.row.id, author_id: userId, content, mentions: JSON.stringify(mentioned), reply_kind: reply?.reply_kind ?? null,
-    reply_id: reply?.reply_id ?? null, reply_quote: null, client_id: body.clientId, fork_copy: 0, created_at: at, edited_at: null, deleted_at: null, via: o.via ?? null, attachments: JSON.stringify(atts), answer_id: answerId }
+    reply_id: reply?.reply_id ?? null, reply_quote: null, client_id: body.clientId, fork_copy: 0, created_at: at, edited_at: null, deleted_at: null, via: o.via ?? null, attachments: JSON.stringify(atts), answer_id: answerId, mentions_all: everyone?.length ? 1 : 0 }
   try {
     // the files took time (a copy, a reference's check): the chat and my place in it again, and a send of the same
     // clientId meanwhile, right before the row goes in (one synchronous step)
@@ -301,7 +365,7 @@ export async function sendPeople(ctx: AppContext, rt: ChatRuntime, userId: strin
       }
     }
     db.transaction(() => {
-      db.query(`INSERT INTO chat_people_messages (${PEOPLE_COLS}) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(r.id, r.chat_id, r.author_id, r.content, r.mentions, r.reply_kind ?? null, r.reply_id ?? null, null, r.client_id, 0, r.created_at, null, null, r.via, r.attachments, r.answer_id)
+      db.query(`INSERT INTO chat_people_messages (${PEOPLE_COLS}) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(r.id, r.chat_id, r.author_id, r.content, r.mentions, r.reply_kind ?? null, r.reply_id ?? null, null, r.client_id, 0, r.created_at, null, null, r.via, r.attachments, r.answer_id, r.mentions_all)
       // the chat moves to the top of everyone's list who sees it, as any send does
       rt.store.touchChat(a.row.id, at)
       // a second writer (or a guest) ends a chat's solo state at once (chat/solo-chat.ts)
@@ -313,7 +377,7 @@ export async function sendPeople(ctx: AppContext, rt: ChatRuntime, userId: strin
   }
   // the sender has read the chat now; the others get their notices (chat/message-notices.ts: the room levels)
   try { readChatNotices(ctx, userId, a.row.id) } catch { /* the number goes with the next read */ }
-  const rings: Map<string, Ring & { mention?: boolean }> = notePeopleMessage(ctx, a.row, r.id, userId, mentioned, r.answer_id)
+  const rings: Map<string, Ring & { mention?: boolean }> = notePeopleMessage(ctx, a.row, r.id, userId, everyone?.length ? [...new Set([...mentioned, ...everyone])] : mentioned, r.answer_id)
   const notices = new Map<string, 'mention' | 'message'>()
   for (const [uid, x] of rings) notices.set(uid, x.mention ? 'mention' : 'message')
   fanOut(rt, a.row, r, 'created', notices)
@@ -335,8 +399,10 @@ export function editPeople(rt: ChatRuntime, userId: string, chatId: string, mess
   if (r.deleted_at) return fail('conflict', undefined, { params: { reason: 'people_message_deleted' } })
   // mentions: those already kept stay while the person still sees the chat; new ones as a send keeps them (no new notice)
   const mentioned = body.mentions === undefined ? parseMentions(r.mentions).filter((id) => validMentions(rt, a.row, userId, [id]).length) : validMentions(rt, a.row, userId, body.mentions)
+  // "@전체" stays only while the text still has it; an edit never adds it (no new notice, as a room's edit)
+  const all = r.mentions_all && roomMentionAllIn(body.content) ? 1 : 0
   const at = new Date().toISOString()
-  rt.db.query('UPDATE chat_people_messages SET content = ?, mentions = ?, edited_at = ? WHERE id = ?').run(body.content.trimEnd(), JSON.stringify(mentioned), at, r.id)
+  rt.db.query('UPDATE chat_people_messages SET content = ?, mentions = ?, mentions_all = ?, edited_at = ? WHERE id = ?').run(body.content.trimEnd(), JSON.stringify(mentioned), all, at, r.id)
   const now = rowIn(rt, a.row.id, r.id)
   fanOut(rt, a.row, now, 'edited')
   return peopleOut(rt, a.row, now, userId, { moderator: moderates(rt, a.row, userId), locale })
@@ -357,7 +423,7 @@ export function deletePeople(ctx: AppContext, rt: ChatRuntime, userId: string, c
   if (!r.deleted_at) {
     const at = new Date().toISOString()
     rt.db.transaction(() => {
-      rt.db.query("UPDATE chat_people_messages SET content = '', mentions = '[]', reply_kind = NULL, reply_id = NULL, reply_quote = NULL, attachments = '[]', deleted_at = ? WHERE id = ?").run(at, r.id)
+      rt.db.query("UPDATE chat_people_messages SET content = '', mentions = '[]', mentions_all = 0, reply_kind = NULL, reply_id = NULL, reply_quote = NULL, attachments = '[]', deleted_at = ? WHERE id = ?").run(at, r.id)
       // its notices go (and their pushes: ON DELETE CASCADE)
       rt.db.query('DELETE FROM chat_people_notices WHERE source_id = ?').run(r.id)
     })()
@@ -447,7 +513,7 @@ export function copyPeopleToFork(rt: ChatRuntime, src: ChatRow, forkId: string, 
   const rows = rt.db.query(`SELECT ${PEOPLE_COLS} FROM chat_people_messages WHERE chat_id = ? AND deleted_at IS NULL AND created_at <= ? ORDER BY created_at, id`).all(src.id, until) as PeopleRow[]
   if (!rows.length) return 0
   const withheld = lazyWithheld(rt, src, userId, locale)
-  const ins = rt.db.query(`INSERT INTO chat_people_messages (${PEOPLE_COLS}) VALUES (?,?,?,?,?,NULL,NULL,?,NULL,1,?,?,NULL,?,?,?)`)
+  const ins = rt.db.query(`INSERT INTO chat_people_messages (${PEOPLE_COLS}) VALUES (?,?,?,?,?,NULL,NULL,?,NULL,1,?,?,NULL,?,?,?,?)`)
   // (each copy's id first, so a quote of an earlier people message names its copy here)
   const all = new Map(ids)
   for (const r of rows) all.set(r.id, newId())
@@ -460,7 +526,7 @@ export function copyPeopleToFork(rt: ChatRuntime, src: ChatRow, forkId: string, 
     // its files as the person sees them, by reference: a chat file stays in the chat that keeps it (Attachment.fromChat,
     // opened there by that chat's rule for whoever reads the fork: chat/chat-files.ts copiedRefs), a team file by its path
     const atts = (attachmentsFor(rt, r, userId) ?? []).filter((x) => !x.unavailable).map((x) => (x.source === 'chat' ? { ...x, fromChat: x.fromChat ?? src.id } : x))
-    ins.run(all.get(r.id)!, forkId, r.author_id, r.content, r.mentions, q ? staticFor(q, all) : null, r.created_at, r.edited_at, r.via ?? null, JSON.stringify(atts), r.answer_id ? ids?.get(r.answer_id) ?? null : null)
+    ins.run(all.get(r.id)!, forkId, r.author_id, r.content, r.mentions, q ? staticFor(q, all) : null, r.created_at, r.edited_at, r.via ?? null, JSON.stringify(atts), r.answer_id ? ids?.get(r.answer_id) ?? null : null, r.mentions_all ? 1 : 0)
     n++
   }
   return n
