@@ -74,3 +74,4 @@ Measured on this Mac (Playwright Chromium 156, headed, throwaway profile, test p
   tab or popup; no Chrome API hands the focus back to another app, so the guard leaves that alone.
 - Kept: the ask tab (once a minute; the time now survives a worker restart in `chrome.storage.session`), the ask and
   history pop-ups, pairing, and panel runs (the person's own window).
+- PR: https://github.com/trina-app/trina-ax/pull/1555
