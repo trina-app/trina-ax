@@ -4361,6 +4361,8 @@ export const en: Record<MessageKey, string> = {
   "audit.act.remote_mcp.browser_paused": "An AI app's browser work was stopped",
   "audit.act.remote_mcp.browser_resumed": "Let an AI app use the browser again",
   "audit.act.remote_mcp.agent.ask": "An AI app asked the team's AI",
+  "audit.act.remote_mcp.agent.card_answer": "Answered the team's AI from an AI app's answer card",
+  "audit.act.remote_mcp.agent.file": "Opened a file of the team's AI's answer in an AI app",
   "audit.act.remote_mcp.agent.decided": "Decided an AI app's question to the team's AI",
   "audit.act.company_agent.settings": "Changed the company agent settings",
   "audit.act.company_agent.jev_key": "Changed the decision model's API key",
