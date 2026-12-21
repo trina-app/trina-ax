@@ -16,6 +16,7 @@ import type { Grant, RemoteOAuth } from '../oauth'
 import { AGENT_SCOPE } from '../policy'
 import { agentSettings } from './settings'
 import { decide, type GateResult } from './gate'
+import { listSkills } from '../../../chat/skills'
 
 export const ASK = 'ask', ASK_RESULT = 'ask_result'
 export const AGENT_TOOLS: ReadonlySet<string> = new Set([ASK, ASK_RESULT])
@@ -86,7 +87,7 @@ export async function agentCall(ctx: AppContext, oauth: RemoteOAuth, grant: Gran
   const earlier = typeof a.follow_up_of === 'string' ? askRow(ctx, a.follow_up_of, user.id) : null
   if (a.follow_up_of !== undefined && !earlier?.chat_id) return error('follow_up_of: no earlier answered ask with that id. Leave it out to start a new chat.')
   const rt = getChatRuntime(ctx), locale = rt.userLocale(user.id)
-  const gate = await decide(ctx, { userId: user.id, role: user.role, groups: user.groups, question, locale }, signal)
+  const gate = await decide(ctx, { userId: user.id, role: user.role, groups: user.groups, question, locale, skills: () => listSkills(ctx.files, user).map(s => s.name) }, signal)
   const id = newId(), now = new Date().toISOString()
   const state = gate.decision === 'deny' ? 'refused' : gate.decision === 'escalate' ? 'escalated' : 'starting'
   ctx.db.query(`INSERT INTO mcp_agent_asks (id, grant_id, user_id, state, decision, decided_by, reason, confidence, route, jev_decision, question, chat_id, created_at)
@@ -170,7 +171,7 @@ export async function waitFor(ctx: AppContext, oauth: RemoteOAuth, row: AskRow, 
 
 export function statusOf(ctx: AppContext, oauth: RemoteOAuth, r: AskRow): AskOut {
   const base = { ask_id: r.id }
-  if (r.state === 'refused') return { ...base, status: 'refused', reason: r.reason === 'admin' ? 'An admin did not allow this question.' : 'Refused by the team\'s rules.' }
+  if (r.state === 'refused') return { ...base, status: 'refused', reason: r.reason === 'admin' ? 'An admin did not allow this question.' : r.reason === 'expired' ? 'No admin decided on this question within 24 hours, so it was dropped. Ask again, or ask an admin directly.' : 'Refused by the team\'s rules.' }
   if (r.state === 'escalated') return { ...base, status: 'waiting_approval', reason: 'An admin decides first.' }
   if (r.state === 'failed') return { ...base, status: 'failed', reason: 'The team\'s AI could not answer this ask.' }
   if (r.state === 'starting' || !r.turn_id || !r.message_id || !r.chat_id) return { ...base, status: 'running' }

@@ -14,6 +14,7 @@ import { TEAM_ICON_SPECS } from './team-icon-cases'
 import { BRAND_SPECS } from './brand-cases'
 import { PEOPLE_SPECS } from './people-cases'
 import { REMOTE_MCP_SPECS } from './remote-mcp-cases'
+import { COMPANY_AGENT_SPECS } from './company-agent-cases'
 import { CHROME_SPECS } from './chrome-cases'
 import { PLUGIN_SPECS } from './plugin-cases'
 import { ROOM_SPECS } from './rooms-cases'
@@ -148,6 +149,7 @@ export const SPECS: Record<string, Spec> = {
   ...BRAND_SPECS,
   ...PEOPLE_SPECS,
   ...REMOTE_MCP_SPECS,
+  ...COMPANY_AGENT_SPECS,
   ...CHROME_SPECS,
   ...PLUGIN_SPECS,
   ...ROOM_SPECS,

@@ -30,9 +30,12 @@ export interface GateInput {
   groups: string[]
   question: string
   locale: Locale
+  /** the skills the person can use, read only when layer 2 runs (each one becomes a route option) */
+  skills?: () => string[]
 }
 
 const HOUR = 3600_000
+const safeSkills = (q: GateInput): string[] => { try { return q.skills?.() ?? [] } catch { return [] } }
 
 /** Layer 1. null: the question passes to layer 2. */
 export function rules(ctx: AppContext, s: AgentSettings, q: GateInput, now = Date.now()): GateResult | null {
@@ -52,7 +55,7 @@ export async function decide(ctx: AppContext, q: GateInput, signal?: AbortSignal
   const fixed = rules(ctx, s, q)
   if (fixed) return fixed
   if (s.jev.mode === 'off') return { decision: 'allow', by: 'rules', reason: 'rules_passed' }
-  const ask: JevAsk = { question: q.question, role: q.role, groups: q.groups, policy: s.policy, model: s.jev.model }
+  const ask: JevAsk = { question: q.question, role: q.role, groups: q.groups, policy: s.policy, model: s.jev.model, skills: safeSkills(q) }
   let out: Awaited<ReturnType<typeof jevDecide>> = null
   try { out = await jevDecide(ctx, ask, signal) } catch { out = null }
   if (s.jev.mode === 'log') return { decision: 'allow', by: 'rules', reason: out ? 'logged' : 'jev_unavailable', ...(out ? { logged: out.decision, confidence: out.confidence } : {}) }
