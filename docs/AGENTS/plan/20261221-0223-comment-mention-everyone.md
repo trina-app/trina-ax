@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-21 02:23
 - Branch: `feat/comment-mention-everyone`
-- Status: in progress
+- Status: done
 - Where: server/src/chat (people messages), shared/src/api, web/src/components/chat. Why: comments are B's chat area
   (docs/WORKPLAN.md); the "@" list and "@전체" come from rooms and are reused, not copied.
 - Version impact: minor — a new user-visible feature (an "@전체" row and its notices), additive API fields and an
@@ -60,4 +60,8 @@ messages and the new tests.
 
 ## Result
 
-(filled in at the end)
+Built as planned. The "@전체" row lives in the shared ChatMentionMenu (only a comment box gets it: everyoneCount needs
+`group.comment`), so the room thread's copy of an answer's comments (rooms/ThreadPanel.tsx) has it too. The server keeps
+the picked people in `mentions` and adds everyone only to the notices, so a big chat's comments do not carry hundreds
+of ids. Also: the web mock and an e2e step in web/test/e2e/group-chat.spec.ts; chrome extension 0.19.4, because
+PeopleMessage (shared/src/api/entities.ts) is in the extension's bundle (chrome:check).
