@@ -339,11 +339,11 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
   // someone removed keeps how many see it the same, and a chat with a group in it says no number: audienceHidden)
   const [audience, setAudience] = useState<UserRef[]>([])
   // and whether "@전체" is mine to use in its comments (docs/decisions/20261221-comment-mention-everyone.md)
-  const [everyone, setEveryone] = useState(false)
+  const [everyone, setEveryone] = useState<number | undefined>(undefined)
   useEffect(() => {
     if (!groupView || readOnly) return
     let live = true
-    api.call(API.chatMentionPeople, { params: { id: chatId } }).then((r) => { if (live) { setAudience(r.people); setEveryone(!!r.everyone) } }, () => {})
+    api.call(API.chatMentionPeople, { params: { id: chatId }, query: {} }).then((r) => { if (live) { setAudience(r.people); setEveryone(r.everyone) } }, () => {})
     return () => { live = false }
   }, [groupView, readOnly, chatId, shared?.audience, chatRev])
   // what the next Trina-addressed send carries besides its text (taken by the send below)
@@ -981,7 +981,7 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
     const content = words.trim() ? words : ''
     if (!content && !attachments.length && !uploads?.length) return
     const under = answerId === undefined ? ([...messages].reverse().find((m) => m.role === 'assistant' && !m.local && !m.withheld)?.id ?? null) : answerId
-    void usePeopleMessages.getState().send({ author: { id: me.user.id, name: me.user.name }, chatId, content, mentions: mentionIds(content, audience, me.user.id), ...(mentionsAllIn(content, { people: audience, meId: me.user.id, comment: true, everyone }) ? { mentionsAll: true } : {}), answerId: under, ...(attachments.length ? { attachments } : {}), ...(uploads?.length ? { uploads } : {}) })
+    void usePeopleMessages.getState().send({ author: { id: me.user.id, name: me.user.name }, chatId, content, mentions: mentionIds(content, audience, me.user.id), ...(mentionsAllIn(content, { comment: true, everyone }) ? { mentionsAll: true } : {}), answerId: under, ...(attachments.length ? { attachments } : {}), ...(uploads?.length ? { uploads } : {}) })
     return under
   }
   /** "댓글로 남길까요?" above the box: the words as a comment under the answer whose comments are open (the chat's own

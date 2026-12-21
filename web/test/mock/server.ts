@@ -4033,7 +4033,8 @@ export class MockServer {
     chatMentionPeople: (c) => {
       const chat = this.chats.find((x) => x.id === c.params.id) ?? fail('not_found', 404)
       const people = this.sharerOf(chat.id) ? this.mentionPeople(c.user.id, chat.id) : []
-      return { people, ...(people.length ? { everyone: true as const } : {}) }
+      // "@전체": how many it tells (2+; the mock hides no answer, so answerId changes nothing)
+      return { people, ...(people.length >= 2 ? { everyone: people.length } : {}) }
     },
     setChatNotifyLevel: async (c) => {
       const chat = this.chats.find((x) => x.id === c.params.id) ?? fail('not_found', 404)

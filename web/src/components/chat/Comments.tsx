@@ -23,7 +23,7 @@
 //     quotePlain for an answer's first line, commentPreview for a comment.
 import clsx from 'clsx'
 import { ArrowLeft, Hash, MessageCircle, X } from 'lucide-react'
-import { useEffect, useMemo, useRef, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { API, roomMentionAllIn, type Attachment, type Chat, type CommentSummary, type UserRef } from '@mycel/shared/api'
 import { useT } from '../../i18n'
 import { commentPreview, quotePlain, sentFilesText } from '../../lib/groupChat'
@@ -144,7 +144,7 @@ export function ChatCommentsCard({ items, onOpen, meId, mentionedOf }: { items: 
  * may mention (the people who see the chat). In a room's thread (rooms/ThreadPanel.tsx): `answerId` names the answer
  * (the room has no ViewMessage of it), `head` replaces the header, `top` (the answer card) goes above the comments and
  * `placeholder` is the room thread's own words for the box ("답글 남기기": it reads as a reply there). */
-export function CommentsPanel({ chat, answer, answerId: answerIdIn, head, top, placeholder: placeholderIn, meId, people, everyone = false, writable, mentionedOf, onClose, onBack, write = false }: {
+export function CommentsPanel({ chat, answer, answerId: answerIdIn, head, top, placeholder: placeholderIn, meId, people, everyone: everyoneChat, writable, mentionedOf, onClose, onBack, write = false }: {
   chat: Pick<Chat, 'id'>
   answer: ViewMessage | null
   answerId?: string
@@ -153,8 +153,9 @@ export function CommentsPanel({ chat, answer, answerId: answerIdIn, head, top, p
   placeholder?: string
   meId: string
   people: readonly UserRef[]
-  /** I may use "@전체" here (GET …/mention-people `everyone`) */
-  everyone?: boolean
+  /** "@전체" on the chat's own comments: how many it tells (GET …/mention-people `everyone`); under an answer the panel
+   * asks for that answer's count itself (without the people it is hidden from) */
+  everyone?: number
   writable: boolean
   mentionedOf: (ids: readonly string[]) => { id: string; name: string }[]
   onClose: () => void
@@ -173,6 +174,15 @@ export function CommentsPanel({ chat, answer, answerId: answerIdIn, head, top, p
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
   const answerId = answerIdIn ?? answer?.id ?? null
+  // "@전체" under an answer: the count for that answer (whom the comment would tell), read once per panel
+  const [answerEveryone, setAnswerEveryone] = useState<number | undefined>(undefined)
+  useEffect(() => {
+    if (!writable || !answerId) return
+    let live = true
+    api.call(API.chatMentionPeople, { params: { id: chatId }, query: { answerId } }).then((r) => { if (live) setAnswerEveryone(r.everyone) }, () => {})
+    return () => { live = false }
+  }, [chatId, answerId, writable])
+  const everyone = answerId ? answerEveryone : everyoneChat
   const placeholder = placeholderIn ?? t('chat.comments.placeholder')
   const all = usePeopleMessages((s) => s.byChat[chatId]?.items)
   const items = useMemo(() => commentsOf(all ?? [], answerId), [all, answerId])

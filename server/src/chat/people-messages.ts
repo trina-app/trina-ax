@@ -42,6 +42,7 @@ import { mayQuote, quoteFor, quoteForTrina, quotePromptLine, staticFor, type Rep
 import { neutralizeTags } from './prompt'
 import { notePeopleMessage, readChatNotices, type Ring } from './message-notices'
 import { tr } from './i18n'
+import { answerHiddenFrom } from './shared-answers'
 import { confidentialChat } from '../safe-ops/confidential'
 import { noteChatWriter } from './solo-chat'
 import { attachmentLines } from './attachment-lines'
@@ -214,16 +215,41 @@ export function validMentions(rt: ChatRuntime, row: ChatRow, sender: string, ids
   })
 }
 
-/** "@전체" in a shared chat's comments (docs/decisions/20261221-comment-mention-everyone.md): the people it reaches
- * (everyone a single "@name" may mention: who sees the chat now and passes its gate, never the sender) and whether
- * `sender` may use it. As the rooms' everyone room (rooms/service.ts mayMentionAll), a chat that every active member of
- * the team sees takes it only from an owner or admin. */
-export function mentionAllOf(rt: ChatRuntime, row: ChatRow, sender: string): { ids: string[]; allowed: boolean } {
-  if (!isSharedRow(row)) return { ids: [], allowed: false }
-  const audience = new Audiences(rt.db, rt.files).ofChat(row)
-  const ids = validMentions(rt, row, sender, audience)
-  if (!ids.length) return { ids, allowed: false }
-  return { ids, allowed: !teamWide(rt.db, audience) || isOwnerOrAdmin(rt.db, sender) }
+/** "@전체" in a shared chat's comments (docs/decisions/20261221-comment-mention-everyone.md): it needs 2+ other people
+ * it would tell (below that a single "@name" says it, and the box does not offer it: web ChatMentionMenu.tsx
+ * everyoneCount). */
+export const MENTION_ALL_MIN = 2
+
+/** Whether `sender` may use "@전체" with these people to tell (`audience`: everyone who sees the chat, for the team-wide
+ * check): 2+ of them, and, as the rooms' everyone room (rooms/service.ts mayMentionAll), a chat that every active member
+ * of the team sees takes it only from an owner or admin. */
+function mentionAllRule(db: Database, sender: string, audience: readonly string[], told: readonly string[]): 'ok' | 'few' | 'forbidden' {
+  if (told.length < MENTION_ALL_MIN) return 'few'
+  return !teamWide(db, audience) || isOwnerOrAdmin(db, sender) ? 'ok' : 'forbidden'
+}
+
+/** The people of `ids` an answer is hidden from taken out (a comment under it tells nobody who cannot see it:
+ * message-notices.ts note); `answerId` null: the chat's own comments, nobody taken out. */
+function withoutHidden(rt: ChatRuntime, row: ChatRow, answerId: string | null, ids: string[]): string[] {
+  if (!answerId || !ids.length) return ids
+  const hidden = answerHiddenFrom(rt.db, rt.files, row.id, answerId, ids)
+  return hidden.size ? ids.filter((id) => !hidden.has(id)) : ids
+}
+
+/** GET …/mention-people `everyone`: how many people "@전체" would tell for `viewer` (under `answerId`, else on the chat),
+ * or null where it is not offered. Cheap per open: the people the menu lists (mentionPeople: the chat's audience, no
+ * gate per person), the hidden-answer check only with an answer; the send's own check (checkMentionAll) is the strict
+ * one. */
+export function mentionAllCount(rt: ChatRuntime, row: ChatRow, viewer: string, people: readonly UserRef[], answerId: string | null, locale: Locale): number | null {
+  if (!isSharedRow(row)) return null
+  // (an answer that is not one of this chat's I see: not offered, nothing said about it)
+  if (answerId) {
+    const m = rt.store.messageRow(answerId)
+    if (!m || m.chat_id !== row.id || m.role !== 'assistant' || lazyWithheld(rt, row, viewer, locale)(answerId)) return null
+  }
+  const told = withoutHidden(rt, row, answerId, people.map((p) => p.id))
+  if (told.length < MENTION_ALL_MIN) return null
+  return mentionAllRule(rt.db, viewer, new Audiences(rt.db, rt.files).ofChat(row), told) === 'ok' ? told.length : null
 }
 
 /** Does the chat reach the whole team: every active member (not a guest) is in its audience. */
@@ -233,12 +259,17 @@ function teamWide(db: Database, audience: readonly string[]): boolean {
   return members.length > 0 && members.every((m) => seen.has(m.id))
 }
 
-/** A send's "@전체": allowed here for the sender and written in the text (else 403 / 400, as a room's send). */
-function checkMentionAll(rt: ChatRuntime, row: ChatRow, sender: string, content: string, locale: Locale): string[] {
-  const all = mentionAllOf(rt, row, sender)
-  if (all.ids.length && !all.allowed) return fail('forbidden', tr('chatMentionAll', locale), { params: { reason: 'chat_mention_all' } })
+/** A send's "@전체": the word in the text (else 400), then the people it tells: everyone a single "@name" may mention
+ * (who sees the chat now and passes its gate, never the sender), less anyone the answer is hidden from. Fewer than
+ * MENTION_ALL_MIN: null, the comment goes as plain text (someone left since the box offered it); a team-wide chat and
+ * not an owner or admin: 403, as a room's send. */
+function checkMentionAll(rt: ChatRuntime, row: ChatRow, sender: string, content: string, answerId: string | null, locale: Locale): string[] | null {
   if (!roomMentionAllIn(content)) return fail('validation', undefined, { fields: { 'body.mentionsAll': 'no @everyone mention in the text' } })
-  return all.ids
+  const audience = new Audiences(rt.db, rt.files).ofChat(row)
+  const told = withoutHidden(rt, row, answerId, validMentions(rt, row, sender, audience))
+  const rule = mentionAllRule(rt.db, sender, audience, told)
+  if (rule === 'forbidden') return fail('forbidden', tr('chatMentionAll', locale), { params: { reason: 'chat_mention_all' } })
+  return rule === 'ok' ? told : null
 }
 
 /** A send's quote (replyTo): a message of this chat the sender sees now, else the 404 of a missing message. */
@@ -311,7 +342,7 @@ export async function sendPeople(ctx: AppContext, rt: ChatRuntime, userId: strin
   const mentioned = validMentions(rt, a.row, userId, body.mentions)
   const content = (body.content ?? '').trimEnd()
   // "@전체": everyone a mention may reach, told as a mention each (the stored mentions stay the picked people)
-  const everyone = body.mentionsAll ? checkMentionAll(rt, a.row, userId, content, locale) : null
+  const everyone = body.mentionsAll ? checkMentionAll(rt, a.row, userId, content, answerId, locale) : null
   const ids = body.attachmentIds ?? []
   if (ids.length && !files) return fail('validation', tr('attachmentsUnavailable', locale), { fields: { 'body.attachmentIds': 'unknown attachment' } })
   if (!content.trim() && !ids.length) return fail('validation', undefined, { fields: { 'body.content': 'empty message' } })
@@ -319,7 +350,7 @@ export async function sendPeople(ctx: AppContext, rt: ChatRuntime, userId: strin
   const atts = picked.length ? await files!.copy(a, picked) : picked
   const at = new Date().toISOString()
   const r: PeopleRow = { id: newId(), chat_id: a.row.id, author_id: userId, content, mentions: JSON.stringify(mentioned), reply_kind: reply?.reply_kind ?? null,
-    reply_id: reply?.reply_id ?? null, reply_quote: null, client_id: body.clientId, fork_copy: 0, created_at: at, edited_at: null, deleted_at: null, via: o.via ?? null, attachments: JSON.stringify(atts), answer_id: answerId, mentions_all: everyone ? 1 : 0 }
+    reply_id: reply?.reply_id ?? null, reply_quote: null, client_id: body.clientId, fork_copy: 0, created_at: at, edited_at: null, deleted_at: null, via: o.via ?? null, attachments: JSON.stringify(atts), answer_id: answerId, mentions_all: everyone?.length ? 1 : 0 }
   try {
     // the files took time (a copy, a reference's check): the chat and my place in it again, and a send of the same
     // clientId meanwhile, right before the row goes in (one synchronous step)
@@ -346,7 +377,7 @@ export async function sendPeople(ctx: AppContext, rt: ChatRuntime, userId: strin
   }
   // the sender has read the chat now; the others get their notices (chat/message-notices.ts: the room levels)
   try { readChatNotices(ctx, userId, a.row.id) } catch { /* the number goes with the next read */ }
-  const rings: Map<string, Ring & { mention?: boolean }> = notePeopleMessage(ctx, a.row, r.id, userId, everyone ? [...new Set([...mentioned, ...everyone])] : mentioned, r.answer_id)
+  const rings: Map<string, Ring & { mention?: boolean }> = notePeopleMessage(ctx, a.row, r.id, userId, everyone?.length ? [...new Set([...mentioned, ...everyone])] : mentioned, r.answer_id)
   const notices = new Map<string, 'mention' | 'message'>()
   for (const [uid, x] of rings) notices.set(uid, x.mention ? 'mention' : 'message')
   fanOut(rt, a.row, r, 'created', notices)

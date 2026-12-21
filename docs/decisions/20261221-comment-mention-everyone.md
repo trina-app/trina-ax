@@ -9,8 +9,9 @@
 
 - **Ask:** the "@" list of the 댓글 panel listed only people; the owner wants an "everyone" choice there, as rooms have.
 - **Rule:** the comment box's "@" list shows the rooms' "@전체" row (same word per language, same icon and hint "이
-  대화의 다른 {n}명에게 알림") when the server says the person may use it (GET …/mention-people `everyone`) and 2+ other
-  people see the chat. A comment whose text then has "@<word>" (the rooms' roomMentionAllIn) goes with `mentionsAll`:
+  대화의 다른 {n}명에게 알림") when the server offers it (GET …/mention-people `everyone`: how many it tells, 2+; under an
+  answer without the people that answer is hidden from, so the number is who is told). A send with fewer than 2 to
+  tell (someone left since) goes as plain text: no mark, plain notices. A comment whose text then has "@<word>" (the rooms' roomMentionAllIn) goes with `mentionsAll`:
   everyone a single "@name" may notify (the people who see the chat now and pass its gate; never the writer; nobody an
   answer is hidden from) gets the same mention notice. The comment keeps a mark (chat_people_messages.mentions_all,
   migration 494) that draws the word as a mention; an edit keeps it while the word stays and never adds it.

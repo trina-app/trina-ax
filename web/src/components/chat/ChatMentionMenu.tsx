@@ -49,12 +49,10 @@ export function chatMentionTokens(text: string, names: readonly { name: string; 
   return out.sort((a, b) => a.start - b.start)
 }
 
-/** How many people "@전체" tells in a comment box, or 0 where it is not offered: only a comment box the server said I
- * may use it in (ComposerGroup.everyone), with 2+ other people who see the chat. */
-export function everyoneCount(group: { people: readonly { id: string }[]; meId: string; comment?: boolean; everyone?: boolean } | undefined): number {
-  if (!group?.comment || !group.everyone) return 0
-  const n = group.people.filter((p) => p.id !== group.meId).length
-  return n >= 2 ? n : 0
+/** How many people "@전체" tells in a comment box, or 0 where it is not offered: only a comment box, with the server's
+ * count (ComposerGroup.everyone: GET …/mention-people, 2+ people, without those the answer is hidden from). */
+export function everyoneCount(group: { comment?: boolean; everyone?: number } | undefined): number {
+  return group?.comment && (group.everyone ?? 0) >= 2 ? group.everyone! : 0
 }
 
 /** `everyone`: the box offers "@전체", which tells this many people (0 or absent: not offered) */

@@ -53,7 +53,7 @@ import { WIDENING_PAGE } from '../chat/widening'
 import { shareChat } from '../chat/share-chat'
 import { forkChat } from '../chat/fork'
 import { chatCounts, isConversationRow, levelOf, readChatNotices, setLevel, unreadOf } from '../chat/message-notices'
-import { chatWatchers, checkReply, commentSummaries, deletePeople, editPeople, listPeople, mentionAllOf, mentionPeople, readComments, sendPeople, validMentions, type PeopleFiles } from '../chat/people-messages'
+import { chatWatchers, checkReply, commentSummaries, deletePeople, editPeople, listPeople, mentionAllCount, mentionPeople, readComments, sendPeople, validMentions, type PeopleFiles } from '../chat/people-messages'
 import { isGuest } from '../auth/guests'
 import { chatAudienceView, chatWidening, checkWideningAdd, hideChat, leaveChat, peopleSharedChatsOf, previewChatAudience, putChatAudience, unhideOnOpen } from '../chat/people-share'
 import { resolveSubjects } from '../chat/chat-audience'
@@ -904,9 +904,11 @@ export const chatsRoutes: RouteModule = {
     kit.handle(API.readComments, ({ c, params, body, auth }) => readComments(rt, auth.user.id, chatOf(rt, c, auth, params.id, 'view').row.id, body.answerId, c.get('locale')))
     kit.handle(API.editPeopleMessage, ({ c, params, body, auth }) => editPeople(rt, auth.user.id, chatOf(rt, c, auth, params.id, 'continue').row.id, params.messageId, body, c.get('locale')))
     kit.handle(API.deletePeopleMessage, ({ c, params, auth }) => deletePeople(ctx, rt, auth.user.id, chatOf(rt, c, auth, params.id, 'view').row.id, params.messageId, c.get('locale')))
-    kit.handle(API.chatMentionPeople, ({ c, params, auth }) => {
+    kit.handle(API.chatMentionPeople, ({ c, params, query, auth }) => {
       const row = chatOf(rt, c, auth, params.id, 'view').row
-      return { people: mentionPeople(rt, row, auth.user.id), ...(mentionAllOf(rt, row, auth.user.id).allowed ? { everyone: true as const } : {}) }
+      const people = mentionPeople(rt, row, auth.user.id)
+      const everyone = mentionAllCount(rt, row, auth.user.id, people, query.answerId ?? null, c.get('locale'))
+      return { people, ...(everyone !== null ? { everyone } : {}) }
     })
     // the work card's "who has it open now": a limit per person (counted before the gate: asking about chats one
     // cannot see is no free probe), the caller's gate (the 404 of a missing chat), then each person's own

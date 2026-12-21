@@ -91,9 +91,9 @@ export interface ComposerHandle { prepareDraft: (request: string, base?: string)
  * is off), that it goes to the people at once with its own placeholder. Without `comment` the box asks Trina, as in any
  * chat. `above`: a line above the text (the chatter hint) */
 export interface ComposerGroup { people: readonly UserRef[]; meId: string; comment?: boolean; placeholder?: string; above?: (text: string, clear: () => void) => ReactNode
-  /** a comment box may offer "@전체" (docs/decisions/20261221-comment-mention-everyone.md): the server said I may use it
-   * here (GET …/mention-people `everyone`); shown with 2+ other people */
-  everyone?: boolean }
+  /** a comment box may offer "@전체" (docs/decisions/20261221-comment-mention-everyone.md): how many it tells, as the
+   * server counts it (GET …/mention-people `everyone`; absent: not offered) */
+  everyone?: number }
 
 
 export default function Composer({

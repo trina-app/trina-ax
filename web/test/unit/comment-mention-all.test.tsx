@@ -21,24 +21,22 @@ const WAIT = 4000
 const DOM_TEST_MS = 20_000
 
 describe('when it is offered and what a send carries', () => {
-  test('a comment box the server allows, with 2+ other people', () => {
-    const people = [ME, BEN, CY]
-    expect(everyoneCount({ people, meId: ME.id, comment: true, everyone: true })).toBe(2)
-    // the server did not allow it (a chat the whole team sees, and I am a member)
-    expect(everyoneCount({ people, meId: ME.id, comment: true })).toBe(0)
-    // one other person: a single "@name" says it
-    expect(everyoneCount({ people: [ME, BEN], meId: ME.id, comment: true, everyone: true })).toBe(0)
+  test('a comment box, with the server\'s count (2+ people it tells)', () => {
+    expect(everyoneCount({ comment: true, everyone: 2 })).toBe(2)
+    // the server did not offer it (a chat the whole team sees and I am a member, or fewer than 2 to tell)
+    expect(everyoneCount({ comment: true })).toBe(0)
+    expect(everyoneCount({ comment: true, everyone: 1 })).toBe(0)
     // the chat's main box asks Trina: no "@전체" there
-    expect(everyoneCount({ people, meId: ME.id, everyone: true })).toBe(0)
+    expect(everyoneCount({ everyone: 3 })).toBe(0)
     expect(everyoneCount(undefined)).toBe(0)
   })
   test('mentionsAll goes with a send whose text has the word where a mention may start', () => {
-    const g = { people: [ME, BEN, CY], meId: ME.id, comment: true, everyone: true }
+    const g = { comment: true, everyone: 2 }
     expect(mentionsAllIn('@전체 점심 어때요?', g)).toBe(true)
     expect(mentionsAllIn('ok @everyone', g)).toBe(true)
     expect(mentionsAllIn('mail@everyone.com', g)).toBe(false)
     expect(mentionsAllIn('전체 점심', g)).toBe(false)
-    expect(mentionsAllIn('@전체 점심', { ...g, everyone: false })).toBe(false)
+    expect(mentionsAllIn('@전체 점심', { ...g, everyone: undefined })).toBe(false)
   })
 })
 
