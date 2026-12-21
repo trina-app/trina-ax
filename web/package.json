@@ -7,7 +7,7 @@
   "description": "Web client (React + Vite). Component D. Built to web/dist and served by the team server.",
   "scripts": {
     "dev": "vite --port 19140 --strictPort",
-    "build": "vite build && bun scripts/build-vendor.ts && bun scripts/compress-dist.ts && bun scripts/build-notices.ts",
+    "build": "vite build && bun scripts/build-mcp-apps.ts && bun scripts/build-vendor.ts && bun scripts/compress-dist.ts && bun scripts/build-notices.ts",
     "build:app": "vite build",
     "build:demo": "vite build --mode demo",
     "dev:demo": "vite --mode demo --port 19142 --strictPort",
@@ -20,6 +20,9 @@
   },
   "dependencies": {
     "@aiden0z/pptx-renderer": "1.4.0",
+    "@modelcontextprotocol/client": "2.6.0",
+    "@modelcontextprotocol/core": "2.6.0",
+    "@modelcontextprotocol/ext-apps": "2.2.0",
     "@mycel/shared": "workspace:*",
     "clsx": "2.1.1",
     "docx-preview": "0.4.1",

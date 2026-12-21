@@ -4,7 +4,7 @@ import { remoteMcpRoutes } from '../../server/src/routes/remote-mcp'
 import { remoteOAuthOf } from '../../server/src/connectors/remote-mcp/oauth'
 import { AGENT_SCOPE, challenge } from '../../server/src/connectors/remote-mcp/policy'
 import { askResultTool, askTool } from '../../server/src/connectors/remote-mcp/agent/ask'
-import { ASK_UI_HTML, ASK_UI_URI, UI_EXTENSION, UI_MIME, askUiMeta, renderAsk } from '../../server/src/connectors/remote-mcp/agent/ui'
+import { ASK_UI_HTML, ASK_UI_URI, UI_EXTENSION, UI_MIME, askUiHtml, askUiMeta, renderAsk } from '../../server/src/connectors/remote-mcp/agent/ui'
 import { AGENT_SETTING } from '../../server/src/connectors/remote-mcp/agent/settings'
 import { setSetting } from '../../server/src/admin/settings'
 import { harness, withOwner, type Harness } from './a-lib'
@@ -100,7 +100,7 @@ test('a connection that may ask: initialize advertises MCP Apps, resources/list 
   expect(list.result.resources[0]).toMatchObject({ uri: ASK_UI_URI, mimeType: UI_MIME })
   const read = await f.rpc('resources/read', { uri: ASK_UI_URI })
   expect(read.result.contents).toHaveLength(1)
-  expect(read.result.contents[0]).toMatchObject({ uri: ASK_UI_URI, mimeType: 'text/html;profile=mcp-app', text: ASK_UI_HTML })
+  expect(read.result.contents[0]).toMatchObject({ uri: ASK_UI_URI, mimeType: 'text/html;profile=mcp-app', text: askUiHtml() })
   const other = await f.rpc('resources/read', { uri: 'ui://trina/other' })
   expect(other.error.code).toBe(-32002)
   const tools = (await f.rpc('tools/list')).result.tools as any[]

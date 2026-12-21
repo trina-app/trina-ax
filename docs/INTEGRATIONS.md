@@ -42,7 +42,9 @@ team app changes them only after its own confirmation, which an outside model ca
 With `mcp:agent` (the box **Ask the team's AI**, offered only while **Admin › AI apps** is on, off by default) also
 `ask` and `ask_result`: the team's AI answers as the person, a turn like a question from Slack, behind a gate (quota,
 blocked words, an optional decision model, escalations an admin decides) (`remote-mcp/agent/`,
-[decision](decisions/20261221-mcp-agent-ask.md)).
+[decision](decisions/20261221-mcp-agent-ask.md)). Its answer card (MCP Apps, `web/mcp-apps/ask-answer/`) also calls
+`ask_card_answer` and `ask_file`, hidden from the model and usable only with tokens the card gets
+([decision](decisions/20261221-mcp-card-answer.md)).
 
 - Consent: the person chooses, whatever the app asked (MCP clients ask for the 401 header's `mcp:read` only). Reading
   and `offline_access` (a refresh token, so the connection stays until disconnected) are always granted, asked or not; **파일 쓰기** (`mcp:write`) is a checkbox for everyone, ticked at the

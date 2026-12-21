@@ -535,6 +535,7 @@ lines than the row fails the test; fewer passes.
 | `server/src/chat/terminal-files.ts` | 2 | `save.wider` |
 | `server/src/chat/tools.ts` | 33 | `dev.login`, `dev.site`, `skill.move`, `skill.copy`, `ai.ask_user`, `ai.ask_user.in_call`, `site.office`, `chrome.site`, `chrome.site.office`, `helper` |
 | `server/src/chat/turn.ts` | 35 | `room.change`, `room.read`, `room.change.widen`, `save.wider`, `share.read`, `share.skill`, `share.copy`, `share.save`, `share.chat_file`, `conn.shared`, `conn.shared.browser`, `conn.shared.terminal`, `browser.shared.change`, `skill.save`, `skill.save.name_taken`, `ai.ask_user`, `definition`, `helper` |
+| `server/src/connectors/remote-mcp/agent/card-answer.ts` | 3 | `not-an-ask` |
 | `server/src/devenv/team-cli/tool.ts` | 3 | `cli.run`, `cli.run.noalways`, `conn.shared`, `helper` |
 | `server/src/devenv/tool.ts` | 1 | `dev.login` |
 | `server/src/integrations/connections/tools.ts` | 5 | `conn.shared`, `conn.write.noalways`, `conn.read.unsure`, `conn.write.own` |
