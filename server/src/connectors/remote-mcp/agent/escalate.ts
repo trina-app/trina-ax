@@ -1,5 +1,5 @@
 // Escalations of `ask` (docs/decisions/20261221-mcp-agent-ask.md): a question the gate sent to an admin. The owner and
-// admins are told in the app (a notice with a link to Admin › AI apps); one of them allows it (the team's AI answers it
+// admins are told in the app (a notice with a link to Admin › Company agent); one of them allows it (the team's AI answers it
 // as the person who asked, the same turn as an allowed ask) or refuses it. The question's text is kept only while it
 // waits; an escalation nobody decided in 24 hours is refused (lazily, when the list is read or an ask is decided).
 import type { AppContext } from '../../../context'
@@ -15,12 +15,12 @@ export const NOTICE_CODE = 'company_agent_ask'
 const DECIDED_MAX = 50
 
 const NOTICE: Record<Locale, string> = {
-  en: 'A question from an AI app waits for an admin: allow or refuse it in Admin › AI apps.',
-  ko: 'AI 앱에서 온 질문이 관리자 결정을 기다리고 있어요: 관리 › AI 앱에서 허용하거나 거절해 주세요.',
-  id: 'Ada pertanyaan dari aplikasi AI yang menunggu admin: izinkan atau tolak di Admin › Aplikasi AI.',
-  ja: 'AIアプリからの質問が管理者の判断を待っています。管理 › AIアプリで許可または拒否してください。',
-  es: 'Una pregunta de una app de IA espera a un administrador: permítala o recházela en Administración › Apps de IA.',
-  zh: '有一个来自AI应用的问题在等待管理员决定：请在管理 › AI应用中允许或拒绝。',
+  en: 'A question from an AI app waits for an admin: allow or refuse it in Admin › Company agent.',
+  ko: 'AI 앱에서 온 질문이 관리자 결정을 기다리고 있어요: 관리 › 회사 에이전트에서 허용하거나 거절해 주세요.',
+  id: 'Ada pertanyaan dari aplikasi AI yang menunggu admin: izinkan atau tolak di Admin › Agen perusahaan.',
+  ja: 'AIアプリからの質問が管理者の判断を待っています。管理 › 会社のエージェントで許可または拒否してください。',
+  es: 'Una pregunta de una app de IA espera a un administrador: permítala o recházela en Administración › Agente de la empresa.',
+  zh: '有一个来自AI应用的问题在等待管理员决定：请在管理 › 公司智能体中允许或拒绝。',
 }
 
 /** Tell the active owner and admins that an ask waits (never its text or who asked). */
