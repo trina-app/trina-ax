@@ -95,7 +95,7 @@ import { MOCK_ANSWER_HEADER } from '../e2e/coverage-report'
 // Keep the server renderer outside the browser TypeScript program; this module runs only in Bun.
 const hwpEngine = import('../../../server/src/files/' + 'hwp-engine.ts').then(m => new m.NativeHwpEngine())
 import {
-  AiAllowance, type MyAutoMode, ApiErrorResponse, CSRF_HEADER, sideQuoteOf, Room, RoomMessage, answerShareBody, TeamGoal, type AnswerSharePlace, type RoomFile, type SkillChange, type SkillManagerGrant, type SkillSuggestion, DEV_SESSION_COOKIE, CHAT_ERROR_MESSAGES, type ChatErrorReason, ERROR_MESSAGES, LOCALE_HEADER, Locale, PresenceFrame, RoomTypingFrame, ServerEvent, UPLOAD_CHUNK_SIZE, WS_PATH, WsClose, isSchema, listEndpoints, uuidv7,
+  AiAllowance, type MyAutoMode, ApiErrorResponse, CSRF_HEADER, sideQuoteOf, Room, RoomMessage, answerShareBody, TeamGoal, type AnswerSharePlace, type RoomFile, type SkillChange, type SkillManagerGrant, type SkillSuggestion, DEV_SESSION_COOKIE, CHAT_ERROR_MESSAGES, type ChatErrorReason, ERROR_MESSAGES, LOCALE_HEADER, Locale, PresenceFrame, RoomTypingFrame, ServerEvent, UPLOAD_CHUNK_SIZE, WS_PATH, WsClose, isSchema, listEndpoints, roomMentionAllIn, uuidv7,
   type ApiName, type Artifact, type Attachment, type SkillInput, type DevEnvRun, type Chat, type Endpoint, type ErrorCode, type FileEntry, type FileVersion, type Folder, type Group, type Invite, type Job, type Me, type Message,
   SetStatusBody, type MyStatus, type StatusClear, NAV_FOLDER_ITEMS_MAX,
   MemberEngineChoice, CARD_NEWS_ARTIFACT_KEY, PROMO_ARTIFACT_KEY, PROMO_STYLES, DECK_ARTIFACT_KEY, NOTES_FOLDER, BRAND_FOLDER, BRAND_IMAGES_FOLDER, type WelcomeProgress, type Project, type ConnectionStatus, type ServerEventInput, type Step, type TrashItem, type TurnRequest, type UploadSession, type User, type Memory, type Budget, type TeamSettings, type AuditEntry, type Schedule, type DeckBuild,
@@ -1199,7 +1199,7 @@ export class MockServer {
   // docs/decisions/20261210-shared-chat-group-chat.md: people talk to each other in a shared chat (no turn); a quote
   // (답장) of a message of the chat; "@" mentions of who sees it (the mock: its active members and guests); my notice
   // level. Every window of the mock hears every chat.people event. No read count (as the server).
-  peopleMsgs: { id: string; chatId: string; authorId: string; content: string; mentions: string[]; replyTo?: { kind: 'message' | 'people'; id: string }; clientId: string; createdAt: string; editedAt: string | null; deleted?: true; attachments?: Attachment[]; answerId?: string | null }[] = []
+  peopleMsgs: { id: string; chatId: string; authorId: string; content: string; mentions: string[]; replyTo?: { kind: 'message' | 'people'; id: string }; clientId: string; createdAt: string; editedAt: string | null; deleted?: true; attachments?: Attachment[]; answerId?: string | null; mentionsAll?: true }[] = []
   /** chatId/userId/answer ('' the chat's own) → when that person read those comments to (POST …/comments/read) */
   commentReads = new Map<string, string>()
   notifyLevels = new Map<string, 'all' | 'mentions' | 'off'>()
@@ -1236,7 +1236,7 @@ export class MockServer {
     const mine = p.authorId === viewer
     if (p.deleted) return { id: p.id, chatId: p.chatId, author: u ? { id: u.id, name: u.name } : null, content: '', mentions: [], createdAt: p.createdAt, editedAt: p.editedAt, deleted: true as const, canEdit: false, canDelete: false, answerId: p.answerId ?? null }
     const quote = p.replyTo ? this.quoteOf(p.chatId, p.replyTo) : null
-    return { id: p.id, chatId: p.chatId, author: u ? { id: u.id, name: u.name } : null, content: p.content, mentions: p.mentions, ...(quote ? { replyTo: quote } : {}), ...(p.attachments?.length ? { attachments: p.attachments } : {}), createdAt: p.createdAt, editedAt: p.editedAt, canEdit: mine, canDelete: mine || this.sharerOf(p.chatId) === viewer, answerId: p.answerId ?? null }
+    return { id: p.id, chatId: p.chatId, author: u ? { id: u.id, name: u.name } : null, content: p.content, mentions: p.mentions, ...(quote ? { replyTo: quote } : {}), ...(p.attachments?.length ? { attachments: p.attachments } : {}), ...(p.mentionsAll ? { mentionsAll: true as const } : {}), createdAt: p.createdAt, editedAt: p.editedAt, canEdit: mine, canDelete: mine || this.sharerOf(p.chatId) === viewer, answerId: p.answerId ?? null }
   }
   /** the comments under an answer as `viewer` sees them (server people-messages.ts commentSummaries) */
   commentSummary(chatId: string, answerId: string, viewer: string) {
@@ -3993,11 +3993,14 @@ export class MockServer {
       if (attachments.length !== new Set((c.body.attachmentIds ?? []) as string[]).size) fail('validation', 400, '첨부 파일을 찾을 수 없어요. 다시 올려 주세요.')
       const answerId = (c.body.answerId ?? null) as string | null
       if (answerId && !this.messages.some((m) => m.id === answerId && m.chatId === chat.id && m.role === 'assistant')) fail('not_found', 404)
-      const p = { id: uuidv7(), chatId: chat.id, authorId: c.user.id, content: String(c.body.content ?? ''), mentions, ...(replyTo ? { replyTo } : {}), clientId: String(c.body.clientId), createdAt: now(), editedAt: null, ...(attachments.length ? { attachments } : {}), answerId }
+      // "@전체" (server people-messages.ts mentionAllOf; the mock has no team-wide rule): the word in the text, everyone told
+      const all = c.body.mentionsAll === true
+      if (all && !roomMentionAllIn(String(c.body.content ?? ''))) fail('validation', 400)
+      const p = { id: uuidv7(), chatId: chat.id, authorId: c.user.id, content: String(c.body.content ?? ''), mentions, ...(replyTo ? { replyTo } : {}), clientId: String(c.body.clientId), createdAt: now(), editedAt: null, ...(attachments.length ? { attachments } : {}), answerId, ...(all ? { mentionsAll: true as const } : {}) }
       this.peopleMsgs.push(p)
       this.publish({ type: 'chat.people', data: { chatId: chat.id, change: 'created', message: { ...this.peopleOut(p, '-'), canEdit: false, canDelete: false } } })
       // each person it mentions: a mention row in their Inbox, told at once (server/src/chat/message-notices.ts note)
-      for (const uid of mentions) this.note(uid, { kind: 'chat_mention', chatId: chat.id, peopleId: p.id, byId: c.user.id })
+      for (const uid of all ? [...new Set([...mentions, ...allowed])] : mentions) this.note(uid, { kind: 'chat_mention', chatId: chat.id, peopleId: p.id, byId: c.user.id })
       return { status: 201, body: this.peopleOut(p, c.user.id) }
     },
     editPeopleMessage: (c) => {
@@ -4029,7 +4032,9 @@ export class MockServer {
     },
     chatMentionPeople: (c) => {
       const chat = this.chats.find((x) => x.id === c.params.id) ?? fail('not_found', 404)
-      return { people: this.sharerOf(chat.id) ? this.mentionPeople(c.user.id, chat.id) : [] }
+      const people = this.sharerOf(chat.id) ? this.mentionPeople(c.user.id, chat.id) : []
+      // "@전체": how many it tells (2+; the mock hides no answer, so answerId changes nothing)
+      return { people, ...(people.length >= 2 ? { everyone: people.length } : {}) }
     },
     setChatNotifyLevel: async (c) => {
       const chat = this.chats.find((x) => x.id === c.params.id) ?? fail('not_found', 404)

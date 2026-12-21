@@ -204,7 +204,7 @@ function AnswerCommentsThread({ roomId, root, chatId, answerId, writable, member
   useEffect(() => {
     if (!usePeopleMessages.getState().byChat[chatId]?.loaded) void usePeopleMessages.getState().load(chatId)
     let live = true
-    api.call(API.chatMentionPeople, { params: { id: chatId } }).then((r) => { if (live) setPeople(r.people) }, () => {})
+    api.call(API.chatMentionPeople, { params: { id: chatId }, query: {} }).then((r) => { if (live) setPeople(r.people) }, () => {})
     return () => { live = false }
   }, [chatId])
   const mentionedOf = (ids: readonly string[]) => ids.map((id) => ({ id, name: people.find((p) => p.id === id)?.name ?? members.find((p) => p.id === id)?.name ?? '' })).filter((x) => x.name)
