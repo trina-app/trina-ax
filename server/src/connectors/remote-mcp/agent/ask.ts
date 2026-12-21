@@ -31,12 +31,15 @@ export const askTool = {
   description: 'Ask the team\'s own AI (this company\'s agent) and get its answer. It runs as you, with your team folders, the team\'s skills and rules, the team\'s connected services (for example Google, Slack, Linear) and your permissions; it may take actions, and anything that needs your OK waits in the Trina app (the answer gives the link). Use it for questions about the company, its documents, its processes and its data, or for work the company\'s tools should do. Write a complete question: the team\'s AI does not see this conversation. To ask a follow-up in the same chat, pass the earlier ask_id as follow_up_of. If the answer is not ready within about 45 seconds you get { status: "running", ask_id }: call ask_result with that ask_id.',
   inputSchema: { type: 'object', properties: { question: { type: 'string', minLength: 1, maxLength: QUESTION_MAX, description: 'The whole question or task, in any language.' }, follow_up_of: { type: 'string', maxLength: 64, description: 'Optional: the ask_id of an earlier ask, to continue its chat.' } }, required: ['question'], additionalProperties: false },
   annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+  // MCP Apps: the answer page (ui.ts ASK_UI_URI); the flat key is the older form some hosts still read
+  _meta: { ui: { resourceUri: 'ui://trina/ask-answer' }, 'ui/resourceUri': 'ui://trina/ask-answer' },
 }
 export const askResultTool = {
   name: ASK_RESULT,
   description: 'The answer of an earlier ask, by its ask_id: { status: "done", answer } or still { status: "running" } (call again in a few seconds), { status: "needs_you", url } (the team\'s AI waits for your answer or OK in the Trina app: open the url), { status: "waiting_approval" } (an admin decides first) or { status: "refused", reason }.',
   inputSchema: { type: 'object', properties: { ask_id: { type: 'string', maxLength: 64 } }, required: ['ask_id'], additionalProperties: false },
   annotations: { readOnlyHint: true, openWorldHint: false },
+  _meta: { ui: { resourceUri: 'ui://trina/ask-answer' }, 'ui/resourceUri': 'ui://trina/ask-answer' },
 }
 
 export type AskStatus = 'done' | 'running' | 'needs_you' | 'waiting_approval' | 'refused' | 'failed'
