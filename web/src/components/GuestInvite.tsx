@@ -3,8 +3,8 @@
 // owner and admins also see "Team AI", a team AI account with a monthly limit), "Create link", then the one-time link
 // with Copy. POST /api/guest-invites; the server checks who may invite into this place and the plan's guest cap (409
 // plan_limit reason guest_limit: "Guests: up to N", never a word about seats). The cap is read when the dialog opens
-// (GET /api/guest-invites/limit): a full plan says so at the top in place of the form, with "See plans" for the owner
-// and admins and "Ask an admin" for members.
+// (GET /api/guest-invites/limit): a full plan says so at the top in place of the form, with "See plans" (a Free team:
+// "Talk to us", lib/planLink.ts) for the owner and admins and "Ask an admin" for members.
 // The AI choice (GuestAiChoices) is the same control Admin › Members › Guests uses to change it later. Team AI's own
 // fields (the account, the monthly limit in tokens: a few presets or another amount, with "about N answers" next to
 // it) sit right under it; without a team AI account it is off, with "Add an AI account".
@@ -20,6 +20,7 @@ import { GUEST_LIMIT, GUEST_ONE_PLACE, type GuestPlaceView, type PlaceKind } fro
 import { noPurchaseLinks } from '../lib/desktop'
 import { formatNumber, formatUsd, formatUntil } from '../lib/format'
 import { useLocale, useT } from '../i18n'
+import { planLinkOf } from '../lib/planLink'
 import { useNavigate } from 'react-router-dom'
 import { isAdmin, useMe } from '../store/session'
 import { canManage } from '../lib/stepUp'
@@ -250,11 +251,12 @@ export function guestsFullOf(limit: GuestInviteLimit | null | undefined): GuestC
 }
 
 /** "See plans", a dialog's main button beside Close when the plan is full (the owner and admins only). */
-export function SeePlansLink({ url }: { url: string }) {
+export function SeePlansLink({ url, testId = 'guest-invite-plans' }: { url: string; testId?: string }) {
   const t = useT()
+  const link = planLinkOf(url, useLocale(), 'guest.seePlans')
   return (
-    <a href={url} target="_blank" rel="noreferrer" className="inline-flex h-9 items-center justify-center rounded-lg bg-accent px-3.5 text-sm font-medium text-accent-ink hover:bg-accent-hover max-md:min-h-11" data-testid="guest-invite-plans">
-      {t('guest.seePlans')}
+    <a href={link.href} target="_blank" rel="noreferrer" className="inline-flex h-9 items-center justify-center rounded-lg bg-accent px-3.5 text-sm font-medium text-accent-ink hover:bg-accent-hover max-md:min-h-11" data-testid={testId}>
+      {t(link.label)}
     </a>
   )
 }
@@ -587,11 +589,7 @@ export function ConvertGuestDialog({ guest: user, onClose, onDone }: { guest: { 
       footer={full ? (
         <>
           <Button variant={plans ? 'ghost' : 'primary'} onClick={onClose}>{t('common.close')}</Button>
-          {plans && (
-            <a href={plans} target="_blank" rel="noreferrer" className="inline-flex h-9 items-center justify-center rounded-lg bg-accent px-3.5 text-sm font-medium text-accent-ink hover:bg-accent-hover max-md:min-h-11" data-testid="guest-convert-plans">
-              {t('guest.seePlans')}
-            </a>
-          )}
+          {plans && <SeePlansLink url={plans} testId="guest-convert-plans" />}
         </>
       ) : (
         <>

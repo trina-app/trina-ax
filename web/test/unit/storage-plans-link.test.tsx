@@ -98,3 +98,25 @@ test('a folder upload that stopped: its toast has "Choose a plan" for the owner 
   as('owner')
   expect(storagePlansAction(full({ reason: 'storage_full', freeBytes: 0 }))).toEqual({})
 })
+
+// A Free team's server names the website's contact page (server/src/system/limits.ts planLink; owner decision
+// 2026-12-22: paid plans start with "Talk to us", no console checkout): the link says so, in the person's language.
+test('a Free team: "Talk to us" to the contact page in the UI language, on the row and in the toast', async () => {
+  const contact = full({ reason: 'storage_full', freeBytes: 0, manageUrl: 'https://ax.trina.app/contact' })
+  as('owner')
+  useLocaleStore.setState({ locale: 'ko' })
+  try {
+    const m = await mount(<StoragePlansLink url={storagePlansUrl(contact, false)} />)
+    try {
+      const link = m.container.querySelector('[data-testid="storage-plans"]')
+      expect(link?.textContent).toBe('도입 문의')
+      expect(link?.getAttribute('href')).toBe('https://ax.trina.app/ko/contact')
+    } finally {
+      await m.unmount()
+    }
+    expect(storagePlansAction(contact).action?.label).toBe('도입 문의')
+  } finally {
+    useLocaleStore.setState({ locale: 'en' })
+  }
+  expect(storagePlansAction(contact).action?.label).toBe('Talk to us')
+})

@@ -14,6 +14,7 @@ import os from 'node:os'
 import type { Database } from 'bun:sqlite'
 import { PlanFile } from '@mycel/shared/cloud-protocol'
 import { localSpeechBigEnough, type Locale } from '@mycel/shared/api'
+import { contactPageUrl } from '@mycel/shared/contact-page'
 import { getSetting } from '../admin/settings'
 import { fail } from '../http/errors'
 
@@ -290,6 +291,8 @@ export const SEAT_MSG = {
   id: (n: number) => `Batas anggota paket (${n}) sudah tercapai. Nonaktifkan akun yang tidak dipakai lagi, atau ubah paket.`, ja: (n: number) => `プランのメンバー上限（${n}）に達しました。使用していないアカウントを無効にするか、プランを変更してください。`, es: (n: number) => `Se alcanzó el límite de miembros del plan (${n}). Deshabilite una cuenta que ya no se use o cambie de plan.`, zh: (n: number) => `已达到套餐的成员上限（${n}）。请停用不再使用的账号，或更改套餐。`,
 }
 const MANAGE = { ko: ' 요금제 변경: ', en: ' Change the plan: ', id: ' Ubah paket: ', ja: " プランを変更： ", es: " Cambiar de plan: ", zh: " 更改套餐： " }
+/** the Free plan's line before the contact page (planLink kind 'contact') */
+const CONTACT = { ko: ' 도입 문의: ', en: ' Talk to us: ', id: ' Hubungi kami: ', ja: ' お問い合わせ： ', es: ' Contáctenos: ', zh: ' 联系我们： ' }
 
 /** Active accounts: what counts against the plan's seats (disabled and deleted ones do not, nor guests: they have a
  * cap of their own, auth/guests.ts guestLimit). */
@@ -297,8 +300,23 @@ export function seatsUsed(db: Database): number {
   return (db.query("SELECT COUNT(*) AS n FROM users WHERE status = 'active' AND deleted_at IS NULL AND guest = 0").get() as { n: number }).n
 }
 export function seatLimit(): number | null { return currentPlan()?.maxActiveMembers ?? null }
-/** where the owner changes the plan (the control plane's account page), shown with every over-the-limit message */
-export function planManageUrl(): string | null { return currentPlan()?.links?.account ?? null }
+/** the hosting service's Free plan (a team made from the desktop app, docs/decisions/20261126-desktop-create-team.md):
+ * the one plan that does not pay (web/src/pages/admin/System.tsx FREE_PLAN_ID) */
+export const FREE_PLAN_ID = 'free'
+
+/** Where an over-the-limit message sends the owner, or null without a plan page (a self-hosted install). A team that
+ * pays: the control plane's account page, where it changes its plan (`kind: 'manage'`). The Free plan: the website's
+ * contact page in `locale` (`kind: 'contact'`): paid plans start with a conversation, not a checkout (owner decision
+ * 2026-12-22, docs/AGENTS/plan/20261222-0012-contact-led-upgrade.md). The one decision every refusal's `manageUrl`
+ * goes through; the web labels a contact page "Talk to us" (shared/src/contact-page.ts isContactPageUrl). */
+export function planLink(locale?: Locale): { url: string; kind: 'manage' | 'contact' } | null {
+  const p = currentPlan()
+  const account = p?.links?.account
+  if (!p || !account) return null
+  return p.plan === FREE_PLAN_ID ? { url: contactPageUrl(locale), kind: 'contact' } : { url: account, kind: 'manage' }
+}
+/** planLink's address alone: what every over-the-limit refusal sends as `manageUrl` */
+export function planManageUrl(locale?: Locale): string | null { return planLink(locale)?.url ?? null }
 
 /** Refuse (409 plan_limit) when `adding` more active accounts would go over the plan's seats. Call it inside the write
  * transaction that adds the account, so two requests at once cannot both take the last seat. `changePlan`: the message
@@ -306,8 +324,9 @@ export function planManageUrl(): string | null { return currentPlan()?.links?.ac
 export function assertSeatFree(db: Database, locale: Locale, adding = 1): void {
   const max = seatLimit()
   if (max === null || seatsUsed(db) + adding <= max) return
-  const url = planManageUrl()
-  fail('plan_limit', (SEAT_MSG[locale] ?? SEAT_MSG.en)(max) + (url ? (MANAGE[locale] ?? MANAGE.en) + url : ''), { params: { reason: 'seat_limit', limit: max, changePlan: true, ...(url ? { manageUrl: url } : {}) } })
+  const link = planLink(locale)
+  const lead = link?.kind === 'contact' ? CONTACT : MANAGE
+  fail('plan_limit', (SEAT_MSG[locale] ?? SEAT_MSG.en)(max) + (link ? (lead[locale] ?? lead.en) + link.url : ''), { params: { reason: 'seat_limit', limit: max, changePlan: true, ...(link ? { manageUrl: link.url } : {}) } })
 }
 
 // ---------------- concurrency over the plan ----------------
@@ -321,6 +340,6 @@ export function assertConcurrencyAllowed(n: number | undefined, locale: Locale):
   if (n === undefined) return
   const max = concurrencyMax()
   if (n <= max) return
-  const url = planManageUrl()
+  const url = planManageUrl(locale)
   fail('plan_limit', (CONCURRENCY_MSG[locale] ?? CONCURRENCY_MSG.en)(max), { fields: { 'body.concurrency': 'concurrency_over_plan' }, params: { reason: 'concurrency_over_plan', max, ...(url ? { manageUrl: url } : {}) } })
 }

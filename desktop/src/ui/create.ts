@@ -359,7 +359,7 @@ const ACTION_TEXT: Record<NonNullable<Extract<CreateView, { screen: 'notice' }>[
 function notice(v: Extract<CreateView, { screen: 'notice' }>) {
   const a = v.action
   const press = () => {
-    if (a === 'plans') ui.welcome.openLink('pricing')
+    if (a === 'plans') ui.welcome.openLink('contact')
     else if (a === 'console') ui.welcome.openLink('console')
     else if (a) ui.create.act(a)
   }

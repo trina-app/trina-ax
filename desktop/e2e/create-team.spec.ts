@@ -313,7 +313,7 @@ test('every state line: each its own words and its one button; Back to the first
     await again()
     await line('This account already used its free team.')
     await w.getByTestId('notice-action').click()
-    await expect.poll(() => opened(app)).toContain('https://ax.trina.app/pricing')
+    await expect.poll(() => opened(app)).toContain('https://ax.trina.app/contact')
     fake.sc.freeLeft = true
     fake.sc.waitlist = true
     await again()
@@ -543,7 +543,7 @@ test('the Mac App Store build: no create row and no plans; "Already made a team?
     const page = await teamView(app, '/app-setup')
     await expect(page.locator('#welcome')).toHaveText('Welcome to Acme Cafe, owner')
     expect(fake.log.some((l) => l.method === 'POST' && ['/api/app/v1/teams', '/api/app/v1/waitlist'].includes(l.path))).toBe(false)
-    expect((await opened(app)).some((u) => /pricing/.test(u))).toBe(false)
+    expect((await opened(app)).some((u) => /pricing|\/contact/.test(u))).toBe(false)
   } finally {
     await close(app)
   }
@@ -563,7 +563,7 @@ test('the Mac App Store build signs in with an e-mail code too (login only: stor
     await w.getByTestId('signin-verify').click()
     const home = await teamView(app, '/')
     await expect(home.locator('#team-home')).toBeVisible()
-    expect((await opened(app)).some((u) => /pricing/.test(u))).toBe(false)
+    expect((await opened(app)).some((u) => /pricing|\/contact/.test(u))).toBe(false)
   } finally {
     await close(app)
   }

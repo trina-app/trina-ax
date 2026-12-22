@@ -1,10 +1,11 @@
 // "Choose a plan" after a storage-full upload refusal (QA TC-1969): the owner and admins can make room by moving to a
 // bigger plan, so the refusal links the plan page the server names; members keep the plain line (they cannot change
-// the plan). Every place that shows the refusal of a file going up uses it: the file screen's rows, a folder upload,
+// the plan). A Free team's server names the contact page: "Talk to us" in the person's language (lib/planLink.ts). Every place that shows the refusal of a file going up uses it: the file screen's rows, a folder upload,
 // a chat's and a room's attachments, the welcome step's files.
 import { isApiError } from '../lib/api'
 import { noPurchaseLinks } from '../lib/desktop'
-import { t as tNow, useT } from '../i18n'
+import { currentLocale, t as tNow, useLocale, useT } from '../i18n'
+import { planLinkOf } from '../lib/planLink'
 import { isAdmin, useMe, useSession } from '../store/session'
 
 /** The plan page a 507 storage_full names (server/src/system/storage.ts assertStorageRoom params.manageUrl), or
@@ -22,13 +23,15 @@ export function storagePlansUrl(e: unknown, store = noPurchaseLinks()): string |
  * the link, Try again and ✕ never run past a 390 px screen (QA TC-1969 walk: the file screen's row did). */
 export function StoragePlansLink({ url, className = '', phoneLine = false }: { url?: string; className?: string; phoneLine?: boolean }) {
   const t = useT()
+  const locale = useLocale()
   const me = useMe()
   if (!url || !isAdmin(me)) return null
+  const link = planLinkOf(url, locale, 'storage.choosePlan')
   return (
     <>
       {phoneLine && <span aria-hidden className="-my-0.5 h-0 basis-full sm:hidden" data-testid="storage-plans-break" />}
-      <a href={url} target="_blank" rel="noreferrer" className={`shrink-0 font-medium whitespace-nowrap text-accent-text underline ${phoneLine ? 'max-sm:ml-[21px]' : ''} ${className}`} data-testid="storage-plans">
-        {t('storage.choosePlan')}
+      <a href={link.href} target="_blank" rel="noreferrer" className={`shrink-0 font-medium whitespace-nowrap text-accent-text underline ${phoneLine ? 'max-sm:ml-[21px]' : ''} ${className}`} data-testid="storage-plans">
+        {t(link.label)}
       </a>
     </>
   )
@@ -40,5 +43,6 @@ export function storagePlansAction(e: unknown): { action: { label: string; run: 
   const url = storagePlansUrl(e)
   const s = useSession.getState().status
   if (!url || s.kind !== 'signed-in' || !isAdmin(s.me)) return {}
-  return { action: { label: tNow('storage.choosePlan'), run: () => void window.open(url, '_blank', 'noopener,noreferrer') } }
+  const link = planLinkOf(url, currentLocale(), 'storage.choosePlan')
+  return { action: { label: tNow(link.label), run: () => void window.open(link.href, '_blank', 'noopener,noreferrer') } }
 }

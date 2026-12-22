@@ -198,7 +198,9 @@ describe('what it costs and where it is offered', () => {
     const line = docsRule('Trina AX')
     expect(tokens(line)).toBeLessThanOrEqual(60)
     expect(line).toContain(DOCS_TOOL)
-    expect(line).toContain(PUBLIC_DOCS.pricing)
+    // paid plans start with a conversation (owner decision 2026-12-22): the contact page, not the pricing page
+    expect(line).toContain('Paid plans: talk to us at https://ax.trina.app/contact.')
+    expect(line).not.toContain(PUBLIC_DOCS.pricing)
   })
 
   test('a local read: confidential and shared chats, sub-agents and the Explore helper, the demo; never a guest', () => {

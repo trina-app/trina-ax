@@ -71,7 +71,7 @@ export interface MycelUi {
     /** `confirmed`: the person said yes to an address the hosted service does not run (error 'confirmOutside') */
     add(address: string, confirmed?: boolean): Promise<AddTeamResult | null>
     /** the first-run and create screens' links; the main process picks the address */
-    openLink(kind: 'demo' | 'pricing' | 'console' | 'terms' | 'privacy' | 'consoleTerms' | 'consolePrivacy'): void
+    openLink(kind: 'demo' | 'contact' | 'console' | 'terms' | 'privacy' | 'consoleTerms' | 'consolePrivacy'): void
     /** screen ④'s answer for the host it showed: the connect result, or null (nothing done) */
     answerLink(yes: boolean, host: string): Promise<AddTeamResult | null>
     /** ④ is on screen for this offer */
