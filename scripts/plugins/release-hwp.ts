@@ -22,6 +22,7 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import hwpPins from '../../resources/hwp/manifest.json'
+import versions from '../../versions.json'
 import { RELEASE_CHANNEL } from '../../shared/src/release-channel'
 import { compareRemote, feedReader, remoteBytes, type RetryOptions } from '../release/sign'
 import { stageHwp, type HwpTarget } from '../hwp-bundle'
@@ -36,6 +37,13 @@ export const PLUGIN_FEED_BASE = `${RELEASE_CHANNEL.feed}/plugins`
 const OUT = path.join(REPO, 'dist/plugins', HWP_PLUGIN_ID, HWP_PLUGIN_VERSION)
 const CATALOG = path.join(REPO, 'resources/plugins/catalog.json')
 const sha256 = (b: Uint8Array) => crypto.createHash('sha256').update(b).digest('hex')
+
+/** Why this Bun must not build the packages that are pinned and uploaded, or null. The archive's gzip bytes depend on
+ * Bun's zlib: a package built with another Bun than versions.json's (the one CI rebuilds them with, plugins-pins.test.ts)
+ * gets other SHA-256 values, and published files can never be replaced (1.0.1 was built with Bun 1.4.4 and skipped). */
+export function releaseBunMismatch(running = Bun.version, pinned = versions.bun): string | null {
+  return running === pinned ? null : `run release-hwp.ts with Bun ${pinned} (versions.json), not ${running}: the package bytes depend on Bun's zlib and CI rebuilds them with ${pinned}`
+}
 
 /** Build the four packages (unsigned) into `out`; every target must be cleared. */
 export async function buildHwpRelease(o: { repo?: string; out?: string; provision?: boolean } = {}): Promise<{ file: string; bytes: Buffer }[]> {
@@ -98,6 +106,8 @@ async function upload(files: { file: string; bytes: Buffer }[]) {
 
 if (import.meta.main) {
   const check = process.argv.includes('--check'), up = process.argv.includes('--upload')
+  const wrongBun = releaseBunMismatch()
+  if (wrongBun) { console.error(wrongBun); process.exit(2) }
   const files = up
     ? HWP_TARGETS.map((t) => path.join(OUT, `${HWP_PLUGIN_ID}-${HWP_PLUGIN_VERSION}-${t}.trinaplugin`)).map((file) => ({ file, bytes: fs.readFileSync(file) }))
     : await buildHwpRelease()

@@ -267,7 +267,7 @@ export class PluginManager {
     let e = this.engines.get(x.pkg.manifest_sha256)
     if (!e) {
       const dir = this.storePath(x.pkg), rt = x.runtime
-      e = new NativeHwpEngine({ bin: path.join(dir, ...rt.executable.split('/')), fontsDir: path.dirname(path.join(dir, ...rt.fonts[0]!.split('/'))), digest: x.pkg.manifest_sha256 })
+      e = new NativeHwpEngine({ bin: path.join(dir, ...rt.executable.split('/')), fontsDir: path.dirname(path.join(dir, ...rt.fonts[0]!.split('/'))), fonts: rt.fonts.map((f) => path.posix.basename(f)), digest: x.pkg.manifest_sha256 })
       this.engines.clear()
       this.engines.set(x.pkg.manifest_sha256, e)
     }

@@ -1,5 +1,7 @@
 node_modules/
 native/bin/
+# the HWP plugin's optional second font: downloaded and checked by `bun run prepare:hwp` (resources/hwp/manifest.json)
+resources/hwp/fonts/NotoSansCJKkr-Regular.otf
 .tmp/
 *.db
 *.db-wal

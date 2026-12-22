@@ -11,7 +11,7 @@ export function forbiddenPluginPath(rel: string): boolean {
   const p = rel.replace(/\\/g, '/').replace(/^\.\//, '')
   const base = p.split('/').pop() ?? ''
   return /(^|\/)native\/bin\/hwp(\/|$)/.test(p) || /(^|\/)resources\/hwp(\/|$)/.test(p) || /^rhwp(-|$)/i.test(base)
-    || /^NotoSansKR/i.test(base) || /\.trinaplugin$/i.test(base) || /(^|\/)resources\/plugins\/(?!catalog\.(json|sig)$)./.test(p)
+    || /^NotoSans(KR|CJKkr-)/i.test(base) || /\.trinaplugin$/i.test(base) || /(^|\/)resources\/plugins\/(?!catalog\.(json|sig)$)./.test(p)
 }
 
 function walk(dir: string, rel = ''): string[] {
