@@ -7,18 +7,26 @@
 // - Anything else (the server answered with an error): the red ErrorNote as before, the server's words or `text`.
 //   `soft`: a part that is extra on its page (Home's 「팀에 준비된 것」) gets the calm notice with "불러오지 못했어요"
 //   instead, and does not read by itself.
+// - A read refused because this owner's or admin's sign-in has not confirmed it's them yet (403 step_up_required, the
+//   admin step-up; a hosted team always asks it: server/src/auth/step-up-off.ts): the red note with "본인 확인하기" in
+//   place of "다시 시도", which would only be refused again. It opens "Confirm it's you" (stepup/StepUpDialog.tsx) and,
+//   once confirmed there, reads the place again by itself (Invite people's team link, QA 2026-12-22). Not in Admin,
+//   which shows its own step-up screen. A read is never a gesture, so lib/api.ts never opens the dialog for it.
 // Red stays for real problems the person must act on and for destructive confirmations; a passing network blip is not one.
 import clsx from 'clsx'
 import { CircleAlert, Loader2, WifiOff } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref, type RefObject } from 'react'
 import { create } from 'zustand'
-import { errorText, isConnectionError, isServerUpdating, isTeamWaking } from '../lib/api'
+import { errorText, isApiError, isConnectionError, isServerUpdating, isTeamWaking } from '../lib/api'
 import { useAutoRetry } from '../lib/autoRetry'
 import { useServerMoving } from '../lib/serverMove'
 import { useWakeWait } from '../lib/wakeWait'
 import { useLocale, useT } from '../i18n'
 import { useUi } from '../store/ui'
 import { Button, ErrorNote } from './ui'
+import { openStepUp, useStepUpDialog } from './stepup/StepUpDialog'
+import { stepUpPending } from '../lib/stepUp'
+import { useSession } from '../store/session'
 
 /** Who says "지금 연결이 안 돼요" on screen: `said`, lines that say it on their own (the message box's "not sent");
  * `places`, the places that could not be read for the connection, of which one says it. */
@@ -208,5 +216,31 @@ export function LoadError({ error, onRetry, text, soft, what, minor, className }
       />
     )
   }
-  return <ErrorNote onRetry={() => void onRetry()}>{text ?? errorText(error, locale, t('error.network'))}</ErrorNote>
+  const words = text ?? errorText(error, locale, t('error.network'))
+  if (stepUpRefused(error)) return <ErrorNote onRetry={() => confirmThenRead(() => void onRetry())} retryLabel={t('stepUp.confirm')} retryTestId="load-error-step-up">{words}</ErrorNote>
+  return <ErrorNote onRetry={() => void onRetry()}>{words}</ErrorNote>
+}
+
+/** "Confirm it's you", then the read again once the dialog closes with this sign-in confirmed: also when it was confirmed
+ * elsewhere meanwhile (another tab), where the dialog finishes at once without running what waited (a change is not
+ * retried on a cached answer). A read is safe to try again: refused again, the note shows again and nothing opens by
+ * itself. Closed (×, Esc) while still unconfirmed: nothing reads. */
+function confirmThenRead(read: () => void) {
+  openStepUp('action')
+  const off = useStepUpDialog.subscribe((s) => {
+    if (s.why) return
+    off()
+    if (!stepUpPending(signedInMe())) read()
+  })
+}
+
+const signedInMe = () => {
+  const { status } = useSession.getState()
+  return status.kind === 'signed-in' ? status.me : null
+}
+
+/** Refused for the admin step-up, outside Admin (whose own screen asks it): the way out is confirming, not trying again. */
+function stepUpRefused(error: unknown): boolean {
+  if (!isApiError(error, 'forbidden') || error.body.params?.reason !== 'step_up_required') return false
+  return !(typeof location !== 'undefined' && /^\/admin(\/|$)/.test(location.pathname))
 }

@@ -244,8 +244,9 @@ export function EmptyState({ icon, title, children, screen }: { icon?: ReactNode
   )
 }
 
-/** An error with an icon, the message in the body colour and an optional small detail (such as "HTTP 503") under it. */
-export function ErrorNote({ children, onRetry, detail }: { children: ReactNode; onRetry?: () => void; detail?: ReactNode }) {
+/** An error with an icon, the message in the body colour and an optional small detail (such as "HTTP 503") under it.
+ * `onRetry`: its one button, "다시 시도" unless `retryLabel` names another way out (LoadError's "본인 확인하기"). */
+export function ErrorNote({ children, onRetry, detail, retryLabel, retryTestId }: { children: ReactNode; onRetry?: () => void; detail?: ReactNode; retryLabel?: string; retryTestId?: string }) {
   const t = useT()
   return (
     <div role="alert" className="flex flex-wrap items-center gap-2 rounded-lg bg-danger-soft px-3 py-2.5 text-sm text-ink">
@@ -258,8 +259,8 @@ export function ErrorNote({ children, onRetry, detail }: { children: ReactNode; 
         </span>
       </span>
       {onRetry && (
-        <Button size="sm" variant="secondary" className="ml-auto" onClick={onRetry}>
-          {t('common.retry')}
+        <Button size="sm" variant="secondary" className="ml-auto" onClick={onRetry} data-testid={retryTestId}>
+          {retryLabel ?? t('common.retry')}
         </Button>
       )}
     </div>
