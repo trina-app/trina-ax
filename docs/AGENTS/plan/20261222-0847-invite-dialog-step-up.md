@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-22 08:47
 - Branch: `fix/invite-dialog-step-up`
-- Status: in progress
+- Status: done
 - Where: web/src/components/LoadError.tsx, web/src/components/ui.tsx. Why: the shared error notice is where a refused
   read ends up, so one change covers Invite people and every other place that uses it (see docs/REPOSITORY-RULES.md)
 - Version impact: patch: a fix to an existing screen, no new feature or API
@@ -46,3 +46,8 @@ bun run typecheck, web unit tests (load-error, step-up), bun run check:prepush.
 
 ## Result
 
+Built as planned. The team link's read (GET /api/admin/team-link, admin, stepUp 'setup') is the read that was refused;
+the Guest tab's reads (rooms, projects, the guest limit) are member reads with no step-up. ErrorNote takes
+`retryLabel`/`retryTestId`; LoadError gives a step_up_required refusal outside Admin "본인 확인하기", which opens the
+step-up dialog and reads the place again once the dialog saw the sign-in confirm. With no way to confirm enrolled yet,
+the dialog shows the first-time setup (StepUp.tsx Setup) and the read runs after it.
