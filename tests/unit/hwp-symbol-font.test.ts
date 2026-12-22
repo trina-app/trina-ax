@@ -12,8 +12,10 @@ import hwpPins from '../../resources/hwp/manifest.json'
 setDefaultTimeout(60000)
 const REPO = path.join(import.meta.dir, '../..')
 const SYMBOLS = ['㊞', '※', '☎', '㉿', '①', '②', '○', '●', '□', '■', '◎', '☞', '「', '『', '【', '℃', '㎡', '㈜', '㉠']
-/** An unassigned code point: no font has it, so the renderer draws the missing-glyph box. */
+/** An unassigned code point: no font has it (the renderer draws a box on macOS, nothing on Linux). */
 const MISSING = '\u0378'
+/** Starts every line: Noto Sans KR always draws it. */
+const ANCHOR = '가'
 
 /** notice.hwpx with one paragraph per line (the first keeps the section properties). */
 function hwpx(lines: string[]): Buffer {
@@ -61,16 +63,24 @@ function darkPixels(png: Buffer): { width: number; height: number; dark: Uint8Ar
   return { width, height, dark }
 }
 
-/** The tight box of dark pixels between rows y0 and y1, as a string (equal strings: the same drawing). */
-function inkBetween(img: ReturnType<typeof darkPixels>, y0: number, y1: number): string {
+/** The tight box of dark pixels between rows y0 and y1, right of column x0, as a string (equal strings: the same
+ * drawing; '' : nothing drawn). */
+function inkBetween(img: ReturnType<typeof darkPixels>, y0: number, y1: number, x0 = 0): string {
   let top = Infinity, bottom = -1, left = Infinity, right = -1
-  for (let y = Math.max(0, y0); y < Math.min(img.height, y1); y++) for (let x = 0; x < img.width; x++) if (img.dark[y * img.width + x]) {
+  for (let y = Math.max(0, y0); y < Math.min(img.height, y1); y++) for (let x = Math.max(0, x0); x < img.width; x++) if (img.dark[y * img.width + x]) {
     top = Math.min(top, y); bottom = Math.max(bottom, y); left = Math.min(left, x); right = Math.max(right, x)
   }
   if (bottom < 0) return ''
   const rows: string[] = []
   for (let y = top; y <= bottom; y++) rows.push(Array.from(img.dark.subarray(y * img.width + left, y * img.width + right + 1)).join(''))
   return rows.join('\n')
+}
+
+/** The rightmost column with ink between rows y0 and y1. */
+function inkRight(img: ReturnType<typeof darkPixels>, y0: number, y1: number): number {
+  let right = -1
+  for (let y = y0; y < y1; y++) for (let x = 0; x < img.width; x++) if (img.dark[y * img.width + x]) right = Math.max(right, x)
+  return right
 }
 
 /** Row ranges of the text lines: runs of rows with ink. */
@@ -93,29 +103,30 @@ test('the second pinned font is the one the renderer gets, and it is optional in
   expect((hwpPins.fonts[0] as { optional?: boolean }).optional).toBeUndefined()
 })
 
-/** The symbols an engine draws as the missing-glyph box. */
+/** The symbols an engine draws as it draws a character no font has. That is a box on macOS and nothing on Linux, so
+ * it is measured, not assumed: each line starts with a Hangul anchor (always drawn, so the lines can be found), and the
+ * first and the last line hold an unassigned code point after it. */
 async function boxedSymbols(engine: NativeHwpEngine): Promise<string[]> {
-  // the reference: every line is the missing-glyph box
-  const ref = darkPixels((await engine.render(hwpx([MISSING, ...SYMBOLS.map(() => MISSING), MISSING]), 'hwpx', 1)).bytes)
+  const ref = darkPixels((await engine.render(hwpx([...SYMBOLS, MISSING, MISSING].map(() => ANCHOR)), 'hwpx', 1)).bytes)
   const lines = lineRows(ref)
   expect(lines).toHaveLength(SYMBOLS.length + 2)
-  const box = inkBetween(ref, ...lines[0]!)
-  expect(box).not.toBe('')
-  for (const l of lines) expect(inkBetween(ref, ...l)).toBe(box)
-  // the same lines with the symbols in place; the first and the last stay the box (the comparison can see a box)
-  const got = darkPixels((await engine.render(hwpx([MISSING, ...SYMBOLS, MISSING]), 'hwpx', 1)).bytes)
+  const anchor = inkBetween(ref, ...lines[0]!)
+  for (const l of lines) expect(inkBetween(ref, ...l)).toBe(anchor)
+  const after = inkRight(ref, ...lines[0]!) + 2
+  const got = darkPixels((await engine.render(hwpx([MISSING, ...SYMBOLS, MISSING].map((c) => ANCHOR + c)), 'hwpx', 1)).bytes)
   const pitch = lines[1]![0] - lines[0]![0]
   const window = (i: number): [number, number] => [lines[i]![0] - Math.floor(pitch / 3), lines[i]![1] + Math.floor(pitch / 3)]
-  expect(inkBetween(got, ...window(0))).toBe(box)
-  expect(inkBetween(got, ...window(SYMBOLS.length + 1))).toBe(box)
-  return SYMBOLS.filter((_, i) => { const ink = inkBetween(got, ...window(i + 1)); return ink === '' || ink === box })
+  // both missing-character lines, the first and the last, look the same: the windows line up
+  const missing = inkBetween(got, ...window(0), after)
+  expect(inkBetween(got, ...window(SYMBOLS.length + 1), after)).toBe(missing)
+  return SYMBOLS.filter((_, i) => { const ink = inkBetween(got, ...window(i + 1), after); return ink === '' || ink === missing })
 }
 
-test('the pinned renderer draws ㊞ ※ ☎ ① 「 ℃ and the other form symbols as glyphs, not the missing-glyph box', async () => {
+test('the pinned renderer draws ㊞ ※ ☎ ① 「 ℃ and the other form symbols as glyphs, not as a missing character', async () => {
   expect(await boxedSymbols(new NativeHwpEngine())).toEqual([])
 })
 
-test('a package without the optional font (plugin 1.0.0) still renders, with those symbols as boxes', async () => {
+test('a package without the optional font (plugin 1.0.0) still renders, with those symbols missing', async () => {
   const assets = localHwpAssets()
   const engine = new NativeHwpEngine({ ...assets, fonts: ['NotoSansKR-Regular.ttf'] })
   expect(engine.identity).not.toBe(new NativeHwpEngine(assets).identity)

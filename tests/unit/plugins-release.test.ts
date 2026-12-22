@@ -14,7 +14,7 @@ import { PluginManager, pluginsOf } from '../../server/src/plugins/manager'
 import { PackageError, verifyPackage } from '../../server/src/plugins/package'
 import { listSkills } from '../../server/src/chat/skills'
 import { pinCatalog, formatCatalog } from '../../scripts/plugins/pin-catalog'
-import { PLUGIN_FEED_BASE, uploadPlan } from '../../scripts/plugins/release-hwp'
+import { PLUGIN_FEED_BASE, releaseBunMismatch, uploadPlan } from '../../scripts/plugins/release-hwp'
 import { HWP_PLUGIN_VERSION } from '../../scripts/plugins/build-hwp'
 import { RELEASE_CHANNEL } from '../../shared/src/release-channel'
 import { jsonBody, makeCApp, type CApp } from '../lib/c-app'
@@ -147,6 +147,11 @@ describe('installing from the official list by download', () => {
     const again = await fromList()
     expect(again.body).toMatchObject({ id: ID, trust: 'official' })
     expect(app.ctx.db.query('SELECT COUNT(*) AS n FROM plugin_installs').get()).toEqual({ n: 0 })
+  })
+
+  test('the release script runs only with the pinned Bun (the package bytes depend on its zlib)', () => {
+    expect(releaseBunMismatch('1.3.12', '1.3.12')).toBeNull()
+    expect(releaseBunMismatch('1.4.4', '1.3.12')).toMatch(/Bun 1\.3\.12 \(versions\.json\), not 1\.4\.4/)
   })
 
   test('the release script never replaces a file already on the feed with other bytes', async () => {
