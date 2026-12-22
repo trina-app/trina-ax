@@ -36,10 +36,16 @@ Noto Sans KR Regular (OFL-1.1)
   SHA-256 are checked at startup. No system, customer, proprietary, GUST or vaguely licensed optional font is shipped.
   The misnamed Noto Serif KR Regular WOFF2 (internally ExtraLight) is excluded.
 
+Noto Sans CJK KR Regular 2.004 (OFL-1.1)
+  https://github.com/notofonts/noto-cjk/blob/Sans2.004/Sans/OTF/Korean/NotoSansCJKkr-Regular.otf, unchanged (SHA-256
+  6bcb2a0703aa137e874fc2dffa85f6c21ba9a67fa329e81b8c801663af7e992a). The renderer takes from it the characters Noto Sans
+  KR lacks (symbols of Korean forms such as ㊞ ※ ☎ ①). Internal family, PostScript name, weight and SHA-256 are
+  checked at startup.
+
 Trina AX
   The recipes and adapter are part of Trina AX's corresponding source (AGPL-3.0-only), offered through the
   application's Source Code link at the exact release commit: scripts/hwp-bundle.ts (download and pin check),
-  scripts/plugins/build-hwp.ts (package), scripts/plugins/hwp-notices.ts (Rust notices), resources/hwp/ (pins, font,
+  scripts/plugins/build-hwp.ts (package), scripts/plugins/hwp-notices.ts (Rust notices), resources/hwp/ (pins, fonts,
   notices), server/src/files/hwp-*.ts (adapter, preflight, limits, isolation). The renderer does not relicense the
   application or the documents it renders.
 

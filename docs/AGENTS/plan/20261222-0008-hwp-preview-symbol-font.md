@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-22 00:08
 - Branch: `fix/hwp-preview-symbol-font`
-- Status: in progress
+- Status: done
 - Where: `resources/hwp/`, `scripts/plugins/`, `scripts/hwp-bundle.ts`, `server/src/plugins/drivers.ts`,
   `server/src/files/hwp-engine.ts`. Why: the HWP Preview plugin's renderer has one font (see docs/REPOSITORY-RULES.md)
 - Version impact: patch. Core: a fix (core accepts a second pinned font; the official list pins the fixed plugin
@@ -58,4 +58,7 @@ None new. Follows "HWP Preview cleared" (docs/DECISIONS.md): fonts are pinned, u
 
 ## Result
 
-(at the end)
+Built as planned. `build-hwp.ts` also drops pins of another version before it reads the list (raising the entry's
+version no longer breaks the build), and takes `oneFont` so tests build a package as 1.0.0 was packed. Packages:
+27.4–29.1 MB per target (1.0.0: 14.4–15.9 MB). `tests/unit/hwp-symbol-font.test.ts` fails without the second font
+(12 of 19 symbols drawn as boxes) and passes with it. The 1.0.1 files are not on the feed yet (Out).

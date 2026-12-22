@@ -11,6 +11,7 @@ import { ToolError } from '../policy/errors'
 import { sha256 } from './store'
 import { isolation, isPlainDir, makeWorkDir, readOutput, runIsolated, type IsolatedRun } from '../tools/isolate'
 import { converterCgroup } from '../system/cgroups'
+import { HWP_FONT_PINS } from '../plugins/drivers'
 import { LAYOUT_LIMITS, parsePagination, parseRenderTree, type HwpLayout } from './hwp-picture'
 import { paragraphTops } from './hwpx-float'
 
@@ -68,6 +69,8 @@ export interface HwpAssets {
   bin: string
   /** folder holding the pinned font files */
   fontsDir: string
+  /** the font files a plugin package carries (names in fontsDir); without it, the optional pinned fonts that are there */
+  fonts?: readonly string[]
   /** the plugin package's manifest digest: part of the engine identity, so cached pages never outlive a package */
   digest?: string
 }
@@ -83,11 +86,16 @@ export class NativeHwpEngine implements HwpEngine {
   private bin: string
   private pin?: string
   private fonts: { name: string; bytes: Buffer }[] = []
-  private fontHash = sha256(JSON.stringify(manifest.fonts))
+  /** the pinned fonts this renderer uses: every required one, and an optional one when the package has it (a package
+   * published before that font was added has only the others) */
+  private readonly fontPins: typeof HWP_FONT_PINS
+  private readonly fontHash: string
   private readonly assets: HwpAssets
   constructor(assets: HwpAssets | string = localHwpAssets()) {
     const a = typeof assets === 'string' ? localHwpAssets(assets) : assets
     this.assets = a
+    this.fontPins = HWP_FONT_PINS.filter((f) => !f.optional || (a.fonts ? a.fonts.includes(f.file) : fs.existsSync(path.join(a.fontsDir, f.file))))
+    this.fontHash = sha256(JSON.stringify(this.fontPins))
     const target = `${process.platform}-${process.arch}` as keyof typeof manifest.targets
     this.pin = manifest.targets[target]?.binary
     this.bin = a.bin
@@ -104,7 +112,7 @@ export class NativeHwpEngine implements HwpEngine {
     try {
       if (!hash) throw new HwpError('engine')
       this.checkBinary()
-      for (const pin of manifest.fonts) {
+      for (const pin of this.fontPins) {
         const bytes = fs.readFileSync(path.join(this.assets.fontsDir, pin.file))
         const id = fontIdentity(bytes)
         if (sha256(bytes) !== pin.sha256 || id.family !== pin.family || id.weight !== pin.weight || id.postscript !== pin.postscript) throw new HwpError('engine')

@@ -1,10 +1,10 @@
 {
   "schemaVersion": 1,
-  "sequence": 3,
+  "sequence": 4,
   "entries": [
     {
       "id": "app.trina.hwp-preview",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "publisher": { "id": "trina", "name": "Trina" },
       "kinds": ["native-tool", "preview"],
       "i18n": {
@@ -28,28 +28,28 @@
       "recommendedFor": { "locales": ["ko"] },
       "pins": [
         {
-          "version": "1.0.0",
+          "version": "1.0.1",
           "platform": { "os": "darwin", "arch": "arm64" },
-          "manifestSha256": "00f29ca35116e24d65c763e1931449c86845cb299c52c2d807a4f7dc2730a435",
-          "download": { "url": "https://updates.trina.app/plugins/app.trina.hwp-preview/1.0.0/app.trina.hwp-preview-1.0.0-darwin-arm64.trinaplugin", "size": 14389924, "sha256": "4a11399c3deb5bbef0b5c1cfb3f0e7381aee65a7c6ad7451c997248da0bf0fac" }
+          "manifestSha256": "6242de9490f89f0bd4751699ee5078fdf90b7f8bd7cc52d0b821ef6b0aad516f",
+          "download": { "url": "https://updates.trina.app/plugins/app.trina.hwp-preview/1.0.1/app.trina.hwp-preview-1.0.1-darwin-arm64.trinaplugin", "size": 27383800, "sha256": "229fda3a6951c056c0e4bba97cf5a14db890cdc2921a9953bd19e72f104eafed" }
         },
         {
-          "version": "1.0.0",
+          "version": "1.0.1",
           "platform": { "os": "darwin", "arch": "x64" },
-          "manifestSha256": "08b9522af783569b9455d443b7e4d5f84f926b4146d86378ccbc239f1558dfc3",
-          "download": { "url": "https://updates.trina.app/plugins/app.trina.hwp-preview/1.0.0/app.trina.hwp-preview-1.0.0-darwin-x64.trinaplugin", "size": 15328221, "sha256": "c5795019ef5f0ed53dfc956a37c5033140091ba315d3e0fd9b3c17f59791a055" }
+          "manifestSha256": "1a4a5b96d64b396e8cdbe323dde9f7587244423fcf2a7d21ce86c3c675081efd",
+          "download": { "url": "https://updates.trina.app/plugins/app.trina.hwp-preview/1.0.1/app.trina.hwp-preview-1.0.1-darwin-x64.trinaplugin", "size": 28605313, "sha256": "089dd06464cbc793791d3e6fcd0e3de1e8fc412543e3c3cb1f18c60ca4687f1c" }
         },
         {
-          "version": "1.0.0",
+          "version": "1.0.1",
           "platform": { "os": "linux", "arch": "x64", "libc": { "family": "glibc", "minVersion": "2.39" } },
-          "manifestSha256": "c37bb3f109b70f21a7283df47d1533ca4892b876a34cfdaa3c612cfb8a549028",
-          "download": { "url": "https://updates.trina.app/plugins/app.trina.hwp-preview/1.0.0/app.trina.hwp-preview-1.0.0-linux-x64.trinaplugin", "size": 15857475, "sha256": "a74cdc8fbaf992302347d58bc0126a74bc0b172745909e576e51c287077bd082" }
+          "manifestSha256": "ad7819d16542673028d15bb171cc29369a3d5bca49581dd2090be98d1b1c1414",
+          "download": { "url": "https://updates.trina.app/plugins/app.trina.hwp-preview/1.0.1/app.trina.hwp-preview-1.0.1-linux-x64.trinaplugin", "size": 29089206, "sha256": "981c598cfb2b70f9e235f7d3d30986feffd5447bf5d23994b2185dc6a66679b7" }
         },
         {
-          "version": "1.0.0",
+          "version": "1.0.1",
           "platform": { "os": "linux", "arch": "arm64", "libc": { "family": "glibc", "minVersion": "2.39" } },
-          "manifestSha256": "c280114cf89effbdc4948054f474abd7008830604a2a9e0a0ce0f7e98db8464a",
-          "download": { "url": "https://updates.trina.app/plugins/app.trina.hwp-preview/1.0.0/app.trina.hwp-preview-1.0.0-linux-arm64.trinaplugin", "size": 15312397, "sha256": "96891fb99e40ff6b59fdd42a0d70045327709df5ebf296ff7136440d59a9cc6c" }
+          "manifestSha256": "de9f644a8be0b088c31e8cd978b334aeb4358cbd22840733dbe0318985329d2a",
+          "download": { "url": "https://updates.trina.app/plugins/app.trina.hwp-preview/1.0.1/app.trina.hwp-preview-1.0.1-linux-arm64.trinaplugin", "size": 28265050, "sha256": "3c475f33f0c96cb82d4b624ad2e82f2d62fdfcb8d5bd2e28339cd32c2d9f767a" }
         }
       ],
       "license": "MIT AND Apache-2.0 AND BSD-3-Clause AND MPL-2.0 AND OFL-1.1 AND LicenseRef-HWP-Notices"
