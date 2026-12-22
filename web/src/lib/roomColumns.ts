@@ -8,8 +8,8 @@
 // - 'one' (narrower: a phone, a small window with a file preview): one panel at a time, the side chat over the thread.
 // The conversation list folds away first while both are open (components/rail/railPanel.ts panelAlwaysBothPx), so
 // three columns fit from a window of about 1132 px.
-import { useLayoutEffect, useState, type RefObject } from 'react'
-import { THREAD_PANEL } from './panelWidth'
+import { useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { SIDE_PANEL, THREAD_PANEL } from './panelWidth'
 
 /** the room's messages keep this beside a panel */
 export const ROOM_MIN = THREAD_PANEL.otherMin
@@ -31,27 +31,68 @@ export function roomColumns(row: number | null): RoomColumns {
 
 /** One panel (a thread, the side chat or the Files list) alone beside the room: does the row leave the room less than
  * ROOM_MIN beside a PANEL_MIN panel (a file preview beside the page takes the rest)? Then the panel is a sheet over the
- * room (pages/Room.tsx), never a room one character wide. `row`: as roomColumns (not measured: no). */
-export function roomSqueezed(row: number | null): boolean {
-  return !!row && row < ROOM_MIN + PANEL_MIN
+ * room (pages/Room.tsx), never a room one character wide. `row`: as roomColumns (not measured: no). `was`: the answer
+ * now; a sheet stays one until the row is SQUEEZE_HYSTERESIS px past the line, so a row that rounds to 739 or 740 px
+ * from frame to frame (Windows at 125 % or 150 %) or a drag that wobbles around it does not flip the layout. */
+export function roomSqueezed(row: number | null, was = false): boolean {
+  if (!row) return false
+  return Math.round(row) < ROOM_MIN + PANEL_MIN + (was ? SQUEEZE_HYSTERESIS : 0)
+}
+
+/** px a sheet's row must pass the line by before the panel goes beside the room again (roomSqueezed) */
+export const SQUEEZE_HYSTERESIS = 8
+
+/** The row a thread alone has for the decision above: the page, plus what a file preview beside it gives up for it. A
+ * preview beside a room with its thread open (components/SidePanelFrame.tsx, panelWidth.ts SIDE_PANEL_BESIDE_THREAD)
+ * narrows itself until the page keeps ROOM_MIN + PANEL_MIN, which is the line itself: the page alone measures 740 px in
+ * every window wide enough and a few px less for a frame while the window shrinks, so the decision went by when it was
+ * read (the owner's Windows recording, 2026-12-22). The page plus the preview's width over its own minimum depends on
+ * the window only, not on the layout either answer makes. `panel`: the preview's width (null: none, or not beside). */
+export function yieldingRow(page: number | null, panel: number | null): number | null {
+  if (!page) return page
+  return page + Math.max(0, (panel ?? 0) - SIDE_PANEL.min)
 }
 
 /** The element's width, read before the first paint and again whenever it changes (null until measured, and where
- * nothing lays the page out). A caller that lays itself out by it draws again on every change. */
-export function useElementWidth(ref: RefObject<HTMLElement | null>): number | null {
+ * nothing lays the page out). A caller that lays itself out by it draws again on every change. `read`: what to keep of
+ * the element (its width by default); `also`: more elements whose size goes into it (watched from the first read that
+ * finds them). It is read when the ResizeObserver reports, after layout, never on the window's resize event: then a
+ * panel beside the element (a file preview fitting itself, components/PanelDivider.tsx) may not have fitted yet, and a
+ * width read in between stayed, since the element's final size equals the one last reported and no observation
+ * follows. Without ResizeObserver (an old browser) the resize event is all there is. `read` is a constant (a new one
+ * reads again). */
+export function useElementWidth(
+  ref: RefObject<HTMLElement | null>,
+  read: (el: HTMLElement) => number | null = (el) => el.offsetWidth || null,
+  also: () => (Element | null | undefined)[] = () => [],
+): number | null {
   const [width, setWidth] = useState<number | null>(null)
+  const reader = useRef({ read, also })
+  reader.current = { read, also }
   useLayoutEffect(() => {
     const el = ref.current
     if (!el) return
-    const read = () => setWidth(el.offsetWidth || null)
-    read()
-    window.addEventListener('resize', read)
-    const ro = typeof globalThis.ResizeObserver === 'undefined' ? null : new ResizeObserver(read)
-    ro?.observe(el)
-    return () => {
-      window.removeEventListener('resize', read)
-      ro?.disconnect()
+    const ro = typeof globalThis.ResizeObserver === 'undefined' ? null : new ResizeObserver(() => update())
+    const watched = new Set<Element>([el])
+    function update() {
+      for (const other of reader.current.also()) {
+        if (!other || watched.has(other)) continue
+        watched.add(other)
+        ro?.observe(other)
+      }
+      setWidth(reader.current.read(el!))
     }
+    update()
+    if (!ro) {
+      window.addEventListener('resize', update)
+      return () => window.removeEventListener('resize', update)
+    }
+    ro.observe(el)
+    return () => ro.disconnect()
   }, [ref])
+  // another way to read it (a constant per case): read again now
+  useLayoutEffect(() => {
+    if (ref.current) setWidth(read(ref.current))
+  }, [ref, read])
   return width
 }

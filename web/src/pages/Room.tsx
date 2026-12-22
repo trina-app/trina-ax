@@ -37,7 +37,7 @@ import { isUuid7, type RoomMember, type RoomMessage } from '@mycel/shared/api'
 import { isApiError } from '../lib/api'
 import { lookingAt, onWindowFocus } from '../lib/attention'
 import { isPrivateChannel, isProjectRoom, readUpTo, roomFilesButtonShown, roomEmptyKey, threadClosing, threadOpening, timelineTarget, pushedMessagePath, withoutTarget } from '../lib/rooms'
-import { roomColumns, roomSqueezed, useElementWidth } from '../lib/roomColumns'
+import { roomColumns, roomSqueezed, useElementWidth, yieldingRow } from '../lib/roomColumns'
 import { getSidePanel } from '../lib/sidePanel'
 import { panelAlwaysBothPx, useRailPanel } from '../components/rail/railPanel'
 import { PANEL_ID } from '../components/panels/PanelFrame'
@@ -104,6 +104,18 @@ const SHEET = 'absolute inset-0 z-20 border-l-0! shadow-xl'
 /** the thread and the side chat half and half over the room (a row too narrow for three columns) */
 const PAIR_THREAD = 'absolute inset-y-0 left-0 z-20 w-1/2 border-l-0!'
 const PAIR_SIDE = 'absolute inset-y-0 right-0 z-20 w-1/2'
+
+/** the file preview beside the page (components/SidePanelFrame.tsx), while it is beside it (not big; a phone has no
+ * sheet decision: `wide`) */
+const sidePanelBox = () => [document.getElementById('side-panel')]
+function besidePanelWidth(): number | null {
+  const box = document.getElementById('side-panel')
+  return box && !box.hasAttribute('data-expanded') ? box.offsetWidth : null
+}
+/** the row a thread alone decides by (lib/roomColumns.ts): the page plus what a preview beside it gives up for it */
+const readThreadRow = (el: HTMLElement) => yieldingRow(el.offsetWidth || null, besidePanelWidth())
+/** the side chat or Files alone: the page itself (a preview beside them does not narrow itself for them) */
+const readPage = (el: HTMLElement) => el.offsetWidth || null
 
 export default function RoomPage() {
   const { roomId = '', messageId, target } = useParams()
@@ -189,8 +201,14 @@ function RoomView({ roomId, threadId, badThread }: { roomId: string; threadId: s
   const page = useRef<HTMLDivElement>(null)
   // one panel alone in a row too narrow for the room's 420 px beside it (a file preview beside the page at 1440 px: QA
   // TC-r2b-06, the room was one character wide): it is a sheet over the room too (lib/roomColumns.ts roomSqueezed)
-  const rowNow = useElementWidth(page)
-  const sheet = wide && (!roomy || (!(threadId && rightOpen) && !!(threadId || rightOpen) && roomSqueezed(rowNow)))
+  // A thread alone counts what a file preview beside it gives up for it (lib/roomColumns.ts yieldingRow): the page alone
+  // sits on the line itself. The answer so far goes in too (hysteresis), so nothing flips while a window is dragged
+  const rowNow = useElementWidth(page, threadId ? readThreadRow : readPage, sidePanelBox)
+  const alone = !(threadId && rightOpen) && !!(threadId || rightOpen)
+  const [squeezedSoFar, setSqueezedSoFar] = useState(false)
+  const squeezed = alone && roomSqueezed(rowNow, squeezedSoFar)
+  if (squeezed !== squeezedSoFar) setSqueezedSoFar(squeezed)
+  const sheet = wide && (!roomy || squeezed)
   /** The row's width once the conversation list has folded for the two panels (components/rail/railPanel.ts): the
    * page as it is laid out now, plus the list while it still shows in a window where it folds for them. Read from the
    * page itself (the render in which the second panel opens comes before the list is gone, and before any resize is
@@ -632,7 +650,10 @@ function RoomView({ roomId, threadId, badThread }: { roomId: string; threadId: s
     <div ref={page} className="relative flex h-full" data-columns={columns ?? undefined} data-testid="room-page">
     {/* a file dropped anywhere on the room's column (not on the thread or side chat beside it) goes into its box */}
     <FileDropZone className={clsx('flex h-full min-w-0 flex-1 flex-col', (threadId || rightOpen) && 'max-md:hidden')} inert={covering || undefined} data-testid="room">
-      <div className="flex h-12 shrink-0 items-center gap-2 border-b border-line px-2 max-md:gap-1 max-md:pl-0.5 sm:px-4" data-testid="room-header">
+      {/* @container: a narrow room column on a computer (a thread and a file preview beside it) keeps the header on one
+          line without overlap: the member count goes (the name still opens the members), the folder and Files buttons
+          show their icons alone */}
+      <div className="@container flex h-12 shrink-0 items-center gap-2 border-b border-line px-2 max-md:gap-1 max-md:pl-0.5 sm:px-4" data-testid="room-header">
         <Tooltip label={t('tabs.back')}>
           <Link to={backTo} replace onClick={backLink} aria-label={t('tabs.back')} className="inline-flex items-center justify-center rounded-md p-3 text-muted hover:bg-hover hover:text-ink md:hidden" data-testid="room-back">
             <ChevronLeft size={20} aria-hidden />
@@ -668,7 +689,7 @@ function RoomView({ roomId, threadId, badThread }: { roomId: string; threadId: s
               <span className="sr-only">{t('rooms.nameOpensInfo')}</span>
               {!wide && muted && <BellOff size={13} className="shrink-0 self-center text-faint" role="img" aria-label={t('rooms.notify.button', { level: t('rooms.notify.off') })} data-testid="room-muted" />}
               {room && room.kind !== 'dm' && (
-                <span className="shrink-0 text-xs font-normal text-faint max-md:min-w-0 max-md:shrink max-md:basis-full max-md:truncate max-md:leading-4" title={t('rooms.members', { n: room.memberCount }) + (headerGuests ? ` · ${t('guest.includes', { n: headerGuests })}` : '')} data-testid="room-member-count">
+                <span className="min-w-0 shrink truncate text-xs font-normal text-faint md:@max-[22rem]:hidden max-md:basis-full max-md:leading-4" title={t('rooms.members', { n: room.memberCount }) + (headerGuests ? ` · ${t('guest.includes', { n: headerGuests })}` : '')} data-testid="room-member-count">
                   {t('rooms.members', { n: room.memberCount })}
                   {/* "· Includes 1 guest" (components/GuestTag.tsx): people from outside the team are in it */}
                   <IncludesGuests ids={roomMembers?.map((m) => m.user.id)} prefix=" · " short={!wide} />
@@ -696,7 +717,7 @@ function RoomView({ roomId, threadId, badThread }: { roomId: string; threadId: s
             <Tooltip label={t('rooms.groupFilesTip', { name: room.groupFolder.split('/').pop() ?? room.groupFolder })}>
               <Link to={`/files?path=${encodeURIComponent(room.groupFolder)}`} aria-label={t('rooms.groupFilesTip', { name: room.groupFolder.split('/').pop() ?? room.groupFolder })} className={buttonClass({ variant: 'ghost', size: 'sm', className: 'touch-hit min-w-0 shrink max-md:ml-auto max-md:px-0' })} data-testid="room-group-folder">
                 <Folder size={15} className="shrink-0" aria-hidden />
-                <span className="truncate max-md:hidden">{title(room)}</span>
+                <span className="truncate max-md:hidden md:@max-[28rem]:hidden">{title(room)}</span>
               </Link>
             </Tooltip>
           )}
@@ -708,7 +729,7 @@ function RoomView({ roomId, threadId, badThread }: { roomId: string; threadId: s
             <Tooltip label={t('rooms.files.open')}>
               <button type="button" onClick={toggleFiles} aria-pressed={filesOpen} aria-label={t('rooms.files.open')} className={buttonClass({ variant: 'ghost', size: 'sm', className: clsx('touch-hit shrink-0 max-md:px-0', !folderButton && 'max-md:ml-auto', filesOpen && 'bg-hover') })} data-testid="room-files-button">
                 <Files size={15} aria-hidden />
-                <span className="max-md:hidden">{t('rooms.groupFiles')}</span>
+                <span className="max-md:hidden md:@max-[22rem]:hidden">{t('rooms.groupFiles')}</span>
               </button>
             </Tooltip>
           )}
