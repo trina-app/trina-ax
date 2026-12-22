@@ -138,6 +138,41 @@ describe('the asker\'s own memories in a shared chat (docs/decisions/20261222-sh
     }
   })
 
+  test('what another person in the chat receives, live and stored, of remember on a private memory: no words (review of #1559)', async () => {
+    clear(); seen()
+    const priv = crypto.randomUUID(), own = crypto.randomUUID()
+    db().query("INSERT INTO memories (id, user_id, text, source, created_at) VALUES (?, 'alice', 'PRIVATE-CANARY quotes go from the office account', 'ai', '2026-01-01T00:00:00.000Z')").run(priv)
+    db().query("INSERT INTO memories (id, user_id, text, source, created_at) VALUES (?, 'alice', 'USER-CANARY weekly report goes to the board on Mondays', 'user', '2026-01-02T00:00:00.000Z')").run(own)
+    const chat = await newShared()
+    await ask('bob', chat, fake({ say: 'bob is here' }))
+    const from = ws.bob!.frames.length
+    // (rememberUnseen: the words are not in alice's message either, as when the AI takes them from her memory)
+    const turns = [
+      // replaces: changed in place
+      await ask('alice', chat, rememberUnseen('PRIVATE-CANARY quotes go from the office account, signed by Alice').replace('"},"sayResult"', `","replaces":"${priv}"},"sayResult"`)),
+      // a near copy of the person's own memory with auto memory on: "already kept", nothing new
+      await ask('alice', chat, rememberUnseen('USER-CANARY the weekly report goes to the board on Mondays')),
+      // replaces with an id that is not there: an error, the running words stay none
+      await ask('alice', chat, rememberUnseen('PRIVATE-CANARY quotes go from somewhere').replace('"},"sayResult"', '","replaces":"no-such-id"},"sayResult"')),
+      // too long for a silent save: not kept, no words
+      await ask('alice', chat, rememberUnseen('PRIVATE-CANARY ' + 'quotes go from the office account and '.repeat(6))),
+    ]
+    expect(turns[0]!.done.content).toContain('"kept":true')
+    expect(turns[1]!.done.content).toContain('Already kept')
+    expect(turns[2]!.done.content).toContain('No memory with id no-such-id')
+    expect(turns[3]!.done.content).toContain('"kept":false')
+    expect(rows().map((m) => [m.id, m.chat])).toEqual([[priv, null], [own, null]])
+    expect(turns.map((t) => t.done.steps.find((x) => x.tool === 'remember')!.label)).toEqual(['Updated a memory', 'Already remembered', 'Remembering…', 'Not remembered'])
+    for (const t of turns) {
+      const stored = db().query('SELECT steps FROM messages WHERE id = ?').get(t.done.id) as { steps: string }
+      expect(stored.steps).not.toContain('CANARY')
+    }
+    // bob got alice's answers as they ran (their steps too), and no word of the memories
+    const live = JSON.stringify(ws.bob!.frames.slice(from))
+    expect(live).toContain('"tool":"remember"')
+    expect(live).not.toContain('CANARY')
+  })
+
   test('a memory kept in this very chat: its steps show its words, with undo', async () => {
     clear(); seen()
     const chat = await newShared()

@@ -227,6 +227,11 @@ export const TEXT = {
   // the Chrome extension bundles: the step keeps the asker's language
   memoryChanged: t('기억 고침', 'Updated a memory', 'Ingatan diperbarui', "メモリを更新しました", "Se actualizó una memoria", "已更新一条记忆"),
   alreadyKept: t('이미 기억하고 있음', 'Already remembered', 'Sudah diingat', "すでに記憶しています", "Ya se recordaba", "已经记住了"),
+  // a shared chat: a remember step's words before its result, a save from a memory kept outside it, and one not kept
+  // (the words may be the asker's private memory's)
+  remembering: t('기억하는 중', 'Remembering…', 'Mengingat…', "記憶しています…", "Recordando…", "正在记住…"),
+  rememberedQuiet: t('기억함', 'Remembered', 'Diingat', "記憶しました", "Recordado", "已记住"),
+  notRememberedQuiet: t('기억하지 않음', 'Not remembered', 'Tidak diingat', "記憶しませんでした", "No se recordó", "未记住"),
   rememberUpdated: STEP_TEXT.rememberUpdated,
   notRememberedSecret: STEP_TEXT.notRememberedSecret,
   forgotText: STEP_TEXT.forgotText,

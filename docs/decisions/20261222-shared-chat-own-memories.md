@@ -31,6 +31,10 @@
     or a forget of it shows them with 되돌리기, as before. For any other memory the step has no words and no undo (undo
     needs the words): "기억 고침", "이미 기억하고 있음" or "기억 지움" (server/src/chat/i18n.ts `memoryChanged`,
     `alreadyKept`, `forgot`), and the tool result tells the AI not to write them in its answer.
+  - In a shared chat a remember step has no words while it runs ("기억하는 중"), nor when it is not kept ("기억하지 않음",
+    also an error or "too long"): the call's words may rewrite a private memory. A near copy of a memory kept elsewhere
+    that a silent save would not rewrite (the person's own) answers "already kept" with no words; a new memory made in
+    place of one kept elsewhere ("replaces" on the person's own) has no words on its step and no mark (review of #1559).
   - **The mark:** a memory kept in a shared chat is still marked with it, as today; the mark now decides only whether a
     step in that chat may show the memory's words. A change in Settings or a private chat sets it back to none (as
     before); so does a change in a shared chat to a memory kept elsewhere (its new words were shown nowhere).
@@ -44,13 +48,12 @@
   wherever the person works, and Claude Code is the floor. The old filter kept private words out of a chat others read.
   The block's words and the steps without words now do that job, without leaving the AI blind.
 - **Known gaps:** the model may still paraphrase a memory in a shared answer against the block's words (measured in
-  the memory eval, P1 and P2). While a remember call runs, its step shows the words the AI wrote (from the call's
-  arguments) until the result replaces them; for a change to a memory kept elsewhere those are the AI's new words, which
-  the block tells it to take only from what the asker said here. A forget of a private memory from a shared chat has
+  the memory eval, P1 and P2). A forget of a private memory from a shared chat has
   no undo there; Settings › Memory has the list.
 - **Left out:** steps filtered per viewer; asking before using a memory in a shared chat.
 - **Tests:** tests/unit/auto-memory-shared.test.ts (all own memories in a member's turn, the other member's turn gets
   none, `replaces` / "already kept" / `forget` of a private memory with no words on the stored steps, a chat memory's
-  steps with undo, marks), b-shared-chats.test.ts (promptMemories for a member, a guest and a sub-agent; the block's
+  steps with undo, marks; the live frames another member receives and the skip and error paths carry no memory words),
+  b-shared-chats.test.ts (promptMemories for a member, a guest and a sub-agent; the block's
   shared words), b-share-existing-chat.test.ts; memory eval P2 (tests/ai-scenarios/memory-eval.ts).
 - **Version impact:** minor (the AI in shared and project chats now follows the asker's memories: behaviour people see).

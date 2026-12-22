@@ -1767,8 +1767,11 @@ function bTools(exec: TurnExec): Tool[] {
   const tools: Tool[] = [
     {
       name: 'remember', description: B_TOOL_DESCRIPTIONS.remember, inputSchema: schema(RememberInput),
-      // the step's first words, before the call runs: a secret's value never shows, not even while it runs (L1)
+      // the step's first words, before the call runs: a secret's value never shows, not even while it runs (L1). A
+      // shared chat: no words at all (everyone there sees the step as it runs; the words may rewrite a private memory):
+      // only the result's step shows them, for a memory kept in this very chat (20261222-shared-chat-own-memories)
       label(args, locale) {
+        if (exec.shared) return tr('remembering', locale)
         const t = typeof (args as { text?: unknown } | null)?.text === 'string' ? (args as { text: string }).text : ''
         return secretIn(t) ? tr('notRememberedSecret', locale) : tr('remembered', locale, { text: exec.redact(t.replace(/\s+/g, ' ').trim()).slice(0, 120) })
       },
@@ -1784,7 +1787,8 @@ function bTools(exec: TurnExec): Tool[] {
         const settle = (p: Partial<StoredStep>) => exec.patchToolStep('remember', () => p)
         /** not kept, quietly: the step says so, the AI is told why (never a card: docs/decisions/20261122-auto-memory.md) */
         const skip = (why: string, summary: string, label?: string) => {
-          settle({ label: (label ?? tr('notRemembered', L, { text: value })).slice(0, 500) })
+          // (a shared chat: no words, they may be a private memory's)
+          settle({ label: (label ?? (exec.shared ? tr('notRememberedQuiet', L) : tr('notRemembered', L, { text: value }))).slice(0, 500) })
           return { ...text(JSON.stringify({ kept: false, note: why })), summary: `remember -> not kept: ${summary}` }
         }
         // a secret is never kept, whoever asked: memories are plain text in every private chat's instructions. Its step
@@ -1824,7 +1828,12 @@ function bTools(exec: TurnExec): Tool[] {
           const same = near?.exact ? everything.find((m) => m.id === near.id) : undefined
           if (same) return keptAlready(same)
           if (near) target = everything.find((m) => m.id === near.id) ?? null
+          // a near copy of a memory kept outside this shared chat that the silent save would not rewrite (the person's
+          // own words): "already kept", with no words, never a new memory whose words are nearly the private one's
+          if (target && hidden(target) && auto && target.source === 'user') return keptAlready(target)
         }
+        // a save made from a memory kept outside this shared chat (its words may be that memory's): its step has no words
+        const quiet = !!target && hidden(target)
         // a change without a card never rewrites what the person wrote themselves: a new memory instead (review of
         // #332, M2; the newer one comes first among the AI's)
         if (auto && target?.source === 'user') target = null
@@ -1853,8 +1862,6 @@ function bTools(exec: TurnExec): Tool[] {
         }
         const now = new Date().toISOString()
         let id: string
-        // a change in a shared chat to a memory kept outside it: its step shows no words (they may hold the memory's)
-        const quiet = !!target && hidden(target)
         if (target) {
           id = target.id
           // shared_chat_id: the shared chat whose step showed its words now, or none (a private chat's change, or a
@@ -1863,7 +1870,7 @@ function bTools(exec: TurnExec): Tool[] {
         } else {
           id = newId()
           rt.db.query('INSERT INTO memories (id, user_id, text, source_chat_id, source, created_turn_id, created_at, shared_chat_id) VALUES (?,?,?,?,?,?,?,?)')
-            .run(id, spec.userId, value, spec.chatId, source, spec.turnId, now, sharedChat)
+            .run(id, spec.userId, value, spec.chatId, source, spec.turnId, now, quiet ? null : sharedChat)
         }
         // the audit line has the id, the length and how it was kept, never the text (admins can't see memories, tab 1)
         auditLog(rt.db, { actor: spec.userId, action: target ? 'memory.auto_update' : 'memory.auto_create', target: id, detail: { chars: value.length, source, turnId: spec.turnId, silent: auto, ...(sharedChat ? { shared: true } : {}) } })
@@ -1872,8 +1879,8 @@ function bTools(exec: TurnExec): Tool[] {
         // the first memory kept without a card (auto memory on): its step shows the one-time line (Settings › Memory,
         // the switch)
         if (quiet) {
-          settle({ label: tr('memoryChanged', L), detail: `memory:${id}` })
-          return { ...text(JSON.stringify({ id, kept: true, note: `Updated the memory ${id} in place. Its words are not shown in this shared chat; do not write them in your answer.` })), summary: `remember -> updated ${id} (${source}, words not shown)` }
+          settle({ label: tr(target ? 'memoryChanged' : 'rememberedQuiet', L), detail: `memory:${id}` })
+          return { ...text(JSON.stringify({ id, kept: true, note: `${target ? `Updated the memory ${id} in place` : `Kept as a new memory ${id}`}. Its words are not shown in this shared chat; do not write them in your answer.` })), summary: `remember -> ${target ? 'updated' : 'kept'} ${id} (${source}, words not shown)` }
         }
         const first = auto && firstAutoMemory(rt.db, spec.userId)
         settle({
