@@ -196,7 +196,7 @@ export function buildScript(s: Strings, locale: DemoScript['locale']): DemoScrip
       delayMs: 2000,
       title: s.end.title,
       contrast: s.end.usually,
-      // paid plans start with a talk with our team (owner 2026-12-22): the site's contact page in the story's language
+      // paid plans start with a talk with our team (owner decision): the site's contact page in the story's language
       signup: { label: s.end.signup, url: contactPageUrl(locale) },
       // the live demo (docs/decisions/20261119-demo-free-roam-web.md): the visitor's own server behind demo-gate, in
       // the story's language; offered only while the gate says it can take a visitor
