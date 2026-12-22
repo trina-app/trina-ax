@@ -11,8 +11,8 @@
 //                                                        rule, and never with the test key
 //
 // The package holds third-party bytes only: the pinned rhwp executable (downloaded and checked against
-// resources/hwp/manifest.json by scripts/hwp-bundle.ts), the unchanged Noto Sans KR Regular font, and their notices and
-// source offer. The driver, preflight, limits and isolation stay in core (server/src/files/hwp-*.ts), so the package
+// resources/hwp/manifest.json by scripts/hwp-bundle.ts), the unchanged Noto Sans KR Regular and Noto Sans CJK KR Regular
+// fonts (the second draws the symbols the first lacks, such as ㊞ ※ ☎ ①), and their notices and source offer. The driver, preflight, limits and isolation stay in core (server/src/files/hwp-*.ts), so the package
 // carries no AGPL code. The executable statically links Rust crates, the Rust standard library, Skia and Skia's
 // third-party C/C++ libraries; resources/hwp/notices/THIRD_PARTY_NOTICES.md lists them with exact versions and licences.
 // Default server/office/desktop builds never include it (scripts/plugins/release-check.ts).
@@ -27,10 +27,12 @@ import { stageHwp, type HwpTarget } from '../hwp-bundle'
 import { ensureTestKey } from './test-key'
 
 const REPO = path.resolve(import.meta.dir, '../..')
-export const HWP_PLUGIN_VERSION = '1.0.0'
-/** The oldest core the package runs on (the plugin system and the rhwp-v1 driver). A constant, not the current core
- * version, so a core release does not change the package and its pinned digest: the same published files stay valid. */
-export const HWP_MIN_PRODUCT = '0.2.10'
+export const HWP_PLUGIN_VERSION = '1.0.2'
+/** The oldest core the package runs on. A constant, not the current core version, so a core release does not change the
+ * package and its pinned digest: the same published files stay valid. 0.53.1: the first core whose rhwp-v1 driver
+ * accepts the optional second font (plugins from 1.0.2); an older core refuses a two-font package, so it is told to update
+ * instead (plugin 1.0.0 had 0.2.10, the plugin system and the driver). */
+export const HWP_MIN_PRODUCT = '0.53.1'
 
 /** Package licence (also the catalog entry's). MPL-2.0: the part of svg2pdf's draw_path that its NOTICE puts under it.
  * LicenseRef-HWP-Notices: the further licences that notices/THIRD_PARTY_NOTICES.md names and notices/ reproduces
@@ -60,6 +62,7 @@ export const HWP_COMPONENTS: { name: string; version?: string; license: string; 
   { name: 'Expat', version: '2.7.4', license: 'MIT', notice: NATIVE, linuxOnly: true },
   { name: 'Wuffs', version: '0.3.3', license: 'Apache-2.0', notice: NATIVE },
   { name: 'Noto Sans KR Regular', license: 'OFL-1.1', notice: 'notices/NotoSans-OFL.txt' },
+  { name: 'Noto Sans CJK KR Regular', version: '2.004', license: 'OFL-1.1', notice: 'notices/NotoSans-OFL.txt' },
 ]
 /** The components the package for one target lists. */
 export const hwpComponents = (target: HwpTarget) =>
@@ -73,7 +76,7 @@ This package contains third-party software only, unchanged:
   libpng, zlib, Wuffs and (Linux) Expat (BSD, MIT, Apache-2.0, Zlib, Unicode, IJG and libpng licences). One function
   of the svg2pdf crate contains code under the Mozilla Public License 2.0; notices/SOURCE-OFFER.txt says where its
   source is.
-- Noto Sans KR Regular (SIL Open Font License 1.1).
+- Noto Sans KR Regular and Noto Sans CJK KR Regular (SIL Open Font License 1.1).
 
 This software is based in part on the work of the Independent JPEG Group.
 
@@ -90,19 +93,24 @@ export function clearedTargets(repo = REPO): string[] {
   try { return (JSON.parse(fs.readFileSync(path.join(repo, 'resources/hwp/clearance.json'), 'utf8')) as { cleared?: string[] }).cleared ?? [] } catch { return [] }
 }
 
-export async function buildHwpPlugin(o: { target: HwpTarget; keyPem: string | null; version?: string; repo?: string; provision?: boolean }): Promise<{ bytes: Buffer; fileName: string }> {
+/** `oneFont`: pack only the required pinned fonts, as plugin 1.0.0 was packed (tests: core still runs that package). */
+export async function buildHwpPlugin(o: { target: HwpTarget; keyPem: string | null; version?: string; repo?: string; provision?: boolean; oneFont?: boolean }): Promise<{ bytes: Buffer; fileName: string }> {
   const repo = o.repo ?? REPO
   const pin = hwpPins.targets[o.target]
   if (!pin) throw new Error(`unknown HWP target ${o.target}`)
   if (o.provision !== false) await stageHwp(repo, repo, [o.target])
   const read = (rel: string) => fs.readFileSync(path.join(repo, rel))
-  const catalog = PluginCatalog.parse(JSON.parse(fs.readFileSync(path.join(repo, 'resources/plugins/catalog.json'), 'utf8')))
+  // pins of another version (the entry's version was just raised; release-hwp.ts writes the new ones) are not read here
+  const raw = JSON.parse(fs.readFileSync(path.join(repo, 'resources/plugins/catalog.json'), 'utf8')) as { entries: { version: string; pins?: { version: string }[] }[] }
+  for (const e of raw.entries) if (e.pins) e.pins = e.pins.filter((p) => p.version === e.version)
+  const catalog = PluginCatalog.parse(raw)
   const entry = catalog.entries.find((e) => e.id === 'app.trina.hwp-preview')!
   const [os, cpu] = o.target.split('-') as ['darwin' | 'linux', 'arm64' | 'x64']
   const platform = entry.platforms!.find((p) => p.os === os && p.arch === cpu)!
+  const fonts = (hwpPins.fonts as { file: string; optional?: boolean }[]).filter((f) => !o.oneFont || !f.optional)
   const payload = new Map<string, Uint8Array>([
     ['bin/rhwp', read(`native/bin/hwp/rhwp-${o.target}`)],
-    ...hwpPins.fonts.map((f) => [`fonts/${f.file}`, read(`resources/hwp/fonts/${f.file}`)] as [string, Uint8Array]),
+    ...fonts.map((f) => [`fonts/${f.file}`, read(`resources/hwp/fonts/${f.file}`)] as [string, Uint8Array]),
     ...Object.entries(HWP_NOTICE_FILES).map(([to, from]) => [to, read(from)] as [string, Uint8Array]),
     ['NOTICE', Buffer.from(PACKAGE_NOTICE)],
   ])
@@ -116,7 +124,7 @@ export async function buildHwpPlugin(o: { target: HwpTarget; keyPem: string | nu
       i18n: entry.i18n,
       permissions: entry.permissions,
       platforms: [platform],
-      runtime: { driver: 'rhwp-v1', executable: 'bin/rhwp', fonts: hwpPins.fonts.map((f) => `fonts/${f.file}`) },
+      runtime: { driver: 'rhwp-v1', executable: 'bin/rhwp', fonts: fonts.map((f) => `fonts/${f.file}`) },
       contributes: { tools: [{ id: 'render-page', name: 'hwp_render', driver: 'rhwp-v1' }], previews: [{ extensions: ['hwp', 'hwpx'], tool: 'render-page', viewer: 'core-raster-v1' }] },
       license: HWP_PLUGIN_LICENSE,
       components: hwpComponents(o.target),

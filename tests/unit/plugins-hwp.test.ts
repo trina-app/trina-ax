@@ -79,7 +79,8 @@ beforeAll(async () => {
   fs.copyFileSync(path.join(import.meta.dir, '../fixtures/hwp/agreement.hwp'), path.join(app.team, SRC))
   m = pluginsOf(app.ctx)
   m.reconfigure({ trust: prodTrust(key.pub) })
-  v100 = (await buildHwpPlugin({ target, keyPem: key.pem, provision: false })).bytes
+  // 1.0.0 as published: the Noto Sans KR font only; 1.0.1 adds the optional Noto Sans CJK KR (core runs both)
+  v100 = (await buildHwpPlugin({ target, keyPem: key.pem, provision: false, version: '1.0.0', oneFont: true })).bytes
   v101 = (await buildHwpPlugin({ target, keyPem: key.pem, provision: false, version: '1.0.1' })).bytes
 })
 afterAll(async () => { await app.close() })
