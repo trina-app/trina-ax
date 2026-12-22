@@ -8,6 +8,7 @@
 // goes out and the agency answers.
 import type { DemoAnswer, DemoAsk, DemoReply, DemoScript, DemoStep } from '../../../web/demo/script'
 import type { Strings } from './strings/en'
+import { contactPageUrl } from '../../../shared/src/contact-page'
 
 type Mail = Strings['mail']['plain']
 
@@ -195,7 +196,8 @@ export function buildScript(s: Strings, locale: DemoScript['locale']): DemoScrip
       delayMs: 2000,
       title: s.end.title,
       contrast: s.end.usually,
-      signup: { label: s.end.signup, url: 'https://ax.trina.app/pricing' },
+      // paid plans start with a talk with our team (owner 2026-12-22): the site's contact page in the story's language
+      signup: { label: s.end.signup, url: contactPageUrl(locale) },
       // the live demo (docs/decisions/20261119-demo-free-roam-web.md): the visitor's own server behind demo-gate, in
       // the story's language; offered only while the gate says it can take a visitor
       live: { label: s.end.tryLive, busy: s.end.liveBusy, retry: s.end.liveRetry, url: `https://demo.trina.app/?lang=${locale}` },

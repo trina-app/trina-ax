@@ -204,7 +204,7 @@ export const id: Strings = {
       emails: 'Email terkirim',
     },
     usually: 'biasanya ~2 hari',
-    signup: 'Lihat paket',
+    signup: 'Hubungi kami',
     explore: 'Lihat-lihat dulu',
     tryLive: 'Sekarang coba sendiri',
     liveBusy: 'Demo langsung sedang penuh saat ini',

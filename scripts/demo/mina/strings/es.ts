@@ -204,7 +204,7 @@ export const es: Strings = {
       emails: 'Correo enviado',
     },
     usually: 'normalmente ~2 días',
-    signup: 'Ver planes',
+    signup: 'Contáctenos',
     explore: 'Echar un vistazo',
     tryLive: 'Ahora pruébelo usted mismo',
     liveBusy: 'La demo en vivo está llena en este momento',
