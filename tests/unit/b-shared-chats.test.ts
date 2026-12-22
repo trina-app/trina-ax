@@ -25,7 +25,7 @@ import { chatUrls } from '../../server/src/tools/url-gate'
 import { setLauncherForgetForTests } from '../../server/src/chat/forget'
 import { SHARED_TOOLS } from '../../server/src/rooms/ai-tools'
 import { PROJECT_SEARCH_NOTE } from '../../server/src/chat/search-path'
-import { buildSubagentPrompt, buildTurnContext, buildTurnPrompt, SHARED_PROMPT_SECTIONS, subagentPromptSections, turnContextSections, turnPromptSections, type PromptInput } from '../../server/src/chat/prompt'
+import { buildSubagentPrompt, buildTurnContext, buildTurnPrompt, SHARED_PROMPT_SECTIONS, sharedMemoryUse, subagentPromptSections, turnContextSections, turnPromptSections, type PromptInput } from '../../server/src/chat/prompt'
 import { loadPrincipal } from '../../server/src/policy/access'
 import { runExport } from '../../server/src/system/export'
 import { strictSharedChats } from '../lib/strict-shared'
@@ -647,9 +647,9 @@ describe('what a shared turn has', () => {
     expect(Object.entries(SHARED_PROMPT_SECTIONS).filter(([, ok]) => !ok).map(([id]) => id).sort()).toEqual(['sideRoom'])
     const user = loadPrincipal(db(), 'alice')!
     const input: PromptInput = {
-      // a private memory never reaches a shared chat, whoever passes it; one kept in this very chat does
-      // (prompt.ts promptMemories, docs/decisions/20261125-auto-memory-shared-chats.md)
-      user, groupNames: ['ZZ-GROUP-CANARY'], locale: 'en', timeZone: 'UTC', memories: [{ id: 'm1', text: 'MEMORY-CANARY' }, { id: 'm2', text: 'OTHER-CHAT-CANARY', sharedChat: 'chat-other' }, { id: 'm3', text: 'THIS-CHAT-MEMORY', sharedChat: 'chat-here' }],
+      // a member's turn gets all of the asker's own memories, with the words not to show them; a guest's none; a
+      // sub-agent none (prompt.ts promptMemories, docs/decisions/20261222-shared-chat-own-memories.md)
+      user, groupNames: ['ZZ-GROUP-CANARY'], locale: 'en', timeZone: 'UTC', memories: [{ id: 'm1', text: 'PRIVATE-MEMORY' }, { id: 'm3', text: 'THIS-CHAT-MEMORY' }],
       project: { name: 'Falcon', folderPath: 'projects/falcon', instructions: 'PROJECT-INSTR' }, browser: true,
       tools: ['make_file', 'search'], history: [{ role: 'user', content: 'earlier' }], connected: '## Connected services\nCONN-CANARY', subagents: true, now: new Date('2026-11-07T09:00:00Z'),
       shared: { project: 'Falcon', audience: 4, asker: user.name, chatId: 'chat-here' }, roomReadable: (rel) => !rel.startsWith('groups/marketing') && !rel.startsWith('users/'), skillChanges: 'SKILL-CHANGES',
@@ -665,12 +665,19 @@ describe('what a shared turn has', () => {
       for (const sec of sections) if (sec.text) expect({ id: sec.id, in: prompt.includes(sec.text) }).toEqual({ id: sec.id, in: SHARED_PROMPT_SECTIONS[sec.id] === true })
       // (the connections section is there since 2026-11-18, in its shared form: tests/unit/b-shared-chat-connections.test.ts)
       expect(prompt.includes('CONN-CANARY')).toBe(true)
-      for (const canary of ['MEMORY-CANARY', 'OTHER-CHAT-CANARY', 'ZZ-GROUP-CANARY', 'role member', 'groups/marketing']) expect({ canary, in: prompt.includes(canary) }).toEqual({ canary, in: false })
+      for (const canary of ['ZZ-GROUP-CANARY', 'role member', 'groups/marketing']) expect({ canary, in: prompt.includes(canary) }).toEqual({ canary, in: false })
     }
-    expect(buildTurnPrompt(h.ctx.files, input)).toContain('THIS-CHAT-MEMORY')
-    expect(buildTurnContext(h.ctx.files, input)).toContain('THIS-CHAT-MEMORY')
+    for (const prompt of [buildTurnPrompt(h.ctx.files, input), buildTurnContext(h.ctx.files, input)]) {
+      expect(prompt).toContain('PRIVATE-MEMORY')
+      expect(prompt).toContain('THIS-CHAT-MEMORY')
+      expect(prompt).toContain(sharedMemoryUse(user.name))
+    }
+    expect(buildSubagentPrompt(h.ctx.files, input, ['read', 'write'])).not.toContain('PRIVATE-MEMORY')
     // a guest's turn: none at all
-    expect(buildTurnContext(h.ctx.files, { ...input, guest: { places: [], inviter: null } })).not.toContain('THIS-CHAT-MEMORY')
+    for (const prompt of [buildTurnPrompt(h.ctx.files, { ...input, guest: { places: [], inviter: null } }), buildTurnContext(h.ctx.files, { ...input, guest: { places: [], inviter: null } })]) {
+      expect(prompt).not.toContain('PRIVATE-MEMORY')
+      expect(prompt).not.toContain('THIS-CHAT-MEMORY')
+    }
     expect(buildTurnPrompt(h.ctx.files, input)).toContain('## Shared project chat')
     expect(buildTurnPrompt(h.ctx.files, input)).toContain('## Where things are in the app')
     // a fresh session of bob's gets the transcript with who wrote each message

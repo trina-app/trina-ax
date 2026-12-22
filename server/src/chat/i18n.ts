@@ -222,6 +222,11 @@ export const TEXT = {
   notRemembered: STEP_TEXT.notRemembered,
   rememberAsking: STEP_TEXT.rememberAsking,
   forgot: STEP_TEXT.forgot,
+  // remember in a shared chat on a memory kept outside it: changed, or already kept, with no words (they are the
+  // asker's alone: docs/decisions/20261222-shared-chat-own-memories.md). Here, not in shared/src/step-labels.ts, which
+  // the Chrome extension bundles: the step keeps the asker's language
+  memoryChanged: t('기억 고침', 'Updated a memory', 'Ingatan diperbarui', "メモリを更新しました", "Se actualizó una memoria", "已更新一条记忆"),
+  alreadyKept: t('이미 기억하고 있음', 'Already remembered', 'Sudah diingat', "すでに記憶しています", "Ya se recordaba", "已经记住了"),
   rememberUpdated: STEP_TEXT.rememberUpdated,
   notRememberedSecret: STEP_TEXT.notRememberedSecret,
   forgotText: STEP_TEXT.forgotText,

@@ -34,7 +34,7 @@ import { ownRecentMessages, secretsGiven, typedValues } from './typed-secrets'
 import { attachedStepLabel, BUSY_TEXT, oldAppResult, prepareBrowserUpload, uploadSummary, type UploadFileReady } from './browser-upload'
 import { browserUrl, isPrivateHost, staticPrivateHost } from '../realtime/private-net'
 import { cleanMemoryText, MEMORY_ITEM_MAX, MEMORY_NOT_FROM_INSTRUCTIONS, memoryLines, neutralizeTags, skillBlock, SKILL_TOOL_LIMIT } from './prompt'
-import { asksToRemember, pageFromHistory, AUTO_TEXT_MAX, autoMemoryOn, chatMemories, firstAutoMemory, fold, nearDuplicate, secretIn } from './auto-memory'
+import { asksToRemember, pageFromHistory, AUTO_TEXT_MAX, autoMemoryOn, firstAutoMemory, fold, nearDuplicate, secretIn } from './auto-memory'
 import { isGroupSkill, isPersonalSkill, isProjectSkill, listSkills, ownPersonalSkill, readSkill, sameSkillName, skillAlias, skillFolder, skillIssues, type Skill, otherGroupSkills } from './skills'
 import { STEP_UP_REASON, STEP_UP_TOOL_TEXT, stepUpWouldAllow } from './step-up'
 import { changeLine, editorsLine, levelFor, levelLabel, levelRef, levelsOf, MOVE_MAX_BYTES, MOVE_MAX_FILES, MOVE_TEXT_MAX, peopleNames, peopleText, planMove, raisesTrust, runCopy, runMove, seesWho, skillAt, type Level, type MovePlan } from '../skills/move'
@@ -1802,33 +1802,33 @@ function bTools(exec: TurnExec): Tool[] {
         // 20261201-undo-not-cards.md); a private chat only
         const pageCard = !exec.shared && exec.historyPages.size > 0 && pageFromHistory(value, [...exec.historyPages], typedTextOf(rt.db, askerMessageId(exec)))
         const auto = switchOn && exec.autoMemoryPlace && !pageCard
-        // a shared or project chat (docs/decisions/20261125-auto-memory-shared-chats.md): the memory is the asker's own;
-        // only the memories kept in this very chat are seen or changed here, so no step ("before", "already kept")
-        // ever shows a private one to the people in the chat
+        // a shared or project chat (docs/decisions/20261125-auto-memory-shared-chats.md): the memory is the asker's own.
+        // All of the asker's memories are seen and changed here, as in their own chat, but a step (which everyone in the
+        // chat reads) shows a memory's words only when it was kept in this very chat (its words are in the transcript):
+        // any other one's change or "already kept" has no words and no undo (docs/decisions/20261222-shared-chat-own-memories.md)
         const sharedChat = exec.shared ? spec.chatId : null
-        const everything = rt.db.query('SELECT id, text, source FROM memories WHERE user_id = ?').all(spec.userId) as { id: string; text: string; source: string }[]
-        const mine = sharedChat ? chatMemories(rt.db, spec.userId, sharedChat) : everything
+        const everything = rt.db.query('SELECT id, text, source, shared_chat_id FROM memories WHERE user_id = ?').all(spec.userId) as { id: string; text: string; source: string; shared_chat_id: string | null }[]
+        const hidden = (m: { shared_chat_id: string | null }) => sharedChat !== null && m.shared_chat_id !== sharedChat
+        const keptAlready = (m: { id: string; shared_chat_id: string | null }) => {
+          settle({ label: (hidden(m) ? tr('alreadyKept', L) : tr('remembered', L, { text: value })).slice(0, 500), detail: `memory:${m.id}` })
+          return { ...text(JSON.stringify({ id: m.id, kept: true, note: 'Already kept; nothing changed.' })), summary: `remember -> already kept ${m.id}` }
+        }
         // which memory this one changes: the one named, or one that says nearly the same (the newer words win: what
         // the person says now counts); an exact one is already kept
-        let target: { id: string; text: string; source: string } | null = null
+        let target: (typeof everything)[number] | null = null
         if (a.data.replaces) {
-          target = mine.find((m) => m.id === a.data.replaces) ?? null
+          target = everything.find((m) => m.id === a.data.replaces) ?? null
           if (!target) return text(`No memory with id ${a.data.replaces}. Leave out replaces to keep a new one.`, true)
         } else {
-          const near = nearDuplicate(value, mine)
-          if (near?.exact) {
-            settle({ label: tr('remembered', L, { text: value }).slice(0, 500), detail: `memory:${near.id}` })
-            return { ...text(JSON.stringify({ id: near.id, kept: true, note: 'Already kept; nothing changed.' })), summary: `remember -> already kept ${near.id}` }
-          }
-          if (near) target = mine.find((m) => m.id === near.id) ?? null
+          const near = nearDuplicate(value, everything)
+          const same = near?.exact ? everything.find((m) => m.id === near.id) : undefined
+          if (same) return keptAlready(same)
+          if (near) target = everything.find((m) => m.id === near.id) ?? null
         }
         // a change without a card never rewrites what the person wrote themselves: a new memory instead (review of
         // #332, M2; the newer one comes first among the AI's)
         if (auto && target?.source === 'user') target = null
-        if (target && fold(target.text) === fold(value)) {
-          settle({ label: tr('remembered', L, { text: value }).slice(0, 500), detail: `memory:${target.id}` })
-          return { ...text(JSON.stringify({ id: target.id, kept: true, note: 'Already kept; nothing changed.' })), summary: `remember -> already kept ${target.id}` }
-        }
+        if (target && fold(target.text) === fold(value)) return keptAlready(target)
         // (a model may send asked as the text "true")
         const asked = a.data.asked === true || a.data.asked === 'true'
         const source: 'auto' | 'ai' = auto && !asked ? 'auto' : 'ai'
@@ -1842,8 +1842,6 @@ function bTools(exec: TurnExec): Tool[] {
           if (!target) {
             // full: a silent save never pushes another memory out of the AI's instructions; merge or forget first
             // (the block: the person's own memories first, then the AI's, newest first: runtime.memoriesForPrompt)
-            // (every memory of the person: in a shared chat `mine` is only this chat's, and the person's own private
-            // ones must count as theirs)
             const srcOf = new Map(everything.map((m) => [m.id, m.source]))
             const rows = rt.memoriesForPrompt(spec.userId)
             const users = rows.filter((r) => srcOf.get(r.id) === 'user')
@@ -1853,20 +1851,15 @@ function bTools(exec: TurnExec): Tool[] {
             if (after < before + 1) return skip(sharedChat ? 'Not kept: the user\'s memory is full. Tell them in one short line that they can make room in Settings › Memory; do not try again here.' : 'Not kept: memory is full. Merge this into a related memory with replaces, or forget one that no longer matters, then call remember again.', 'memory full')
           }
         }
-        // the same words kept in another chat of the person (only now, after the checks, so a shared chat learns
-        // nothing about private memories from a save that would not pass): nothing to add, and neither its id nor the
-        // chat it came from is named here
-        if (sharedChat && !target && nearDuplicate(value, everything)?.exact) {
-          settle({ label: tr('remembered', L, { text: value }).slice(0, 500) })
-          return { ...text(JSON.stringify({ kept: true, note: 'Already kept; nothing changed.' })), summary: 'remember -> already kept (another chat)' }
-        }
         const now = new Date().toISOString()
         let id: string
+        // a change in a shared chat to a memory kept outside it: its step shows no words (they may hold the memory's)
+        const quiet = !!target && hidden(target)
         if (target) {
           id = target.id
-          // shared_chat_id: the shared chat it was written in now, or none (a private chat's change never shows in a
-          // shared chat: migration 452)
-          rt.db.query('UPDATE memories SET text = ?, source = ?, shared_chat_id = ? WHERE id = ? AND user_id = ?').run(value, source, sharedChat, id, spec.userId)
+          // shared_chat_id: the shared chat whose step showed its words now, or none (a private chat's change, or a
+          // quiet change in a shared chat: its new words were shown nowhere; migration 452)
+          rt.db.query('UPDATE memories SET text = ?, source = ?, shared_chat_id = ? WHERE id = ? AND user_id = ?').run(value, source, quiet ? null : sharedChat, id, spec.userId)
         } else {
           id = newId()
           rt.db.query('INSERT INTO memories (id, user_id, text, source_chat_id, source, created_turn_id, created_at, shared_chat_id) VALUES (?,?,?,?,?,?,?,?)')
@@ -1878,6 +1871,10 @@ function bTools(exec: TurnExec): Tool[] {
         rt.hub.publish(spec.userId, { type: 'memory.changed', data: { change: target ? 'updated' : 'created', memory: rt.store.toMemory(row) } })
         // the first memory kept without a card (auto memory on): its step shows the one-time line (Settings › Memory,
         // the switch)
+        if (quiet) {
+          settle({ label: tr('memoryChanged', L), detail: `memory:${id}` })
+          return { ...text(JSON.stringify({ id, kept: true, note: `Updated the memory ${id} in place. Its words are not shown in this shared chat; do not write them in your answer.` })), summary: `remember -> updated ${id} (${source}, words not shown)` }
+        }
         const first = auto && firstAutoMemory(rt.db, spec.userId)
         settle({
           label: tr(target ? 'rememberUpdated' : 'remembered', L, { text: value }).slice(0, 500), detail: `memory:${id}`,
@@ -1891,16 +1888,18 @@ function bTools(exec: TurnExec): Tool[] {
       async call(args) {
         const a = ForgetInput.safeParse(args)
         if (!a.success) return text(zodText(a.error), true)
-        // a shared chat forgets only a memory kept in this very chat: a private one's words never reach its step
-        // (docs/decisions/20261125-auto-memory-shared-chats.md)
-        const only = exec.shared ? ' AND shared_chat_id = ?' : ''
-        const key = exec.shared ? [a.data.id, spec.userId, spec.chatId] : [a.data.id, spec.userId]
-        const was = rt.db.query(`SELECT text FROM memories WHERE id = ? AND user_id = ?${only}`).get(...key) as { text: string } | null
+        // any of the asker's memories, also in a shared chat; there the step (which everyone in the chat reads) shows the
+        // words, and 되돌리기, only for a memory kept in this very chat (docs/decisions/20261222-shared-chat-own-memories.md)
+        const was = rt.db.query('SELECT text, shared_chat_id FROM memories WHERE id = ? AND user_id = ?').get(a.data.id, spec.userId) as { text: string; shared_chat_id: string | null } | null
         if (!was) return text(`No memory with id ${a.data.id}.`, true)
-        const r = rt.db.query(`DELETE FROM memories WHERE id = ? AND user_id = ?${only}`).run(...key)
+        const r = rt.db.query('DELETE FROM memories WHERE id = ? AND user_id = ?').run(a.data.id, spec.userId)
         if (!r.changes) return text(`No memory with id ${a.data.id}.`, true)
         auditLog(rt.db, { actor: spec.userId, action: 'memory.forget', target: a.data.id, detail: { chars: was.text.length, turnId: spec.turnId } })
         rt.hub.publish(spec.userId, { type: 'memory.changed', data: { change: 'deleted', memory: null } })
+        if (exec.shared && was.shared_chat_id !== spec.chatId) {
+          exec.patchToolStep('forget', () => ({ label: tr('forgot', L) }))
+          return { ...text(JSON.stringify({ ok: true, note: 'Forgotten. Its words are not shown in this shared chat, so its step has no undo here; do not write them in your answer.' })), summary: `forget -> ${a.data.id} (words not shown)` }
+        }
         // a visible step with 되돌리기 (the person can put it back: the step keeps the text for them alone)
         exec.patchToolStep('forget', () => ({ label: tr('forgotText', L, { text: was.text }).slice(0, 500), memory: { id: a.data.id, change: 'forgotten', text: was.text.slice(0, 1000) } }))
         return { ...text(JSON.stringify({ ok: true })), summary: `forget -> ${a.data.id}` }

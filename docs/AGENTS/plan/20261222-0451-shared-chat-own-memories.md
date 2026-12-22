@@ -2,8 +2,8 @@
 
 - Date (UTC): 2026-12-22 04:51
 - Branch: `feat/shared-chat-own-memories`
-- Status: in progress
-- Where: server/src/chat (prompt.ts, tools.ts, turn.ts, auto-memory.ts), shared/src/step-labels.ts. Why: the AI is
+- Status: done
+- Where: server/src/chat (prompt.ts, tools.ts, turn.ts, auto-memory.ts, i18n.ts). Why: the AI is
   the server's chat engine (see docs/REPOSITORY-RULES.md)
 - Version impact: minor (the AI in shared and project chats now uses the asker's memories: new behaviour people see)
 
@@ -40,7 +40,7 @@ Out: per-viewer step filtering; undo of a forgotten private memory from a shared
 1. Plan (this commit).
 2. prompt.ts: promptMemories, memoryBlock shared wording, sharedMemoryRule, chat-copy line, comments.
 3. turn.ts: load `memoriesForPrompt` for a member in a shared chat.
-4. tools.ts remember/forget: all memories, text-free steps for unmarked memories; step-labels.ts two new labels.
+4. tools.ts remember/forget: all memories, text-free steps for unmarked memories; two new labels in chat/i18n.ts.
 5. Decision file, changes file, tests, checks; PR into dev.
 
 ## Decisions
@@ -60,4 +60,8 @@ bun run typecheck, bun run check:prepush, tests/unit/auto-memory*.test.ts, b-sha
 
 ## Result
 
-(filled in at the end)
+Built as planned. Differences: the two new step labels live in server/src/chat/i18n.ts, not shared/src/step-labels.ts
+(the Chrome extension bundles that file, and a change there needs an extension version bump); the step keeps the
+asker's language. `chatMemories` is gone (no reader left). docs/PERMISSIONS.md says the new rule. The memory eval got
+case P2 (a private memory used where the request needs it); a local run was blocked by the engine lockdown on this Mac
+(built-in Claude Code plugins), so it has no result yet.

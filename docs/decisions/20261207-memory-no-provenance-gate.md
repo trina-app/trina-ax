@@ -1,7 +1,7 @@
 # Memory and personal skills keep what the person asks, also from a file, picture, page or someone else's message
 
 - Date: 2026-12-07
-- Status: accepted
+- Status: accepted ("a shared chat sees and changes only the memories kept in it" is superseded by [20261222-shared-chat-own-memories](20261222-shared-chat-own-memories.md))
 - Supersedes: the copy and address checks, the "unchecked content" address rule, the one-retry address note and the
   2-per-answer `forget` cap of [20261122-auto-memory](20261122-auto-memory.md); "another person's words are read as tool
   output" of [20261125-auto-memory-shared-chats](20261125-auto-memory-shared-chats.md) (its privacy marks stay); the

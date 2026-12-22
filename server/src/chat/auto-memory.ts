@@ -191,10 +191,3 @@ export function nearDuplicate(text: string, existing: readonly { id: string; tex
   }
   return best ? { id: best.id, text: best.text, exact: false } : null
 }
-
-
-/** The person's memories a shared chat's turn may see and change: those the AI kept in this very chat (their words are
- * in its transcript), never the person's private ones (docs/decisions/20261125-auto-memory-shared-chats.md). */
-export function chatMemories(db: Database, userId: string, chatId: string): { id: string; text: string; source: string }[] {
-  return db.query("SELECT id, text, source FROM memories WHERE user_id = ? AND shared_chat_id = ? ORDER BY (source = 'user') DESC, created_at DESC, id DESC LIMIT 200").all(userId, chatId) as { id: string; text: string; source: string }[]
-}
