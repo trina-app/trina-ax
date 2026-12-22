@@ -28,9 +28,11 @@ import { ensureTestKey } from './test-key'
 
 const REPO = path.resolve(import.meta.dir, '../..')
 export const HWP_PLUGIN_VERSION = '1.0.1'
-/** The oldest core the package runs on (the plugin system and the rhwp-v1 driver). A constant, not the current core
- * version, so a core release does not change the package and its pinned digest: the same published files stay valid. */
-export const HWP_MIN_PRODUCT = '0.2.10'
+/** The oldest core the package runs on. A constant, not the current core version, so a core release does not change the
+ * package and its pinned digest: the same published files stay valid. 0.53.1: the first core whose rhwp-v1 driver
+ * accepts the optional second font (plugin 1.0.1); an older core refuses a two-font package, so it is told to update
+ * instead (plugin 1.0.0 had 0.2.10, the plugin system and the driver). */
+export const HWP_MIN_PRODUCT = '0.53.1'
 
 /** Package licence (also the catalog entry's). MPL-2.0: the part of svg2pdf's draw_path that its NOTICE puts under it.
  * LicenseRef-HWP-Notices: the further licences that notices/THIRD_PARTY_NOTICES.md names and notices/ reproduces
