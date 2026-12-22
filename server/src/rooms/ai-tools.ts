@@ -31,7 +31,7 @@ export const ROOM_FILE_TOOLS: ReadonlySet<string> = new Set([
 /**
  * The only tools a shared project chat gets (docs/DECISIONS.md "Shared project chats"; an allowlist: a tool added later
  * is not offered there until it is listed). Since docs/decisions/20261126-shared-chat-everything.md it holds every tool
- * of a private chat but other chats' memories (only the asker's memories kept in that chat, from the asker's own words):
+ * of a private chat (the asker's memories too, all of them since docs/decisions/20261222-shared-chat-own-memories.md):
  * each runs for the asker's own request with their own access, behind its own card (a change), the shared chat's read
  * card (a place some people here cannot open: rooms, files shared with the asker, what they have open) or the
  * once-per-place notice (the asker's own Google Drive and Slack). Posting is there (docs/DECISIONS.md "Sending
@@ -104,8 +104,9 @@ export const SHARED_TOOLS: ReadonlySet<string> = new Set([
   // (QA TC-7332: left out of this list, the AI said it could not delete in a shared project chat)
   'delete_files',
   // the asker's own memory (chat/tools.ts remember, forget; docs/decisions/20261125-auto-memory-shared-chats.md): what the
-  // asker said here is kept in the asker's own memory, other people's words are checked as tool output, and only the
-  // memories kept in this very chat are seen or changed here. A member's only (SHARED_MEMBER_ONLY_TOOLS)
+  // asker said here is kept in the asker's own memory; all of the asker's memories are seen and changed here, a step
+  // showing the words only of one kept in this very chat (20261222-shared-chat-own-memories). A member's only
+  // (SHARED_MEMBER_ONLY_TOOLS)
   'remember', 'forget',
   // the rest of a private chat's tools (docs/decisions/20261126-shared-chat-everything.md): the chat's title (everyone
   // here sees it, as a rename on the screen), skills moved or renamed behind move_skill's card, project members, folder

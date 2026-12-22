@@ -78,7 +78,7 @@ import { BROWSER_BRIDGE_VERSION, STEP_TEXT } from '@mycel/shared'
 import { saveAudienceNote } from './save-audience'
 import { roomCopiesOf, roomCopyNote } from './room-copies'
 import { quotesAppOnBranch, readRooms, ROOM_NAMES_ONLY, withoutQuoteLines } from './read-rooms'
-import { autoMemoryOn, chatMemories } from './auto-memory'
+import { autoMemoryOn } from './auto-memory'
 import { formatsSafely } from './share-words'
 import { grantOnly, othersSource, sameRoomOnly, seenWhy } from './grant-reads'
 import { componentC } from '../team-files/component'
@@ -769,7 +769,7 @@ export class TurnExec {
   /** a shared chat (chat/shared.ts): a shared project chat (chats.shared_at; everyone who sees its project) or a chat
    * shared with chosen people and groups (chats.people_shared_at, chat/chat-audience.ts). Everyone who sees it sees the
    * transcript, so what some of them cannot read enters it only after this person's yes on a card
-   * (confirmSharedRead). Every gate of a shared chat (SHARED_TOOLS, no browser, no dev environment, no memories, the read
+   * (confirmSharedRead). Every gate of a shared chat (SHARED_TOOLS, the read
    * gate, the instructions' allowlist) is on this being set, whatever its kind; null elsewhere */
   shared: { kind: 'project'; project: ProjectRow } | { kind: 'people'; chat: ChatRow } | null = null
   /** a shared chat: the others who see it get this answer's text and steps as they are written, as they see the
@@ -1846,9 +1846,10 @@ export class TurnExec {
     }
     const promptInput = (fresh: boolean): PromptInput => ({
       user: this.principal!, groupNames: rt.groupNames(this.principal!), locale: spec.locale, timeZone: rt.timeZone, personTimeZone: spec.timeZone,
-      // a shared chat: only the asker's memories kept in this very chat (their words are in its transcript), never their
-      // private ones; a guest's none (docs/decisions/20261125-auto-memory-shared-chats.md; prompt.ts promptMemories)
-      memories: this.shared ? (guestTurn ? [] : chatMemories(rt.db, spec.userId, spec.chatId).map((m) => ({ id: m.id, text: m.text, sharedChat: spec.chatId }))) : rt.memoriesForPrompt(spec.userId), autoMemory: this.autoMemoryPlace && autoMemoryOn(rt.db, spec.userId), promptTokens, project, browser: this.browser, ...(this.browserVia === 'chrome' ? { browserVia: 'chrome' as const, ...(this.appWindow ? { browserApp: true } : {}), ...(this.chromePanel ? { browserPanel: this.chromeProfiles.find((p) => p.linkId === this.chromePanel)?.label ?? 'Chrome' } : {}) } : {}), ...(this.chromeProfiles.some((p) => !p.app) && (this.browserVia === 'chrome' || spec.clientKind !== 'schedule') ? { browserProfiles: this.chromeProfiles.filter((p) => !p.app).map((p) => ({ name: p.label, id: p.linkId, online: p.online, ...(p.opens ? { opens: true } : {}), ...(p.notConnected ? { notConnected: p.notConnected } : {}), ...(p.device ? { device: p.device } : {}), ...(p.here !== undefined ? { here: p.here } : {}), ...(this.shared ? {} : { sites: p.sites, ...(p.email ? { email: p.email } : {}) }) })) } : {}), browserUpload: this.browserUpload, tools: extraTools,
+      // the asker's own memories, all of them, also a member's turn in a shared chat (each person keeps their own session
+      // there, so they never reach another person's turn); a guest's none (docs/decisions/20261222-shared-chat-own-memories.md;
+      // prompt.ts promptMemories)
+      memories: this.shared && guestTurn ? [] : rt.memoriesForPrompt(spec.userId), autoMemory: this.autoMemoryPlace && autoMemoryOn(rt.db, spec.userId), promptTokens, project, browser: this.browser, ...(this.browserVia === 'chrome' ? { browserVia: 'chrome' as const, ...(this.appWindow ? { browserApp: true } : {}), ...(this.chromePanel ? { browserPanel: this.chromeProfiles.find((p) => p.linkId === this.chromePanel)?.label ?? 'Chrome' } : {}) } : {}), ...(this.chromeProfiles.some((p) => !p.app) && (this.browserVia === 'chrome' || spec.clientKind !== 'schedule') ? { browserProfiles: this.chromeProfiles.filter((p) => !p.app).map((p) => ({ name: p.label, id: p.linkId, online: p.online, ...(p.opens ? { opens: true } : {}), ...(p.notConnected ? { notConnected: p.notConnected } : {}), ...(p.device ? { device: p.device } : {}), ...(p.here !== undefined ? { here: p.here } : {}), ...(this.shared ? {} : { sites: p.sites, ...(p.email ? { email: p.email } : {}) }) })) } : {}), browserUpload: this.browserUpload, tools: extraTools,
       // the web or a phone: the AI says the desktop app has the browser (prompt.ts NO_BROWSER_RULE)
       browserInDesktopApp: !this.browser && !this.restricted && (spec.clientKind === 'web' || spec.clientKind === 'mobile'),
       device: this.devicePrompt,
