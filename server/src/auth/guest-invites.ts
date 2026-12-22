@@ -112,7 +112,7 @@ export function assertGuestLinkFree(db: Database, locale: Locale, now: number): 
   if (max === null) return
   const pending = openGuestLinks(db, now)
   if (guestsUsed(db) + pending + 1 <= max) return
-  const url = planManageUrl()
+  const url = planManageUrl(locale)
   fail('plan_limit', (AUTH_MESSAGES.guestLimitLinks[locale] ?? AUTH_MESSAGES.guestLimitLinks.en).replace('{n}', String(max)), { params: { reason: 'guest_limit', limit: max, pending, changePlan: true, ...(url ? { manageUrl: url } : {}) } })
 }
 

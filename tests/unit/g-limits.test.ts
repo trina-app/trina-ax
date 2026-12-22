@@ -8,13 +8,14 @@ import { extractText, TOO_BIG_IN_PROCESS } from '../../server/src/files/extract'
 import { rgArgv } from '../../server/src/files/search'
 import {
   MEMORY_HEADROOM_MIB, Plan, TURN_MEMORY_ESTIMATE_MIB, availableMemoryMiB, backupRetentionDays, concurrencyMax, configurePlan, cpuBudget, currentPlan,
-  effectiveConcurrency, inProcessParseMax, limitsActive, memoryAdmission, planFileProblem, planLimits, readMaxBytes, rgThreads, seatsUsed,
+  effectiveConcurrency, inProcessParseMax, limitsActive, memoryAdmission, planFileProblem, planLimits, planLink, planManageUrl, readMaxBytes, rgThreads, seatsUsed,
   setAvailableMemoryForTests, setLimitsPlatformForTests, setPlanForTests, turnMemoryEstimateMiB, typstJobs, whisperThreads,
 } from '../../server/src/system/limits'
 import { setSetting } from '../../server/src/admin/settings'
 import { AUTH_MESSAGES } from '../../server/src/auth/messages'
 import { OWNER_PW, addMember, harness, withOwner, type Client, type Harness } from './a-lib'
 import { WORK } from '../lib/env'
+import { contactPageUrl, isContactPageUrl } from '../../shared/src/contact-page'
 
 const W = path.join(WORK, 'g-limits')
 fs.rmSync(W, { recursive: true, force: true })
@@ -238,6 +239,46 @@ describe('seats (BIZ-01, UX-14)', () => {
     setPlanForTests(null)
     expect((await owner.try('PATCH', `/api/admin/users/${m1.id}`, { status: 'active' })).status).toBe(200)
     expect(OWNER_PW.length).toBeGreaterThan(0)
+  })
+  // paid plans start with a conversation (owner decision 2026-12-22, docs/AGENTS/plan/20261222-0012-contact-led-upgrade.md):
+  // a Free team is sent to the contact page, a team that pays to the console as before, a self-hosted one nowhere
+  test('the plan link: the console for a paying team, the contact page for the Free plan, none without a plan page', async () => {
+    const links = { account: 'https://app.teamax.example/billing', status: 'https://status.teamax.example', support: 'support@teamax.example' }
+    setPlanForTests(plan({ links }))
+    expect(planLink('ko')).toEqual({ url: links.account, kind: 'manage' })
+    setPlanForTests(plan({ plan: 'free', links }))
+    expect(planLink('ko')).toEqual({ url: 'https://ax.trina.app/ko/contact', kind: 'contact' })
+    expect(planManageUrl()).toBe('https://ax.trina.app/contact')
+    setPlanForTests(plan({ plan: 'free' }))
+    expect(planLink('en')).toBeNull()
+    setPlanForTests(null)
+    expect(planManageUrl()).toBeNull()
+    // the seat refusal names the contact page, never the console, with words that fit it
+    setPlanForTests(plan({ plan: 'free', maxActiveMembers: 1, links }))
+    await owner.call('PATCH', '/api/me', { locale: 'en' })
+    const r = await owner.try('POST', '/api/admin/invites', { role: 'member' })
+    expect(r.status).toBe(409)
+    expect(r.body.error.params).toMatchObject({ reason: 'seat_limit', changePlan: true, manageUrl: 'https://ax.trina.app/contact' })
+    expect(r.body.error.message).toEndWith(' Talk to us: https://ax.trina.app/contact')
+    expect(r.body.error.message).not.toContain(links.account)
+    await owner.call('PATCH', '/api/me', { locale: 'ko' })
+    expect((await owner.try('POST', '/api/admin/invites', { role: 'member' })).body.error.message).toEndWith(' 도입 문의: https://ax.trina.app/ko/contact')
+    // a paying team keeps the console link
+    setPlanForTests(plan({ maxActiveMembers: 1, links }))
+    await owner.call('PATCH', '/api/me', { locale: 'en' })
+    expect((await owner.try('POST', '/api/admin/invites', { role: 'member' })).body.error.message).toEndWith(' Change the plan: ' + links.account)
+  })
+  test('the contact page in each language; English and unknown languages get the site root', () => {
+    expect(contactPageUrl('en')).toBe('https://ax.trina.app/contact')
+    expect(contactPageUrl(undefined)).toBe('https://ax.trina.app/contact')
+    expect(contactPageUrl('fr')).toBe('https://ax.trina.app/contact')
+    for (const l of ['ko', 'ja', 'id', 'es', 'zh']) expect(contactPageUrl(l)).toBe(`https://ax.trina.app/${l}/contact`)
+    expect(contactPageUrl('ko-KR')).toBe('https://ax.trina.app/ko/contact')
+    expect(contactPageUrl('zh_CN')).toBe('https://ax.trina.app/zh/contact')
+    expect(isContactPageUrl('https://ax.trina.app/ja/contact')).toBe(true)
+    expect(isContactPageUrl('https://ax.trina.app/en/contact')).toBe(false)
+    expect(isContactPageUrl('https://app.teamax.example/billing')).toBe(false)
+    expect(isContactPageUrl(null)).toBe(false)
   })
   test('the message is in the person\'s language', async () => {
     setPlanForTests(plan({ maxActiveMembers: 1 }))

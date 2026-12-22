@@ -246,7 +246,7 @@ export function assertGuestFree(db: Database, locale: Locale, adding = 1, joinin
   const max = guestLimit()
   if (max === null || guestsUsed(db) + adding <= max) return
   if (joining) fail('plan_limit', AUTH_MESSAGES.guestLimitJoin[locale] ?? AUTH_MESSAGES.guestLimitJoin.en, { params: { reason: 'guest_limit', limit: max } })
-  const url = planManageUrl()
+  const url = planManageUrl(locale)
   fail('plan_limit', (GUEST_LIMIT_MSG[locale] ?? GUEST_LIMIT_MSG.en)(max), { params: { reason: 'guest_limit', limit: max, changePlan: true, ...(url ? { manageUrl: url } : {}) } })
 }
 

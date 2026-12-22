@@ -629,10 +629,10 @@ function registerIpc() {
   // plan's terms as the console sent them), the screen only names which
   ipcMain.on('ui:open-link', (e, kind: unknown) => {
     if (!fromShell(e) || !consoleSignIn) return
-    const links = createLinks({ macAppStore: storeScreens, console: consoleSignIn.origin })
+    const links = createLinks({ macAppStore: storeScreens, console: consoleSignIn.origin, locale: locale() })
     const v = createTeam?.view()
     const plan = v?.screen === 'name' ? v.plan : null
-    const url = kind === 'demo' ? links.demo : kind === 'pricing' ? links.pricing : kind === 'console' && !storeScreens ? links.console : kind === 'terms' ? plan?.termsUrl : kind === 'privacy' ? plan?.privacyUrl
+    const url = kind === 'demo' ? links.demo : kind === 'contact' ? links.contact : kind === 'console' && !storeScreens ? links.console : kind === 'terms' ? plan?.termsUrl : kind === 'privacy' ? plan?.privacyUrl
       // the sign-in screen's terms and privacy line: the console's own pages (also in the store build: no plans there)
       : kind === 'consoleTerms' ? links.console + APP_TERMS_PATH : kind === 'consolePrivacy' ? links.console + APP_PRIVACY_PATH : null
     if (url && (url.startsWith('https://') || url === links.console || url === links.console + APP_TERMS_PATH || url === links.console + APP_PRIVACY_PATH)) openExternal(url)

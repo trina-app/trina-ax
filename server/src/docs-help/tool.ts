@@ -9,6 +9,7 @@
 // in docs/decisions/20261116-ai-app-map.md). tests/unit/docs-help.test.ts holds its size.
 import { z } from 'zod'
 import type { Locale } from '@mycel/shared/api'
+import { contactPageUrl } from '@mycel/shared/contact-page'
 import type { Tool } from '../chat/tools'
 import { neutralizeTags } from '../chat/prompt'
 import { docsHelpOn, helpIndex } from './data'
@@ -59,8 +60,10 @@ export function docsTool(locale: Locale, root?: string): Tool {
   }
 }
 
-/** The instructions' line where the tool is offered: what to search it for, the link at the end, and prices. */
+/** The instructions' line where the tool is offered: what to search it for, the link at the end, and where paid plans
+ * start: the website's contact page (owner decision 2026-12-22: no self-serve checkout; the index's `pricing` page
+ * stays in the file for older servers but is no longer named). */
 export function docsRule(appName: string, root?: string): string {
-  const pricing = helpIndex(root)?.pricing
-  return `Questions about using, setting up or fixing ${appName}: search with ${DOCS_TOOL} first, answer from its text (don't fetch the page) and end with the page's link.${pricing ? ` Prices and plans: link ${pricing}.` : ''}`
+  const docs = helpIndex(root)
+  return `Questions about using, setting up or fixing ${appName}: search with ${DOCS_TOOL} first, answer from its text (don't fetch the page) and end with the page's link.${docs ? ` Paid plans: talk to us at ${contactPageUrl()}.` : ''}`
 }

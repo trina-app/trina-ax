@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { runInNewContext } from 'node:vm'
 import { appLinkOpens, answersAgain, asksOutside, certTrouble, desktopPagePath, googleSignInCode, healthVerdict, officeCertPage, offlineRetryDelay, OFFLINE_RETRY_MS, linkFromArgv, LINK_SCHEME, readDesktopLink, retypablePath, startupLinkTarget, hostOf, isGatewayDown, isLoopbackHost, isSignInPath, onThisComputer, originOf, parseTeamAddress, teamLabel, TEAM_DOMAIN } from '../../desktop/src/common/address'
 import { resumePage } from '../../desktop/src/common/update-guard'
-import { claimPage, consoleOrigin, createLinks, DEMO_URL, freePlanLines, noticeAction, noticeForError, offerFromProbe, oldSetupPage, PRICING_URL, startSteps, teamHost, CREATE_NOTICES } from '../../desktop/src/common/create-team'
+import { claimPage, consoleOrigin, createLinks, DEMO_URL, freePlanLines, noticeAction, noticeForError, offerFromProbe, oldSetupPage, startSteps, teamHost, CREATE_NOTICES } from '../../desktop/src/common/create-team'
 import { errorResult, MAX_ITEMS, toBrowserResult } from '../../desktop/src/common/browser-result'
 import { asUiLocale, DEFAULT_UI_LOCALE, STRINGS, t, UI_LOCALES, type UiKey, type UiLocale } from '../../desktop/src/common/i18n'
 import { parseKeyCombo, redactUrl } from '../../desktop/src/common/input'
@@ -208,9 +208,11 @@ describe('first run: what the team address answered, the help screens, the host 
   })
   test('first-run links: the demo in every build; no plans in the Mac App Store build (App Review 3.1.1)', () => {
     const console = `https://${SERVICE_HOSTS.accountHost}`
-    expect(createLinks({ macAppStore: false, console })).toEqual({ demo: 'https://demo.trina.app', pricing: 'https://ax.trina.app/pricing', console })
-    expect(createLinks({ macAppStore: true, console })).toEqual({ demo: DEMO_URL, pricing: null, console })
-    expect(PRICING_URL).toBe('https://ax.trina.app/pricing')
+    // "Talk to us" after the free team was used: the contact page in the app's language (no checkout, owner 2026-12-22)
+    expect(createLinks({ macAppStore: false, console })).toEqual({ demo: 'https://demo.trina.app', contact: 'https://ax.trina.app/contact', console })
+    expect(createLinks({ macAppStore: false, console, locale: 'ko' }).contact).toBe('https://ax.trina.app/ko/contact')
+    expect(createLinks({ macAppStore: false, console, locale: 'en' }).contact).toBe('https://ax.trina.app/contact')
+    expect(createLinks({ macAppStore: true, console, locale: 'ko' })).toEqual({ demo: DEMO_URL, contact: null, console })
     // the store build's notices offer nothing that makes, starts or buys a team: no plans, no console, no resume, retry
     // or waiting list; opening an owned team stays
     for (const n of CREATE_NOTICES) {
@@ -220,7 +222,7 @@ describe('first run: what the team address answered, the help screens, the host 
     expect(noticeAction('freeUsed', false)).toBe('plans')
     expect(noticeAction('freeUsed', true)).toBeNull()
     expect(noticeAction('hasTeam', true)).toBe('open')
-    // the main process hides the create row, the console and the pricing link in the store build
+    // the main process hides the create row, the console and the contact link in the store build
     const main = readFileSync(join(import.meta.dir, '../../desktop/src/main/main.ts'), 'utf8')
     expect(main).toContain("ipcMain.on('ui:create-start', (e) => fromShell(e) && !storeScreens && createTeam?.start())")
     expect(main).toContain("kind === 'console' && !storeScreens ? links.console")
