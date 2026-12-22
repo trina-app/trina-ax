@@ -24,7 +24,9 @@ import { useWakeWait } from '../lib/wakeWait'
 import { useLocale, useT } from '../i18n'
 import { useUi } from '../store/ui'
 import { Button, ErrorNote } from './ui'
-import { openStepUp } from './stepup/StepUpDialog'
+import { openStepUp, useStepUpDialog } from './stepup/StepUpDialog'
+import { stepUpPending } from '../lib/stepUp'
+import { useSession } from '../store/session'
 
 /** Who says "지금 연결이 안 돼요" on screen: `said`, lines that say it on their own (the message box's "not sent");
  * `places`, the places that could not be read for the connection, of which one says it. */
@@ -215,8 +217,26 @@ export function LoadError({ error, onRetry, text, soft, what, minor, className }
     )
   }
   const words = text ?? errorText(error, locale, t('error.network'))
-  if (stepUpRefused(error)) return <ErrorNote onRetry={() => openStepUp('action', () => void onRetry())} retryLabel={t('stepUp.confirm')} retryTestId="load-error-step-up">{words}</ErrorNote>
+  if (stepUpRefused(error)) return <ErrorNote onRetry={() => confirmThenRead(() => void onRetry())} retryLabel={t('stepUp.confirm')} retryTestId="load-error-step-up">{words}</ErrorNote>
   return <ErrorNote onRetry={() => void onRetry()}>{words}</ErrorNote>
+}
+
+/** "Confirm it's you", then the read again once the dialog closes with this sign-in confirmed: also when it was confirmed
+ * elsewhere meanwhile (another tab), where the dialog finishes at once without running what waited (a change is not
+ * retried on a cached answer). A read is safe to try again: refused again, the note shows again and nothing opens by
+ * itself. Closed (×, Esc) while still unconfirmed: nothing reads. */
+function confirmThenRead(read: () => void) {
+  openStepUp('action')
+  const off = useStepUpDialog.subscribe((s) => {
+    if (s.why) return
+    off()
+    if (!stepUpPending(signedInMe())) read()
+  })
+}
+
+const signedInMe = () => {
+  const { status } = useSession.getState()
+  return status.kind === 'signed-in' ? status.me : null
 }
 
 /** Refused for the admin step-up, outside Admin (whose own screen asks it): the way out is confirming, not trying again. */

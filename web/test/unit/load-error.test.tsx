@@ -21,6 +21,7 @@ import { LoadError } from '../../src/components/LoadError'
 import { useStepUpDialog } from '../../src/components/stepup/StepUpDialog'
 import Composer from '../../src/components/chat/Composer'
 import { useUi } from '../../src/store/ui'
+import { useSession } from '../../src/store/session'
 import { CHAT } from './fixtures'
 import { FakeEvent, installDom, mount, removeDom, type FakeElement, type Mounted } from './dom-host'
 
@@ -134,23 +135,35 @@ describe('the connection', () => {
   test('refused for the step-up: "본인 확인하기", not "다시 시도"; it opens the dialog and reads again once confirmed', async () => {
     let fail = true
     next = async () => { if (fail) throw stepUpError(); return 'ok' }
+    const status = useSession.getState().status
+    const admin = (verified: boolean) => ({ kind: 'signed-in', me: {
+      user: { id: 'ada', username: 'ada', name: 'Ada', role: 'admin', prefs: {} }, team: { name: 'Acme' }, groups: [], server: { version: '0' },
+      session: { id: 's', client: 'web', stepUp: { verified, methods: { totp: true, google: false }, googleLinked: false, recoveryLeft: 10 } },
+    } }) as never
+    useSession.setState({ status: admin(false) })
     const m = await mount(<Place />)
     try {
       await m.until(() => m.find('load-error-step-up'), 'the confirm button')
       expect(m.container.querySelector('[role="alert"]')!.textContent).toContain(ko('stepUp.requiredHere'))
       expect(m.get('load-error-step-up').textContent).toBe(ko('stepUp.confirm'))
       expect(m.container.textContent).not.toContain(ko('common.retry'))
+      // closed (×, Esc) while still not confirmed: nothing reads, the way out stays
       await m.click('load-error-step-up')
       expect(useStepUpDialog.getState().why).toBe('action')
+      await act(async () => { useStepUpDialog.getState().close() })
       expect(reads).toBe(1)
-      // the dialog saw the sign-in confirm (StepUpDialogHost's done(true)): what waited runs
+      expect(m.find('load-error-step-up')).toBeTruthy()
+      // confirmed (in the dialog, or in another tab meanwhile, where the dialog finishes without running what waited):
+      // the dialog closes and the place reads again by itself
+      await m.click('load-error-step-up')
       fail = false
-      const { then } = useStepUpDialog.getState()
-      useStepUpDialog.getState().close()
-      then?.()
+      await act(async () => {
+        useSession.setState({ status: admin(true) })
+        useStepUpDialog.getState().close()
+      })
       await m.until(() => m.find('data-place'), 'the data')
       expect(reads).toBe(2)
-    } finally { useStepUpDialog.getState().close(); await m.unmount() }
+    } finally { useStepUpDialog.getState().close(); useSession.setState({ status }); await m.unmount() }
   })
 })
 
