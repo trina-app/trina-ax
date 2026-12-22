@@ -204,6 +204,9 @@ function RoomView({ roomId, threadId, badThread }: { roomId: string; threadId: s
   // A thread alone counts what a file preview beside it gives up for it (lib/roomColumns.ts yieldingRow): the page alone
   // sits on the line itself. The answer so far goes in too (hysteresis), so nothing flips while a window is dragged
   const rowNow = useElementWidth(page, threadId ? readThreadRow : readPage, sidePanelBox)
+  // the page's own width too, only to draw again when it changes: the thread and the side chat together (rowForBoth
+  // below) read the page while drawing, and the row above stays the same while a file preview's divider is dragged
+  useElementWidth(page)
   const alone = !(threadId && rightOpen) && !!(threadId || rightOpen)
   const [squeezedSoFar, setSqueezedSoFar] = useState(false)
   const squeezed = alone && roomSqueezed(rowNow, squeezedSoFar)
@@ -219,8 +222,8 @@ function RoomView({ roomId, threadId, badThread }: { roomId: string; threadId: s
     const list = window.innerWidth < panelAlwaysBothPx(useRailPanel.getState().width) ? document.getElementById(PANEL_ID)?.offsetWidth ?? 0 : 0
     return now + list
   }, [])
-  // (drawn again whenever the row changes size: a window resize, the list folding, a file preview beside the page:
-  // rowNow above)
+  // (drawn again whenever the page changes size: a window resize, the list folding, a file preview beside the page or
+  // its divider dragged: the page's own useElementWidth above)
   const both = !!threadId && rightOpen
   const columns = both ? roomColumns(rowForBoth()) : null
   const pair = columns === 'pair'

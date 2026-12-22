@@ -56,7 +56,7 @@ export function yieldingRow(page: number | null, panel: number | null): number |
 /** The element's width, read before the first paint and again whenever it changes (null until measured, and where
  * nothing lays the page out). A caller that lays itself out by it draws again on every change. `read`: what to keep of
  * the element (its width by default); `also`: more elements whose size goes into it (watched from the first read that
- * finds them). It is read when the ResizeObserver reports, after layout, never on the window's resize event: then a
+ * finds them, let go at the first read that no longer does). It is read when the ResizeObserver reports, after layout, never on the window's resize event: then a
  * panel beside the element (a file preview fitting itself, components/PanelDivider.tsx) may not have fitted yet, and a
  * width read in between stayed, since the element's final size equals the one last reported and no observation
  * follows. Without ResizeObserver (an old browser) the resize event is all there is. `read` is a constant (a new one
@@ -75,8 +75,15 @@ export function useElementWidth(
     const ro = typeof globalThis.ResizeObserver === 'undefined' ? null : new ResizeObserver(() => update())
     const watched = new Set<Element>([el])
     function update() {
-      for (const other of reader.current.also()) {
-        if (!other || watched.has(other)) continue
+      const now = new Set(reader.current.also().filter((o): o is Element => !!o))
+      // one gone or replaced (a preview closed, another opened): no longer watched or kept
+      for (const old of watched) {
+        if (old === el || now.has(old)) continue
+        watched.delete(old)
+        ro?.unobserve(old)
+      }
+      for (const other of now) {
+        if (watched.has(other)) continue
         watched.add(other)
         ro?.observe(other)
       }

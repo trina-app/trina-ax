@@ -56,3 +56,9 @@ same layout both ways everywhere else.
 Built as planned: lib/roomColumns.ts (yieldingRow, roomSqueezed hysteresis + rounding, useElementWidth on
 ResizeObserver only), pages/Room.tsx (the thread-alone decision by yieldingRow, the header container query). Unit tests
 in web/test/unit/room-columns.test.ts.
+
+Review fix: with the thread, the side chat and a preview all open, the row above stays the same while the preview's
+divider is dragged, so the page did not draw again and 'pair'/'three' (rowForBoth, read while drawing) stayed stale.
+The page's own width is observed too, only to draw again; the preview a row watched is let go when it closes or is
+replaced. web/test/e2e/room-resize-stable.spec.ts: the window swept both ways at DPR 1, 1.25, 1.5 (one change each
+way), and the preview dragged with both panels open switching pair ↔ three (fails without the fix).
