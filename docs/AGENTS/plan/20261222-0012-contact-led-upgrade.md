@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-22 00:12
 - Branch: `feat/contact-led-checkout`
-- Status: in progress
+- Status: done
 - Where: web, server, desktop, shared. Why: the hosted service moves to sales-led paid plans (owner decision
   2026-12-22); the app must stop sending a non-paying team to the console's checkout (see docs/REPOSITORY-RULES.md)
 - Version impact: minor (user-visible: Free teams see "Talk to us" instead of "Choose a plan")
@@ -57,4 +57,8 @@ e-desktop-create-team, docs-help, and the web unit tests for these components.
 
 ## Result
 
-Filled in at the end.
+Built as planned. `shared/src/contact-page.ts` (`contactPageUrl`, `isContactPageUrl`); `server/src/system/limits.ts`
+`planLink()` / `planManageUrl()`; the web's `lib/planLink.ts` labels a contact page "Talk to us" (new key
+`plan.talkToUs`; `plan.choose` removed, unused); desktop `createLinks().contact` and `notice.plans` "Talk to us". The
+docs index keeps its `pricing` field (older servers read it) but the AI line names the contact page. Only `free` counts
+as not paying; a `trial` plan id (if a control plane writes one) keeps the console link.
