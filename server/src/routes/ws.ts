@@ -1,7 +1,7 @@
 // Route module "ws" — owner: component B (docs/WORKPLAN.md).
 // GET /api/ws: WebSocket upgrade (off-contract route; protocol in shared/src/api/ws.ts). The hub authenticates
 // after the upgrade so the browser sees a close code (4401 sign in, 4403 origin, 4400 bad parameters) instead of
-// an opaque failed handshake. The relay client attaches its virtual sockets through ctx.services.realtime.attach.
+// an opaque failed handshake. A relayed socket comes through here too (relay-client/upgrade.ts gives `server`).
 import type { ServerWebSocket } from 'bun'
 import { WS_PATH, WS_PROTOCOL } from '@mycel/shared/api'
 import type { RouteModule } from './module'

@@ -14,6 +14,7 @@ export const relayRoutes: RouteModule = {
     ctx.onClose(() => relay.stop())
   },
   register(_kit, _ctx) {
-    // nothing to register: relayed requests enter through ctx.appFetch, relayed WebSockets through the realtime hub
+    // nothing to register: relayed requests enter through ctx.appFetch, relayed WebSockets too (the upgrade
+    // reaches the route of its path: relay-client/upgrade.ts)
   },
 }
