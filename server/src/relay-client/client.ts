@@ -8,7 +8,6 @@
 // - Bodies stream both ways bounded by the per-stream window: the request body is a pull ReadableStream that returns
 //   window as the app reads; the response body is read only as fast as the window allows.
 import type { KeyObject } from 'node:crypto'
-import { WS_PROTOCOL } from '@mycel/shared/api'
 import {
   AUTH_TIMEOUT_MS, ControlClose, DEFAULTS, FrameError, Mux, RECONNECT_STABLE_MS, RstCode, SUPPORTED_VERSIONS,
   authSigningString, parseAuthReply, parseChallenge, pickVersion, reconnectDelay, signB64, streamBody,
@@ -46,8 +45,9 @@ export interface RelayClientOptions {
   connections?: number
   /** serve one relayed HTTP request (in-process app.fetch) */
   fetch(req: Request, info: { ip: string | null }): Promise<Response>
-  /** hand a relayed WebSocket to the realtime hub; false when nothing can take it */
-  attachWs?(ws: VirtualWebSocket, req: Request, info: { ip: string | null }): boolean
+  /** route a relayed WebSocket like a direct upgrade: a Response refuses it (its status goes to the browser); a route
+   * accepts it with the subprotocol to answer and takes the socket once the 101 is out. Absent: every WebSocket gets 503 */
+  routeWs?(req: Request, info: { ip: string | null }): Promise<RelayWsRoute | Response>
   log: RelayClientLog
   onEvent?(e: RelayEvent, self: string): void
   onState?(s: RelayClientState): void
@@ -58,6 +58,13 @@ export interface RelayClientOptions {
   deadMs?: number
   backoffBaseMs?: number
   backoffCapMs?: number
+}
+
+/** a relayed WebSocket the app accepted (routeWs) */
+export interface RelayWsRoute {
+  /** the subprotocol the route picked ('' for none) */
+  protocol: string
+  attach(ws: VirtualWebSocket): void
 }
 
 interface Conn {
@@ -305,7 +312,7 @@ export class RelayClient {
 
   private onStream(s: Stream): void {
     this.stats.streams++
-    if (s.meta.kind === 'ws') this.serveWs(s)
+    if (s.meta.kind === 'ws') void this.serveWs(s)
     else void this.serveHttp(s)
   }
 
@@ -377,15 +384,19 @@ export class RelayClient {
     }
   }
 
-  private serveWs(s: Stream): void {
+  // The path picks the route, as on a direct connection: /api/ws (the realtime hub) and /api/chrome/ws (the browser
+  // extension) each answer with their own subprotocol, checks and handlers. Until 2026-12-23 every relayed WebSocket went
+  // to the hub, which refused the extension's socket (4400) on every team reached through the relay.
+  private async serveWs(s: Stream): Promise<void> {
     const meta = s.meta
-    const offered = (meta.headers.find(([k]) => k === 'sec-websocket-protocol')?.[1] ?? '').split(',').map((p) => p.trim()).filter(Boolean)
-    if (!this.o.attachWs) {
+    // the browser sends nothing before the 101 (the relay upgrades it only then): drop anything early
+    s.onData = (b) => s.consumed(b.byteLength)
+    s.onEnd = () => {}
+    if (!this.o.routeWs) {
       s.respond({ status: 503, headers: [['content-type', 'text/plain']] })
       s.end()
       return
     }
-    const protocol = offered.includes(WS_PROTOCOL) ? WS_PROTOCOL : (offered[0] ?? '')
     let req: Request
     try {
       req = this.buildRequest(meta, null)
@@ -394,15 +405,32 @@ export class RelayClient {
       s.end()
       return
     }
-    s.respond({ status: 101, headers: protocol ? [['sec-websocket-protocol', protocol]] : [] })
-    const vws = new RelayWebSocket(s, protocol)
-    let ok = false
+    let route: RelayWsRoute | Response
     try {
-      ok = this.o.attachWs(vws, req, { ip: meta.clientIp })
+      route = await this.o.routeWs(req, { ip: meta.clientIp })
+    } catch (e) {
+      this.o.log.error('routing a relayed WebSocket failed', { err: e })
+      route = new Response(null, { status: 500 })
+    }
+    if (route instanceof Response) {
+      await route.body?.cancel().catch(() => {})
+      if (s.reset) return
+      // refused like a direct upgrade: the browser sees a failed handshake with this status (a page that is no
+      // WebSocket route, e.g. the web app's catch-all, is a 404)
+      const refused = route.status >= 400
+      s.respond({ status: refused ? route.status : 404, headers: refused ? responseHeaders(route.headers) : [] })
+      s.end({ cancelUnread: true })
+      return
+    }
+    if (s.reset) return
+    s.respond({ status: 101, headers: route.protocol ? [['sec-websocket-protocol', route.protocol]] : [] })
+    const vws = new RelayWebSocket(s, route.protocol)
+    try {
+      route.attach(vws)
     } catch (e) {
       this.o.log.error('attaching a relayed WebSocket failed', { err: e })
+      vws.close(1011, 'internal error')
     }
-    if (!ok) vws.close(1013, 'realtime not available')
   }
 }
 

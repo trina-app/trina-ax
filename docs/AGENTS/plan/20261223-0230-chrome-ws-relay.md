@@ -2,9 +2,9 @@
 
 - Date (UTC): 2026-12-23 02:30
 - Branch: `fix/chrome-ws-relay`
-- Status: in progress
-- Where: server/src/relay-client, server/src/routes/ws.ts, chrome-extension/src/link.ts. Why: the relay client is the
-  team server's side of relayed connections (see docs/REPOSITORY-RULES.md)
+- Status: done
+- Where: server/src/relay-client. Why: the relay client is the team server's side of relayed connections (see
+  docs/REPOSITORY-RULES.md)
 - Version impact: patch — a bug fix; no protocol, frame or setting changes
 
 ## Goal
@@ -45,7 +45,8 @@ Out: a new popup state for "the team server did not answer" (the existing "Offli
 
 ## Decisions
 
-none
+[docs/decisions/20261223-chrome-ws-relay.md](../../decisions/20261223-chrome-ws-relay.md) (replaces the relayed
+WebSocket line of the F relay section in the archive).
 
 ## Risks
 
@@ -58,4 +59,8 @@ existing relay tests.
 `bun run typecheck`, `bun run check:prepush`, tests/unit/f-relay*.test.ts, chrome-link and chrome-ext-link tests.
 
 ## Result
+
+As planned, without the extension timer and without moving \`/api/ws\` to \`ctx.services.realtime\` (tests stub that
+service; the route keeps the chat runtime's hub, the same object in production). The new i-relay test fails on the old
+code exactly as reported: 101 with \`mycel.chrome.v1\`, then close 4400 "bad connect parameters", no hello.
 

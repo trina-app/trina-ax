@@ -9,7 +9,7 @@ import fs from 'node:fs'
 import { RstCode, type Stream } from '@mycel/shared/relay-protocol'
 import type { RelayClient } from '../../server/src/relay-client/client.ts'
 import type { VirtualWebSocket } from '../../server/src/services.ts'
-import { F_WORK, REPO, client, rawTeam, registerTeam, rssMb, spawnNodeRelay, teamUrl, until, waitHttp, type Proc } from '../lib/f-relay'
+import { acceptWs, F_WORK, REPO, client, rawTeam, registerTeam, rssMb, spawnNodeRelay, teamUrl, until, waitHttp, type Proc } from '../lib/f-relay'
 
 const PORT = 19168
 const API = `http://127.0.0.1:${PORT}`
@@ -58,7 +58,7 @@ beforeAll(async () => {
   relay = spawnNodeRelay(PORT, path.join(F_WORK, `hardening-${Date.now()}`), { RELAY_BODY_IDLE_MS: '800', RELAY_HOLD_MS: '300' }, 'hardening-relay')
   await waitHttp(`${API}/healthz`)
   victim = await registerTeam(API, 'victim')
-  c = client({ url: CTL, teamId: victim.teamId, kp: victim.kp, fetch: app, attachWs })
+  c = client({ url: CTL, teamId: victim.teamId, kp: victim.kp, fetch: app, routeWs: acceptWs(attachWs) })
   await until(() => c.state.conns === 2, 5000, 'victim connected')
 })
 afterAll(() => { c?.stop(); relay?.kill() })
