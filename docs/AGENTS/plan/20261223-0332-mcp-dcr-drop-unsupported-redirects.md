@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-23 03:32
 - Branch: `fix/mcp-dcr-drop-unsupported-redirects`
-- Status: in progress
+- Status: done
 - Where: `server/src/connectors/remote-mcp/`. Why: the MCP connector's OAuth registration lives there (see
   docs/REPOSITORY-RULES.md)
 - Version impact: patch: a fix, VS Code can sign in; no API, data or setting changes
@@ -56,4 +56,10 @@ which RFC 7591 3.2.1 says the client must use. No other client of ours registers
 
 ## Result
 
-Filled in at the end.
+Built as planned. `register()` checks the list's shape (array, 1-10 entries, strings of at most 2048 characters) as a
+whole, then keeps the entries `redirectAllowed` takes and drops the rest; none kept is `invalid_redirect_uri`, checked
+before a full client table makes room. VS Code's exact registration now gets a client with `http://127.0.0.1/` and
+`http://127.0.0.1:33418/`; its desktop loopback sign-in works end to end (security test). vscode.dev stays refused,
+so VS Code's URL-handler way (remote or browser windows) still does not sign in: left for the owner.
+`docs/CONNECTIONS.md` row also names VS Code. Decision:
+`docs/decisions/20261223-mcp-dcr-drop-unsupported-redirects.md`.
