@@ -260,13 +260,15 @@ describe('finished runs free their slot (the 2026-11-29 benchmarks)', () => {
     busy.clear()
   })
 
-  test('a run idle past RUN_YIELD_MS gives its window to a new run at once, and is told why; one thinking between two steps keeps it', async () => {
+  test('a finished run gives its window to a new run at once, and is told why; one thinking between two steps keeps it', async () => {
     await runs.closeAllRuns()
     busy.clear()
     const all = await fill('between', runs.MAX_RUNS)
-    // all were used a moment ago; one has a call running now, one has been idle longer than RUN_YIELD_MS
+    // one has a call running now; the others think between two steps (a minute and more: never taken for that, owner
+    // report 2026-12-23); one said its work ended
     busy.add('between-0')
-    all[3]!.lastCall = Date.now() - runs.RUN_YIELD_MS - 1000
+    for (const r of all) r.lastCall = Date.now() - 90_000
+    await runs.finishRun('between-3', false)
     const fresh = await runs.runFor('between-new', 'New')
     const t0 = Date.now()
     await runs.createRunTab(fresh, uuidv7(), false)
@@ -281,8 +283,11 @@ describe('finished runs free their slot (the 2026-11-29 benchmarks)', () => {
     runs.RUN_SLOT.waitMs = 300
     try {
       await expect(runs.createRunTab(back, uuidv7(), false)).rejects.toThrow(runs.PROFILE_BUSY)
-      // the others went quiet long ago: one of them gives its window up
-      for (const r of await runs.allRuns()) if (r.id !== 'between-0' && r.id !== 'between-3') r.lastCall = Date.now() - runs.RUN_YIELD_MS - 1000
+      // quiet a long while, still not finished: nobody gives a window up
+      for (const r of await runs.allRuns()) if (r.id !== 'between-0' && r.id !== 'between-3') r.lastCall = Date.now() - 5 * 60_000
+      await expect(runs.createRunTab(back, uuidv7(), false)).rejects.toThrow(runs.PROFILE_BUSY)
+      // one of them says its work ended: its window goes to the waiting run
+      await runs.finishRun('between-1', false)
       expect(typeof (await runs.createRunTab(back, uuidv7(), false))).toBe('number')
       await expect(runs.resolveRunTab(back, uuidv7(), undefined, true)).resolves.toBeNumber()
     } finally { runs.RUN_SLOT.waitMs = before; busy.clear() }
@@ -292,7 +297,7 @@ describe('finished runs free their slot (the 2026-11-29 benchmarks)', () => {
     await runs.closeAllRuns()
     busy.clear()
     const all = await fill('yield-stop', runs.MAX_RUNS)
-    all[2]!.lastCall = Date.now() - runs.RUN_YIELD_MS - 1000
+    await runs.finishRun('yield-stop-2', false)
     await runs.createRunTab(await runs.runFor('yield-stop-new', 'New'), uuidv7(), false)
     expect(wins.has(all[2]!.windowId!)).toBe(false)
     // its next call starts, the person presses Stop, then the call asks for a tab
@@ -323,7 +328,7 @@ describe('finished runs free their slot (the 2026-11-29 benchmarks)', () => {
     await runs.closeAllRuns()
     busy.clear()
     const all = await fill('start', runs.MAX_RUNS)
-    for (const r of all) r.lastCall = Date.now() - runs.RUN_YIELD_MS - 1000
+    for (const r of all) { r.lastCall = Date.now() - 90_000; r.finished = true }
     for (const r of all.slice(1)) busy.add(r.id)
     // start-0's next call is inside runFor (its storage write) when a new run asks for a window
     const starting = runs.runFor('start-0', 'T')
