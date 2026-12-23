@@ -60,13 +60,14 @@ test('a code goes only to the registered host and path, and the token exchange n
   expect(f.exchange(client.client_id, f.code(client.client_id, used).code, used).access_token).toBeString()
 })
 
-test('registration refuses any non-loopback http, look-alike host, encoded or traversing path, and a list with one bad entry', async () => {
+test('registration refuses any non-loopback http, look-alike host, encoded or traversing path, and keeps only the good entries of a mixed list', async () => {
   const f = await setup('register')
   for (const uri of ['http://evil.test/oauth/callback', 'http://localhost.evil.test/callback', 'http://127.0.0.1.evil.test/callback', 'http://127.1/callback',
     'http://[0:0:0:0:0:0:0:1]/callback', 'https://localhost/callback', 'https://evil.test/callback', 'cursor://anysphere.cursor-mcp/oauth/callback', 'http://localhost/%2e%2e/x',
     'http://localhost/a/../b', 'http://localhost//evil.test', 'http://localhost/a\\b', 'http://localhost/cb#f', 'http://localhost@evil.test/cb', 'http://*.localhost/cb'])
     expect(() => f.svc.register({ redirect_uris: [uri] })).toThrow('invalid_redirect_uri')
-  expect(() => f.svc.register({ redirect_uris: ['http://127.0.0.1/', 'https://vscode.dev/redirect'] })).toThrow('invalid_redirect_uri')
+  // a bad entry beside a good one is dropped, not a refusal (docs/decisions/20261223-mcp-dcr-drop-unsupported-redirects.md)
+  expect(f.svc.register({ redirect_uris: ['http://127.0.0.1/', 'https://vscode.dev/redirect'] }).redirect_uris).toEqual(['http://127.0.0.1/'])
 })
 
 test('a long path never backtracks: one registration of crafted addresses answers at once (no ReDoS)', async () => {

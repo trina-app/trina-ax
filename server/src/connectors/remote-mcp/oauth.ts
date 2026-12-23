@@ -286,7 +286,13 @@ export class RemoteOAuth {
   register(body: Record<string, unknown>) {
     this.enabled()
     const redirects = body.redirect_uris
-    if (!Array.isArray(redirects) || redirects.length < 1 || redirects.length > 10 || redirects.some(r => typeof r !== 'string' || r.length > 2048 || !redirectAllowed(r))) throw new OAuthError('invalid_redirect_uri')
+    // A malformed list is refused whole. A well-formed one keeps the addresses the policy takes and drops the others
+    // (RFC 7591 3.2.1; VS Code lists its vscode.dev callbacks beside its loopback ones): the response names only what
+    // was registered, so nothing dropped is reflected, and authorize matches only those (docs/decisions/
+    // 20261223-mcp-dcr-drop-unsupported-redirects.md). None taken: still invalid_redirect_uri.
+    if (!Array.isArray(redirects) || redirects.length < 1 || redirects.length > 10 || redirects.some(r => typeof r !== 'string' || r.length > 2048)) throw new OAuthError('invalid_redirect_uri')
+    const unique = [...new Set((redirects as string[]).filter(redirectAllowed))]
+    if (!unique.length) throw new OAuthError('invalid_redirect_uri')
     if (body.token_endpoint_auth_method !== undefined && body.token_endpoint_auth_method !== 'none') throw new OAuthError('invalid_client_metadata')
     if (body.grant_types !== undefined && (!Array.isArray(body.grant_types) || body.grant_types.some(v => !['authorization_code', 'refresh_token'].includes(v)))) throw new OAuthError('invalid_client_metadata')
     if (body.response_types !== undefined && (!Array.isArray(body.response_types) || body.response_types.some(v => v !== 'code'))) throw new OAuthError('invalid_client_metadata')
@@ -297,7 +303,7 @@ export class RemoteOAuth {
     if ((this.db.query('SELECT count(*) AS n FROM remote_mcp_clients').get() as { n: number }).n >= OAUTH_LIMITS.clients) throw new OAuthError('temporarily_unavailable', 503)
     const name = body.client_name === undefined ? 'MCP app' : string(body.client_name, 80)
     if (/[\x00-\x1f\x7f<>]/.test(name)) throw new OAuthError('invalid_client_metadata')
-    const id = secret('tax_client_'), unique = [...new Set(redirects as string[])]
+    const id = secret('tax_client_')
     this.db.query('INSERT INTO remote_mcp_clients VALUES(?,?,?,?,?)').run(id, name, JSON.stringify(unique), this.now(), this.now())
     return { client_id: id, client_name: name, redirect_uris: unique, token_endpoint_auth_method: 'none', grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'], client_id_issued_at: Math.floor(this.now() / 1000) }
   }
