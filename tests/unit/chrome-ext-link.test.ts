@@ -255,3 +255,73 @@ describe('ask.open: an MCP app\'s site ask opens as a tab here (the owner, 2026-
     expect(link.askPageUrl('https://team.example', 'x'.repeat(32))).toBeNull()
   })
 })
+
+// A frame larger than a relayed socket takes (the relay closes a message over 4 MB with 1009) goes over HTTPS, only to a
+// server whose hello said postFrames (docs/decisions/20261223-large-frames-over-http.md)
+describe('large frames over HTTPS', () => {
+  const big = () => ({ type: 'browser.result' as const, result: { callId: 'c1', ok: true, content: [{ type: 'image' as const, mime: 'image/jpeg' as const, data: 'A'.repeat(1_200_000) }] } })
+  const small = { type: 'browser.ack' as const, callId: 'c1' }
+  const realFetch = globalThis.fetch
+  let posts: { url: string; init: RequestInit }[] = []
+  let answer: () => Promise<Response> = async () => new Response(null, { status: 204 })
+  beforeEach(() => {
+    posts = []
+    answer = async () => new Response(null, { status: 204 })
+    globalThis.fetch = (async (url: string, init: RequestInit) => { posts.push({ url: String(url), init }); return answer() }) as typeof fetch
+  })
+  afterAll(() => { globalThis.fetch = realFetch })
+  const linked = async (postFrames?: boolean) => {
+    await link.connect()
+    const s = FakeSocket.all[0]!
+    s.open()
+    s.onmessage?.({ data: JSON.stringify({ type: 'hello', linkId: 'l1', user: { name: 'A', username: 'a' }, team: { name: 'T' }, teamHosts: [], pingIntervalMs: 60_000, serverTime: Date.now(), ...(postFrames === undefined ? {} : { postFrames }) }) })
+    s.sent = []
+    return s
+  }
+
+  test('a server that takes them: a frame over 1 MB goes by POST with the link token, a small one on the socket', async () => {
+    const s = await linked(true)
+    link.send(small)
+    link.send(big())
+    await tick()
+    expect(s.sent).toEqual([small])
+    expect(posts.length).toBe(1)
+    expect(posts[0]!.url).toBe(`${LINK.origin}/api/chrome/frames`)
+    expect(posts[0]!.init).toMatchObject({ method: 'POST', credentials: 'omit', headers: { authorization: `Bearer ${LINK.token}`, 'content-type': 'application/json' } })
+    expect(JSON.parse(String(posts[0]!.init.body))).toEqual(big())
+  })
+
+  test('an older server (no postFrames in hello): every frame on the socket, as before', async () => {
+    const s = await linked()
+    link.send(big())
+    await tick()
+    expect(posts.length).toBe(0)
+    expect(s.sent.length).toBe(1)
+  })
+
+  test('a POST that fails goes on the socket (a direct team takes 16 MB there); after 401 it is dropped', async () => {
+    const s = await linked(true)
+    answer = async () => { throw new TypeError('network') }
+    link.send(big())
+    await tick()
+    expect(s.sent.map((f) => f.type)).toEqual(['browser.result'])
+    s.sent = []
+    answer = async () => new Response(null, { status: 503 })
+    link.send(big())
+    await tick()
+    expect(s.sent.map((f) => f.type)).toEqual(['browser.result'])
+    s.sent = []
+    answer = async () => new Response(null, { status: 401 })
+    link.send(big())
+    await tick()
+    expect(s.sent).toEqual([])
+  })
+
+  test('UTF-8 bytes count, not characters: 400 000 Korean characters (1.2 MB) go by POST', async () => {
+    const s = await linked(true)
+    link.send({ type: 'browser.result', result: { callId: 'c2', ok: true, content: [{ type: 'text', text: '가'.repeat(400_000) }] } })
+    await tick()
+    expect(posts.length).toBe(1)
+    expect(s.sent).toEqual([])
+  })
+})

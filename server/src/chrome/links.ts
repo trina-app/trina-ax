@@ -347,62 +347,82 @@ export class ChromeLinks implements WindowTransport {
           ...(locale.success ? { locale: locale.data } : {}),
           runStops: true,
           panelKeys: true,
+          postFrames: true,
           historyOff: link.history_off === 1,
           ...(s.features.has('consent') ? { everything: (s.everything = this.everythingOf(link.user_id, link.id)) } : {}),
         })
         for (const l of this.windowListeners) try { l(s.userId, s.windowId, 'open') } catch (e) { this.ctx.log.error('chrome window listener failed', { err: e }) }
         return
       }
-      const me = s
-      switch (parsed.type) {
-        case 'auth': return
-        case 'ping': {
-          if (!this.stillLinked(me)) return
-          this.send(me, { type: 'pong', t: parsed.t })
-          this.tellLocale(me)
-          this.tellConsent(me)
-          if (now() - me.touchedAt > TOUCH_EVERY_MS) {
-            me.touchedAt = now()
-            try { touchLink(this.ctx.db, me.linkId, null, now()) } catch (e) { this.ctx.log.warn('chrome link touch failed', { err: e }) }
-          }
-          return
-        }
-        case 'label': {
-          // the popup's rename: only this link's own name (what Settings › AI browser's pencil does)
-          if (!this.stillLinked(me)) return
-          try {
-            updateLink(this.ctx.db, me.userId, me.linkId, { label: parsed.label })
-            audit(this.ctx.db, { actor: me.userId, action: 'chrome.link_update', target: me.linkId, detail: { label: true, via: 'extension' } })
-          } catch (e) { this.ctx.log.warn('chrome label failed', { err: e }) }
-          this.send(me, { type: 'label', label: parsed.label })
-          return
-        }
-        case 'run.stopped': {
-          if (!this.stillLinked(me)) return
-          for (const l of this.stopListeners) try { l(me.userId, parsed.runId, parsed.closed === true) } catch (e) { this.ctx.log.warn('chrome run stop listener failed', { err: e }) }
-          return
-        }
-        case 'unlink': {
-          try { this.unlinkHook(me.userId, me.linkId) } catch (e) { this.ctx.log.warn('chrome unlink failed', { err: e }) }
-          this.close(me, ChromeWsClose.revoked, 'unlinked')
-          endPanelSessions(this.ctx, me.linkId)
-          return
-        }
-        case 'history.result':
-        case 'history.asking': {
-          // only the answer to a search this very socket was sent
-          const p = this.history.get(parsed.id)
-          if (!p || p.socket !== me) return
-          if (parsed.type === 'history.asking') { try { p.asking?.() } catch {} return }
-          p.resolve(parsed)
-          return
-        }
-        case 'browser.ack':
-        case 'browser.result':
-          for (const l of this.frameListeners) try { l(me.userId, me.windowId, parsed) } catch (e) { this.ctx.log.error('chrome frame listener failed', { err: e }) }
-          return
-      }
+      this.handle(s, parsed, now)
     })
+  }
+
+  /** A frame of a linked socket (after its auth), from the socket or from POST /api/chrome/frames (postFrame) */
+  private handle(me: LinkSocket, parsed: ChromeClientFrame, now: () => number) {
+    switch (parsed.type) {
+      case 'auth': return
+      case 'ping': {
+        if (!this.stillLinked(me)) return
+        this.send(me, { type: 'pong', t: parsed.t })
+        this.tellLocale(me)
+        this.tellConsent(me)
+        if (now() - me.touchedAt > TOUCH_EVERY_MS) {
+          me.touchedAt = now()
+          try { touchLink(this.ctx.db, me.linkId, null, now()) } catch (e) { this.ctx.log.warn('chrome link touch failed', { err: e }) }
+        }
+        return
+      }
+      case 'label': {
+        // the popup's rename: only this link's own name (what Settings › AI browser's pencil does)
+        if (!this.stillLinked(me)) return
+        try {
+          updateLink(this.ctx.db, me.userId, me.linkId, { label: parsed.label })
+          audit(this.ctx.db, { actor: me.userId, action: 'chrome.link_update', target: me.linkId, detail: { label: true, via: 'extension' } })
+        } catch (e) { this.ctx.log.warn('chrome label failed', { err: e }) }
+        this.send(me, { type: 'label', label: parsed.label })
+        return
+      }
+      case 'run.stopped': {
+        if (!this.stillLinked(me)) return
+        for (const l of this.stopListeners) try { l(me.userId, parsed.runId, parsed.closed === true) } catch (e) { this.ctx.log.warn('chrome run stop listener failed', { err: e }) }
+        return
+      }
+      case 'unlink': {
+        try { this.unlinkHook(me.userId, me.linkId) } catch (e) { this.ctx.log.warn('chrome unlink failed', { err: e }) }
+        this.close(me, ChromeWsClose.revoked, 'unlinked')
+        endPanelSessions(this.ctx, me.linkId)
+        return
+      }
+      case 'history.result':
+      case 'history.asking': {
+        // only the answer to a search this very socket was sent
+        const p = this.history.get(parsed.id)
+        if (!p || p.socket !== me) return
+        if (parsed.type === 'history.asking') { try { p.asking?.() } catch {} return }
+        p.resolve(parsed)
+        return
+      }
+      case 'browser.ack':
+      case 'browser.result':
+        for (const l of this.frameListeners) try { l(me.userId, me.windowId, parsed) } catch (e) { this.ctx.log.error('chrome frame listener failed', { err: e }) }
+        return
+    }
+  }
+
+  /**
+   * One frame the extension sent over HTTPS (POST /api/chrome/frames) instead of its socket, because it is larger than
+   * a relayed socket takes (docs/decisions/20261223-large-frames-over-http.md). Handled as if it came on that link's
+   * live socket: `unknown` the token names no live link, `offline` the link has no open socket (the call is sent again
+   * when it reconnects, and its kept result answers it). An `auth` frame does nothing here.
+   */
+  postFrame(token: string, frame: ChromeClientFrame, now: () => number = Date.now): 'ok' | 'unknown' | 'offline' {
+    const link = linkByToken(this.ctx.db, token, now())
+    if (!link) return 'unknown'
+    const s = this.byLink.get(link.id)
+    if (!s || s.closed || s.userId !== link.user_id) return 'offline'
+    if (frame.type !== 'auth') this.handle(s, frame, now)
+    return 'ok'
   }
 
   private send(s: LinkSocket, f: ChromeServerFrame) {

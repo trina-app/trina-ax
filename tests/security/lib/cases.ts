@@ -812,6 +812,9 @@ export const SPECS: Record<string, Spec> = {
   terminalVerdict: { build: (c) => c.get('/api/terminal/verdicts/no-such-call'), scope: 'nobody' },
   postResult: { build: (c) => c.post('/api/browser/results', { callId: 'nope', ok: false, error: 'x' }), scope: 'self',
     check: (r) => { /* unknown call -> 404; never another window's */ } },
+  // a client frame over HTTPS (docs/decisions/20261223-large-frames-over-http.md): only for a window whose socket of this
+  // very sign-in is open; here none is, so the same 404 for every signed-in caller (an open one: tests/unit/i-relay.test.ts)
+  wsFrame: { build: (c) => c.post('/api/ws/frames', { type: 'ping', t: 1 }), scope: 'nobody' },
   // ---- local relay: apps on the person's computer (own session/window) ----
   pollLocalCalls: { build: (c) => c.get('/api/local-apps/calls?windowId=win-xxxxxxxx&waitMs=1'), scope: 'self' },
   postLocalResult: { build: (c) => c.post('/api/local-apps/results', { callId: 'nope', ok: false, error: 'x' }), scope: 'self',

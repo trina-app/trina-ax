@@ -65,6 +65,7 @@ const GROUP_TITLES: Record<keyof typeof API_GROUPS, string> = {
   LINK_NAMES: 'Names of links to things in this app (chips in messages)',
   PROBLEM_REPORTS: 'Problem reports to the Trina AX team (Settings › Apps and about, 👎 under an answer)',
   CHROME: 'The AI\'s browser in the person\'s own Chrome (the extension linked to the team)',
+  REALTIME: 'The realtime connection (/api/ws): a frame too large for a relayed socket',
   SYNC: 'Folder sync from the desktop app (a project folder kept in step with the team folder)',
   SYNC_HISTORY: 'A synced folder\'s whole-folder history and restore (Files › Version history)',
   SYNC_GITHUB: 'A project folder kept in step by a GitHub repository instead of folder sync (the desktop app\'s link choice)',

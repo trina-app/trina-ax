@@ -17,6 +17,10 @@ export const CHROME_SPECS: Record<string, Spec> = {
   // nothing for anyone (401); a real link and the panel session's scope are in tests/unit/chrome-panel.test.ts
   chromePanelSession: { skipPositive: true, build: (c) => c.post('/api/chrome/panel-session', {}), scope: 'byLevel',
     check: (r, _w, who) => { if (r.status < 400) throw new Error(`${who}: a panel session without a link token: ${r.text}`) } },
+  // a frame over HTTPS (docs/decisions/20261223-large-frames-over-http.md): no link token, a session or a cookie reaches
+  // nothing for anyone (401); a real link, an open socket and the relay are in tests/unit/i-relay.test.ts
+  chromeFrame: { skipPositive: true, build: (c) => c.post('/api/chrome/frames', { type: 'ping', t: 1 }), scope: 'byLevel',
+    check: (r, _w, who) => { if (r.status < 400) throw new Error(`${who}: a Chrome frame without a link token: ${r.text}`) } },
   // a made-up ticket without a link token: 404 for anyone
   chromeUpload: { build: (c) => c.get(`/api/chrome/uploads/${'A'.repeat(43)}`), scope: 'nobody' },
   // an MCP app's question (docs/decisions/20261128-mcp-browser-tools.md): one that is not the caller's (or none) is the

@@ -3,7 +3,7 @@
 // WebSocket CHROME_WS_PATH (off contract, like /api/ws). Logic: chrome/store.ts (codes, links), chrome/links.ts (live
 // connections), realtime/browser-relay.ts (calls).
 import type { ServerWebSocket } from 'bun'
-import { API, BrowserUploadTicket, CHROME_WS_PATH, CHROME_WS_PROTOCOL, type ChromeLink } from '@mycel/shared/api'
+import { API, BrowserUploadTicket, CHROME_WS_PATH, CHROME_WS_PROTOCOL, ChromeClientFrame, type ChromeLink } from '@mycel/shared/api'
 import type { RouteModule } from './module'
 import { fail } from '../http/errors'
 import type { AppContextC } from '../http/env'
@@ -182,6 +182,26 @@ export const chromeRoutes: RouteModule = {
         status: 200,
         headers: { 'content-type': 'application/octet-stream', 'content-length': String(got.bytes.length), 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'content-disposition': 'attachment' },
       })
+    })
+
+    // one extension frame over HTTPS instead of its socket (docs/decisions/20261223-large-frames-over-http.md): a large
+    // browser.result that a relayed team's socket would refuse (the relay takes at most 4 MB per message). The link token
+    // is checked before the body is read; a bad one counts against the address as a wrong redeem does
+    kit.handle(API.chromeFrame, async ({ c, body }) => {
+      const guard = tokenGuard(ctx, c.get('info').ip)
+      const m = /^Bearer\s+([A-Za-z0-9_-]{43})\s*$/.exec(c.req.header('authorization') ?? '')
+      if (!m || !linkByToken(ctx.db, m[1]!)) { guard.fail(); return fail('unauthorized') }
+      const parts: Uint8Array[] = []
+      for await (const ch of body) parts.push(ch)
+      let frame: ChromeClientFrame
+      try {
+        const r = ChromeClientFrame.safeParse(JSON.parse(new TextDecoder().decode(Buffer.concat(parts))))
+        if (!r.success) return fail('bad_request')
+        frame = r.data
+      } catch { return fail('bad_request') }
+      const got = rt.chrome.postFrame(m[1]!, frame)
+      if (got === 'unknown') { guard.fail(); return fail('unauthorized') }
+      if (got === 'offline') return fail('not_found')
     })
 
     // the side panel of a linked profile signs in with its link (chrome/panel.ts): its link token, a member's live link;
