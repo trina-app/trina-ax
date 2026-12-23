@@ -79,10 +79,17 @@ let ready = false
 const toHost = (m: unknown) => ext.stdin.write(frame(m))
 
 /** what the extension does with the helper's frames (local.ts, without its site asks: every site is allowed here) */
+/** how long the extension takes to start the next call (a call waiting for the person's answer to a site) */
+const slow = { ms: 0 }
+/** every run.end that reached the extension */
+const ends: { runId: string; close: boolean }[] = []
 function fromHost(m: Record<string, any>) {
   if (m.type === 'local.ready') ready = true
-  if (m.type === 'browser.call') calls.handleCall(m.call, (f) => toHost(f), { local: true, rules: { anySite: true } })
-  if (m.type === 'run.end') void runs.finishRun(m.runId, m.close === true)
+  if (m.type === 'browser.call') {
+    const go = () => calls.handleCall(m.call, (f) => toHost(f), { local: true, rules: { anySite: true } })
+    if (slow.ms) setTimeout(go, slow.ms); else go()
+  }
+  if (m.type === 'run.end') { ends.push({ runId: m.runId, close: m.close === true }); void runs.finishRun(m.runId, m.close === true) }
 }
 
 beforeAll(async () => {
@@ -300,6 +307,47 @@ describe('task names', () => {
   })
 })
 
+describe('a call longer than the idle time (one waiting for the person to allow a site)', () => {
+  test('the MCP sends no idle end while its call runs; the end counts from when it returned', async () => {
+    const before = { ...RUN_IDLE }
+    RUN_IDLE.ms = 30; RUN_IDLE.closeMs = 60
+    const s = await session()
+    try {
+      ends.length = 0
+      slow.ms = 250
+      expect((await tool(s, 'tabs_create', { task: 'long' })).isError).toBe(false)
+      slow.ms = 0
+      const id = (await runs.allRuns()).find((x) => x.title === 'Claude Code · long')!.id
+      // nothing ended it while it ran (250 ms, past both idle times)
+      expect(ends.filter((e) => e.runId === id)).toEqual([])
+      await Bun.sleep(150)
+      expect(ends.filter((e) => e.runId === id)).toEqual([{ runId: id, close: false }, { runId: id, close: true }])
+    } finally { slow.ms = 0; Object.assign(RUN_IDLE, before); s.close(); await Bun.sleep(150) }
+  })
+
+  test('the helper drops a close for a run its session still has a call open on (an older MCP), and still closes it when the session goes', async () => {
+    const sockFile = fs.readdirSync(pathsFor(home).run).find((f) => f.endsWith('.sock'))!
+    const sock = net.connect(path.join(pathsFor(home).run, sockFile))
+    sock.on('data', () => {})
+    await new Promise((r) => sock.once('connect', r))
+    const runId = `${LOCAL_RUN_PREFIX}oldmcp01`
+    ends.length = 0
+    slow.ms = 300
+    sock.write(`${JSON.stringify({ type: 'browser.call', call: { callId: 'old1', turnId: uuidv7(), chatId: uuidv7(), tool: 'tabs_create', args: {}, deadline: Date.now() + 20_000, run: { id: runId, title: 'Old' } } })}\n`)
+    await Bun.sleep(50)
+    sock.write(`${JSON.stringify({ type: 'run.end', runId, close: true })}\n`)
+    await Bun.sleep(100)
+    expect(ends.filter((e) => e.runId === runId)).toEqual([])
+    // the process dies before its call returns: the helper still names the run
+    sock.destroy()
+    await Bun.sleep(100)
+    slow.ms = 0
+    expect(ends.filter((e) => e.runId === runId)).toEqual([{ runId, close: true }])
+    await Bun.sleep(400)
+    await runs.endRun(runId)
+  })
+})
+
 describe('a transport that went away frees its runs\' windows for others', () => {
   test('the helper\'s native port closes: its AI apps\' runs are finished (a new run may take their windows), a team chat\'s not', async () => {
     await runs.closeAllRuns()
@@ -336,6 +384,25 @@ describe('a working run never loses its window to a new one', () => {
       await runs.finishRun(all[1]!.id, false)
       expect(typeof (await runs.createRunTab(fresh, uuidv7(), false))).toBe('number')
       expect(wins.has(all[0]!.windowId!)).toBe(true)
+    } finally { runs.RUN_SLOT.waitMs = before }
+  })
+
+  test('the call opening a run\'s window is cancelled: a call waiting for that window opens it itself', async () => {
+    await runs.closeAllRuns()
+    const all: { id: string }[] = []
+    for (let i = 0; i < LOCAL_RUNS_MAX; i++) { const r = await runs.runFor(`${LOCAL_RUN_PREFIX}c${i}`, 'T'); await runs.createRunTab(r, uuidv7(), false); all.push(r) }
+    const before = runs.RUN_SLOT.waitMs
+    runs.RUN_SLOT.waitMs = 2000
+    try {
+      const r = await runs.runFor(`${LOCAL_RUN_PREFIX}cancelled`, 'C')
+      const stop = new AbortController()
+      const opener = runs.createRunTab(r, uuidv7(), false, stop.signal)
+      const waiter = runs.createRunTab(r, uuidv7(), false)
+      setTimeout(() => stop.abort(), 100)
+      // a window frees a little later
+      setTimeout(() => { void runs.finishRun(all[0]!.id, false) }, 900)
+      await expect(opener).rejects.toThrow(runs.WINDOW_WAIT_STOPPED)
+      expect(typeof (await waiter)).toBe('number')
     } finally { runs.RUN_SLOT.waitMs = before }
   })
 

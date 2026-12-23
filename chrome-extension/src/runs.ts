@@ -138,6 +138,8 @@ async function windowAlive(r: Run): Promise<boolean> {
 }
 
 export const LOCAL_BUSY = `This browser profile already runs ${LOCAL_RUNS_MAX} tasks of AI apps on this computer (the most at once); finish or stop one, or try again in a minute.`
+/** a call stopped (cancelled, its deadline) while it waited for a window */
+export const WINDOW_WAIT_STOPPED = 'The call was stopped while it waited for a window in this browser profile; nothing was opened.'
 export const PROFILE_BUSY = `The browser profile is busy with ${MAX_RUNS} other tasks; try again in a minute.`
 
 /** Remember the tab a turn used (bounded: the newest turns only). */
@@ -195,7 +197,10 @@ async function slotFor(r: Run, signal?: AbortSignal): Promise<void> {
       await closeRun(idle)
       continue
     }
-    if (Date.now() >= until || signal?.aborted) throw new ToolError(localFull ? LOCAL_BUSY : PROFILE_BUSY)
+    // a call stopped while it waited is not the profile being busy (its run's other calls waiting for this window try
+    // again themselves: createRunTab)
+    if (signal?.aborted) throw new ToolError(WINDOW_WAIT_STOPPED)
+    if (Date.now() >= until) throw new ToolError(localFull ? LOCAL_BUSY : PROFILE_BUSY)
     await new Promise((res) => setTimeout(res, SLOT_POLL_MS))
     if (!kept(r)) throw new ToolError(RUN_ENDED)
     for (const x of [...runs.values()]) if (x.windowId !== null) await windowAlive(x)
@@ -217,10 +222,15 @@ export async function createRunTab(r: Run, turnId: string, active: boolean, sign
     // one window per run: a call that needs a tab while another call of the run makes its window waits for that window,
     // then opens its tab there (three calls at once made three windows, and the run kept only the last: the others'
     // tabs were nobody's). Checked and set with no wait between.
-    // A window that could not be made (the profile busy for RUN_SLOT.waitMs) is the waiting calls' answer too: they do
-    // not each wait again in turn.
+    // A window that could not be made because the profile stayed busy for RUN_SLOT.waitMs is the waiting calls' answer
+    // too: they do not each wait again in turn. Any other failure (that call cancelled, Chrome failing) is that call's
+    // own: a waiting call tries to open the window itself.
     const other = opening.get(r.id)
-    if (other) { const failed = await other; if (failed) throw failed; return createRunTab(r, turnId, active, signal) }
+    if (other) {
+      const failed = await other
+      if (failed && (failed.message === PROFILE_BUSY || failed.message === LOCAL_BUSY)) throw failed
+      return createRunTab(r, turnId, active, signal)
+    }
     const made = openRunWindow(r, turnId, signal)
     const gate = made.then(() => null, (e: unknown) => (e instanceof Error ? e : new ToolError(String(e))))
     opening.set(r.id, gate)
