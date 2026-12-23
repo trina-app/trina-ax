@@ -33,24 +33,28 @@ a skill manager sees it under **To review**. Once they register it, everyone's A
 
 ## Recommended skills
 
-Four ready-made skills ship with the product, in the team's language (Korean or English; other languages get the English text). Nothing adds them by itself: each goes in only when someone presses a button that names it.
+Eight ready-made skills ship with the product. Nothing adds them by itself: each goes in only when someone presses a button that names it. The text goes in in the team's language: the four office skills (Meeting notes, Reports & announcements, Customer replies, Contract review) in Korean, English, Japanese, Chinese, Spanish or Indonesian; Natural writing and the three skills made from the company profile in Korean or English (other languages get the English text). Each person sees the skills' names in their own language.
 
-| Folder | Skills | How they get in |
-|---|---|---|
-| `skills/general/` | Company slide deck, Promo cards, Promo video | The owner picks them in the setup step **Choose the skills your team will use**, or an owner or admin adds them later on **Available skills** |
-| `skills/work/` | Natural writing | The same |
+| Folder | Skill | What it does | In the setup step |
+|---|---|---|---|
+| `skills/work/` | Meeting notes (`/meeting-notes`) | Turns meeting notes or a transcript into decisions and to-dos with owners and due dates | Checked |
+| `skills/work/` | Reports & announcements (`/team-report`) | Writes weekly reports, team notices and incident reports in a clean company format | Checked |
+| `skills/work/` | Customer replies (`/customer-reply`) | Drafts polite replies to customer questions and complaints | Checked |
+| `skills/work/` | Contract review (`/contract-review`) | Points out risky clauses, missing items and questions to ask in a contract (not legal advice) | Offered, unchecked |
+| `skills/work/` | Natural writing (`/humanizer`) | Rewrites text that reads as AI-written so a person seems to have written it | Checked |
+| `skills/general/` | Company slide deck (`/intro-deck`) | Makes a 6–10 slide company slide deck from the company intro | Offered, unchecked |
+| `skills/general/` | Promo cards (`/card-news`) | Makes 5 square promo cards from the company intro | Not shown: **Available skills** only |
+| `skills/general/` | Promo video (`/promo-video`) | Makes an 18-second vertical video from the company intro | Not shown: **Available skills** only |
 
-- **In the setup steps** each skill has one line and **Example**. Company slide deck, Promo cards and Promo video come checked when the company profile was saved (they are made from it); Natural writing starts unchecked. The button says how many go in, for example **Add 3 skills**.
-- **On Available skills**, owners and admins see one folded line under the list, **Skills prepared by Trina AX · 2 more**, with the ones the team does not have yet. Open it, tick what you want (nothing is ticked first) and press **Add to the team**. The line is hidden while you search and gone when the team has them all. A skill that ships in a later version only raises the count: there is no notice.
-- **Example** shows what the skill makes for an invented company, Example Coffee, and where the skill comes from.
-
-When the team has one of them at the end of the setup steps, the last screen offers to make a first result with it (Promo cards first): the press opens the skill's form and nothing runs until you press **Run**.
+- **In the setup step Choose the skills your team will use**, the owner sees six of them in the order above, each with its one line and **Example**, leaving out any the team already has. Meeting notes, Reports & announcements, Customer replies and Natural writing come checked; Contract review and Company slide deck start unchecked. The button says what goes in: one skill by its name (**Add Meeting notes**), more by their number (**Add 4 skills**). Nothing goes in until you press it, and **Do this later** adds nothing. Opening the step again after it is done checks nothing.
+- **On Available skills**, owners and admins see one folded line under the list, **Skills prepared by Trina AX · N more**, with the ready-made skills the team does not have yet (Promo cards and Promo video are added here). Open it, tick what you want (nothing is ticked first) and press **Add to the team**. The line is hidden while you search and gone when the team has them all. A skill that ships in a later version only raises the count: there is no notice.
+- **Example** shows what the skill makes for an invented company and where the skill comes from. The four office skills have an example in each of the six languages, each for a local invented company (Example Coffee in English); Company slide deck shows the invented company Soopteum in the team's language; Natural writing, Promo cards and Promo video show Example Coffee in Korean or English.
 
 They are your team's own files: skill managers can edit, move or delete them. Adding again only adds what is missing; a skill you edited is never replaced, and one whose name another team skill already uses is skipped. A skill you deleted comes back only when someone adds it again by name.
 
-**Natural writing** rewrites text that reads as AI-written so it sounds like a person wrote it, without changing any fact. The Korean version was written by the company and knows Korean genres (blog, Shorts titles, Instagram, proposals, notices); the English one is adapted from the open-source "humanizer" skill (MIT License, its notice is inside the skill).
+**Natural writing** rewrites text that reads as AI-written so it sounds like a person wrote it, without changing any fact. The Korean version was written by the company and knows Korean genres (blog, Shorts titles, Instagram, proposals, notices); the English one is adapted from Siqi Chen's open-source "humanizer" skill (MIT License, its notice is inside the skill).
 
-Only skills with a known origin ship. Earlier versions also added skills for meeting tasks, document briefs, marketing, everyday work and Korean HR documents; teams that have them keep them as their own files.
+Only skills with a known origin ship. Company slide deck, Promo cards and Promo video were made by the Trina AX team. The four office skills are rewritten from Anthropic's open-source skills under the Apache-2.0 License: Reports & announcements from internal-comms (anthropics/skills), Meeting notes, Customer replies and Contract review from knowledge-work-plugins. Each one's SKILL.md ends with its credits. Earlier versions also added skills for meeting tasks, document briefs, marketing, everyday work and Korean HR documents; teams that have them keep them as their own files.
 
 ## Where skills live
 
