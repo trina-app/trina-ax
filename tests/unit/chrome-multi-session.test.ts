@@ -389,7 +389,7 @@ describe('a working run never loses its window to a new one', () => {
 
   test('the call opening a run\'s window is cancelled: a call waiting for that window opens it itself', async () => {
     await runs.closeAllRuns()
-    const all = []
+    const all: { id: string }[] = []
     for (let i = 0; i < LOCAL_RUNS_MAX; i++) { const r = await runs.runFor(`${LOCAL_RUN_PREFIX}c${i}`, 'T'); await runs.createRunTab(r, uuidv7(), false); all.push(r) }
     const before = runs.RUN_SLOT.waitMs
     runs.RUN_SLOT.waitMs = 2000

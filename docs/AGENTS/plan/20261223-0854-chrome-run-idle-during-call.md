@@ -5,7 +5,7 @@
 - Status: done
 - Where: `chrome-extension/local/src/mcp.ts`, `chrome-extension/local/src/host.ts`, `chrome-extension/src/runs.ts`.
   Why: the local MCP's idle end, the helper's run ownership and the extension's window opening live there.
-- Version impact: patch (extension and local program stay 0.20.3, not released yet: shipped.json re-recorded): two
+- Version impact: patch (extension and local program 0.20.3 -> 0.20.4: 0.20.3 is on dev now, and chrome:check wants a higher version for any change against dev; nothing tagged): two
   fixes, no frame changes.
 
 ## Goal
@@ -33,7 +33,7 @@ Out: nothing else.
 
 ## Steps
 
-1. Plan (this commit). 2. The three fixes and tests. 3. shipped.json re-recorded, changes note.
+1. Plan (this commit). 2. The three fixes and tests. 3. Version 0.20.4 (chrome:bump patch), changes note.
 
 ## Decisions
 
