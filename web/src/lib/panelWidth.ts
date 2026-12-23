@@ -23,9 +23,18 @@ export interface PanelSizing {
 export const SIDE_PANEL: PanelSizing = { key: 'mycel.sidePanel.widthFraction', min: 320, otherMin: 360 }
 /** A thread beside its room: the room's messages keep 420 px. */
 export const THREAD_PANEL: PanelSizing = { key: 'mycel.threadPanel.widthFraction', min: 320, otherMin: 420 }
+/** The px around a panel that floats on the right (components/floatPanel.ts FLOAT_PANEL: an 8 px gap on its left, 12 px
+ * in from the window's right), outside the panel's own width (docs/decisions/20261211-right-panel-floating.md). A
+ * divider measures the panel and the column beside it, so its limits need none; a width set in CSS against the whole
+ * row (components/rooms/RoomSideColumn.tsx) and the page a file preview leaves beside a floating thread
+ * (SIDE_PANEL_BESIDE_THREAD) count it, or the room would lose it. The layout lines (lib/roomColumns.ts, the rail's) do
+ * not: where a row is just too tight the room gives up the gutter rather than the layout changing (a thread turning
+ * into a sheet beside a file preview at 1440 px with the list). */
+export const FLOAT_GUTTER = 20
 /** The same right-hand panel (and its remembered width) while a thread is open beside its room: the page beside it
- * keeps the room's 420 px and the thread's 320. */
-export const SIDE_PANEL_BESIDE_THREAD: PanelSizing = { ...SIDE_PANEL, otherMin: THREAD_PANEL.otherMin + THREAD_PANEL.min }
+ * keeps the room's 420 px and the thread's 320 with its gutter (where the row has them: the thread stays beside the room
+ * down to lib/roomColumns.ts roomSqueezed's line, 20 px less). */
+export const SIDE_PANEL_BESIDE_THREAD: PanelSizing = { ...SIDE_PANEL, otherMin: THREAD_PANEL.otherMin + THREAD_PANEL.min + FLOAT_GUTTER }
 
 /** The list panel beside the rail, in every place (트리나, 대화, 활동, 프로젝트, 파일): 240 to 400 px, and the main area
  * keeps 740 px (a room with its thread: components/rail/railPanel.ts PANEL_ALWAYS_PX = 72 + 240 + 740). */

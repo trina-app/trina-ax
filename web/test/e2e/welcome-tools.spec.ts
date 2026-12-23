@@ -261,6 +261,8 @@ test('no Drive on this server: Notion and "다른 도구 보기"; that line open
   await expect(page.getByTestId('welcome-tools')).toBeVisible()
   // Linear's page in the list: the owner's "각자 연결하도록 권하기" (no sign-in); it counts here once Settings closes
   await page.getByTestId('welcome-tools-mcp-add').click()
+  // the list shows its first cards; Linear is under "다른 서비스 더 보기" (Phase 1b, Connectors' More services)
+  await settings.getByTestId('connector-show-all').click()
   await settings.locator('[data-testid="connector-card"][data-id="linear"]').getByTestId('connector-open').click()
   const row = settings.getByTestId('team-recommend')
   await expect(row).toContainText('각자 연결하도록 권하기')
@@ -297,6 +299,8 @@ test('Slack is not a row (owner, 11-22): connected in Admin it still counts as t
   await expect(page.getByTestId('welcome-later')).toBeVisible()
   await page.getByTestId('welcome-tools-mcp-add').click()
   const settings = page.getByTestId('settings-dialog')
+  // under "다른 서비스 더 보기" with the other services (Phase 1b, Connectors' More services)
+  await settings.getByTestId('connector-show-all').click()
   const slack = settings.locator('[data-testid="connector-card"][data-id="slack"]')
   await expect(slack).toContainText('Slack')
   await slack.getByTestId('connector-open').click()

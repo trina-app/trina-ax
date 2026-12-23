@@ -34,6 +34,13 @@ bun run --cwd web build
 cd web && bunx playwright test -c playwright.config.ts test/e2e/a11y.spec.ts
 ```
 
+A fresh checkout needs two things first that are not in git, as CI does:
+
+- `bun run build:native` (or the whole `bun run build`): the server's native helpers in `native/bin`. Without them an AI
+  turn never starts in the server unit tests (`tests/unit/chrome-link.test.ts` gets no browser tool calls).
+- `bun run prepare:hwp`: the pinned Hangul renderer and its font. Without it the e2e specs that show a `.hwp` file's
+  pages (`room-file-viewer.spec.ts`, `hwp.spec.ts`) see "can't preview here" instead.
+
 ## Accessibility
 
 `web/test/e2e/a11y.spec.ts` runs an axe check on the main screens in light and dark themes and at phone width. Add new screens to it.

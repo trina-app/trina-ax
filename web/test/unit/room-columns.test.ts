@@ -51,16 +51,19 @@ test('a sheet stays one until the row is a few px past the line: a wobbling widt
 /** The file preview beside a room with its thread open, as components/PanelDivider.tsx fits it, and the page left: the
  * area right of the list holds the page and the preview (`avail`), the preview at its default 42 % up to 640 px. */
 function laidOut(avail: number, squeezedBefore: boolean) {
-  // the preview's limits do not depend on the answer: beside a thread it always leaves the page 740 where it can
+  // the preview's limits do not depend on the answer: beside a thread it always leaves the page 760 where it can (the
+  // room's 420, the thread's 320 and its 20 px gutter)
   const panel = clampPanel(Math.min(avail * 0.42, 640), avail, SIDE_PANEL_BESIDE_THREAD)
   const page = avail - panel
   return { page, panel, squeezed: roomSqueezed(yieldingRow(page, panel), squeezedBefore) }
 }
 
 test('a thread beside a file preview: the page alone sits on the line, the row it decides by does not', () => {
-  // a window where its 42 % would take more: the preview narrows itself until the page keeps exactly 740 (the line)
-  for (const avail of [1080, 1200, 1270]) expect(laidOut(avail, false).page).toBe(740)
-  // so the page alone would be read as 740 or, for a frame while the window shrinks, 737: either answer. The row it
+  // a window where its 42 % would take more: the preview narrows itself until the page keeps exactly 760, 20 px past
+  // the line (the thread's gutter: a row that tight keeps the thread beside the room and the room gives the gutter up)
+  for (const avail of [1080, 1200, 1310]) expect(laidOut(avail, false).page).toBe(760)
+  expect(laidOut(1070, false).page).toBe(750)
+  // so the page alone would be read as 760 or, for a frame while the window shrinks, 757: either answer. The row it
   // decides by is the page plus what the preview gives up over its own 320: the window's, whatever the frame
   expect(yieldingRow(740, 600)).toBe(1020)
   expect(yieldingRow(737, 603)).toBe(1020)

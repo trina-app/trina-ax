@@ -6,7 +6,8 @@
 // composer's, the popup shadow whose 1px ring is its edge (--c-shadow-pop), and it slides in 12px and fades over 200ms
 // (none under reduced motion, index.css). Phones (< 768px) keep their full-screen sheet with the same slide-in.
 
-/** The floating box: margins, corners, the shadow and the open motion. Its contents go in FLOAT_PANEL_CLIP. */
+/** The floating box: margins, corners, the shadow and the open motion. Its contents go in FLOAT_PANEL_CLIP. Its
+ * margins left and right add up to lib/panelWidth.ts FLOAT_GUTTER: change the two together. */
 export const FLOAT_PANEL = 'md:my-3 md:mr-3 md:ml-2 md:rounded-[20px] md:shadow-pop animate-panel-in'
 
 /** Inside the box: clips what it shows (an iframe, a PDF, a header's background) to the rounded corners. */
