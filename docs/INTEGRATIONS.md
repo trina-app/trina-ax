@@ -39,6 +39,13 @@ team app changes them only after its own confirmation, which an outside model ca
 `room_read` and `room_file` (the reader of their own AI chat, `rooms/reader.ts`), and with `mcp:rooms.write` also
 `room_send`, a message as the person through `Rooms.send` (`remote-mcp/rooms.ts`; docs/DECISIONS.md "AI 앱에서 대화
 읽고 쓰기").
+Return addresses the sign-in takes (`remote-mcp/policy.ts`, decision
+[20261223-mcp-loopback-redirect-paths](decisions/20261223-mcp-loopback-redirect-paths.md)): Claude's
+`https://claude.ai/api/mcp/auth_callback` and ChatGPT's `https://chatgpt.com/connector_platform_oauth_redirect`, exactly;
+and for apps that sign in on the computer plain `http://` to `localhost`, `127.0.0.1` or `[::1]` with any port (not 0) and any
+plain path (Claude Code and Codex `/callback`; mcp-remote, Gemini CLI, Antigravity and MCP Inspector `/oauth/callback`).
+The path must be the registered one; only the port may change at sign-in. Other addresses (any other host, https to
+loopback, `cursor://`) are refused.
 With `mcp:agent` (the box **Ask the team's AI**, offered only while **Admin › AI apps** is on, off by default) also
 `ask` and `ask_result`: the team's AI answers as the person, a turn like a question from Slack, behind a gate (quota,
 blocked words, an optional decision model, escalations an admin decides) (`remote-mcp/agent/`,

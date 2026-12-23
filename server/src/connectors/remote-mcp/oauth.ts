@@ -8,7 +8,7 @@ import type { AuthInfo } from '../../services'
 import { audit } from '../../admin/audit'
 import { mfaEligible, mfaOff } from '../../auth/mfa'
 import type { Role } from '@mycel/shared/api'
-import { ACCESS_MS, ADMIN_SCOPE, CODE_MS, ROOMS_SCOPE, ROOMS_WRITE_SCOPE, GRANT_MS, MCP_PATH, OAuthError, OPTIONAL_SCOPES, REFRESH_REUSE_MS, REQUEST_MS, SCOPES, challenge, hash, redirectAllowed, redirectMatches, resourceMatches, scopes, secret, validOrigin, BROWSER_SCOPE, AGENT_SCOPE } from './policy'
+import { ACCESS_MS, ADMIN_SCOPE, CODE_MS, ROOMS_SCOPE, ROOMS_WRITE_SCOPE, GRANT_MS, MCP_PATH, OAuthError, OPTIONAL_SCOPES, REFRESH_REUSE_MS, REQUEST_MS, SCOPES, challenge, hash, redirectAllowed, redirectMatches, isLoopbackRedirect, resourceMatches, scopes, secret, validOrigin, BROWSER_SCOPE, AGENT_SCOPE } from './policy'
 import { agentEnabled } from './agent/settings'
 import { pruneScopes } from './scope'
 
@@ -358,7 +358,7 @@ export class RemoteOAuth {
    */
   consent(id: string, auth: AuthInfo) {
     const r = this.pending(id, auth), c = this.client(r.client_id)
-    return { id, clientName: c.name, redirectOrigin: new URL(r.redirect_uri).origin, scopes: this.offered(JSON.parse(r.scopes), auth), optional: OPTIONAL_SCOPES.filter(s => s !== AGENT_SCOPE || agentEnabled(this.db)) as string[], admin: this.mayGrantAdmin(auth), resource: r.resource, expiresAt: iso(r.expires_at), browserProfiles: (this.db.query('SELECT COUNT(*) AS n FROM chrome_links WHERE user_id=?').get(auth.user.id) as { n: number }).n }
+    return { id, clientName: c.name, redirectOrigin: new URL(r.redirect_uri).origin, ...(isLoopbackRedirect(r.redirect_uri) ? { redirectUri: r.redirect_uri } : {}), scopes: this.offered(JSON.parse(r.scopes), auth), optional: OPTIONAL_SCOPES.filter(s => s !== AGENT_SCOPE || agentEnabled(this.db)) as string[], admin: this.mayGrantAdmin(auth), resource: r.resource, expiresAt: iso(r.expires_at), browserProfiles: (this.db.query('SELECT COUNT(*) AS n FROM chrome_links WHERE user_id=?').get(auth.user.id) as { n: number }).n }
   }
   /**
    * The grant: mcp:read, plus mcp:write when `write` (left out: when the app asked for it), plus mcp:rooms when
