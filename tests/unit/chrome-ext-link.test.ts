@@ -132,6 +132,22 @@ describe('closes', () => {
     expect(FakeSocket.all[1]!.sent[0]).toMatchObject({ type: 'auth', token: 'R'.repeat(43) })
   })
 
+  test('the link drops (the team server restarts on every deploy): its chats\' runs are finished, so a new task may take their windows; an AI app\'s are not touched', async () => {
+    const runs = await import('../../chrome-extension/src/runs')
+    await link.connect()
+    const a = FakeSocket.all[0]!
+    a.open(); a.hello()
+    const chat = await runs.runFor('chat-deploy', 'Chat')
+    const app = await runs.runFor('mcp:local:keep', 'Claude Code')
+    a.end(1006)
+    await tick(20)
+    expect(chat.finished).toBe(true)
+    expect(app.finished).toBeFalsy()
+    // the chat's next call makes it live again
+    expect((await runs.runFor('chat-deploy', 'Chat')).finished).toBe(false)
+    await runs.endRun('chat-deploy'); await runs.endRun('mcp:local:keep')
+  })
+
   test('an update waits for the tasks: a run between two calls counts as going on until its idle limit or its end', async () => {
     const runs = await import('../../chrome-extension/src/runs')
     expect(await runs.tasksActive(new Set())).toBe(false)

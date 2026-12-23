@@ -3,7 +3,9 @@
 // caller as the first argument; it checks that again. It serves one Unix socket in ~/.trina-chrome/run (folder 0700,
 // socket 0600: this OS user only) for the person's AI app sessions (the `mcp` mode) and relays the team mode's browser
 // frames between them and the extension, each answer to the session that asked. Only those frames pass: a session can
-// never send the extension a hello, a site list or "all sites", and only runs of its own. It writes no log and keeps
+// never send the extension a hello, a site list or "all sites", and only runs of its own: a run id belongs to the
+// session that used it first, so one AI session never sees or drives another's tabs (docs/decisions/
+// 20261223-chrome-runs-per-task.md). It writes no log and keeps
 // nothing; the socket goes when Chrome closes the port.
 import { timingSafeEqual } from 'node:crypto'
 import fs from 'node:fs'
@@ -34,6 +36,11 @@ const CALL_ID = /^[A-Za-z0-9:_-]{1,80}$/
 const NAME_MAX = 80
 /** what one session may have waiting at once */
 const CALLS_PER_SESSION = 64
+/** live runs one session may have at once (its own and its tasks': mcp.ts TASKS_MAX, with room to spare); a run its
+ * session closed (run.end with close) no longer counts */
+export const RUNS_PER_SESSION = 32
+export const FOREIGN_RUN_TEXT = 'This call names a task of another AI session in this browser profile; nothing was done. Do not retry with that id.'
+export const RUNS_FULL_TEXT = `This AI session already has ${RUNS_PER_SESSION} browser tasks open at once; nothing was done. Reuse the name of a task you already have as \`task\`, or wait a couple of minutes for a quiet one to close, then try again.`
 
 interface Session { id: string; name: string | null; since: number; sock: net.Socket; calls: Set<string>; runs: Set<string>; histories: Set<string>; files: Set<string> }
 
@@ -52,10 +59,19 @@ function ticketsOf(call: unknown): string[] {
   if (c?.tool !== 'file_upload' || !Array.isArray(c.args?.files)) return []
   return c.args.files.map((f) => String((f as { ticket?: unknown } | null)?.ticket ?? ''))
 }
+/** Why a browser call may not name its run: 'foreign' (another session holds it), 'full' (a new run past
+ * RUNS_PER_SESSION live ones), else null. Pure (tests). */
+export function foreignRun(call: unknown, s: Pick<Session, 'runs'>, runs: Map<string, unknown> | undefined): 'foreign' | 'full' | null {
+  const id = (call as { run?: { id?: unknown } } | undefined)?.run?.id
+  if (typeof id !== 'string') return null
+  const owner = runs?.get(id)
+  if (owner !== undefined) return owner !== s ? 'foreign' : null
+  return !s.runs.has(id) && s.runs.size >= RUNS_PER_SESSION ? 'full' : null
+}
 export const FOREIGN_TICKET_TEXT = 'This file_upload names files this session did not send to the browser; nothing was attached. Call file_upload again with the paths.'
 
 /** A session's frame as it may reach the extension (null: dropped). Pure: tests/unit/chrome-local-host.test.ts. */
-export function admitFromSession(m: unknown, s: Pick<Session, 'calls' | 'runs' | 'histories'> & { files?: Set<string> }, owners: { calls: Map<string, unknown>; histories?: Map<string, unknown>; files?: Map<string, unknown> }): Record<string, unknown> | null {
+export function admitFromSession(m: unknown, s: Pick<Session, 'calls' | 'runs' | 'histories'> & { files?: Set<string> }, owners: { calls: Map<string, unknown>; histories?: Map<string, unknown>; files?: Map<string, unknown>; runs?: Map<string, unknown> }): Record<string, unknown> | null {
   if (!m || typeof m !== 'object') return null
   const o = m as Record<string, unknown>
   switch (o.type) {
@@ -75,6 +91,8 @@ export function admitFromSession(m: unknown, s: Pick<Session, 'calls' | 'runs' |
       const run = c?.run as Record<string, unknown> | undefined
       if (!c || typeof c.callId !== 'string' || !CALL_ID.test(c.callId) || owners.calls.has(c.callId) || s.calls.size >= CALLS_PER_SESSION) return null
       if (!run || typeof run.id !== 'string' || !run.id.startsWith(LOCAL_RUN_PREFIX) || run.id.length > 100) return null
+      // another session's run: never (its window, tabs and pages are that session's)
+      if (foreignRun(c, s, owners.runs)) return null
       // file_upload: only files this session sent (docs/decisions/20261209-chrome-local-file-upload.md)
       if (foreignTickets(c, s, owners.files).length) return null
       // never a site list, "all sites" or the side panel's flags: the extension decides sites itself
@@ -160,6 +178,8 @@ export function runHost(d: HostDeps): void {
   const historyOwner = new Map<string, Session>()
   /** which session a file ticket is (its pieces and the call naming it come from that one only) */
   const fileOwner = new Map<string, Session>()
+  /** which session a run is (the first that used its id): only that one's calls and run.end reach it */
+  const runOwner = new Map<string, Session>()
   let profile: LocalProfile | null = null
   /** the person's own name for this profile (the extension's hello, then local.label) */
   let label = ''
@@ -449,7 +469,7 @@ export function runHost(d: HostDeps): void {
       sessions.delete(s.id)
       // its calls stop and its windows close: nobody is there to read them
       for (const id of s.calls) { toExt({ type: 'browser.cancel', callId: id }); callOwner.delete(id) }
-      for (const r of s.runs) toExt({ type: 'run.end', runId: r, close: true })
+      for (const r of s.runs) { toExt({ type: 'run.end', runId: r, close: true }); if (runOwner.get(r) === s) runOwner.delete(r) }
       for (const h of s.histories) historyOwner.delete(h)
       for (const t of s.files) fileOwner.delete(t)
       // files it sent that no call took: the extension forgets them now, not at their expiry
@@ -480,8 +500,23 @@ export function runHost(d: HostDeps): void {
       if (CALL_ID.test(callId)) sock.write(`${JSON.stringify({ type: 'browser.result', result: { callId, ok: false, content: [{ type: 'text', text: FOREIGN_TICKET_TEXT }], error: 'not this session\'s files' } })}\n`)
       return
     }
-    const out = admitFromSession(m, s, { calls: callOwner, histories: historyOwner, files: fileOwner })
+    // a call for another session's run (or one run too many): answered at once, never left waiting
+    const why = o?.type === 'browser.call' ? foreignRun(o.call, s, runOwner) : null
+    if (why) {
+      const callId = String((o!.call as { callId?: unknown } | undefined)?.callId ?? '')
+      const said = why === 'full' ? { text: RUNS_FULL_TEXT, error: 'too many tasks' } : { text: FOREIGN_RUN_TEXT, error: 'not this session\'s run' }
+      if (CALL_ID.test(callId)) sock.write(`${JSON.stringify({ type: 'browser.result', result: { callId, ok: false, content: [{ type: 'text', text: said.text }], error: said.error } })}\n`)
+      return
+    }
+    const out = admitFromSession(m, s, { calls: callOwner, histories: historyOwner, files: fileOwner, runs: runOwner })
     if (!out) return
+    // the session closed its run (its window goes): the id is its own no more and stops counting toward its runs (a long
+    // session, the Claude app's days, would else run out of them)
+    if (out.type === 'run.end' && out.close === true) {
+      const id = String(out.runId)
+      s.runs.delete(id)
+      if (runOwner.get(id) === s) runOwner.delete(id)
+    }
     // a file_upload that passes: its tickets are the call's now (the extension takes each once)
     if (out.type === 'browser.call') for (const t of ticketsOf(out.call)) { fileOwner.delete(t); s.files.delete(t) }
     // turned off by its person: nothing reaches this profile; the app is told why
@@ -502,6 +537,7 @@ export function runHost(d: HostDeps): void {
       callOwner.set(call.callId, s)
       s.calls.add(call.callId)
       s.runs.add(call.run.id)
+      runOwner.set(call.run.id, s)
     }
     if (out.type === 'history.search') { historyOwner.set(String(out.id), s); s.histories.add(String(out.id)) }
     if (out.type === 'local.file') {

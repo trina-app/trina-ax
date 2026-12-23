@@ -8,6 +8,7 @@ import { PANE_TOOLS } from '../../../server/src/realtime/browser-tools'
 import { HISTORY_DESCRIPTION, HISTORY_INPUT_SCHEMA, HISTORY_TOOL } from '../../../server/src/chrome/history'
 import { SKILL_SAFETY, SKILL_WHEN } from './skill-text'
 import { CHROME_LOCAL_UPLOAD_MAX_FILES, CHROME_UPLOAD_MAX_BYTES } from '../../../shared/src/chrome-local'
+import { TASK_TEXT } from './skill-text'
 
 export const EXT = `${PRODUCT.displayName} in Chrome`
 export const LIST_PROFILES = 'list_browser_profiles'
@@ -20,6 +21,8 @@ const LEFT_OUT = new Set(['preview_start', FILE_UPLOAD])
 
 const SAFETY = SKILL_SAFETY
 const PROFILE_PROP = { type: 'string', maxLength: 200, description: 'Which of the user\'s browser profiles: its name, account email or id (list_browser_profiles). Omit: the profile this session used last, or the only one connected. Use exactly the one the user named (or the one this task already uses) for every step, never another on your own.' }
+/** a task of its own for each agent working at once over this session (docs/decisions/20261223-chrome-runs-per-task.md) */
+const TASK_PROP = { type: 'string', maxLength: 40, description: TASK_TEXT }
 const describe = (d: string) => d.replace(/the Browser pane|the browser pane/g, 'the browser').replace(/Browser pane/g, 'browser')
 
 export interface ToolDef { name: string; description: string; inputSchema: Record<string, unknown>; annotations?: Record<string, unknown> }
@@ -29,7 +32,7 @@ export const BROWSER_TOOLS: ToolDef[] = PANE_TOOLS.filter((t) => !LEFT_OUT.has(t
   return {
     name: t.name,
     description: `${EXT}: ${describe(t.description)} ${SAFETY}`,
-    inputSchema: { ...schema, properties: { ...(schema.properties ?? {}), profile: PROFILE_PROP } },
+    inputSchema: { ...schema, properties: { ...(schema.properties ?? {}), profile: PROFILE_PROP, task: TASK_PROP } },
     annotations: { readOnlyHint: ['read_page', 'find', 'get_page_text', 'read_console_messages', 'read_network_requests', 'tabs_context'].includes(t.name), destructiveHint: false, openWorldHint: true },
   }
 })
@@ -47,6 +50,7 @@ export const FILE_UPLOAD_TOOL: ToolDef = {
       ...uploadProps,
       paths: { type: 'array', minItems: 1, maxItems: CHROME_LOCAL_UPLOAD_MAX_FILES, items: { type: 'string', maxLength: 4096 }, description: 'Absolute paths of the files on this computer ("~/" is the user\'s home), in this order.' },
       profile: PROFILE_PROP,
+      task: TASK_PROP,
     },
     required: ['paths'],
   },
@@ -80,4 +84,4 @@ export const TOOLS: ToolDef[] = [
 
 /** The guide in the MCP initialize answer: the skill's "when" and safety lines (skill-text.ts), for the Claude app and any
  * client that reads no skills */
-export const INSTRUCTIONS = `${SKILL_WHEN} ${EXT}: these tools act in the user's own Chrome, Edge or Brave profiles on this computer, signed in as them (list_browser_profiles). Pass \`profile\` when the step needs a certain account. No profile connected yet, or the task needs another one: ${CONNECT_PROFILE} or ${CONNECT_ALL} connect them from here. ${SAFETY} Each session works in its own background window and tab group; the user can stop it in the extension.`
+export const INSTRUCTIONS = `${SKILL_WHEN} ${EXT}: these tools act in the user's own Chrome, Edge or Brave profiles on this computer, signed in as them (list_browser_profiles). Pass \`profile\` when the step needs a certain account. No profile connected yet, or the task needs another one: ${CONNECT_PROFILE} or ${CONNECT_ALL} connect them from here. ${SAFETY} Each session works in its own background window and tab group; the user can stop it in the extension. Several agents at once in one session (sub-agents, parallel tasks): each passes its own \`task\` on every browser call, so each works in its own window and tabs and none moves another's pages.`

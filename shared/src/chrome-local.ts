@@ -41,8 +41,10 @@ export const base64Bytes = (b64: string) => Math.floor((b64.length * 3) / 4) - (
 /** a standalone run's id: `mcp:local:<random>`; the extension refuses any other id from the native port, so the local
  * AI never reaches a team chat's window */
 export const LOCAL_RUN_PREFIX = 'mcp:local:'
-/** of the extension's 8 task windows, standalone runs hold at most this many: a team's chats are never locked out */
-export const LOCAL_RUNS_MAX = 4
+/** of the extension's 8 task windows (MAX_RUNS), standalone runs hold at most this many, so a team's chats always have
+ * at least 8 - 6 = 2 of their own (and any finished run's window). Six: a session with a few agents working at once,
+ * each its own task (docs/decisions/20261223-chrome-runs-per-task.md) */
+export const LOCAL_RUNS_MAX = 6
 /** the folder of the local program under the person's home (0700) */
 export const CHROME_LOCAL_DIR = '.trina-chrome'
 /** where a Linux package puts the program (root's; the person's own files stay in ~/.trina-chrome) */

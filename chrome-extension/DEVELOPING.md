@@ -55,13 +55,17 @@ Use a test profile and test data only (QA team on qa.trina.app). Never a custome
   keeps the worker from stopping. `pair.html#wake`:
   the desktop app opened a closed profile for the AI; the page minimises its window or closes itself
   (docs/decisions/20261207-browser-profile-opens-itself.md).
-- **Tasks.** Every call names its run (a chat or a scheduled run). Each run gets its own background window (never
-  focused; Chrome raises a window when a page in it opens a tab or a popup, and `focus-guard.ts` then gives the focus
-  straight back to the person's window) with one tab group "<app> · <task>"; it sees and drives only that group's tabs. At most 8 runs have a
-  window at once: a new run takes the window of a finished run (the server's `run.end`) at once, else of the run idle
-  longest past 15 s (that run is told on its next call), else waits up to 45 s, then says busy. An MCP app's run closes when the server says its session
-  ended (two minutes without a call); any run's window closes after 10 minutes without a call. Closing a task's window
-  stops that task.
+- **Tasks.** Every call names its run (a chat, a scheduled run, an AI app's MCP session, or one `task` of such a
+  session: agents working at once over one connection each pass their own). Each run gets its own background window
+  (never focused; Chrome raises a window when a page in it opens a tab or a popup, and `focus-guard.ts` then gives the
+  focus straight back to the person's window) with one tab group "<app> · <task>"; it sees and drives only that group's
+  tabs, and the helper lets only the session that used a run id first send calls for it. Calls of one run that need a
+  window at once share one. At most 8 runs have a window at once (6 of AI apps on this computer): a new run takes the
+  window of a finished run (the server's or app's `run.end`; that run is told on its next call), never one whose work
+  goes on, else waits up to 45 s, then says busy (docs/decisions/20261223-chrome-runs-per-task.md). Runs
+  whose helper port or team link went away count as finished. An MCP app's run
+  closes when the server says its session ended (two minutes without a call); any run's window closes after 10 minutes
+  without a call. Closing a task's window stops that task.
 - **Title mark.** A tab the AI acts on says so in its title, `[<brand>] <title>` (brand: the first word of
   `PRODUCT.shortName`; never a profile name since 0.16.10, `docs/decisions/20261210-chrome-title-mark-plain.md`), so
   Chrome's Window menu on a Mac shows the AI's windows. A script in an isolated world keeps it while the site rewrites

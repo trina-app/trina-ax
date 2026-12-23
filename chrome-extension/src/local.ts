@@ -9,7 +9,7 @@ import { ChromeServerFrame, type ChromeClientFrame } from '../../shared/src/api/
 import type { BrowserCall, BrowserResult } from '../../shared/src/api/browser'
 import { cancelCall, handleCall, setRunStoppedHandler } from './calls'
 import { helperCanSetUp } from './setup-guide'
-import { allRuns, endRun, finishRun } from './runs'
+import { allRuns, endRun, finishRun, finishRunsOf } from './runs'
 import { forgetRun } from './outline'
 import { searchHistory } from './history'
 import { dropLocalFiles, forgetLocalFiles, putLocalFile } from './local-files'
@@ -147,6 +147,9 @@ async function openPort(force: boolean): Promise<void> {
     const why = String(chrome.runtime.lastError?.message ?? '')
     if (port === p) port = null
     dropLocalFiles()
+    // the helper is gone, and with it every AI app session's line: nobody can end their runs now, so their windows may
+    // go to a new task (a session that comes back through the next helper goes on in its window while it still has it)
+    void finishRunsOf((id) => id.startsWith(LOCAL_RUN_PREFIX)).catch(() => {})
     st.clients = []
     st.readyAt = 0
     if (/not found/i.test(why)) { st.state = 'missing'; st.tries++; return }

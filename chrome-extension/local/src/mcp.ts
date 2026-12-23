@@ -1,8 +1,11 @@
 // The local MCP server (stdio, JSON-RPC 2.0) one AI session runs (Claude Code, Codex, Claude; docs/decisions/
 // 20261201-chrome-standalone-local-mcp.md). It reaches the extension of each connected browser profile through that
 // profile's helper socket (peers.ts) and sends the team mode's browser frames. This session is one run of its own
-// (`mcp:local:<random>`): its own background window and tab group in each profile it uses, titled after the app. It
-// decides nothing about sites: the extension asks the person and the call waits.
+// (`mcp:local:<random>`): its own background window and tab group in each profile it uses, titled after the app. Agents
+// working at once over this one connection (Claude Code's sub-agents, the Claude app's chats: the client sends no agent
+// id) each pass a `task` of their own, and each task is a run of its own, with its own window, tabs, turn, idle end and
+// stop (docs/decisions/20261223-chrome-runs-per-task.md). It decides nothing about sites: the extension asks the person
+// and the call waits.
 import { uuidv7 } from '../../../shared/src/ids'
 import { CHROME_LOCAL_CALL_MS, CHROME_LOCAL_FILES_PROTOCOL, CHROME_LOCAL_MIN_PROTOCOL, CHROME_LOCAL_PROTOCOL, LOCAL_RUN_PREFIX, protocolsMeet, type LocalProfile } from '../../../shared/src/chrome-local'
 import { browserDataDirs, browserRunning, chromeStoreUrl, listProfiles, type BrowserId, type ChromeEnv } from '../../../desktop/src/common/chrome-profiles'
@@ -45,6 +48,43 @@ export const STOPPED_TEXT = 'The user stopped the AI in their browser. Do not re
 export const RUN_IDLE = { ms: 60_000, closeMs: 120_000 }
 /** how long a call waits for a helper still finding which profile it is (the helper itself looks for 10 s, host.ts) */
 export const NAME_WAIT_MS = 10_000
+/** tasks one session has live at once (each a run: its own window in each profile it uses) */
+export const TASKS_MAX = 16
+/** task names a session remembers (a task that comes back after its window closed keeps its run id; tiny entries) */
+export const TASK_NAMES_MAX = 256
+/** a task's name, as the AI gives it */
+export const TASK_MAX_CHARS = 40
+
+/** One run of this session: the session's own (no task), or one task of it. `turnId`: one turn for the whole run, as
+ * the team MCP has (server remote-mcp/browser.ts `sess.turn`): the extension compares an action's page with the last
+ * outline of the same turn (outline.ts: only what changed) and remembers the run's last tab by it. A new turn per call
+ * meant every action returned the whole outline (benchmark 2026-12-06: 0 change lists in 291 results). */
+interface Work {
+  runId: string
+  turnId: string
+  chatId: string
+  /** the task's name (null: the session's own run) */
+  task: string | null
+  /** the profiles it used (its run.end goes there) */
+  used: Set<string>
+  idle: ReturnType<typeof setTimeout> | null
+  idleClose: ReturnType<typeof setTimeout> | null
+  /** the person pressed Stop for it: its next call says so */
+  stopped: boolean
+}
+/** a run with a window, or one whose idle end is still to come */
+const isLive = (w: Work) => w.used.size > 0 || w.idle !== null
+const newWork = (task: string | null): Work => ({ runId: `${LOCAL_RUN_PREFIX}${randomHex(8)}`, turnId: uuidv7(), chatId: uuidv7(), task, used: new Set(), idle: null, idleClose: null, stopped: false })
+
+/** The task a call names: its name (whitespace folded, at most TASK_MAX_CHARS), null for none, or what is wrong. */
+export function taskOf(v: unknown): { task: string | null } | { error: string } {
+  if (v === undefined || v === null) return { task: null }
+  if (typeof v !== 'string') return { error: '`task` must be a short text (the name of your own task).' }
+  // control, format (zero-width, bidi overrides such as U+202E) and line/paragraph separators go: the name is shown as
+  // the tab group's title
+  const t = Array.from(v.replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, ' ').replace(/\p{Cf}/gu, '').replace(/\s+/g, ' ').trim()).slice(0, TASK_MAX_CHARS).join('')
+  return { task: t || null }
+}
 
 const text = (t: string, isError = false): ToolOut => ({ content: [{ type: 'text', text: t }], ...(isError ? { isError: true } : {}) })
 
@@ -92,20 +132,13 @@ export function uploadBlocked(h: { protocol: number; extProtocol?: number; extVe
 export class LocalMcp {
   private peers = new Map<string, Peer>()
   private name = 'AI app'
-  private runId = `${LOCAL_RUN_PREFIX}${randomHex(8)}`
-  private chatId = uuidv7()
-  /** one turn for the whole session, as the team MCP has (server remote-mcp/browser.ts `sess.turn`): the extension
-   * compares an action's page with the last outline of the same turn (outline.ts: only what changed) and remembers the
-   * session's last tab by it. A new turn per call meant every action returned the whole outline (benchmark 2026-12-06:
-   * 0 change lists in 291 results). */
-  private turnId = uuidv7()
+  /** the session's own run (calls without a task) */
+  private main = newWork(null)
+  /** its tasks' runs, by the task's name in lower case */
+  private tasks = new Map<string, Work>()
   private last: string | null = null
-  private used = new Set<string>()
   private pending = new Map<string, { resolve: (r: BrowserResult) => void; peer: Peer }>()
   private histories = new Map<string, (r: ChromeHistoryResult) => void>()
-  private idle: ReturnType<typeof setTimeout> | null = null
-  private idleClose: ReturnType<typeof setTimeout> | null = null
-  private stopped = false
   /** helpers whose person pressed Disconnect for this app: not joined again by this session */
   private refused = new Set<string>()
 
@@ -151,24 +184,52 @@ export class LocalMcp {
     if (name === CONNECT_ALL) return this.connectAll(Array.isArray(args.skip) ? args.skip.map(String) : [])
     if (name === HISTORY_TOOL) return this.history(args)
     if (!BROWSER_TOOL_NAMES.has(name)) return text(`Unknown tool ${name}.`, true)
-    const { profile: want, ...rest } = args
+    const { profile: want, task: named, ...rest } = args
+    const t = taskOf(named)
+    if ('error' in t) return text(t.error, true)
+    const work = this.workOf(t.task)
+    if (!work) return text(`This session already has ${TASKS_MAX} tasks working in the browser at once. Use the name of one of them again as \`task\`, or wait a couple of minutes for a quiet one to close.`, true)
     const peer = await this.pick(typeof want === 'string' ? want : '')
     if ('error' in peer) return text(peer.error, true)
-    if (name === FILE_UPLOAD) return this.upload(peer.peer, rest)
-    return this.browser(peer.peer, name, rest)
+    if (name === FILE_UPLOAD) return this.upload(peer.peer, rest, work)
+    return this.browser(peer.peer, name, rest, work)
+  }
+
+  /** every run of this session: its own and its tasks' */
+  private works(): Work[] { return [this.main, ...this.tasks.values()] }
+
+  /** The run of a task (made on its first call; null when the session has TASKS_MAX already), or the session's own. */
+  private workOf(task: string | null): Work | null {
+    if (task === null) return this.main
+    const key = task.toLowerCase()
+    const had = this.tasks.get(key)
+    // a task that comes back after its window closed keeps its run id (the helper freed it when it closed)
+    if (had) {
+      if (!isLive(had) && [...this.tasks.values()].filter(isLive).length >= TASKS_MAX) return null
+      return had
+    }
+    if ([...this.tasks.values()].filter(isLive).length >= TASKS_MAX) return null
+    // past TASK_NAMES_MAX names, the one that ended longest ago is forgotten (a live one never)
+    if (this.tasks.size >= TASK_NAMES_MAX) {
+      const gone = [...this.tasks.entries()].find(([, w]) => !isLive(w))
+      if (gone) this.tasks.delete(gone[0])
+    }
+    const w = newWork(task)
+    this.tasks.set(key, w)
+    return w
   }
 
   /** file_upload of files of this computer (docs/decisions/20261209-chrome-local-file-upload.md): read here (as the AI
    * app may), sent to the profile's extension in pieces, then the call names them by ticket. Both the helper serving
    * the profile and its extension must speak CHROME_LOCAL_FILES_PROTOCOL: an older one is named, nothing is sent. */
-  async upload(peer: Peer, args: Json): Promise<ToolOut> {
+  async upload(peer: Peer, args: Json, work: Work = this.main): Promise<ToolOut> {
     const why = uploadBlocked(peer.hello)
     if (why) return text(why, true)
     const { paths, ...rest } = args
     const r = await readUploadFiles(paths)
     if ('error' in r) return text(r.error, true)
     for (const f of r.files) for (const piece of fileFrames(f)) peer.send(piece)
-    return this.browser(peer, FILE_UPLOAD, { ...rest, files: r.files.map((f) => ({ ticket: f.ticket, name: f.name, size: f.size, sha256: f.sha256 })) })
+    return this.browser(peer, FILE_UPLOAD, { ...rest, files: r.files.map((f) => ({ ticket: f.ticket, name: f.name, size: f.size, sha256: f.sha256 })) }, work)
   }
 
   // ---------------------------------------------------------------- profiles
@@ -213,7 +274,7 @@ export class LocalMcp {
     } else if (m.type === 'history.result') {
       const f = this.histories.get(String(m.id))
       if (f) { this.histories.delete(String(m.id)); f(m as unknown as ChromeHistoryResult) }
-    } else if (m.type === 'run.stopped' && m.runId === this.runId && m.closed !== true) this.stopped = true
+    } else if (m.type === 'run.stopped' && m.closed !== true) { const w = this.works().find((x) => x.runId === m.runId); if (w) w.stopped = true }
     else if (m.type === 'disconnected') this.refused.add(p.path)
     // the person renamed that profile in the extension
     // the person renamed that profile, or the helper found which profile it is only after this app joined
@@ -228,7 +289,7 @@ export class LocalMcp {
         if (this.peers.has(key)) { p.close(); return }
         this.peers.set(key, p)
         if (this.last === was) this.last = key
-        if (this.used.delete(was)) this.used.add(key)
+        for (const w of this.works()) if (w.used.delete(was)) w.used.add(key)
       }
     }
   }
@@ -374,33 +435,45 @@ export class LocalMcp {
 
   // ---------------------------------------------------------------- calls
 
-  private touch(key: string) {
-    this.used.add(key)
-    if (this.idle) clearTimeout(this.idle)
-    if (this.idleClose) clearTimeout(this.idleClose)
-    this.idle = setTimeout(() => this.endRun(false), RUN_IDLE.ms)
-    this.idleClose = setTimeout(() => this.endRun(true), RUN_IDLE.closeMs)
+  /** a call of the run: its idle end counts from now (each run on its own: a task that goes quiet ends, the others not) */
+  private touch(w: Work, key: string) {
+    w.used.add(key)
+    if (w.idle) clearTimeout(w.idle)
+    if (w.idleClose) clearTimeout(w.idleClose)
+    w.idle = setTimeout(() => this.endWork(w, false), RUN_IDLE.ms)
+    w.idleClose = setTimeout(() => this.endWork(w, true), RUN_IDLE.closeMs)
   }
 
-  /** this session's run ends in every profile it used (close: its window closes) */
+  /** a run of this session ends in every profile it used (close: its window closes) */
+  private endWork(w: Work, close: boolean) {
+    for (const k of w.used) this.peers.get(k)?.send({ type: 'run.end', runId: w.runId, close })
+    if (close) {
+      w.used.clear()
+      if (w.idle) clearTimeout(w.idle)
+      if (w.idleClose) clearTimeout(w.idleClose)
+      w.idle = w.idleClose = null
+    }
+  }
+
+  /** every run of this session ends in every profile it used (close: their windows close) */
   endRun(close: boolean) {
-    for (const k of this.used) this.peers.get(k)?.send({ type: 'run.end', runId: this.runId, close })
-    if (close) this.used.clear()
+    for (const w of this.works()) this.endWork(w, close)
   }
 
-  async browser(peer: Peer, tool: string, args: Json): Promise<ToolOut> {
-    if (this.stopped) { this.stopped = false; return text(STOPPED_TEXT, true) }
+  async browser(peer: Peer, tool: string, args: Json, work: Work = this.main): Promise<ToolOut> {
+    if (work.stopped) { work.stopped = false; return text(STOPPED_TEXT, true) }
     const key = peer.hello.profile?.key ?? peer.path
     this.last = key
-    this.touch(key)
+    this.touch(work, key)
     const callId = `c${randomHex(10)}`
     const ms = this.d.callMs ?? CHROME_LOCAL_CALL_MS
     const result = await new Promise<BrowserResult>((resolve) => {
       const timer = setTimeout(() => { this.pending.delete(callId); peer.send({ type: 'browser.cancel', callId }); resolve({ callId, ok: false, content: [{ type: 'text', text: 'The browser call took too long and was stopped.' }] }) }, ms + 5000)
       this.pending.set(callId, { resolve: (r) => { clearTimeout(timer); resolve(r) }, peer })
-      peer.send({ type: 'browser.call', call: { callId, turnId: this.turnId, chatId: this.chatId, tool, args, deadline: this.now() + ms, run: { id: this.runId, title: this.name } } })
+      // a task's window and tab group say the app and the task ("Claude Code · flights")
+      peer.send({ type: 'browser.call', call: { callId, turnId: work.turnId, chatId: work.chatId, tool, args, deadline: this.now() + ms, run: { id: work.runId, title: work.task ? `${this.name} · ${work.task}` : this.name } } })
     })
-    this.touch(key)
+    this.touch(work, key)
     if (result.stopped) return text(STOPPED_TEXT, true)
     const content: Content[] = result.content.map((c) => (c.type === 'image' ? { type: 'image', data: c.data, mimeType: c.mime } : { type: 'text', text: c.text }))
     return { content: content.length ? content : [{ type: 'text', text: result.error ?? (result.ok ? 'Done.' : 'It did not work.') }], ...(result.ok ? {} : { isError: true }) }
