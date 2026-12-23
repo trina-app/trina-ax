@@ -9,6 +9,7 @@ import { useT } from '../i18n'
 import { useUi, type Toast } from '../store/ui'
 import { writeRich } from '../lib/clipboard'
 import { edgeFade } from '../lib/edgeFade'
+import { confirmThenRetry, isStepUpRefusal } from '../lib/stepUpRefusal'
 import { useOverlayEntry } from '../lib/backCloses'
 import { useSwipeDown } from '../lib/sheetSwipe'
 import { Tooltip } from './Tooltip'
@@ -246,8 +247,17 @@ export function EmptyState({ icon, title, children, screen }: { icon?: ReactNode
 
 /** An error with an icon, the message in the body colour and an optional small detail (such as "HTTP 503") under it.
  * `onRetry`: its one button, "다시 시도" unless `retryLabel` names another way out (LoadError's "본인 확인하기"). */
-export function ErrorNote({ children, onRetry, detail, retryLabel, retryTestId }: { children: ReactNode; onRetry?: () => void; detail?: ReactNode; retryLabel?: string; retryTestId?: string }) {
+/** A red line with what went wrong and, with `onRetry`, "다시 시도". `error`: the error it says; a refusal for the admin
+ * step-up outside Admin (lib/stepUpRefusal.ts) gets "본인 확인하기" in place of "다시 시도", which would only be refused
+ * again: it opens "Confirm it's you", then `onRetry` once confirmed (without `onRetry` the button is there all the same). */
+export function ErrorNote({ children, onRetry, detail, retryLabel, retryTestId, error }: { children: ReactNode; onRetry?: () => void; detail?: ReactNode; retryLabel?: string; retryTestId?: string; error?: unknown }) {
   const t = useT()
+  if (error !== undefined && isStepUpRefusal(error)) {
+    retryLabel = t('stepUp.confirm')
+    retryTestId = retryTestId ?? 'error-step-up'
+    const retry = onRetry
+    onRetry = () => confirmThenRetry(retry)
+  }
   return (
     <div role="alert" className="flex flex-wrap items-center gap-2 rounded-lg bg-danger-soft px-3 py-2.5 text-sm text-ink">
       {/* at least ~12rem for the text: on a phone the button wraps below instead of squeezing it to a column */}

@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-23 06:24
 - Branch: `fix/step-up-inline-dead-end`
-- Status: in progress
+- Status: done
 - Where: web/src/lib (api.ts, a new stepUpRefusal.ts, the dialog's store), web/src/components (ui.tsx ErrorNote,
   LoadError, StepUpDialog, the inline errors outside Admin). Why: the refusal and its way out belong to the web's shared
   error path, so every screen gets the same thing (see docs/REPOSITORY-RULES.md)
@@ -64,4 +64,16 @@ the new e2e and team-link/invite e2e, bun run check:prepush.
 
 ## Result
 
-(at the end)
+Built as planned. Why the invite dialog asked: Invite people reads the team's invite link through
+GET /api/admin/team-link, an admin endpoint (it carries the join token, which makes member accounts). On a hosted team
+every admin endpoint asks an owner's or admin's sign-in to confirm it's them (decision 20261213-admin-mfa-passkey-sms);
+`stepUp: 'setup'` exempts only the owner during the first week's Welcome. So the gate is intended and stays. The dead end
+was the screen: LoadError showed only "다시 시도" (fixed on dev by #1560, not in a release yet, so the customer's server
+still showed it).
+Shared handler: web/src/lib/stepUpRefusal.ts (isStepUpRefusal, confirmThenRetry, stepUpToastAction); the dialog's state
+moved to web/src/lib/stepUpDialog.ts (two asks waiting on one dialog both go on); ErrorNote `error`; StepUpConfirm for
+lines that are not an ErrorNote. lib/api.ts: an asked change refused for the step-up waits for the dialog and is sent
+once more after the confirm (once; only a body that can be sent again; closed unconfirmed: the refusal as it came).
+No way to confirm yet: the dialog opens on the first-time setup (unchanged), covered by the e2e.
+Tests: web/test/unit/step-up-refusal.test.tsx, web/test/unit/step-up-qa.test.tsx (the asked change now waits),
+web/test/e2e/invite-step-up.spec.ts (an admin with an authenticator, and one with no method yet).

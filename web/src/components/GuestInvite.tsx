@@ -24,6 +24,7 @@ import { planLinkOf } from '../lib/planLink'
 import { useNavigate } from 'react-router-dom'
 import { isAdmin, useMe } from '../store/session'
 import { canManage } from '../lib/stepUp'
+import { StepUpConfirm } from './stepup/StepUpConfirm'
 import { usePeople, usePeopleList } from '../store/people'
 import { Button, Field, inputCls, Modal, Skeleton, useCopy } from './ui'
 import { projectSkillsOn } from '../lib/bulkFiles'
@@ -296,6 +297,8 @@ export function GuestInviteDialog({ place, onClose, onCancel = onClose, onFull }
   const noGuestAi = adminNoGuestAi || limit?.guestAiUnavailable === 'host_sign_in'
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // the refusal itself: one for the admin step-up gets "Confirm it's you" beside its line (StepUpConfirm)
+  const [failure, setFailure] = useState<unknown>(null)
   const [url, setUrl] = useState<string | null>(null)
   const [expiresAt, setExpiresAt] = useState<string | null>(null)
   // when a link made now would stop (told before Create link: QA TC-2222), in the team's time zone like the link's own
@@ -336,6 +339,7 @@ export function GuestInviteDialog({ place, onClose, onCancel = onClose, onFull }
     if (busy || !aiChoiceReady(ai) || full) return
     setBusy(true)
     setError(null)
+    setFailure(null)
     try {
       if (personal && !(await share())) return
       const r = await api.call(API.createGuestInvite, { body: { place: { kind: place.kind, id: place.id }, ai, ...(name.trim() ? { name: name.trim() } : {}) } })
@@ -346,7 +350,7 @@ export function GuestInviteDialog({ place, onClose, onCancel = onClose, onFull }
       const shown = cap && { n: cap.n, ...(cap.manageUrl && !noPurchaseLinks() ? { manageUrl: cap.manageUrl } : {}), ...(cap.pending ? { pending: cap.pending } : {}) }
       if (shown && onFull) onFull(shown)
       else if (shown) setRefusedFull(shown)
-      else setError(guestErrorText(e, locale, t))
+      else { setError(guestErrorText(e, locale, t)); setFailure(e) }
     } finally {
       setBusy(false)
     }
@@ -395,7 +399,12 @@ export function GuestInviteDialog({ place, onClose, onCancel = onClose, onFull }
           </Field>
           <GuestAiChoices value={ai} onChange={setAi} admin={manage} connections={connections} noGuestAi={noGuestAi} answerTokens={limit?.answerTokens} />
           <LinkExpiry iso={until} />
-          {error && <p role="alert" className="text-sm break-keep text-danger" data-testid="guest-invite-error">{error}</p>}
+          {error && (
+            <div className="flex flex-wrap items-center gap-2">
+              <p role="alert" className="min-w-0 flex-1 text-sm break-keep text-danger" data-testid="guest-invite-error">{error}</p>
+              <StepUpConfirm error={failure} onConfirmed={() => void create()} testId="guest-invite-step-up" />
+            </div>
+          )}
         </form>
       )}
     </Modal>
@@ -565,6 +574,7 @@ export function ConvertGuestDialog({ guest: user, onClose, onDone }: { guest: { 
   const limit = useGuestLimit()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [failure, setFailure] = useState<unknown>(null)
   const [refused, setRefused] = useState(false)
   const full = refused || !!limit?.seatsFull
   const plans = limit?.manageUrl
@@ -572,6 +582,7 @@ export function ConvertGuestDialog({ guest: user, onClose, onDone }: { guest: { 
     if (busy) return
     setBusy(true)
     setError(null)
+    setFailure(null)
     try {
       await api.call(API.convertGuest, { params: { id: user.id } })
       toast({ level: 'success', text: t('guest.admin.converted', { name: user.name }) })
@@ -579,7 +590,7 @@ export function ConvertGuestDialog({ guest: user, onClose, onDone }: { guest: { 
       await onDone()
     } catch (e) {
       if (isApiError(e, 'plan_limit') && e.body.params?.reason === 'seat_limit') setRefused(true)
-      else setError(guestErrorText(e, locale, t))
+      else { setError(guestErrorText(e, locale, t)); setFailure(e) }
     } finally {
       setBusy(false)
     }
@@ -606,7 +617,12 @@ export function ConvertGuestDialog({ guest: user, onClose, onDone }: { guest: { 
             <p className="text-muted" data-testid="guest-convert-ai">{t('guest.admin.convertAi')}</p>
           </>
         )}
-        {error && <p role="alert" className="text-danger">{error}</p>}
+        {error && (
+          <div className="flex flex-wrap items-center gap-2">
+            <p role="alert" className="min-w-0 flex-1 text-danger">{error}</p>
+            <StepUpConfirm error={failure} onConfirmed={() => void convert()} testId="guest-convert-step-up" />
+          </div>
+        )}
       </div>
     </Modal>
   )

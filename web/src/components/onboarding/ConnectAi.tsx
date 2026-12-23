@@ -16,6 +16,7 @@ import clsx from 'clsx'
 import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
 import type { CredentialKind } from '@mycel/shared/api'
 import { api, API, errorText } from '../../lib/api'
+import { isStepUpRefusal } from '../../lib/stepUpRefusal'
 import { confirmSharedSubscriptions } from '../../lib/sharedSubscriptions'
 import { useLocale, useT, type MessageKey } from '../../i18n'
 import { useAiAccess } from '../../store/aiAccess'
@@ -90,17 +91,22 @@ function useTeamWays(onConnected?: () => void) {
   const [open, setOpen] = useState<Way | null>(null)
   const [checking, setChecking] = useState<Way['id'] | null>(null)
   const [error, setError] = useState<string | null>(null)
+  // the refusal behind `error`: the admin step-up's gets "Confirm it's you" (ErrorNote `error`), then the ways are read again
+  const [failure, setFailure] = useState<unknown>(undefined)
+  const [readTick, setReadTick] = useState(0)
   useEffect(() => {
     let live = true
-    waysOf(false).then((w) => live && setWays(w), (e) => live && setError(errorText(e, locale, t('error.network'))))
+    waysOf(false).then((w) => { if (live) { setWays(w); setError(null); setFailure(undefined) } }, (e) => { if (live) { setError(errorText(e, locale, t('error.network'))); setFailure(e) } })
     return () => { live = false }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [readTick])
+  const reread = () => setReadTick((n) => n + 1)
   const done = async () => {
     const used = open?.id ?? null
     setOpen(null)
     setChecking(used)
     setError(null)
+    setFailure(undefined)
     try {
       if (!(await answersNow())) setError(t('welcome.ai.notYet'))
       else onConnected?.()
@@ -115,19 +121,21 @@ function useTeamWays(onConnected?: () => void) {
     if (way.id !== 'keys' && !ways.sharedSubscriptions) {
       if (!(await confirmSharedSubscriptions())) return
       setError(null)
+      setFailure(undefined)
       try {
         const r = await api.call(API.updateCredentialSettings, { body: { sharedSubscriptions: true, acknowledgedSharedSubscriptionRisk: true } })
         setWays({ ...ways, sharedSubscriptions: r.sharedSubscriptions })
         if (!r.sharedSubscriptions) { setError(t('credentials.sharedSubscriptionsOff')); return }
       } catch (e) {
         setError(errorText(e, locale, t('error.network')))
+        setFailure(e)
         return
       }
     }
     setOpen(way)
   }
   const dialog = open && ways && <Dialog ways={ways} personal={false} kind={open.kind} onlyKinds={open.onlyKinds} onClose={() => setOpen(null)} onDone={() => void done()} />
-  return { ways, shown: ways ? waysShown(ways, owner) : [], choose: (way: Way) => void choose(way), checking, error, dialog }
+  return { ways, shown: ways ? waysShown(ways, owner) : [], choose: (way: Way) => void choose(way), checking, error, failure, retry: () => (ways ? setError(null) : reread()), dialog }
 }
 
 /**
@@ -139,7 +147,7 @@ function useTeamWays(onConnected?: () => void) {
  */
 export function ConnectAiPanel({ disabled, onConnected }: { disabled?: boolean; onConnected?: () => void }) {
   const t = useT()
-  const { ways, shown, choose, checking, error, dialog } = useTeamWays(onConnected)
+  const { ways, shown, choose, checking, error, failure, retry, dialog } = useTeamWays(onConnected)
   return (
     <div className="space-y-3" data-testid="connect-ai">
       {!ways && !error ? <Skeleton lines={2} /> : (
@@ -160,7 +168,7 @@ export function ConnectAiPanel({ disabled, onConnected }: { disabled?: boolean; 
           )}
         </>
       )}
-      {error && <ErrorNote>{error}</ErrorNote>}
+      {error && <ErrorNote error={failure} onRetry={isStepUpRefusal(failure) ? retry : undefined}>{error}</ErrorNote>}
       {dialog}
     </div>
   )
@@ -282,7 +290,7 @@ function ConnectTeamLine({ className }: { className: string }) {
  * on a phone). */
 export function TeamWaysButtons({ small }: { small?: boolean }) {
   const t = useT()
-  const { ways, shown, error } = useTeamWays()
+  const { ways, shown, error, failure, retry } = useTeamWays()
   const [open, setOpen] = useState(false)
   return (
     <>
@@ -292,7 +300,7 @@ export function TeamWaysButtons({ small }: { small?: boolean }) {
           {t('aiAccess.connectTeam')}
         </Button>
       )}
-      {error && <div className="basis-full text-left"><ErrorNote>{error}</ErrorNote></div>}
+      {error && <div className="basis-full text-left"><ErrorNote error={failure} onRetry={isStepUpRefusal(failure) ? retry : undefined}>{error}</ErrorNote></div>}
       <PanelDialog open={open} onClose={() => setOpen(false)} />
     </>
   )

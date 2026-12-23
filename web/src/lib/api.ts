@@ -132,12 +132,17 @@ export function onStepUpRequired(fn: () => void): () => void {
 export function noteStepUpRequired() {
   for (const fn of stepUpListeners) fn()
 }
-const stepUpActionListeners = new Set<() => void>()
+/** What a refused change waits on: true once this sign-in was confirmed in "Confirm it's you" (StepUpDialogHost); false,
+ * or nothing, when it is not asked here (Admin shows its own screen) or the dialog closed unconfirmed. */
+export type StepUpAsker = () => Promise<boolean> | void
+const stepUpActionListeners = new Set<StepUpAsker>()
 /** Told when a change the person just asked for (a write sent within GESTURE_MS of a click or key press) is refused
  * with step_up_required: components/stepup/StepUpDialog.tsx opens "Confirm it's you" right there (outside Admin, which
- * shows its own step-up screen), so a refusal is never a dead end (QA 2026-12-05). Reads in the background and writes
- * nobody asked for open nothing. Returns the unsubscribe. */
-export function onStepUpActionRefused(fn: () => void): () => void {
+ * shows its own step-up screen), so a refusal is never a dead end (QA 2026-12-05). The change waits for it: once the
+ * sign-in is confirmed in the dialog it is sent once more and its caller gets that answer (owner, 2026-12-23: no "try
+ * it again"); closed unconfirmed, the refusal as it came. Reads in the background and writes nobody asked for open
+ * nothing. Returns the unsubscribe. */
+export function onStepUpActionRefused(fn: StepUpAsker): () => void {
   stepUpActionListeners.add(fn)
   return () => { stepUpActionListeners.delete(fn) }
 }
@@ -155,17 +160,36 @@ const askedWrite = (init?: RequestInit) => {
   const m = (init?.method ?? 'GET').toUpperCase()
   return m !== 'GET' && m !== 'HEAD' && Date.now() - lastGesture < GESTURE_MS
 }
-/** a 403's body read once more for its reason (only 403: nothing else carries the demo limit or step_up_required) */
+/** a 403's reason, read from a copy of the body (only 403: nothing else carries the demo limit or step_up_required) */
+const refusalReason = (res: Response): Promise<unknown> =>
+  res.clone().json().then((b: { error?: { params?: { reason?: unknown } } }) => b?.error?.params?.reason, () => undefined)
+
+/** a 403's body read once more for its reason */
 function noteRefusal(res: Response, asked = false) {
   if (res.status !== 403 || (!demoLimitListeners.size && !stepUpListeners.size && !stepUpActionListeners.size)) return
-  void res.clone().json().then((b: { error?: { params?: { reason?: unknown } } }) => {
-    const reason = b?.error?.params?.reason
+  void refusalReason(res).then((reason) => {
     if (reason === 'demo_limit') for (const fn of demoLimitListeners) fn()
     if (reason === 'step_up_required') {
       noteStepUpRequired()
-      if (asked) for (const fn of stepUpActionListeners) fn()
+      if (asked) for (const fn of stepUpActionListeners) void fn()
     }
-  }, () => {})
+  })
+}
+
+/** a body that can be sent a second time as it is (a stream cannot) */
+const resendable = (init?: RequestInit) => {
+  const b = init?.body
+  return b == null || typeof b === 'string' || b instanceof URLSearchParams || (typeof FormData !== 'undefined' && b instanceof FormData) || (typeof Blob !== 'undefined' && b instanceof Blob)
+}
+
+/** A change the person asked for, refused for the step-up: true once "Confirm it's you" saw this sign-in confirm, so it
+ * is sent once more. The server checks the step-up before the work, so the refused one did nothing. */
+async function confirmedForRetry(res: Response, init?: RequestInit): Promise<boolean> {
+  if (res.status !== 403 || !stepUpActionListeners.size || !resendable(init)) return false
+  if ((await refusalReason(res)) !== 'step_up_required') return false
+  noteStepUpRequired()
+  const answers = await Promise.all([...stepUpActionListeners].map((fn) => fn()))
+  return answers.some((a) => a === true)
 }
 
 // uploads (fetchWithProgress below) are not wrapped: no seat refusal comes that way
@@ -177,7 +201,15 @@ const fetchWithWindow = (async (input: RequestInfo | URL, init?: RequestInit) =>
   const asked = askedWrite(init)
   const res = await fetch(input, inWindow(init))
   noteAnswer(res)
-  noteRefusal(res, asked)
+  if (asked && await confirmedForRetry(res, init)) {
+    // once only: refused again, it comes back as it is (no second dialog)
+    const again = await fetch(input, inWindow(init))
+    noteAnswer(again)
+    noteRefusal(again)
+    return storeSafeError(again)
+  }
+  // an asked change that waited above was told already; anything else is told here
+  noteRefusal(res, asked && !resendable(init))
   return storeSafeError(res)
 })) as typeof fetch
 

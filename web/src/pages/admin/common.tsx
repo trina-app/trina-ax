@@ -4,6 +4,7 @@ import { Building2, Search } from 'lucide-react'
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react'
 import type { Locale } from '@mycel/shared/api'
 import { ApiError, errorText } from '../../lib/api'
+import { stepUpToastAction } from '../../lib/stepUpRefusal'
 import { useLocale, useT } from '../../i18n'
 import { useMe, useMeStrict } from '../../store/session'
 import { canGoogleCheck, googleCheck, GoogleCheckError, needsGoogleCheck } from '../../lib/googleCheck'
@@ -62,7 +63,8 @@ export function useAction() {
       if (ok) toast({ level: 'success', text: ok })
       return r
     } catch (e) {
-      toast({ level: 'error', text: errorText(e, locale, t('error.network')) })
+      // a step-up refusal outside Admin: the toast's "Confirm it's you" (lib/stepUpRefusal.ts); the person asks again after
+      toast({ level: 'error', text: errorText(e, locale, t('error.network')), ...stepUpToastAction(e) })
       return undefined
     }
   }
@@ -78,7 +80,8 @@ export function useActionOk() {
       if (ok) toast({ level: 'success', text: ok })
       return true
     } catch (e) {
-      toast({ level: 'error', text: errorText(e, locale, t('error.network')) })
+      // a step-up refusal outside Admin: the toast's "Confirm it's you" (lib/stepUpRefusal.ts); the person asks again after
+      toast({ level: 'error', text: errorText(e, locale, t('error.network')), ...stepUpToastAction(e) })
       return false
     }
   }

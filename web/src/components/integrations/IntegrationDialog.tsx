@@ -27,6 +27,7 @@ import { Check, ChevronRight, Copy, Plus, TriangleAlert, UserPlus } from 'lucide
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import type { Group, Integration, IntegrationAccess, RemoteIntegrationKind as IntegrationKind, IntegrationTemplate, IntegrationTemplatePatch, User, WritePolicy } from '@mycel/shared/api'
 import { api, API, errorText } from '../../lib/api'
+import { StepUpConfirm } from '../stepup/StepUpConfirm'
 import { connectorLogo, connectorTeamApp, serverAppMissing, serverAppOwn, type Connector, type ServerAppsReady } from '../../lib/connectors'
 import {
   appInput, appPatch, authOf, storedSecretStays, CLIENT_ID_MAX, CLIENT_SECRET_MAX, covers, dropsSecret, emptyForm, formFrom, formFromTemplate, isEmptyAccess, methodsFor, normalAccess, NOBODY, NOTES_MAX, sameAccess, SCOPE_MAX, serverFieldErrors, toInput, toPatch, URL_MAX, usesApp, validate, withKind,
@@ -153,6 +154,9 @@ export function IntegrationDialog({ scope, existing, template, connector, choice
   const [submitted, setSubmitted] = useState(false)
   const [server, setServer] = useState<Partial<Record<FormField, string | null>>>({})
   const [error, setError] = useState<string | null>(null)
+  // the refusal behind `error`: one for the admin step-up gets "Confirm it's you" beside it (StepUpConfirm); Save then
+  // sends it again (a sign-in window has to open during that click)
+  const [failure, setFailure] = useState<unknown>(null)
   // the connection a 409 named (the broken one at this address): the error offers to open it
   const [twinId, setTwinId] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -246,6 +250,7 @@ export function IntegrationDialog({ scope, existing, template, connector, choice
       if (advancedFields(f).some((k) => k in fields)) setAdvanced(true)
       if ('access' in fields) setAccessOpen(true)
       // from Discover the name and address are not on screen, so an error about them has to say so here
+      setFailure(e)
       if (!Object.keys(fields).length || conn) setError(errorText(e, locale, t('error.network')))
       else requestAnimationFrame(() => body.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus())
     } finally {
@@ -285,6 +290,7 @@ export function IntegrationDialog({ scope, existing, template, connector, choice
       const fields = serverFieldErrors(e)
       setServer(fields)
       if ('access' in fields) setAccessOpen(true)
+      setFailure(e)
       if (!Object.keys(fields).length || conn) setError(errorText(e, locale, t('error.network')))
       else requestAnimationFrame(() => body.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus())
     } finally {
@@ -578,9 +584,12 @@ export function IntegrationDialog({ scope, existing, template, connector, choice
             </div>
           </div>
           {error && (
-            <p role="alert" className="text-sm text-danger" data-testid="integration-dialog-error">
-              {error}
-            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <p role="alert" className="min-w-0 flex-1 text-sm text-danger" data-testid="integration-dialog-error">
+                {error}
+              </p>
+              <StepUpConfirm error={failure} testId="integration-dialog-step-up" />
+            </div>
           )}
           {error && twinId && onOpenExisting && (
             <Button size="sm" onClick={() => onOpenExisting(twinId)} data-testid="integration-open-existing">{t('integrations.openExisting')}</Button>

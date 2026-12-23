@@ -1,7 +1,10 @@
 // "Confirm it's you" in a dialog, anywhere outside Admin (the admin step-up, server/src/auth/mfa.ts; QA 2026-12-05): a
 // change refused because this owner's or admin's sign-in has not confirmed it's them is never a dead end.
 // - lib/api.ts onStepUpActionRefused: a write the person just asked for (a click, a key press) came back 403
-//   step_up_required: the dialog opens by itself. Reads in the background never open it.
+//   step_up_required: the dialog opens by itself, and the write is sent again once the sign-in is confirmed here.
+//   Reads in the background never open it.
+// - lib/stepUpRefusal.ts confirmThenRetry: a refusal on screen (ErrorNote, LoadError, a toast) offers "Confirm it's
+//   you", then tries the read or the change again.
 // - openStepUp(): a screen that knows it needs the step-up first (the Welcome's "Do it now", the password change's
 //   "Confirm it's you") opens it itself, with its own line on why and what runs after.
 // Inside it is the step-up screen itself (StepUp.tsx `embedded`): the way used last on this device, "Try another way", or
@@ -9,8 +12,8 @@
 // screen, so the dialog never opens over it.
 import { useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { create } from 'zustand'
 import { onStepUpActionRefused } from '../../lib/api'
+import { openStepUp, useStepUpDialog, type StepUpWhy } from '../../lib/stepUpDialog'
 import { stepUpPending } from '../../lib/stepUp'
 import { useT, type MessageKey } from '../../i18n'
 import { toast } from '../../store/ui'
@@ -19,8 +22,7 @@ import { Button, Modal } from '../ui'
 import { codesLostOnReload, unmarkCodesOnScreen, useShownRecoveryCodes } from '../RecoveryCodes'
 import { StepUp } from './StepUp'
 
-/** Why the dialog is open: its first line. */
-export type StepUpWhy = 'action' | 'password' | 'welcome'
+export { openStepUp, useStepUpDialog, type StepUpWhy }
 
 const WHY: Record<StepUpWhy, MessageKey> = {
   action: 'stepUp.dialog.action',
@@ -28,32 +30,19 @@ const WHY: Record<StepUpWhy, MessageKey> = {
   welcome: 'stepUp.dialog.welcome',
 }
 
-interface DialogState {
-  why: StepUpWhy | null
-  /** runs once the sign-in is confirmed (else a toast says to try again) */
-  then: (() => void) | null
-  open: (why: StepUpWhy, then?: () => void) => void
-  close: () => void
-}
-
-export const useStepUpDialog = create<DialogState>((set, get) => ({
-  why: null,
-  then: null,
-  // a screen's own ask (with what runs after) wins over the automatic one that may arrive for the same refusal
-  open: (why, then) => {
-    const cur = get()
-    if (cur.why && why === 'action') return
-    set({ why, then: then ?? (cur.why ? cur.then : null) })
-  },
-  close: () => set({ why: null, then: null }),
-}))
-
-/** Open "Confirm it's you" here; `then` runs once the sign-in is confirmed. */
-export function openStepUp(why: StepUpWhy, then?: () => void) {
-  useStepUpDialog.getState().open(why, then)
-}
-
 const inAdmin = (path: string) => /^\/admin(\/|$)/.test(path)
+
+/** Open the dialog for a refused change: true once the sign-in is confirmed in it, false when it closes without that. */
+function confirmed(): Promise<boolean> {
+  return new Promise((resolve) => {
+    let settled = false
+    let off = () => {}
+    const finish = (v: boolean) => { if (settled) return; settled = true; off(); resolve(v) }
+    openStepUp('action', () => finish(true))
+    // closed: what waited runs right after the close when it was confirmed, so "not confirmed" waits one tick for it
+    off = useStepUpDialog.subscribe((st) => { if (!st.why) setTimeout(() => finish(false), 0) })
+  })
+}
 
 export function StepUpDialogHost() {
   const t = useT()
@@ -61,11 +50,15 @@ export function StepUpDialogHost() {
   const { pathname } = useLocation()
   const why = useStepUpDialog((s) => s.why)
   const codes = useShownRecoveryCodes((s) => s.codes)
-  // a refused change the person asked for: open here (Admin has its own screen)
+  // a refused change the person asked for: open here (Admin has its own screen); the change waits and goes on once
+  // the sign-in is confirmed here (lib/api.ts), and comes back refused when the dialog closes without it
   const here = useRef(pathname)
   here.current = pathname
+  const signedIn = useRef(!!me)
+  signedIn.current = !!me
   useEffect(() => onStepUpActionRefused(() => {
-    if (!inAdmin(here.current)) openStepUp('action')
+    if (inAdmin(here.current) || !signedIn.current) return
+    return confirmed()
   }), [])
   // Admin opened meanwhile: its own screen takes over
   useEffect(() => {
