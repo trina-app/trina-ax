@@ -25,7 +25,7 @@
   on Windows, `[::1]` with `--host`); Gemini CLI `http://localhost:<port>/oauth/callback` (Antigravity's built-in OAuth
   fails with the same path; its source is closed); MCP Inspector `http://localhost:6274/oauth/callback` (web) and
   `http://127.0.0.1:6276/oauth/callback` (TUI); Codex `http://127.0.0.1:<port>/callback` (it adds `/<id>` when the
-  server does not say it sends `iss`; ours does); Claude Code `http://localhost:<port>/callback` (worked before); VS Code
+  server does not say it sends `iss`; ours does, and `/callback/<id>` is taken now too); Claude Code `http://localhost:<port>/callback` (worked before); VS Code
   registers `http://127.0.0.1/` and `http://127.0.0.1:33418/` beside `https://vscode.dev/redirect` and
   `https://insiders.vscode.dev/redirect`.
 - **Left out:** VS Code's registration still fails as a whole, because it also lists the vscode.dev addresses and
@@ -35,5 +35,5 @@
   metadata documents (CIMD) are still not supported.
 - **Tests:** `tests/unit/remote-mcp-policy.test.ts` (accept and reject cases),
   `tests/security/remote-mcp-loopback-redirect.test.ts` (register, authorize, consent and token exchange per app;
-  another host, path or port refused).
+  another host, path or port refused), `tests/unit/remote-mcp-http.test.ts` (Codex's `/callback/<id>` registers now).
 - **Version impact:** patch: a fix, more MCP apps can sign in; no API, data or setting changes.

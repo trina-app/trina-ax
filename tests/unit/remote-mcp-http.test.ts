@@ -236,8 +236,10 @@ test('Codex CLI and ChatGPT as clients: iss support advertised, their registrati
   expect(renewed.refresh_token).toMatch(/^tax_mcp_r_/)
   expect((await f.rpc(chatgpt.tokens.access_token, { jsonrpc: '2.0', id: 1, method: 'ping' }, { origin: 'https://chatgpt.com' })).status).toBe(200)
   expect((await f.rpc(chatgpt.tokens.access_token, { jsonrpc: '2.0', id: 1, method: 'ping' }, { origin: 'https://chatgpt.com.evil.invalid' })).status).toBe(403)
-  // still nothing else: another ChatGPT path, a per-connection loopback path
-  for (const uri of ['https://chatgpt.com/connector/oauth/abc', 'http://127.0.0.1:53123/callback/abc']) expect((await f.post('/oauth/register', { redirect_uris: [uri] })).status).toBe(400)
+  // still nothing else: another ChatGPT path, https or a look-alike host for a loopback one; a loopback address may have
+  // its own path (Codex's per-connection /callback/<id>, docs/decisions/20261223-mcp-loopback-redirect-paths.md)
+  for (const uri of ['https://chatgpt.com/connector/oauth/abc', 'https://127.0.0.1:53123/callback/abc', 'http://127.0.0.1.evil.invalid:53123/callback']) expect((await f.post('/oauth/register', { redirect_uris: [uri] })).status).toBe(400)
+  expect((await f.post('/oauth/register', { redirect_uris: ['http://127.0.0.1:53123/callback/abc'] })).status).toBe(201)
 })
 
 test('registration flood from one address: it is slowed down, an app from another address still registers', async () => {

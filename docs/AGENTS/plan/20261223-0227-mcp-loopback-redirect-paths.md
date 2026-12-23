@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-23 02:27
 - Branch: `fix/mcp-loopback-redirect-paths`
-- Status: in progress
+- Status: done
 - Where: server/src/connectors/remote-mcp (the connector's OAuth). Why: apps that sign in on the computer use other
   loopback paths than `/callback` (see docs/REPOSITORY-RULES.md)
 - Version impact: patch: a bug fix, more MCP apps can sign in; no API, data or setting changes
@@ -44,4 +44,7 @@ PKCE S256 required, exact redirect at token time. No migration.
 
 ## Result
 
-(filled in at the end)
+policy.ts takes `http://` to `localhost`, `127.0.0.1` or `[::1]`, any port, any plain canonical path; authorize needs the
+registered host and path (port free); token exchange unchanged (exact). Differs from the plan: `remote-mcp-http.test.ts`
+expected Codex's `/callback/<id>` to be refused; it is taken now (by design). VS Code still fails at registration
+(its list includes `https://vscode.dev/redirect`), left for a separate decision. PR: see the branch's PR into dev.
