@@ -14,7 +14,7 @@ import { LOCAL_RUN_PREFIX } from '../../shared/src/chrome-local'
 setRunStoppedHandler((runId, closed) => { if (runId.startsWith(LOCAL_RUN_PREFIX)) return; if (runId.startsWith('mcp:') || live.link?.runStops) send({ type: 'run.stopped', runId, ...(closed ? { closed: true as const } : {}) }) })
 import { forgetLink, live, loadLink, refreshBadge, rememberLocale, saveLink } from './state'
 import { detachAll } from './tabs'
-import { allRuns, closeAllRuns, finishRun } from './runs'
+import { allRuns, closeAllRuns, finishRun, finishRunsOf } from './runs'
 import { forgetRun } from './outline'
 import { forgetTeamHistoryYes, searchHistory, setHistoryAccess } from './history'
 import { HISTORY_PERMISSIONS } from './history-filter'
@@ -219,6 +219,8 @@ async function open(): Promise<void> {
     live.online = false
     // the team's one Always allow holds only while the team can say otherwise (review of #1530)
     void setTeamEverything(false)
+    // the team's runs: nobody can end them now (a deploy restarts the server), so their windows may go to a new task
+    void finishRunsOf((id) => !id.startsWith(LOCAL_RUN_PREFIX)).catch(() => {})
     void closed(ev.code, link.token)
   }
   sock.onerror = () => {

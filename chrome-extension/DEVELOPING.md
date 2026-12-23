@@ -62,7 +62,8 @@ Use a test profile and test data only (QA team on qa.trina.app). Never a custome
   tabs, and the helper lets only the session that used a run id first send calls for it. Calls of one run that need a
   window at once share one. At most 8 runs have a window at once (6 of AI apps on this computer): a new run takes the
   window of a finished run (the server's or app's `run.end`; that run is told on its next call), never one whose work
-  goes on, else waits up to 45 s, then says busy (docs/decisions/20261223-chrome-runs-per-task.md). An MCP app's run
+  goes on, else waits up to 45 s, then says busy (docs/decisions/20261223-chrome-runs-per-task.md). Runs
+  whose helper port or team link went away count as finished. An MCP app's run
   closes when the server says its session ended (two minutes without a call); any run's window closes after 10 minutes
   without a call. Closing a task's window stops that task.
 - **Title mark.** A tab the AI acts on says so in its title, `[<brand>] <title>` (brand: the first word of

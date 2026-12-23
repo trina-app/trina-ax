@@ -15,8 +15,8 @@ import { PassThrough } from 'node:stream'
 import { uuidv7 } from '@mycel/shared/api'
 import { CHROME_EXTENSION_IDS } from '@mycel/shared/chrome-native'
 import { CHROME_LOCAL_PROTOCOL, LOCAL_RUN_PREFIX, LOCAL_RUNS_MAX } from '@mycel/shared/chrome-local'
-import { admitFromSession, foreignRun, runHost } from '../../chrome-extension/local/src/host'
-import { LocalMcp, taskOf, TASK_MAX_CHARS } from '../../chrome-extension/local/src/mcp'
+import { admitFromSession, foreignRun, RUNS_FULL_TEXT, RUNS_PER_SESSION, runHost } from '../../chrome-extension/local/src/host'
+import { LocalMcp, RUN_IDLE, taskOf, TASK_MAX_CHARS } from '../../chrome-extension/local/src/mcp'
 import { pathsFor } from '../../chrome-extension/local/src/paths'
 import { frame, FrameReader } from '../../chrome-extension/local/src/native-io'
 
@@ -59,8 +59,14 @@ const fakeChrome = {
     sendCommand: async (_t: unknown, m: string) => (m === 'Page.getFrameTree' ? { frameTree: { frame: { id: 'f', url: 'about:blank' } } } : {}),
   },
   action: { setBadgeText: async () => {}, setBadgeBackgroundColor: async () => {}, setTitle: async () => {} },
-  runtime: { getManifest: () => ({ version: '0.0.0' }) },
+  runtime: {
+    getManifest: () => ({ version: '0.0.0' }), lastError: undefined as { message: string } | undefined, onMessage: noop, onConnect: noop,
+    // the helper's native port (local.ts), played by the test
+    connectNative: () => { const p = { onMessage: listeners(), onDisconnect: listeners(), postMessage: () => {}, disconnect: () => {} }; ports.push(p); return p },
+  },
 }
+function listeners() { const fs: ((...a: unknown[]) => void)[] = []; return { addListener: (f: (...a: unknown[]) => void) => fs.push(f), fire: (...a: unknown[]) => { for (const f of fs) f(...a) } } }
+const ports: { onDisconnect: ReturnType<typeof listeners> }[] = []
 
 let calls: typeof import('../../chrome-extension/src/calls')
 let runs: typeof import('../../chrome-extension/src/runs')
@@ -208,8 +214,9 @@ describe('a run id is its session\'s own (the helper)', () => {
     expect(admitFromSession({ type: 'run.end', runId: `${LOCAL_RUN_PREFIX}a`, close: true }, b, owners)).toBeNull()
     expect(admitFromSession(call(`${LOCAL_RUN_PREFIX}b`), b, owners)).not.toBeNull()
     const many = { ...b, runs: new Set(Array.from({ length: 32 }, (_, i) => `${LOCAL_RUN_PREFIX}m${i}`)) }
-    expect(foreignRun(call(`${LOCAL_RUN_PREFIX}new`).call, many, owners.runs)).toBe(true)
-    expect(foreignRun(call(`${LOCAL_RUN_PREFIX}m3`).call, many, owners.runs)).toBe(false)
+    expect(foreignRun(call(`${LOCAL_RUN_PREFIX}new`).call, many, owners.runs)).toBe('full')
+    expect(foreignRun(call(`${LOCAL_RUN_PREFIX}m3`).call, many, owners.runs)).toBeNull()
+    expect(foreignRun(call(`${LOCAL_RUN_PREFIX}a`).call, b, owners.runs)).toBe('foreign')
   })
 
   test('another session that sends a call for a session\'s run id is refused at once and sees nothing', async () => {
@@ -246,6 +253,34 @@ describe('task names', () => {
     expect(taskOf(' flights\n  search ')).toEqual({ task: 'flights search' })
     expect((taskOf('x'.repeat(100)) as { task: string }).task.length).toBe(TASK_MAX_CHARS)
     expect('error' in taskOf(3)).toBe(true)
+    // invisible and direction characters never reach the tab group's title
+    expect(taskOf('fl\u200bights\u202e moc.liam\u2066')).toEqual({ task: 'flights moc.liam' })
+    expect(taskOf('\u200b\u200d\ufeff')).toEqual({ task: null })
+  })
+
+  test('a long session (the Claude app runs for days): tasks that came and went never use up its runs; a task that comes back keeps its id', async () => {
+    const before = { ...RUN_IDLE }
+    RUN_IDLE.ms = 30; RUN_IDLE.closeMs = 60
+    const s = await session()
+    try {
+      const n = RUNS_PER_SESSION + 8
+      const ids: string[] = []
+      for (let i = 0; i < n; i++) {
+        const r = await tool(s, 'tabs_create', { task: `job ${i}` })
+        expect(r.isError).toBe(false)
+        ids.push((await runs.allRuns()).find((x) => x.title === `Claude Code · job ${i}`)!.id)
+        // it goes quiet: its window closes, its id is the session's no more in the helper
+        await Bun.sleep(120)
+      }
+      const back = await tool(s, 'tabs_create', { task: 'job 3' })
+      expect(back.isError).toBe(false)
+      expect((await runs.allRuns()).find((x) => x.title === 'Claude Code · job 3')!.id).toBe(ids[3]!)
+    } finally { Object.assign(RUN_IDLE, before); s.close(); await Bun.sleep(150) }
+  }, 30_000)
+
+  test('past the live-runs cap, the call says so plainly (not "another session\'s")', () => {
+    expect(RUNS_FULL_TEXT).toContain(`${RUNS_PER_SESSION} browser tasks`)
+    expect(RUNS_FULL_TEXT).not.toContain('another AI session')
   })
 
   test('the same name (any case) is the same task; a stop of one task holds only that task', async () => {
@@ -262,6 +297,25 @@ describe('task names', () => {
     expect(await tabsOf(s, { task: 'calendar' })).toEqual([b])
     s.close()
     await Bun.sleep(150)
+  })
+})
+
+describe('a transport that went away frees its runs\' windows for others', () => {
+  test('the helper\'s native port closes: its AI apps\' runs are finished (a new run may take their windows), a team chat\'s not', async () => {
+    await runs.closeAllRuns()
+    const local = await import('../../chrome-extension/src/local')
+    store.set('standalone', { on: true })
+    await local.startLocal(true)
+    const a = await runs.runFor(`${LOCAL_RUN_PREFIX}gone`, 'T')
+    await runs.createRunTab(a, uuidv7(), false)
+    const team = await runs.runFor('chat-stays', 'Chat')
+    ports.at(-1)!.onDisconnect.fire()
+    await Bun.sleep(50)
+    expect(a.finished).toBe(true)
+    expect(team.finished).toBeFalsy()
+    // its window stays until another run needs it
+    expect(wins.has(a.windowId!)).toBe(true)
+    await local.turnOffLocal()
   })
 })
 
@@ -282,6 +336,20 @@ describe('a working run never loses its window to a new one', () => {
       await runs.finishRun(all[1]!.id, false)
       expect(typeof (await runs.createRunTab(fresh, uuidv7(), false))).toBe('number')
       expect(wins.has(all[0]!.windowId!)).toBe(true)
+    } finally { runs.RUN_SLOT.waitMs = before }
+  })
+
+  test('calls of one run waiting for its window share one wait: a busy profile answers them all at once', async () => {
+    await runs.closeAllRuns()
+    for (let i = 0; i < LOCAL_RUNS_MAX; i++) { const r = await runs.runFor(`${LOCAL_RUN_PREFIX}w${i}`, 'T'); await runs.createRunTab(r, uuidv7(), false) }
+    const before = runs.RUN_SLOT.waitMs
+    runs.RUN_SLOT.waitMs = 400
+    try {
+      const r = await runs.runFor(`${LOCAL_RUN_PREFIX}waiter`, 'W')
+      const t0 = Date.now()
+      const got = await Promise.allSettled([1, 2, 3].map(() => runs.createRunTab(r, uuidv7(), false)))
+      expect(got.every((g) => g.status === 'rejected')).toBe(true)
+      expect(Date.now() - t0).toBeLessThan(400 * 2)
     } finally { runs.RUN_SLOT.waitMs = before }
   })
 })

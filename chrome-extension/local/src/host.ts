@@ -36,9 +36,11 @@ const CALL_ID = /^[A-Za-z0-9:_-]{1,80}$/
 const NAME_MAX = 80
 /** what one session may have waiting at once */
 const CALLS_PER_SESSION = 64
-/** runs one session may have (its own and its tasks': mcp.ts TASKS_MAX, with room for older sessions' ids) */
-const RUNS_PER_SESSION = 32
+/** live runs one session may have at once (its own and its tasks': mcp.ts TASKS_MAX, with room to spare); a run its
+ * session closed (run.end with close) no longer counts */
+export const RUNS_PER_SESSION = 32
 export const FOREIGN_RUN_TEXT = 'This call names a task of another AI session in this browser profile; nothing was done. Do not retry with that id.'
+export const RUNS_FULL_TEXT = `This AI session already has ${RUNS_PER_SESSION} browser tasks open at once; nothing was done. Reuse the name of a task you already have as \`task\`, or wait a couple of minutes for a quiet one to close, then try again.`
 
 interface Session { id: string; name: string | null; since: number; sock: net.Socket; calls: Set<string>; runs: Set<string>; histories: Set<string>; files: Set<string> }
 
@@ -57,13 +59,14 @@ function ticketsOf(call: unknown): string[] {
   if (c?.tool !== 'file_upload' || !Array.isArray(c.args?.files)) return []
   return c.args.files.map((f) => String((f as { ticket?: unknown } | null)?.ticket ?? ''))
 }
-/** A browser call that names a run another session holds, or a new run past RUNS_PER_SESSION. Pure (tests). */
-export function foreignRun(call: unknown, s: Pick<Session, 'runs'>, runs: Map<string, unknown> | undefined): boolean {
+/** Why a browser call may not name its run: 'foreign' (another session holds it), 'full' (a new run past
+ * RUNS_PER_SESSION live ones), else null. Pure (tests). */
+export function foreignRun(call: unknown, s: Pick<Session, 'runs'>, runs: Map<string, unknown> | undefined): 'foreign' | 'full' | null {
   const id = (call as { run?: { id?: unknown } } | undefined)?.run?.id
-  if (typeof id !== 'string') return false
+  if (typeof id !== 'string') return null
   const owner = runs?.get(id)
-  if (owner !== undefined) return owner !== s
-  return !s.runs.has(id) && s.runs.size >= RUNS_PER_SESSION
+  if (owner !== undefined) return owner !== s ? 'foreign' : null
+  return !s.runs.has(id) && s.runs.size >= RUNS_PER_SESSION ? 'full' : null
 }
 export const FOREIGN_TICKET_TEXT = 'This file_upload names files this session did not send to the browser; nothing was attached. Call file_upload again with the paths.'
 
@@ -498,13 +501,22 @@ export function runHost(d: HostDeps): void {
       return
     }
     // a call for another session's run (or one run too many): answered at once, never left waiting
-    if (o?.type === 'browser.call' && foreignRun(o.call, s, runOwner)) {
-      const callId = String((o.call as { callId?: unknown } | undefined)?.callId ?? '')
-      if (CALL_ID.test(callId)) sock.write(`${JSON.stringify({ type: 'browser.result', result: { callId, ok: false, content: [{ type: 'text', text: FOREIGN_RUN_TEXT }], error: 'not this session\'s run' } })}\n`)
+    const why = o?.type === 'browser.call' ? foreignRun(o.call, s, runOwner) : null
+    if (why) {
+      const callId = String((o!.call as { callId?: unknown } | undefined)?.callId ?? '')
+      const said = why === 'full' ? { text: RUNS_FULL_TEXT, error: 'too many tasks' } : { text: FOREIGN_RUN_TEXT, error: 'not this session\'s run' }
+      if (CALL_ID.test(callId)) sock.write(`${JSON.stringify({ type: 'browser.result', result: { callId, ok: false, content: [{ type: 'text', text: said.text }], error: said.error } })}\n`)
       return
     }
     const out = admitFromSession(m, s, { calls: callOwner, histories: historyOwner, files: fileOwner, runs: runOwner })
     if (!out) return
+    // the session closed its run (its window goes): the id is its own no more and stops counting toward its runs (a long
+    // session, the Claude app's days, would else run out of them)
+    if (out.type === 'run.end' && out.close === true) {
+      const id = String(out.runId)
+      s.runs.delete(id)
+      if (runOwner.get(id) === s) runOwner.delete(id)
+    }
     // a file_upload that passes: its tickets are the call's now (the extension takes each once)
     if (out.type === 'browser.call') for (const t of ticketsOf(out.call)) { fileOwner.delete(t); s.files.delete(t) }
     // turned off by its person: nothing reaches this profile; the app is told why

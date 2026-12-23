@@ -48,8 +48,10 @@ export const STOPPED_TEXT = 'The user stopped the AI in their browser. Do not re
 export const RUN_IDLE = { ms: 60_000, closeMs: 120_000 }
 /** how long a call waits for a helper still finding which profile it is (the helper itself looks for 10 s, host.ts) */
 export const NAME_WAIT_MS = 10_000
-/** tasks one session keeps at once (each a run: its own window in each profile it uses) */
+/** tasks one session has live at once (each a run: its own window in each profile it uses) */
 export const TASKS_MAX = 16
+/** task names a session remembers (a task that comes back after its window closed keeps its run id; tiny entries) */
+export const TASK_NAMES_MAX = 256
 /** a task's name, as the AI gives it */
 export const TASK_MAX_CHARS = 40
 
@@ -70,13 +72,17 @@ interface Work {
   /** the person pressed Stop for it: its next call says so */
   stopped: boolean
 }
+/** a run with a window, or one whose idle end is still to come */
+const isLive = (w: Work) => w.used.size > 0 || w.idle !== null
 const newWork = (task: string | null): Work => ({ runId: `${LOCAL_RUN_PREFIX}${randomHex(8)}`, turnId: uuidv7(), chatId: uuidv7(), task, used: new Set(), idle: null, idleClose: null, stopped: false })
 
 /** The task a call names: its name (whitespace folded, at most TASK_MAX_CHARS), null for none, or what is wrong. */
 export function taskOf(v: unknown): { task: string | null } | { error: string } {
   if (v === undefined || v === null) return { task: null }
   if (typeof v !== 'string') return { error: '`task` must be a short text (the name of your own task).' }
-  const t = Array.from(v.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim()).slice(0, TASK_MAX_CHARS).join('')
+  // control, format (zero-width, bidi overrides such as U+202E) and line/paragraph separators go: the name is shown as
+  // the tab group's title
+  const t = Array.from(v.replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, ' ').replace(/\p{Cf}/gu, '').replace(/\s+/g, ' ').trim()).slice(0, TASK_MAX_CHARS).join('')
   return { task: t || null }
 }
 
@@ -182,7 +188,7 @@ export class LocalMcp {
     const t = taskOf(named)
     if ('error' in t) return text(t.error, true)
     const work = this.workOf(t.task)
-    if (!work) return text(`This session already has ${TASKS_MAX} tasks in the browser. Use the name of one of them again as \`task\`, or finish one.`, true)
+    if (!work) return text(`This session already has ${TASKS_MAX} tasks working in the browser at once. Use the name of one of them again as \`task\`, or wait a couple of minutes for a quiet one to close.`, true)
     const peer = await this.pick(typeof want === 'string' ? want : '')
     if ('error' in peer) return text(peer.error, true)
     if (name === FILE_UPLOAD) return this.upload(peer.peer, rest, work)
@@ -197,12 +203,16 @@ export class LocalMcp {
     if (task === null) return this.main
     const key = task.toLowerCase()
     const had = this.tasks.get(key)
-    if (had) return had
-    if (this.tasks.size >= TASKS_MAX) {
-      // one that ended (its window closed after the idle time) makes room; a live one is never dropped
-      const gone = [...this.tasks.entries()].find(([, w]) => !w.used.size && !w.idle)
-      if (!gone) return null
-      this.tasks.delete(gone[0])
+    // a task that comes back after its window closed keeps its run id (the helper freed it when it closed)
+    if (had) {
+      if (!isLive(had) && [...this.tasks.values()].filter(isLive).length >= TASKS_MAX) return null
+      return had
+    }
+    if ([...this.tasks.values()].filter(isLive).length >= TASKS_MAX) return null
+    // past TASK_NAMES_MAX names, the one that ended longest ago is forgotten (a live one never)
+    if (this.tasks.size >= TASK_NAMES_MAX) {
+      const gone = [...this.tasks.entries()].find(([, w]) => !isLive(w))
+      if (gone) this.tasks.delete(gone[0])
     }
     const w = newWork(task)
     this.tasks.set(key, w)

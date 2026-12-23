@@ -203,7 +203,7 @@ async function slotFor(r: Run, signal?: AbortSignal): Promise<void> {
 }
 
 /** runs whose window is being made now (createRunTab): their other calls wait for it */
-const opening = new Map<string, Promise<void>>()
+const opening = new Map<string, Promise<Error | null>>()
 
 /** A new tab for the run: in its window (a new background window for the run's first tab). A run that ended meanwhile
  * gets none: a call still going after Stop never opens a window of nobody's (released-app QA of 0.22.0). */
@@ -217,10 +217,12 @@ export async function createRunTab(r: Run, turnId: string, active: boolean, sign
     // one window per run: a call that needs a tab while another call of the run makes its window waits for that window,
     // then opens its tab there (three calls at once made three windows, and the run kept only the last: the others'
     // tabs were nobody's). Checked and set with no wait between.
+    // A window that could not be made (the profile busy for RUN_SLOT.waitMs) is the waiting calls' answer too: they do
+    // not each wait again in turn.
     const other = opening.get(r.id)
-    if (other) { await other; return createRunTab(r, turnId, active, signal) }
+    if (other) { const failed = await other; if (failed) throw failed; return createRunTab(r, turnId, active, signal) }
     const made = openRunWindow(r, turnId, signal)
-    const gate = made.then(() => {}, () => {})
+    const gate = made.then(() => null, (e: unknown) => (e instanceof Error ? e : new ToolError(String(e))))
     opening.set(r.id, gate)
     try { return await made } finally { if (opening.get(r.id) === gate) opening.delete(r.id) }
   }
@@ -401,6 +403,18 @@ export async function finishRun(runId: string, close: boolean): Promise<void> {
   if (close) return endRun(runId)
   r.finished = true
   await save()
+}
+
+/** The transport of these runs went away (the helper's native port closed, the team link dropped: the team server
+ * restarts on every deploy): nobody can say they ended, so they count as finished, and a new run may take their windows
+ * at once instead of waiting RUN_IDLE_MS. Their windows stay (a link back in a moment goes on in them); a run with a
+ * call running is left as it is. */
+export async function finishRunsOf(match: (runId: string) => boolean): Promise<void> {
+  await load()
+  const busy = busyRuns()
+  let any = false
+  for (const r of runs.values()) if (match(r.id) && !r.personal && !busy.has(r.id) && !starting.has(r.id) && !r.finished) { r.finished = true; any = true }
+  if (any) await save()
 }
 
 /** Every debugger of this extension on a tab of no live run goes (tabs.ts sweepDebugger). */

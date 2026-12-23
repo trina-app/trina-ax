@@ -19,7 +19,17 @@
   - Calls of one run that need a window at once share one window.
   - In the helper, a run id belongs to the session that used it first: another session's call for it is answered with
     an error at once and never reaches the extension; its `run.end` is dropped. A session holds at most 32 runs.
-  - Local AI apps hold at most 6 of the profile's 8 task windows (was 4).
+  - Local AI apps hold at most 6 of the profile's 8 task windows (was 4): a team's chats are sure of 2 windows (was
+    4), plus any finished run's. Chosen because a local session with a few parallel tasks needs more than 4, and a
+    person rarely has more than two team chats driving their browser at the same moment; finished runs hand theirs
+    over at once.
+  - Runs whose transport went away (the helper's native port closed; the team link dropped, as on every deploy of the
+    team server) count as finished: their windows stay, but a new run may take them at once instead of after 10 min.
+  - In the helper, a run its session closed (`run.end` with close) no longer counts toward the session's 32, and a
+    task that comes back keeps its run id; past 32 live runs the call says so plainly (not "another session's").
+  - Calls of one run waiting for its window share the one wait for a slot: a busy profile answers them all at once.
+  - Tasks keep the agents of one session apart in the browser; they are not a security boundary between them (one
+    session is one app and one person). The boundary is between sessions: the helper's run ownership.
 - **Why:** sub-agents of one session shared one tab group and one "tab this turn used last": one agent's `navigate`
   without a tabId moved another agent's page, `tabs_context` showed it the other's tabs. Separately, with the profile's
   windows taken, a new run took the window of any run quiet for 15 s (an AI thinks 15-60 s between steps), whose next
