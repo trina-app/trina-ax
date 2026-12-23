@@ -150,3 +150,12 @@ test('an open request has no way out but its answers; an expired one says so wit
     expect(m.find('connector-allow')).toBeNull()
   } finally { await m.unmount() }
 })
+
+test('the return address: a loopback one whole with its path (it is what the app registered), else the origin', async () => {
+  answer = consent({ redirectUri: 'http://127.0.0.1:5555/oauth/callback' })
+  let m = await mount(page())
+  try { expect((await m.until(() => m.find('connector-callback'), 'the address')).textContent).toBe('http://127.0.0.1:5555/oauth/callback') } finally { await m.unmount() }
+  answer = consent({ redirectOrigin: 'https://claude.ai' })
+  m = await mount(page())
+  try { expect((await m.until(() => m.find('connector-callback'), 'the address')).textContent).toBe('https://claude.ai') } finally { await m.unmount() }
+})

@@ -41,7 +41,7 @@ test('a loopback redirect takes any plain path; at authorize only its port may d
     'http://localhost/%2e%2e/callback', 'http://localhost/oauth/%2e%2e/callback', 'http://localhost/oauth%2fcallback', 'http://localhost/call%62ack',
     'http://localhost/oauth\\callback', 'http://localhost\\@evil.test/callback', 'http://localhost//evil.test/callback', 'http://localhost/oauth//callback',
     'http://localhost/oauth/../callback', 'http://localhost/./callback', 'http://localhost/oauth/..', 'http://localhost:3000', 'http://localhost/call back', 'http://localhost/callback\n',
-    'http://localhost:99999/callback', 'http://localhost/' + 'a'.repeat(600)]) expect(redirectAllowed(uri)).toBe(false)
+    'http://localhost:99999/callback', 'http://localhost:0/callback', 'http://localhost/' + 'a'.repeat(500) + '|', 'http://localhost/a[b]', 'http://localhost/' + 'a'.repeat(600)]) expect(redirectAllowed(uri)).toBe(false)
 })
 test('resource binding is exact including path; query and credential aliases never weaken the audience', () => {
   expect(resourceMatches('https://team.example','HTTPS://TEAM.EXAMPLE/mcp')).toBe(true)

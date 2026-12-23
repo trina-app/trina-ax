@@ -5,7 +5,7 @@ import { endpoint, empty } from './endpoint'
  * (mcp:admin, no box). */
 /** `browserProfiles`: how many browser profiles the person linked (the "Use my browser profiles" box says to link one
  * first when 0). */
-export const RemoteConsent = z.object({ id: z.string(), clientName: z.string(), redirectOrigin: z.string(), scopes: z.array(z.string()), optional: z.array(z.string()), admin: z.boolean(), resource: z.string(), expiresAt: z.string(), browserProfiles: z.number().int().nonnegative().optional() })
+export const RemoteConsent = z.object({ id: z.string(), clientName: z.string(), redirectOrigin: z.string(), redirectUri: z.string().optional(), scopes: z.array(z.string()), optional: z.array(z.string()), admin: z.boolean(), resource: z.string(), expiresAt: z.string(), browserProfiles: z.number().int().nonnegative().optional() })
 /** `browserPausedUntil`: the person pressed Stop in their browser on one of this app's tasks; its browser calls wait
  * until then or until Resume (docs/decisions/20261128-mcp-browser-tools.md). */
 export const RemoteConnection = z.object({ id: z.string(), clientName: z.string(), scopes: z.array(z.string()), createdAt: z.string(), expiresAt: z.string(), browserPausedUntil: z.string().nullable().optional() })

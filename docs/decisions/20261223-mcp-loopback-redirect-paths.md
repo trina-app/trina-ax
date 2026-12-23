@@ -12,10 +12,14 @@
   port, path exactly `/callback`, no userinfo, query or fragment. At authorize a loopback address matched a registered
   one with the same host (port free); the token exchange needed the exact address used at authorize.
 - **Rule:** the hosted callbacks stay exact. A loopback return address is plain `http://` to `localhost`, `127.0.0.1`
-  or `[::1]` (RFC 8252 7.3, 8.3; MCP authorization "redirect URIs must be localhost or https"), any port, any plain path,
+  or `[::1]` (RFC 8252 7.3, 8.3; MCP authorization "redirect URIs must be localhost or https"), any port but 0, any plain path,
   and only in canonical form: the parsed URL's href is the string itself, so no other spelling of a host (`127.1`,
   `0x7f.0.0.1`, `2130706433`, `[0:0::1]`, `[::ffff:127.0.0.1]`, upper case), no `.`/`..` or empty segment (`//`), no
-  `%`, `\`, `@`, whitespace, query or fragment, at most 512 characters of path. At authorize the address must be a
+  `%`, `\`, `@`, whitespace, query or fragment, at most 512 characters of path. The path is checked segment by
+  segment with a single character class per segment (no nested quantifier, so a crafted path cannot make the check
+  backtrack: a 500-character path answers in well under a millisecond). The consent page shows a loopback return
+  address whole (`redirectUri`), its path included, since the path is part of what was registered; a hosted one stays
+  its origin. At authorize the address must be a
   registered one exactly, or a registered loopback one with the same host and the **same path** where only the port
   differs. The token exchange is unchanged: the exact address used at authorize. PKCE S256 stays required.
 - **Why:** RFC 8252 lets a native app pick its own path and a free port; the protections that matter are a loopback
@@ -35,5 +39,6 @@
   metadata documents (CIMD) are still not supported.
 - **Tests:** `tests/unit/remote-mcp-policy.test.ts` (accept and reject cases),
   `tests/security/remote-mcp-loopback-redirect.test.ts` (register, authorize, consent and token exchange per app;
-  another host, path or port refused), `tests/unit/remote-mcp-http.test.ts` (Codex's `/callback/<id>` registers now).
+  another host, path or port refused; port 0; a 500-character crafted path answers under 50 ms; the consent page's
+  address), `web/test/unit/connector-consent-browser.test.tsx` (the address shown), `tests/unit/remote-mcp-http.test.ts` (Codex's `/callback/<id>` registers now).
 - **Version impact:** patch: a fix, more MCP apps can sign in; no API, data or setting changes.

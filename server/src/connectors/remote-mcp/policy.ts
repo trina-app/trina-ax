@@ -49,23 +49,31 @@ const HOSTED = ['https://claude.ai/api/mcp/auth_callback', 'https://chatgpt.com/
 export const HOSTED_ORIGINS: readonly string[] = ['https://claude.ai', 'https://chatgpt.com']
 /**
  * A loopback redirect of an app that signs in on the computer (RFC 8252 7.3, 8.3; docs/decisions/
- * 20261223-mcp-loopback-redirect-paths.md): plain http to `localhost`, `127.0.0.1` or `[::1]`, any port, any plain path
+ * 20261223-mcp-loopback-redirect-paths.md): plain http to `localhost`, `127.0.0.1` or `[::1]`, any port but 0, any plain path
  * (Claude Code and Codex `/callback`, mcp-remote, Gemini CLI and MCP Inspector `/oauth/callback`, VS Code `/`). Only in
  * canonical form: the parsed href must be the string itself, so no other spelling of a host (`127.1`, `0x7f.0.0.1`,
  * `[0:0::1]`, upper case), no `.`/`..` or empty segment, no percent-encoding, no backslash, no query, fragment or
  * userinfo. Host names that only start with a loopback name (`localhost.evil.test`) are not loopback.
  */
 const LOOPBACK_HOSTS = ['localhost', '127.0.0.1', '[::1]']
-const LOOPBACK_PATH = /^\/(?:[A-Za-z0-9._~!$&'()*+,;=:-]+\/?)*$/
+/** One path segment. Checked segment by segment (no nested quantifier: an untrusted path never backtracks). */
+const LOOPBACK_SEGMENT = /^[A-Za-z0-9._~!$&'()*+,;=:-]+$/
+function loopbackPath(path: string): boolean {
+  if (path.length > 512 || !path.startsWith('/')) return false
+  const parts = path.slice(1).split('/')
+  // '' only as the last part: the root `/` or a trailing slash; never an empty segment (`//`) or a dot segment
+  return parts.every((s, i) => s === '' ? i === parts.length - 1 : LOOPBACK_SEGMENT.test(s) && s !== '.' && s !== '..')
+}
 function loopback(value: string): URL | null {
   if (value.length > 2048 || /[?#%\\@\s]/.test(value)) return null
   try {
     const u = new URL(value)
-    if (u.protocol !== 'http:' || !LOOPBACK_HOSTS.includes(u.hostname) || u.href !== value || u.username || u.password) return null
-    if (u.pathname.length > 512 || !LOOPBACK_PATH.test(u.pathname) || u.pathname.split('/').some(s => s === '.' || s === '..')) return null
-    return u
+    if (u.protocol !== 'http:' || !LOOPBACK_HOSTS.includes(u.hostname) || u.href !== value || u.username || u.password || u.port === '0') return null
+    return loopbackPath(u.pathname) ? u : null
   } catch { return null }
 }
+/** A loopback return address (the consent page shows it whole: its path is part of what was registered). */
+export const isLoopbackRedirect = (value: string) => !!loopback(value)
 export function redirectAllowed(value: string): boolean { return HOSTED.includes(value) || !!loopback(value) }
 /** At authorize: the registered URI exactly, or a loopback one whose host and path are a registered one's and only the
  * port differs (RFC 8252 7.3: the app takes a free port when it signs in). The token exchange then needs the exact URI

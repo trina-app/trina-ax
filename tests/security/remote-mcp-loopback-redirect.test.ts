@@ -5,7 +5,7 @@
 // return address.
 import { afterEach, expect, test } from 'bun:test'
 import { RemoteOAuth } from '../../server/src/connectors/remote-mcp/oauth'
-import { challenge } from '../../server/src/connectors/remote-mcp/policy'
+import { challenge, redirectAllowed, redirectMatches } from '../../server/src/connectors/remote-mcp/policy'
 import { harness, withOwner, type Harness } from '../unit/a-lib'
 
 const running: Harness[] = []
@@ -23,7 +23,7 @@ async function setup(name: string) {
     return { back, code: back.searchParams.get('code')! }
   }
   const exchange = (clientId: string, value: string, redirect: string) => svc.token({ client_id: clientId, grant_type: 'authorization_code', code: value, code_verifier: verifier, redirect_uri: redirect, resource: origin + '/mcp' })
-  return { svc, authorize, code, exchange }
+  return { svc, auth, authorize, code, exchange }
 }
 
 test('mcp-remote, Gemini CLI, MCP Inspector and VS Code register and finish a sign-in at their own loopback path', async () => {
@@ -67,4 +67,44 @@ test('registration refuses any non-loopback http, look-alike host, encoded or tr
     'http://localhost/a/../b', 'http://localhost//evil.test', 'http://localhost/a\\b', 'http://localhost/cb#f', 'http://localhost@evil.test/cb', 'http://*.localhost/cb'])
     expect(() => f.svc.register({ redirect_uris: [uri] })).toThrow('invalid_redirect_uri')
   expect(() => f.svc.register({ redirect_uris: ['http://127.0.0.1/', 'https://vscode.dev/redirect'] })).toThrow('invalid_redirect_uri')
+})
+
+test('a long path never backtracks: one registration of crafted addresses answers at once (no ReDoS)', async () => {
+  // characters that pass the first filter and stay as they are in the href (| [ ] ^ { }), after a long run of allowed ones
+  const crafted = ['|', '[', ']', '^', '{', '}', '"', '<', '`'].map(c => 'http://localhost/' + 'a'.repeat(500) + c)
+  for (const uri of crafted) {
+    const start = performance.now()
+    expect(redirectAllowed(uri)).toBe(false)
+    expect(redirectMatches(['http://localhost/' + 'a'.repeat(500)], uri)).toBe(false)
+    expect(performance.now() - start).toBeLessThan(50)
+  }
+  const slashes = 'http://localhost/' + 'a/'.repeat(250) + '|'
+  let start = performance.now()
+  expect(redirectAllowed(slashes)).toBe(false)
+  expect(performance.now() - start).toBeLessThan(50)
+  const f = await setup('redos')
+  start = performance.now()
+  expect(() => f.svc.register({ redirect_uris: crafted.slice(0, 9).concat(slashes) })).toThrow('invalid_redirect_uri')
+  expect(performance.now() - start).toBeLessThan(200)
+})
+
+test('port 0 is no return address', async () => {
+  const f = await setup('port0')
+  for (const uri of ['http://localhost:0/oauth/callback', 'http://127.0.0.1:0/callback', 'http://[::1]:0/', 'http://localhost:00/callback']) {
+    expect(redirectAllowed(uri)).toBe(false)
+    expect(() => f.svc.register({ redirect_uris: [uri] })).toThrow('invalid_redirect_uri')
+  }
+  const client = f.svc.register({ redirect_uris: ['http://localhost:4000/oauth/callback'] })
+  expect(() => f.authorize(client.client_id, 'http://localhost:0/oauth/callback')).toThrow('invalid_redirect_uri')
+})
+
+test('the consent page gets a loopback return address whole (its path was registered), a hosted one as its origin', async () => {
+  const f = await setup('consent')
+  const app = f.svc.register({ client_name: 'mcp-remote', redirect_uris: ['http://localhost:4123/oauth/callback'] })
+  const id = new URL(f.authorize(app.client_id, 'http://localhost:5000/oauth/callback')).searchParams.get('id')!
+  expect(f.svc.consent(id, f.auth)).toMatchObject({ redirectOrigin: 'http://localhost:5000', redirectUri: 'http://localhost:5000/oauth/callback' })
+  const claude = f.svc.register({ client_name: 'Claude', redirect_uris: ['https://claude.ai/api/mcp/auth_callback'] })
+  const hosted = f.svc.consent(new URL(f.authorize(claude.client_id, 'https://claude.ai/api/mcp/auth_callback')).searchParams.get('id')!, f.auth)
+  expect(hosted.redirectOrigin).toBe('https://claude.ai')
+  expect(hosted).not.toHaveProperty('redirectUri')
 })

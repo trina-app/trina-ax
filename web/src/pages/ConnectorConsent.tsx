@@ -114,7 +114,7 @@ function ConnectorConsentForm() {
     {request && <>
       <dl className="space-y-3 rounded-xl border border-line p-4 text-sm">
         <div><dt className="text-muted">{t('connectors.client')}</dt><dd className="break-words font-medium">{request.clientName}</dd></div>
-        <div><dt className="text-muted">{t('connectors.callback')}</dt><dd className="break-all">{request.redirectOrigin}</dd></div>
+        <div><dt className="text-muted">{t('connectors.callback')}</dt><dd className="break-all" data-testid="connector-callback">{request.redirectUri ?? request.redirectOrigin}</dd></div>
         <div><dt className="text-muted">{t('connectors.address')}</dt><dd className="break-all">{request.resource}</dd></div>
       </dl>
       {browserFirst && choices}
