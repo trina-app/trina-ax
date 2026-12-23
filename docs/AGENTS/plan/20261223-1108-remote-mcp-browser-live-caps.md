@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-23 11:08
 - Branch: `fix/remote-mcp-browser-live-caps`
-- Status: in progress
+- Status: done
 - Where: server/src/connectors/remote-mcp/browser.ts. Why: two LOW findings of the review of #1568 (see
   docs/REPOSITORY-RULES.md)
 - Version impact: patch: fixes how the server bounds its MCP browser runs; no tool, frame or extension change
@@ -31,7 +31,7 @@ Out: anything else.
 
 1. Plan (this file).
 2. `browser.ts`: eviction per person with run.end; runOwner tied to run end.
-3. Tests in `tests/unit/remote-mcp-browser-tasks.test.ts` (or a new file): one person flooding cannot evict another
+3. Tests in a new file `tests/unit/remote-mcp-browser-live-caps.test.ts`: one person flooding cannot evict another
    person's live run, the evicted run gets run.end; a Stop on an old run still pauses.
 4. `changes/remote-mcp-browser-live-caps.md`.
 
@@ -49,4 +49,5 @@ None beyond the browser runs; no migration.
 
 ## Result
 
-(filled in at the end)
+Built as planned. The caps are one object `LIVE_RUNS` ({ perPerson: 64, all: 4096 }) so tests lower them. Past
+`all`, the person giving up a run is the one with the most idle runs.
