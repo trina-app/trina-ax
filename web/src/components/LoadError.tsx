@@ -17,16 +17,14 @@ import clsx from 'clsx'
 import { CircleAlert, Loader2, WifiOff } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref, type RefObject } from 'react'
 import { create } from 'zustand'
-import { errorText, isApiError, isConnectionError, isServerUpdating, isTeamWaking } from '../lib/api'
+import { errorText, isConnectionError, isServerUpdating, isTeamWaking } from '../lib/api'
 import { useAutoRetry } from '../lib/autoRetry'
 import { useServerMoving } from '../lib/serverMove'
 import { useWakeWait } from '../lib/wakeWait'
 import { useLocale, useT } from '../i18n'
 import { useUi } from '../store/ui'
 import { Button, ErrorNote } from './ui'
-import { openStepUp, useStepUpDialog } from './stepup/StepUpDialog'
-import { stepUpPending } from '../lib/stepUp'
-import { useSession } from '../store/session'
+import { isStepUpRefusal } from '../lib/stepUpRefusal'
 
 /** Who says "지금 연결이 안 돼요" on screen: `said`, lines that say it on their own (the message box's "not sent");
  * `places`, the places that could not be read for the connection, of which one says it. */
@@ -217,30 +215,7 @@ export function LoadError({ error, onRetry, text, soft, what, minor, className }
     )
   }
   const words = text ?? errorText(error, locale, t('error.network'))
-  if (stepUpRefused(error)) return <ErrorNote onRetry={() => confirmThenRead(() => void onRetry())} retryLabel={t('stepUp.confirm')} retryTestId="load-error-step-up">{words}</ErrorNote>
+  // a step-up refusal: "본인 확인하기" in place of "다시 시도", then the place reads again (ErrorNote, lib/stepUpRefusal.ts)
+  if (isStepUpRefusal(error)) return <ErrorNote error={error} onRetry={() => void onRetry()} retryTestId="load-error-step-up">{words}</ErrorNote>
   return <ErrorNote onRetry={() => void onRetry()}>{words}</ErrorNote>
-}
-
-/** "Confirm it's you", then the read again once the dialog closes with this sign-in confirmed: also when it was confirmed
- * elsewhere meanwhile (another tab), where the dialog finishes at once without running what waited (a change is not
- * retried on a cached answer). A read is safe to try again: refused again, the note shows again and nothing opens by
- * itself. Closed (×, Esc) while still unconfirmed: nothing reads. */
-function confirmThenRead(read: () => void) {
-  openStepUp('action')
-  const off = useStepUpDialog.subscribe((s) => {
-    if (s.why) return
-    off()
-    if (!stepUpPending(signedInMe())) read()
-  })
-}
-
-const signedInMe = () => {
-  const { status } = useSession.getState()
-  return status.kind === 'signed-in' ? status.me : null
-}
-
-/** Refused for the admin step-up, outside Admin (whose own screen asks it): the way out is confirming, not trying again. */
-function stepUpRefused(error: unknown): boolean {
-  if (!isApiError(error, 'forbidden') || error.body.params?.reason !== 'step_up_required') return false
-  return !(typeof location !== 'undefined' && /^\/admin(\/|$)/.test(location.pathname))
 }
