@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-23 05:08
 - Branch: `fix/chrome-multi-session`
-- Status: in progress
+- Status: done
 - Where: `chrome-extension/` (extension `src/runs.ts`, the local program `local/src/mcp.ts`, `local/src/host.ts`,
   `local/src/tools.ts`), `shared/src/chrome-local.ts`. Why: the run and window rules of the extension and its local
   program live there (docs/REPOSITORY-RULES.md).
@@ -27,7 +27,9 @@ in its own tab group).
 2. **An idle working session's window is given away.** When a profile's windows are all taken (4 for local apps), a
    new run takes the window of a run idle 15 s (`RUN_YIELD_MS`), a session that is only thinking between two steps.
    Its tabs close; it opens a new window on its next call and takes someone else's: they take turns taking.
-3. **A run id is not bound to its session in the helper.** `host.ts admitFromSession` lets any session send calls for
+3. **Calls at once made a window each.** Several calls of one run that had no window yet each opened a window; the run
+   kept the last, the other windows and tabs were nobody's (found by the repro test).
+4. **A run id is not bound to its session in the helper.** `host.ts admitFromSession` lets any session send calls for
    any `mcp:local:` run id: one session that knows another's id would see and drive its tabs (ids are random, but
    nothing enforces it).
 
@@ -77,4 +79,7 @@ given away.
 
 ## Result
 
-(filled in at the end)
+Built as planned, plus the one-window-per-run fix (found by the repro). On origin/dev 5 cases of
+`tests/unit/chrome-multi-session.test.ts` fail (tasks see each other's tabs, three windows for one run, another
+session's run id answered ok, a working session's window taken); all pass here. `chrome-ext-stop.test.ts` cases that
+relied on the 15 s yield now use finished runs. PR: https://github.com/trina-app/trina-ax/pull/1565
