@@ -4,7 +4,8 @@
 // One attempt at a time: a worker that wakes calls connect() from its top level and from the event that woke it (an
 // alarm, onStartup, onInstalled) in the same moment; two sockets with one token made the server replace the first
 // (4409), whose close then stopped the second one's pings, so the worker slept and the link dropped again (2026-12-07).
-import { CHROME_WS_PATH, CHROME_WS_PROTOCOL, ChromeServerFrame, ChromeWsClose, type ChromeClientFrame } from '../../shared/src/api/chrome'
+import { CHROME_FRAMES_PATH, CHROME_WS_PATH, CHROME_WS_PROTOCOL, ChromeServerFrame, ChromeWsClose, type ChromeClientFrame } from '../../shared/src/api/chrome'
+import { frameOverPostSize } from '../../shared/src/api/frame-post'
 import { cancelCall, handleCall, setRunStoppedHandler } from './calls'
 import { LOCAL_RUN_PREFIX } from '../../shared/src/chrome-local'
 
@@ -12,7 +13,7 @@ import { LOCAL_RUN_PREFIX } from '../../shared/src/chrome-local'
 // knows run.stopped) pauses that app's browser calls at once; a chat's run (only to a server whose hello said runStops:
 // an older one closes the socket on a frame it does not know) stops that chat's answer, and the AI asks what next
 setRunStoppedHandler((runId, closed) => { if (runId.startsWith(LOCAL_RUN_PREFIX)) return; if (runId.startsWith('mcp:') || live.link?.runStops) send({ type: 'run.stopped', runId, ...(closed ? { closed: true as const } : {}) }) })
-import { forgetLink, live, loadLink, refreshBadge, rememberLocale, saveLink } from './state'
+import { forgetLink, live, loadLink, refreshBadge, rememberLocale, saveLink, type LinkInfo } from './state'
 import { detachAll } from './tabs'
 import { allRuns, closeAllRuns, finishRun, finishRunsOf } from './runs'
 import { forgetRun } from './outline'
@@ -99,7 +100,31 @@ export async function openAskTab(id: string, url: string): Promise<void> {
 }
 
 export function send(frame: ChromeClientFrame): void {
-  if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(frame))
+  const sock = ws
+  if (sock?.readyState !== WebSocket.OPEN) return
+  const json = JSON.stringify(frame)
+  // a large frame (a browser.result with screenshots or a long page's text) goes over HTTPS when the server takes it
+  // there: a team reached through the relay closes a socket whose message is over 4 MB (1009), and the browser tool
+  // would fail (docs/decisions/20261223-large-frames-over-http.md)
+  const l = live.link
+  if (l?.postFrames && frameOverPostSize(json)) { void postFrame(l, sock, json); return }
+  sock.send(json)
+}
+
+/** One frame by POST (CHROME_FRAMES_PATH) with the link token, as file_upload fetches its files. When the POST fails (the
+ * network, a server busy or restarting) the frame goes on the socket as before (a team on its own address takes up to
+ * 16 MB there); not after 401 (the link ended: its socket closes with 4401). */
+export async function postFrame(l: LinkInfo, sock: WebSocket, json: string, f: typeof fetch = fetch): Promise<'posted' | 'socket' | 'dropped'> {
+  try {
+    const r = await f(`${l.origin}${CHROME_FRAMES_PATH}`, { method: 'POST', headers: { authorization: `Bearer ${l.token}`, 'content-type': 'application/json' }, body: json, credentials: 'omit', cache: 'no-store' })
+    if (r.ok) return 'posted'
+    if (r.status === 401) return 'dropped'
+  } catch {
+    // below: the socket
+  }
+  if (ws !== sock || sock.readyState !== WebSocket.OPEN) return 'dropped'
+  sock.send(json)
+  return 'socket'
 }
 
 const busy = () => !!ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)
@@ -147,7 +172,7 @@ async function open(): Promise<void> {
         live.online = true
         live.clockOffset = Number.isFinite(frame.serverTime) ? Math.max(-7 * 86_400_000, Math.min(7 * 86_400_000, frame.serverTime - Date.now())) : 0
         if (live.link) {
-          live.link = { ...live.link, user: frame.user, team: frame.team, teamHosts: frame.teamHosts, linkId: frame.linkId, ...(frame.label ? { label: frame.label } : {}), locale: frame.locale, runStops: frame.runStops === true, panelKeys: frame.panelKeys === true }
+          live.link = { ...live.link, user: frame.user, team: frame.team, teamHosts: frame.teamHosts, linkId: frame.linkId, ...(frame.label ? { label: frame.label } : {}), locale: frame.locale, runStops: frame.runStops === true, panelKeys: frame.panelKeys === true, postFrames: frame.postFrames === true }
           void saveLink(live.link)
         }
         void rememberLocale(frame.locale)

@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-23 10:13
 - Branch: `fix/chrome-relay-frame-cap`
-- Status: in progress
+- Status: done
 - Where: server/src/chrome, server/src/realtime, server/src/routes, web/src/lib, chrome-extension/src. Why: the
   extension's and the app's sockets are component B's (docs/WORKPLAN.md); no relay change
 - Version impact: patch — a bug fix; one new endpoint each for the extension and the app, a new optional `hello` field
@@ -62,4 +62,8 @@ failure is one answer and a bad token counts against the address. The frame endp
 
 ## Result
 
-(filled in at the end)
+Built as planned. `shared/src/api/frame-post.ts` holds the size rule for both sockets; the chrome links' and the hub's
+frame handling after auth is one method each, used by the socket and by the POST. The extension's frame endpoint reads
+the body as a stream (`binary`) so the token is checked first. The new endpoints have permission matrix cases and are in
+docs/features.ts and the generated HTTP API page. Extension 0.20.5 (`bun run chrome:bump patch`, protocol fixture
+0.20.5.json, which also lists the new path). The relay is unchanged: no relay deploy.

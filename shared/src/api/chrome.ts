@@ -5,13 +5,18 @@
 import { z } from 'zod'
 import { BrowserResult, BrowserCall } from './browser'
 import { Locale } from './common'
-import { endpoint, empty, stream } from './endpoint'
+import { binary, endpoint, empty, stream } from './endpoint'
+import { FRAME_POST_LIMIT } from './frame-post'
 
 /** the extension's live connection: subprotocols CHROME_WS_PROTOCOL and CHROME_TOKEN_PREFIX + token */
 export const CHROME_WS_PATH = '/api/chrome/ws'
 export const CHROME_WS_PROTOCOL = 'mycel.chrome.v1'
 /** the first frame must come this soon (it carries the token) */
 export const CHROME_AUTH_WAIT_MS = 5000
+/** one extension frame over HTTPS (body: a ChromeClientFrame; Authorization: Bearer <link token>) while its socket is open:
+ * a frame of more than FRAME_POST_BYTES (frame-post.ts) goes this way when hello said `postFrames` (a relayed team's socket takes
+ * at most 4 MB, docs/decisions/20261223-large-frames-over-http.md) */
+export const CHROME_FRAMES_PATH = '/api/chrome/frames'
 /** the team page that links a Chrome signed in to the team (`?challenge=`) and the page it moves to with the code in its fragment */
 export const CHROME_CONNECT_PATH = '/connect-chrome'
 export const CHROME_CONNECT_DONE_PATH = '/connect-chrome/done'
@@ -201,6 +206,10 @@ export const ChromeServerFrame = z.discriminatedUnion('type', [
     /** this server takes a side panel's key with an AI app's call (`run.panelKey`, docs/decisions/20261218-panel-local-tab.md):
      * without it the extension makes no key (an older server would drop it and the AI would look for a tab it never gets) */
     panelKeys: z.boolean().optional(),
+    /** this server takes a frame over HTTPS too (POST CHROME_FRAMES_PATH with the link token): the extension sends a frame
+     * larger than FRAME_POST_BYTES that way, which a team reached through the relay would refuse on the socket
+     * (docs/decisions/20261223-large-frames-over-http.md). Without it the extension sends every frame on the socket */
+    postFrames: z.boolean().optional(),
     /** the person turned history search off for this profile (Settings › AI browser): the extension drops Chrome's
      * history permission. An older server leaves it out. */
     historyOff: z.boolean().optional(),
@@ -309,6 +318,7 @@ export const CHROME = {
   browserAsk: endpoint({ method: 'GET', path: '/api/chrome/asks/:id', auth: 'user', owner: 'B', response: BrowserAskView, summary: 'A question one of this person\'s own MCP apps needs answered in their browser profile (a site, an address, an office address). Only the person it is for; another person\'s, an answered or an expired one: 404.' }),
   browserAskDecide: endpoint({ method: 'POST', path: '/api/chrome/asks/:id', auth: 'user', owner: 'B', body: z.strictObject({ decision: BrowserAskDecision }), response: empty, status: 204, summary: 'Answer it: once (this app, 10 minutes), always (kept for that profile, as the site card\'s Always) or no. 404 as for GET.' }),
   chromePanelSession: endpoint({ method: 'POST', path: '/api/chrome/panel-session', auth: 'public', owner: 'B', response: ChromePanelSession, summary: 'The side panel of a linked browser profile signs in with its link (Authorization: Bearer <link token>; no sign-in in the profile): a session of the person for CHROME_PANEL_SESSION_HOURS that reaches only the panel\'s endpoints (chats, messages, cards, attachments) and the realtime socket, is not listed among their devices and ends with the link. A guest, an unknown or ended link: 401. At most CHROME_PANEL_SESSIONS_MAX per link (the oldest ends). Audited.' }),
+  chromeFrame: endpoint({ method: 'POST', path: CHROME_FRAMES_PATH, auth: 'public', owner: 'B', body: binary(FRAME_POST_LIMIT), response: empty, status: 204, summary: 'One frame (a ChromeClientFrame, JSON) of a linked browser profile\'s extension sent over HTTPS instead of its WebSocket (Authorization: Bearer <link token>), because it is larger than a team reached through the relay takes on the socket: handled as if it came on that link\'s open socket. The token is checked before the body is read. An unknown or ended link: 401 (counted per address); not a frame of the contract: 400; a link with no open socket: 404 (the call is sent again when it reconnects).' }),
   chromeUpload: endpoint({ method: 'GET', path: '/api/chrome/uploads/:ticket', auth: 'public', owner: 'B', response: stream(false), summary: 'One file of a file_upload call for the person\'s linked Chrome (Authorization: Bearer <link token>; single use, the person\'s own ticket; every failure is 404).' }),
 } as const
 

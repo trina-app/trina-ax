@@ -1,9 +1,11 @@
 // Route module "ws" — owner: component B (docs/WORKPLAN.md).
-// GET /api/ws: WebSocket upgrade (off-contract route; protocol in shared/src/api/ws.ts). The hub authenticates
+// GET /api/ws: WebSocket upgrade (off-contract route; protocol in shared/src/api/ws.ts). POST /api/ws/frames: one
+// client frame too large for a relayed socket. The hub authenticates
 // after the upgrade so the browser sees a close code (4401 sign in, 4403 origin, 4400 bad parameters) instead of
 // an opaque failed handshake. A relayed socket comes through here too (relay-client/upgrade.ts gives `server`).
 import type { ServerWebSocket } from 'bun'
-import { WS_PATH, WS_PROTOCOL } from '@mycel/shared/api'
+import { API, FRAME_POST_LIMIT, WS_PATH, WS_PROTOCOL } from '@mycel/shared/api'
+import { windowOf } from '../http/window-owner'
 import type { RouteModule } from './module'
 import type { RealtimeConn } from '../services'
 import { fail } from '../http/errors'
@@ -76,5 +78,14 @@ export const wsRoutes: RouteModule = {
       if (!ok) fail('bad_request', 'WebSocket upgrade failed')
       return new Response(null)
     })
+
+    // one client frame over HTTPS instead of the window's socket (docs/decisions/20261223-large-frames-over-http.md): a
+    // large browser.result or local.result that a relayed team's socket would refuse (the relay takes at most 4 MB per
+    // message). Only for the window's open socket of this very sign-in (x-mycel-window)
+    kit.handle(API.wsFrame, ({ c, body, auth }) => {
+      const hub = getChatRuntime(ctx).hub
+      const windowId = windowOf(c, hub, auth)
+      if (!windowId || !hub.frameFromHttp(auth.user.id, windowId, auth.session.id, body)) fail('not_found')
+    }, { jsonLimit: FRAME_POST_LIMIT })
   },
 }

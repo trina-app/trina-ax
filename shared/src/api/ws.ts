@@ -27,8 +27,13 @@ import { Room, RoomMessage, RoomReaction, RoomThreadSummary } from './rooms'
 import { DeckBuild } from './intro-deck'
 import { PresenceState, WindowActivity } from './people'
 import { ShareCardAsk } from './share-card'
+import { endpoint, empty } from './endpoint'
 
 export const WS_PATH = '/api/ws'
+/** one client frame over HTTPS (POST, x-mycel-window of the window whose socket is open) instead of the socket: a frame
+ * of more than FRAME_POST_BYTES (frame-post.ts) goes this way, which a team reached through the relay would refuse on
+ * the socket (docs/decisions/20261223-large-frames-over-http.md) */
+export const WS_FRAMES_PATH = '/api/ws/frames'
 export const WS_PING_INTERVAL_MS = 20_000
 /** Server ring buffer per user: events kept at least this long / this many (whichever is larger). */
 export const WS_REPLAY_MIN_EVENTS = 2000
@@ -619,3 +624,7 @@ export const ClientFrame = z.discriminatedUnion('type', [
 export type ClientFrame = z.infer<typeof ClientFrame>
 
 export type LookingFrame = Extract<ClientFrame, { type: 'looking' }>
+
+export const REALTIME = {
+  wsFrame: endpoint({ method: 'POST', path: WS_FRAMES_PATH, auth: 'user', owner: 'B', body: ClientFrame, response: empty, status: 204, summary: 'One realtime client frame sent over HTTPS instead of the window\'s WebSocket (x-mycel-window: the window, whose socket of this same sign-in is open), because it is larger than a team reached through the relay takes on the socket: handled as if it came on that socket. No such open socket: 404 (the frame waits for the reconnect).' }),
+} as const

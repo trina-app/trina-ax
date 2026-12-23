@@ -472,12 +472,28 @@ export class Hub implements RealtimeHub {
     try { raw = JSON.parse(data) } catch { this.sendFrame(s, { type: 'error', code: 'bad_request', message: 'not JSON' }); return }
     const f = ClientFrame.safeParse(raw)
     if (!f.success) { this.sendFrame(s, { type: 'error', code: 'validation', message: 'unknown or invalid frame' }); return }
+    this.dispatch(s, f.data)
+  }
+
+  private dispatch(s: Socket, f: ClientFrame) {
     for (const l of this.seenListeners) try { l(s.userId, s.windowId) } catch { /* the listener's own problem */ }
-    if (f.data.type === 'ping') { this.sendFrame(s, { type: 'pong', t: f.data.t }); return }
+    if (f.type === 'ping') { this.sendFrame(s, { type: 'pong', t: f.t }); return }
     // a browser profile's side panel only listens (no typing, looking or presence of its own): docs/decisions/20261129-chrome-side-panel.md
     if (s.panel) return
-    if (f.data.type === 'browser.ack') this.ackBrowserCall(s.userId, f.data.callId, s.windowId)
-    for (const h of this.frameHandlers) try { h({ userId: s.userId, windowId: s.windowId }, f.data) } catch (e) { this.ctx.log.error('client frame handler failed', { err: e }) }
+    if (f.type === 'browser.ack') this.ackBrowserCall(s.userId, f.callId, s.windowId)
+    for (const h of this.frameHandlers) try { h({ userId: s.userId, windowId: s.windowId }, f) } catch (e) { this.ctx.log.error('client frame handler failed', { err: e }) }
+  }
+
+  /**
+   * One client frame a window sent over HTTPS (POST /api/ws/frames) instead of its socket, because it is larger than a
+   * team reached through the relay takes on the socket (docs/decisions/20261223-large-frames-over-http.md): handled as
+   * if it came on that window's open socket of this very sign-in. false: no such socket (closed, another sign-in's).
+   */
+  frameFromHttp(userId: string, windowId: string, sessionId: string, f: ClientFrame): boolean {
+    const s = this.users.get(userId)?.sockets.get(windowId)
+    if (!s || s.closed || s.sessionId !== sessionId) return false
+    this.dispatch(s, f)
+    return true
   }
 
   private onClose(s: Socket) {
