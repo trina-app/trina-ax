@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-23 08:54
 - Branch: `fix/chrome-run-idle-during-call`
-- Status: in progress
+- Status: done
 - Where: `chrome-extension/local/src/mcp.ts`, `chrome-extension/local/src/host.ts`, `chrome-extension/src/runs.ts`.
   Why: the local MCP's idle end, the helper's run ownership and the extension's window opening live there.
 - Version impact: patch (extension and local program stay 0.20.3, not released yet: shipped.json re-recorded): two
@@ -25,7 +25,7 @@ In:
 - `mcp.ts`: no idle timer runs while a call of that run is running; they are armed when its last running call returns.
 - `host.ts`: a `run.end` close for a run the session still has a call open on is dropped (defence in depth: an older
   MCP still arms timers at call start).
-- `runs.ts`: a waiter takes the opener's error only when it is the profile being busy for the full wait; any other
+- `runs.ts`: a call stopped while it waits for a slot says so (`WINDOW_WAIT_STOPPED`), not "busy"; a waiter takes the opener's error only when it is the profile being busy for the full wait; any other
   failure (cancel, a run ended, Chrome) lets the waiter try opening itself.
 - Tests for each in `tests/unit/chrome-multi-session.test.ts`.
 
@@ -50,4 +50,4 @@ it, then the timers arm.
 
 ## Result
 
-(filled in at the end)
+Built as planned. The three new tests in `tests/unit/chrome-multi-session.test.ts` fail without the fix and pass with it.

@@ -180,6 +180,8 @@ export function runHost(d: HostDeps): void {
   const fileOwner = new Map<string, Session>()
   /** which session a run is (the first that used its id): only that one's calls and run.end reach it */
   const runOwner = new Map<string, Session>()
+  /** the run of each call waiting for its answer */
+  const callRun = new Map<string, string>()
   let profile: LocalProfile | null = null
   /** the person's own name for this profile (the extension's hello, then local.label) */
   let label = ''
@@ -232,6 +234,7 @@ export function runHost(d: HostDeps): void {
         const id = String((o.result as Record<string, unknown> | undefined)?.callId ?? '')
         const s = callOwner.get(id)
         callOwner.delete(id)
+        callRun.delete(id)
         s?.calls.delete(id)
         s?.sock.write(`${JSON.stringify(o)}\n`)
         return
@@ -468,7 +471,7 @@ export function runHost(d: HostDeps): void {
     sock.on('close', () => {
       sessions.delete(s.id)
       // its calls stop and its windows close: nobody is there to read them
-      for (const id of s.calls) { toExt({ type: 'browser.cancel', callId: id }); callOwner.delete(id) }
+      for (const id of s.calls) { toExt({ type: 'browser.cancel', callId: id }); callOwner.delete(id); callRun.delete(id) }
       for (const r of s.runs) { toExt({ type: 'run.end', runId: r, close: true }); if (runOwner.get(r) === s) runOwner.delete(r) }
       for (const h of s.histories) historyOwner.delete(h)
       for (const t of s.files) fileOwner.delete(t)
@@ -510,6 +513,9 @@ export function runHost(d: HostDeps): void {
     }
     const out = admitFromSession(m, s, { calls: callOwner, histories: historyOwner, files: fileOwner, runs: runOwner })
     if (!out) return
+    // the session closes a run it still has a call open on (an older MCP armed its idle end when a long call started):
+    // dropped, so the run stays the session's and its close on the socket still names it
+    if (out.type === 'run.end' && out.close === true && [...s.calls].some((c) => callRun.get(c) === out.runId)) return
     // the session closed its run (its window goes): the id is its own no more and stops counting toward its runs (a long
     // session, the Claude app's days, would else run out of them)
     if (out.type === 'run.end' && out.close === true) {
@@ -538,6 +544,7 @@ export function runHost(d: HostDeps): void {
       s.calls.add(call.callId)
       s.runs.add(call.run.id)
       runOwner.set(call.run.id, s)
+      callRun.set(call.callId, call.run.id)
     }
     if (out.type === 'history.search') { historyOwner.set(String(out.id), s); s.histories.add(String(out.id)) }
     if (out.type === 'local.file') {

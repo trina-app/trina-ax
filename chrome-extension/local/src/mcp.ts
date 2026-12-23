@@ -71,10 +71,13 @@ interface Work {
   idleClose: ReturnType<typeof setTimeout> | null
   /** the person pressed Stop for it: its next call says so */
   stopped: boolean
+  /** its calls running now: no idle end while one runs (a call waiting for the person's answer to a site may take
+   * minutes; an end sent meanwhile freed the run in the helper while its window stayed) */
+  running: number
 }
-/** a run with a window, or one whose idle end is still to come */
-const isLive = (w: Work) => w.used.size > 0 || w.idle !== null
-const newWork = (task: string | null): Work => ({ runId: `${LOCAL_RUN_PREFIX}${randomHex(8)}`, turnId: uuidv7(), chatId: uuidv7(), task, used: new Set(), idle: null, idleClose: null, stopped: false })
+/** a run with a window or a call running, or one whose idle end is still to come */
+const isLive = (w: Work) => w.used.size > 0 || w.idle !== null || w.running > 0
+const newWork = (task: string | null): Work => ({ runId: `${LOCAL_RUN_PREFIX}${randomHex(8)}`, turnId: uuidv7(), chatId: uuidv7(), task, used: new Set(), idle: null, idleClose: null, stopped: false, running: 0 })
 
 /** The task a call names: its name (whitespace folded, at most TASK_MAX_CHARS), null for none, or what is wrong. */
 export function taskOf(v: unknown): { task: string | null } | { error: string } {
@@ -435,11 +438,20 @@ export class LocalMcp {
 
   // ---------------------------------------------------------------- calls
 
-  /** a call of the run: its idle end counts from now (each run on its own: a task that goes quiet ends, the others not) */
-  private touch(w: Work, key: string) {
+  /** a call of the run starts: no idle end while it (or another of the run's calls) runs */
+  private callStarts(w: Work, key: string) {
     w.used.add(key)
+    w.running++
     if (w.idle) clearTimeout(w.idle)
     if (w.idleClose) clearTimeout(w.idleClose)
+    w.idle = w.idleClose = null
+  }
+
+  /** a call of the run returned: once none runs, its idle end counts from now (each run on its own: a task that goes
+   * quiet ends, the others not) */
+  private callEnds(w: Work) {
+    w.running = Math.max(0, w.running - 1)
+    if (w.running > 0) return
     w.idle = setTimeout(() => this.endWork(w, false), RUN_IDLE.ms)
     w.idleClose = setTimeout(() => this.endWork(w, true), RUN_IDLE.closeMs)
   }
@@ -464,7 +476,7 @@ export class LocalMcp {
     if (work.stopped) { work.stopped = false; return text(STOPPED_TEXT, true) }
     const key = peer.hello.profile?.key ?? peer.path
     this.last = key
-    this.touch(work, key)
+    this.callStarts(work, key)
     const callId = `c${randomHex(10)}`
     const ms = this.d.callMs ?? CHROME_LOCAL_CALL_MS
     const result = await new Promise<BrowserResult>((resolve) => {
@@ -473,7 +485,7 @@ export class LocalMcp {
       // a task's window and tab group say the app and the task ("Claude Code · flights")
       peer.send({ type: 'browser.call', call: { callId, turnId: work.turnId, chatId: work.chatId, tool, args, deadline: this.now() + ms, run: { id: work.runId, title: work.task ? `${this.name} · ${work.task}` : this.name } } })
     })
-    this.touch(work, key)
+    this.callEnds(work)
     if (result.stopped) return text(STOPPED_TEXT, true)
     const content: Content[] = result.content.map((c) => (c.type === 'image' ? { type: 'image', data: c.data, mimeType: c.mime } : { type: 'text', text: c.text }))
     return { content: content.length ? content : [{ type: 'text', text: result.error ?? (result.ok ? 'Done.' : 'It did not work.') }], ...(result.ok ? {} : { isError: true }) }
