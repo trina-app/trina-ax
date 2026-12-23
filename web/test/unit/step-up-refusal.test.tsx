@@ -13,6 +13,8 @@ import { act } from 'react'
 import { ApiError } from '@mycel/shared/api'
 import { translate, useLocaleStore, type MessageKey } from '../../src/i18n'
 import { api, API, markGesture, onStepUpActionRefused } from '../../src/lib/api'
+import { MemoryRouter } from 'react-router-dom'
+import { StepUpDialogHost } from '../../src/components/stepup/StepUpDialog'
 import { confirmThenRetry, isStepUpRefusal, stepUpToastAction } from '../../src/lib/stepUpRefusal'
 import { openStepUp, useStepUpDialog } from '../../src/lib/stepUpDialog'
 import { ErrorNote } from '../../src/components/ui'
@@ -20,13 +22,14 @@ import { StepUpConfirm } from '../../src/components/stepup/StepUpConfirm'
 import { useSession } from '../../src/store/session'
 import { installDom, mount, removeDom } from './dom-host'
 
+const tick = (ms = 5) => act(async () => { await new Promise((r) => setTimeout(r, ms)) })
 const ko = (k: MessageKey) => translate('ko', k)
 const stepUpError = () => new ApiError(403, { code: 'forbidden', message: '권한이 없어요.', params: { reason: 'step_up_required' } })
 const json = (body: unknown, code = 200) => new Response(JSON.stringify(body), { status: code, headers: { 'content-type': 'application/json' } })
 const refused = () => json({ error: { code: 'forbidden', message: 'Forbidden', params: { reason: 'step_up_required' } } }, 403)
-const admin = (verified: boolean) => ({ kind: 'signed-in', me: {
-  user: { id: 'ada', username: 'ada', name: 'Ada', role: 'admin', prefs: {} }, team: { name: 'Acme' }, groups: [], server: { version: '0' },
-  session: { id: 's', client: 'web', stepUp: { verified, methods: { totp: true, google: false }, googleLinked: false, recoveryLeft: 10 } },
+const admin = (verified: boolean, id = 'ada') => ({ kind: 'signed-in', me: {
+  user: { id, username: id, name: id, role: 'admin', prefs: {} }, team: { name: 'Acme' }, groups: [], server: { version: '0' },
+  session: { id: `s-${id}`, client: 'web', stepUp: { verified, methods: { totp: true, google: false }, googleLinked: false, recoveryLeft: 10 } },
 } }) as never
 
 const realFetch = globalThis.fetch
@@ -103,7 +106,27 @@ describe('on screen: "본인 확인하기", then the same thing again', () => {
     let ran = 0
     confirmThenRetry(() => { ran++ })
     await act(async () => { useSession.setState({ status: admin(true) }); useStepUpDialog.getState().close() })
+    await tick()
     expect(ran).toBe(1)
+  })
+
+  test('with a retry, it is the dialog\'s own next step (no "Try that again now." over it), and runs once', async () => {
+    useSession.setState({ status: admin(false) })
+    let ran = 0
+    confirmThenRetry(() => { ran++ })
+    expect(useStepUpDialog.getState().then).not.toBeNull()
+    await confirmInDialog()
+    await tick()
+    expect(ran).toBe(1)
+  })
+
+  test('another person signed in meanwhile: the retry never runs', async () => {
+    useSession.setState({ status: admin(false) })
+    let ran = 0
+    confirmThenRetry(() => { ran++ })
+    await act(async () => { useSession.setState({ status: admin(true, 'bea') }); useStepUpDialog.getState().close() })
+    await tick()
+    expect(ran).toBe(0)
   })
 
   test('a toast\'s action for the refusal, nothing for another error', () => {
@@ -183,5 +206,77 @@ describe('a change the person asked for goes on after the confirm (lib/api.ts)',
       expect(n).toBe(1)
       expect(asked).toBe(0)
     } finally { off() }
+  })
+})
+
+describe('a held change is the one the click made, under the sign-in it was refused under (security review of #1566)', () => {
+  /** the app's dialog host; the change's answers: refused first, then `then` */
+  async function withHost(answers: (n: number, url: string) => Response) {
+    let n = 0
+    const urls: string[] = []
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input)
+      // the session reads /api/me again after a refusal: this tab's sign-in as it stands
+      if (url.split('?')[0].endsWith('/api/me')) { const st = useSession.getState().status as { kind: string; me?: unknown }; return st.kind === 'signed-in' ? json(st.me) : json({ error: { code: 'unauthorized', message: 'x' } }, 401) }
+      n++; urls.push(url); return answers(n, url)
+    }) as unknown as typeof fetch
+    useSession.setState({ status: admin(false) })
+    const m = await mount(<MemoryRouter initialEntries={['/chats']}><StepUpDialogHost /></MemoryRouter>)
+    return { m, sent: () => n, urls }
+  }
+  const outcome = (p: Promise<unknown>) => p.then(() => 'sent', (e: unknown) => (isStepUpRefusal(e) ? 'refused' : `other: ${String(e)}`))
+
+  test('admin A refused, then another person signs in in the same tab and confirms: A\'s change is never sent again', async () => {
+    const { m, sent } = await withHost((n) => (n === 1 ? refused() : new Response(null, { status: 204 })))
+    try {
+      markGesture()
+      const call = outcome(api.call(API.revokeTeamLink))
+      await m.until(() => useStepUpDialog.getState().why === 'action', 'the dialog')
+      const waiting = useStepUpDialog.getState().then
+      // A's sign-in ends; B signs in here: the dialog and what waited on it end
+      await act(async () => { useSession.setState({ status: { kind: 'signed-out' } as never }) })
+      await act(async () => { useSession.setState({ status: admin(true, 'bea') }) })
+      expect(useStepUpDialog.getState().why).toBeNull()
+      // even a stale "confirmed" from the old dialog sends nothing
+      waiting?.()
+      expect(await call).toBe('refused')
+      expect(sent()).toBe(1)
+    } finally { await m.unmount() }
+  })
+
+  test('a 401 while it waits: the change comes back refused and the dialog closes', async () => {
+    const { m, sent } = await withHost((n) => (n === 1 ? refused() : json({ error: { code: 'unauthorized', message: 'Sign in again.' } }, 401)))
+    try {
+      markGesture()
+      const call = outcome(api.call(API.revokeTeamLink))
+      await m.until(() => useStepUpDialog.getState().why === 'action', 'the dialog')
+      await api.call(API.getTeamLink).catch(() => {})
+      expect(await call).toBe('refused')
+      expect(useStepUpDialog.getState().why).toBeNull()
+      expect(sent()).toBe(2)
+    } finally { await m.unmount() }
+  })
+
+  test('one held change per dialog: a second one refused meanwhile gets its refusal at once; the confirm sends only the first', async () => {
+    const { m, sent } = await withHost((n) => (n <= 2 ? refused() : new Response(null, { status: 204 })))
+    try {
+      markGesture()
+      const first = outcome(api.call(API.revokeTeamLink))
+      await m.until(() => useStepUpDialog.getState().why === 'action', 'the dialog')
+      markGesture()
+      expect(await outcome(api.call(API.revokeTeamLink))).toBe('refused')
+      await confirmInDialog()
+      expect(await first).toBe('sent')
+      expect(sent()).toBe(3)
+    } finally { await m.unmount() }
+  })
+
+  test('a write a timer sent seconds after the last click is not held: its refusal comes back at once', async () => {
+    const { m, sent } = await withHost(() => refused())
+    try {
+      markGesture(Date.now() - 5_000)
+      expect(await outcome(api.call(API.revokeTeamLink))).toBe('refused')
+      expect(sent()).toBe(1)
+    } finally { await m.unmount() }
   })
 })

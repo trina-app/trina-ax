@@ -28,6 +28,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import type { Group, Integration, IntegrationAccess, RemoteIntegrationKind as IntegrationKind, IntegrationTemplate, IntegrationTemplatePatch, User, WritePolicy } from '@mycel/shared/api'
 import { api, API, errorText } from '../../lib/api'
 import { StepUpConfirm } from '../stepup/StepUpConfirm'
+import { useStepUpDialog } from '../../lib/stepUpDialog'
 import { connectorLogo, connectorTeamApp, serverAppMissing, serverAppOwn, type Connector, type ServerAppsReady } from '../../lib/connectors'
 import {
   appInput, appPatch, authOf, storedSecretStays, CLIENT_ID_MAX, CLIENT_SECRET_MAX, covers, dropsSecret, emptyForm, formFrom, formFromTemplate, isEmptyAccess, methodsFor, normalAccess, NOBODY, NOTES_MAX, sameAccess, SCOPE_MAX, serverFieldErrors, toInput, toPatch, URL_MAX, usesApp, validate, withKind,
@@ -233,6 +234,9 @@ export function IntegrationDialog({ scope, existing, template, connector, choice
     if (existing && patch && !Object.keys(patch).length) return onClose()
     // the sign-in window has to open during the click: reserve it now, send it to the service once the server answers
     const win = signInNext ? reserveSignInWindow() : null
+    // refused for the step-up, the save waits for "Confirm it's you" (lib/api.ts): the blank window would stay open over
+    // it, so it closes; the connection's own sign-in button opens it again after
+    const offStepUp = win ? useStepUpDialog.subscribe((st) => { if (st.why && !win.closed) win.close() }) : null
     setBusy(true)
     setError(null)
     setServer({})
@@ -240,8 +244,10 @@ export function IntegrationDialog({ scope, existing, template, connector, choice
       const r = existing && patch
         ? await api.call(API.updateIntegration, { params: { id: existing.id }, body: patch })
         : team ? await api.call(API.createTeamIntegration, { body: toInput(f) }) : await api.call(API.createIntegration, { body: toInput(f) })
-      onSaved(r, signInNext ? { window: win } : null)
+      offStepUp?.()
+      onSaved(r, signInNext ? { window: win && !win.closed ? win : null } : null)
     } catch (e) {
+      offStepUp?.()
       win?.close()
       const twin = e instanceof ApiError && e.code === 'conflict' ? e.body.params?.integrationId : undefined
       setTwinId(typeof twin === 'string' ? twin : null)

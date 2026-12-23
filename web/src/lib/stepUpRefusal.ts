@@ -26,17 +26,25 @@ const signedInMe = () => {
   return status.kind === 'signed-in' ? status.me : null
 }
 
-/** "Confirm it's you", then `retry` once the dialog closes with this sign-in confirmed: also when it was confirmed
- * elsewhere meanwhile (another tab), where the dialog closes at once. Closed (×, Esc) still unconfirmed: nothing runs.
- * Refused again, the place shows its refusal again and nothing opens by itself, so it cannot loop. No `retry`: the
- * dialog's own "Confirmed. Try that again now." */
+/** "Confirm it's you", then `retry` once this sign-in is confirmed: as the dialog's own next step (no "Confirmed. Try
+ * that again now." over a retry that runs by itself), and also when it was confirmed elsewhere meanwhile (another tab),
+ * where the dialog closes at once without running what waited. Closed (×, Esc) still unconfirmed, or the sign-in
+ * changed meanwhile: nothing runs. Refused again, the place shows its refusal again and nothing opens by itself, so it
+ * cannot loop. No `retry`: the dialog's own "Confirmed. Try that again now." */
 export function confirmThenRetry(retry?: () => void) {
-  openStepUp('action')
-  if (!retry) return
+  if (!retry) { openStepUp('action'); return }
+  const who = signedInMe()
+  let ran = false
+  const run = () => { if (ran) return; ran = true; retry() }
+  openStepUp('action', run)
   const off = useStepUpDialog.subscribe((s) => {
     if (s.why) return
     off()
-    if (!stepUpPending(signedInMe())) retry()
+    // decided as it closes: this sign-in, confirmed (here, or elsewhere meanwhile); the dialog runs what waited right
+    // after the close, so this waits that tick and runs it only if the dialog did not
+    const now = signedInMe()
+    if (!now || !who || now.user.id !== who.user.id || now.session.id !== who.session.id || stepUpPending(now)) return
+    setTimeout(run, 0)
   })
 }
 

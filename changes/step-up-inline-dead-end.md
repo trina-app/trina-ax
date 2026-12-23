@@ -4,5 +4,5 @@
   screen loads or saves again on its own.
 - A change that needs you to confirm it's you now carries on by itself once you confirm. You no longer have to do it a
   second time.
-- That line now reads "Team admin work needs you to confirm it's you first", because showing the invite link changes no
-  settings.
+- That line now reads "This needs you to confirm it's you first". Showing the invite link changes no team settings, and
+  the same line also shows for changes to your own sign-in.

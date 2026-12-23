@@ -29,8 +29,9 @@ In:
 3. ErrorNote takes the error (`error`): a step-up refusal gets "본인 확인하기" in place of "다시 시도". LoadError,
    PackRows and the inline errors outside Admin that keep only the text (Invite a guest, Add connector for the team,
    the team AI ways of Connect AI) go through it; useAction/useActionOk toasts get the action.
-4. Words: stepUp.requiredHere and stepUp.dialog.action said plainly (a team admin task, not only "changes team
-   settings": showing the invite link is a read), all seven locales, en.ts first.
+4. Words: stepUp.requiredHere and stepUp.dialog.action said plainly ("This needs you to confirm it's you first", not
+   "changes team settings": showing the invite link is a read, and the same line shows for changes to one's own
+   sign-in), all six locales, en.ts first.
 5. No way to confirm set up yet: the dialog already opens on the first-time setup (StepUp.tsx); the e2e walks it.
 Out: the gate itself (GET /api/admin/team-link asks the step-up as every admin endpoint does: decision
 20261213-admin-mfa-passkey-sms; reported, not loosened). Admin keeps its own step-up screen.
@@ -77,3 +78,16 @@ once more after the confirm (once; only a body that can be sent again; closed un
 No way to confirm yet: the dialog opens on the first-time setup (unchanged), covered by the e2e.
 Tests: web/test/unit/step-up-refusal.test.tsx, web/test/unit/step-up-qa.test.tsx (the asked change now waits),
 web/test/e2e/invite-step-up.spec.ts (an admin with an authenticator, and one with no method yet).
+
+Security review of the PR (coordinator, 2026-12-23), fixed on the branch:
+1. A held change is never sent under another sign-in: the dialog's host records the person and the sign-in when it
+   holds one; a sign-out, another sign-in in the tab, or any 401 (lib/api.ts dropHeldStepUp) answers every waiter
+   "not confirmed" and closes the dialog, so its chained steps never run. confirmThenRetry checks the same.
+2. Held is the click's own write: sent within HOLD_MS (2 s) of the click or key press, and at most one per dialog;
+   another refused meanwhile, or a write a timer sent later, gets its refusal at once (the 10 s window still opens the
+   dialog, as before).
+3. Add connector: the blank sign-in window reserved during the click closes when the step-up dialog opens; the
+   connection's own sign-in button opens it after.
+4. confirmThenRetry passes the retry as the dialog's next step, so no "Confirmed. Try that again now." over it.
+5. The words fit personal security changes too (item 4 above).
+

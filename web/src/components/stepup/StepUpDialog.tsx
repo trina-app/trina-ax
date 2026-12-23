@@ -12,12 +12,12 @@
 // screen, so the dialog never opens over it.
 import { useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { onStepUpActionRefused } from '../../lib/api'
+import { dropHeldStepUp, onStepUpActionRefused } from '../../lib/api'
 import { openStepUp, useStepUpDialog, type StepUpWhy } from '../../lib/stepUpDialog'
 import { stepUpPending } from '../../lib/stepUp'
 import { useT, type MessageKey } from '../../i18n'
 import { toast } from '../../store/ui'
-import { useMe } from '../../store/session'
+import { useMe, useSession } from '../../store/session'
 import { Button, Modal } from '../ui'
 import { codesLostOnReload, unmarkCodesOnScreen, useShownRecoveryCodes } from '../RecoveryCodes'
 import { StepUp } from './StepUp'
@@ -32,15 +32,27 @@ const WHY: Record<StepUpWhy, MessageKey> = {
 
 const inAdmin = (path: string) => /^\/admin(\/|$)/.test(path)
 
-/** Open the dialog for a refused change: true once the sign-in is confirmed in it, false when it closes without that. */
+/** who is signed in in this tab: the person and the sign-in (null: nobody) */
+const signInKey = (): string | null => {
+  const st = useSession.getState().status
+  return st.kind === 'signed-in' ? `${st.me.user.id}\n${st.me.session.id}` : null
+}
+
+/** Open the dialog for a refused change: true once the sign-in is confirmed in it, false when it closes without that,
+ * or when the sign-in it was refused under is no longer this tab's (signed out, another person signed in): a held
+ * change is never sent under another sign-in (security review of #1566). */
 function confirmed(): Promise<boolean> {
+  const who = signInKey()
   return new Promise((resolve) => {
     let settled = false
-    let off = () => {}
-    const finish = (v: boolean) => { if (settled) return; settled = true; off(); resolve(v) }
+    let offs: (() => void)[] = []
+    const finish = (v: boolean) => { if (settled) return; settled = true; for (const off of offs) off(); resolve(v && signInKey() === who) }
     openStepUp('action', () => finish(true))
-    // closed: what waited runs right after the close when it was confirmed, so "not confirmed" waits one tick for it
-    off = useStepUpDialog.subscribe((st) => { if (!st.why) setTimeout(() => finish(false), 0) })
+    offs = [
+      // closed: what waited runs right after the close when it was confirmed, so "not confirmed" waits one tick for it
+      useStepUpDialog.subscribe((st) => { if (!st.why) setTimeout(() => finish(false), 0) }),
+      useSession.subscribe(() => { if (signInKey() !== who) { finish(false); dropHeldStepUp() } }),
+    ]
   })
 }
 
@@ -60,6 +72,15 @@ export function StepUpDialogHost() {
     if (inAdmin(here.current) || !signedIn.current) return
     return confirmed()
   }), [])
+  // another sign-in in this tab (signed out, someone else signed in, a 401): the dialog and every step waiting on it
+  // end, so nothing asked under the last sign-in runs under the next one
+  const key = me ? `${me.user.id}\n${me.session.id}` : null
+  const lastKey = useRef(key)
+  useEffect(() => {
+    if (lastKey.current === key) return
+    lastKey.current = key
+    dropHeldStepUp()
+  }, [key])
   // Admin opened meanwhile: its own screen takes over
   useEffect(() => {
     if (why && inAdmin(pathname) && !codes) useStepUpDialog.getState().close()
