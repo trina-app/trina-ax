@@ -34,7 +34,8 @@
   `https://insiders.vscode.dev/redirect`.
 - **Left out:** VS Code's registration still fails as a whole, because it also lists the vscode.dev addresses and
   registration refuses a list with any address it does not take; dropping such entries at registration (RFC 7591
-  3.2.1 lets a server do it) is a separate decision. Cursor's `cursor://anysphere.cursor-mcp/oauth/callback` (a
+  3.2.1 lets a server do it) is a separate decision, made in
+  [20261223-mcp-dcr-drop-unsupported-redirects](20261223-mcp-dcr-drop-unsupported-redirects.md). Cursor's `cursor://anysphere.cursor-mcp/oauth/callback` (a
   private-use scheme) stays refused; newer Cursor builds use `http://localhost:8787/callback`, which works. Client ID
   metadata documents (CIMD) are still not supported.
 - **Tests:** `tests/unit/remote-mcp-policy.test.ts` (accept and reject cases),
