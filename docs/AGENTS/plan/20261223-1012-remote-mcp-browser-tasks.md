@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-23 10:12
 - Branch: `fix/remote-mcp-browser-tasks`
-- Status: in progress
+- Status: done
 - Where: server/src/connectors/remote-mcp (the team server's MCP). Why: follow-up named in
   docs/decisions/20261223-chrome-runs-per-task.md "Left out" (see docs/REPOSITORY-RULES.md)
 - Version impact: patch: an optional tool argument on the team MCP's browser tools; no frame between the server, the
@@ -45,13 +45,14 @@ Out:
 1. Plan (this file).
 2. `browser.ts`: `taskOf` (same cleaning as the local MCP's), per-session works map, per-work queue/turn/run id, run
    entries remember their session key, `endSession` ends all of them, tool schema `task`, guide text.
-3. Tests in `tests/unit/remote-mcp-browser.test.ts` and `tests/security/remote-mcp-browser.test.ts`.
-4. `changes/remote-mcp-browser-tasks.md`, decision file `docs/decisions/20261223-team-mcp-browser-tasks.md`, the
-   "Left out" line of 20261223-chrome-runs-per-task.md points to it.
+3. Tests in new files `tests/unit/remote-mcp-browser-tasks.test.ts` and
+   `tests/security/remote-mcp-browser-tasks.test.ts`.
+4. `changes/remote-mcp-browser-tasks.md`, decision file `docs/decisions/20261223-remote-mcp-browser-tasks.md` (the
+   older decision file is not edited to point to it: docs/decisions/README.md).
 
 ## Decisions
 
-docs/decisions/20261223-team-mcp-browser-tasks.md (extends docs/decisions/20261223-chrome-runs-per-task.md to the team
+docs/decisions/20261223-remote-mcp-browser-tasks.md (extends docs/decisions/20261223-chrome-runs-per-task.md to the team
 MCP).
 
 ## Risks
@@ -66,4 +67,6 @@ per (grant, session key), never derived from what the client sends. No migration
 
 ## Result
 
-(filled in at the end)
+Built as planned. Differences: the task limits are one object `TASK_LIMITS` (tests lower them); task names are kept in
+order of last use, so past the cap the one used longest ago goes (the local MCP drops the oldest made). The session's
+own run keeps its derived id (`runIdOf`), so existing runs and DELETE behave as before; only task runs are random.
