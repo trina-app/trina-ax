@@ -631,7 +631,9 @@ export class RemoteBrowser {
     const working = [...this.live].filter(([id, x]) => id !== runId && x.grantId === grant.id && x.busy > 0 && x.links.has(profile.linkId)).length
     if (working >= RUNS_PER_CONNECTION) return done(text(`The browser profile "${profile.label}" is already running ${RUNS_PER_CONNECTION} tasks for this app at this moment. Retry when one of its calls has finished.`, true), false, { reason: 'runs' })
     this.live.get(runId)?.links.add(profile.linkId)
-    this.runOwner.set(runId, grant.id)
+    // (only while the run lives: a connection that ended while this call waited for its profile ended the run already,
+    // dropGrant, and an entry set now would never be removed)
+    if (this.live.has(runId)) this.runOwner.set(runId, grant.id)
     const client = cleanClientName(o.clientName)
     // the side panel's local engine (docs/decisions/20261218-panel-local-tab.md): the extension checks the key and gives
     // the run the tab in front while that panel is open; the page's site with it as for the team's own panel turn

@@ -8,6 +8,7 @@ import { remoteToolsOf } from '../../server/src/connectors/remote-mcp/tools'
 import { LIVE_RUNS, MCP_RUN_IDLE, remoteBrowserOf } from '../../server/src/connectors/remote-mcp/browser'
 import { browserPausedUntil } from '../../server/src/connectors/remote-mcp/browser-pause'
 import { mcpBrowserKit } from '../lib/mcp-browser-kit'
+import { getChatRuntime } from '../../server/src/chat/runtime'
 
 setDefaultTimeout(30_000)
 let h: Harness
@@ -18,7 +19,7 @@ beforeAll(async () => {
 })
 afterAll(async () => { await h.close() })
 
-const { ext, link, serve, connect } = mcpBrowserKit(() => h, () => oauth)
+const { ext, link, serve, connect, authOf } = mcpBrowserKit(() => h, () => oauth)
 const call = (token: string, args: unknown, session: string) => remoteToolsOf(h.ctx).browser(token, 'tabs_context', args, undefined, session)
 const wipe = () => { h.ctx.db.query('DELETE FROM chrome_links').run(); h.ctx.db.query('DELETE FROM remote_mcp_browser_pauses').run(); h.ctx.db.query('DELETE FROM remote_mcp_limits').run() }
 type Frames = { frames: { type: string }[] }
@@ -95,4 +96,31 @@ test('a Stop on an old run still pauses its connection after many other runs cam
     for (let i = 0; i < 40 && !browserPausedUntil(h.ctx.db, old.grantId, Date.now()); i++) await Bun.sleep(25)
     expect(browserPausedUntil(h.ctx.db, old.grantId, Date.now())).toBeTruthy()
   } finally { Object.assign(MCP_RUN_IDLE, idle); stop(); e.ws.close() }
+})
+
+test('a connection revoked while its call waits for its profile leaves no runOwner entry and no live run', async () => {
+  wipe()
+  const p = await link('alice', 'Sleeping')
+  const c = connect('alice', true)
+  const computers = getChatRuntime(h.ctx).computers as unknown as { closedState: (...a: unknown[]) => unknown; wake: (...a: unknown[]) => Promise<unknown> }
+  const was = { closedState: computers.closedState, wake: computers.wake }
+  let woke!: () => void
+  const waking = new Promise<void>((r) => { woke = r })
+  let e: Awaited<ReturnType<typeof ext>> | null = null
+  let stop = () => {}
+  let started = false
+  // the profile is closed and its desktop app opens it: the call waits in wake while the person disconnects the app
+  computers.closedState = () => ({ opens: true })
+  computers.wake = async () => { started = true; await waking; e = await ext(p.token); stop = serve(e); return 'online' }
+  try {
+    const pending = call(c.token, { profile: 'Sleeping', task: 'late' }, 'revoked')
+    for (let i = 0; i < 100 && !started; i++) await Bun.sleep(10)
+    expect(started).toBe(true)
+    oauth.disconnect(c.grantId, authOf('alice'))
+    woke()
+    const r = await pending
+    expect(r.isError).toBe(true)
+    expect([...internals().runOwner.values()]).not.toContain(c.grantId)
+    expect([...internals().live.values()].some((x) => (x as unknown as { grantId: string }).grantId === c.grantId)).toBe(false)
+  } finally { Object.assign(computers, was); stop(); (e as { ws: WebSocket } | null)?.ws.close() }
 })
