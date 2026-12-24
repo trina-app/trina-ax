@@ -96,6 +96,12 @@ export const BROWSER_WAIT = { elicitMs: 3 * 60_000, noticeMs: 0, againMs: 40_000
  * under Codex's 60 s tool timeout with the tool's own time after it. */
 export const MCP_CALL_BUDGET = { ms: 50_000 }
 const SESSIONS_MAX = 4096
+/** Live MCP browser runs (a window, or a call running) the server keeps: `perPerson`, of one person (far above the
+ * IN_FLIGHT_PER_PERSON calls they may have running, so an idle one is always there to give up); `all`, of everyone. A
+ * new run past either ends a least recently used idle run, with its run.end: past `perPerson` one of that person's own,
+ * past `all` one of the person with the most idle runs. One person's many tasks and sessions never push another
+ * person's runs out. An object so tests can lower them. */
+export const LIVE_RUNS = { perPerson: 64, all: SESSIONS_MAX }
 /** sessions (and their clients' capabilities) kept per connection */
 export const SESSIONS_PER_GRANT = 32
 /** A session's tasks, as the local MCP's (chrome-extension/local/src/mcp.ts TASKS_MAX, TASK_NAMES_MAX;
@@ -207,7 +213,8 @@ export class RemoteBrowser {
   historyAllowed(userId: string, linkId: string) { this.historyDenied.delete(`${userId}\0${linkId}`) }
   /** grant -> session key -> its client opens URL elicitations (said at initialize); SESSIONS_PER_GRANT per grant */
   private caps = new Map<string, Map<string, boolean>>()
-  /** `mcp:` run id -> its grant: a Stop the extension reports pauses that connection */
+  /** `mcp:` run id -> its grant: a Stop the extension reports pauses that connection. As long as the run lives (set on
+   * its first call that reaches a profile, removed when it ends), so bounded by LIVE_RUNS and never dropped early. */
   private runOwner = new Map<string, string>()
   /** asks whose notice went to the person's Trina windows already (an app that calls again gets the same open ask: no
    * second toast) */
@@ -424,12 +431,10 @@ export class RemoteBrowser {
    * MCP_RUN_IDLE.ms without another (run.end to the profiles it used). */
   private liveRun(runId: string, userId: string, grantId: string, key: string): { done(): void } {
     let r = this.live.get(runId)
-    if (!r) {
-      if (this.live.size >= SESSIONS_MAX) {
-        // the oldest idle one goes (a busy one would never be told its end); the extension yields its window anyway
-        const idle = [...this.live].find(([, x]) => x.busy === 0)
-        if (idle) { if (idle[1].timer) clearTimeout(idle[1].timer); this.live.delete(idle[0]) }
-      }
+    // (least recently used first: a run in use moves to the end)
+    if (r) { this.live.delete(runId); this.live.set(runId, r) }
+    else {
+      this.makeRoom(userId)
       r = { userId, grantId, key, links: new Set(), busy: 0, timer: null, endSoon: false, finished: false }
       this.live.set(runId, r)
     }
@@ -445,12 +450,29 @@ export class RemoteBrowser {
         me.busy--
         if (me.busy > 0 || this.live.get(runId) !== me) return
         // a call that never reached a profile leaves nothing to end
-        if (!me.links.size) { this.live.delete(runId); return }
+        if (!me.links.size) { this.live.delete(runId); this.runOwner.delete(runId); return }
         if (me.endSoon) { this.endRun(runId); return }
         me.timer = setTimeout(() => this.finishRun(runId), MCP_RUN_IDLE.ms)
         ;(me.timer as { unref?: () => void }).unref?.()
       },
     }
+  }
+
+  /** Before a new run of `userId`: past LIVE_RUNS.perPerson that person's least recently used idle run ends, else past
+   * LIVE_RUNS.all the least recently used idle run of the person with the most idle runs. It ends as any run does
+   * (run.end close, its window goes): never dropped silently. A busy run is never picked. */
+  private makeRoom(userId: string) {
+    const idle = [...this.live].filter(([, x]) => x.busy === 0)
+    const mine = [...this.live.values()].filter((x) => x.userId === userId).length
+    let victim: string | undefined
+    if (mine >= LIVE_RUNS.perPerson) victim = idle.find(([, x]) => x.userId === userId)?.[0]
+    else if (this.live.size >= LIVE_RUNS.all) {
+      const count = new Map<string, number>()
+      for (const [, x] of idle) count.set(x.userId, (count.get(x.userId) ?? 0) + 1)
+      const top = [...count].reduce<[string, number] | null>((a, b) => (!a || b[1] > a[1] ? b : a), null)?.[0]
+      victim = top === undefined ? undefined : idle.find(([, x]) => x.userId === top)?.[0]
+    }
+    if (victim) this.endRun(victim)
   }
 
   /** A minute without a call: the run frees its slot (run.end close:false), its window stays; it ends after
@@ -472,6 +494,7 @@ export class RemoteBrowser {
     if (r.timer) { clearTimeout(r.timer); r.timer = null }
     if (r.busy > 0) { r.endSoon = true; return false }
     this.live.delete(runId)
+    this.runOwner.delete(runId)
     try { getChatRuntime(this.ctx).chrome.endRun(r.userId, runId, true, r.links) } catch (e) { this.ctx.log.warn('mcp run end failed', { err: e }) }
     return true
   }
@@ -608,8 +631,9 @@ export class RemoteBrowser {
     const working = [...this.live].filter(([id, x]) => id !== runId && x.grantId === grant.id && x.busy > 0 && x.links.has(profile.linkId)).length
     if (working >= RUNS_PER_CONNECTION) return done(text(`The browser profile "${profile.label}" is already running ${RUNS_PER_CONNECTION} tasks for this app at this moment. Retry when one of its calls has finished.`, true), false, { reason: 'runs' })
     this.live.get(runId)?.links.add(profile.linkId)
-    if (this.runOwner.size >= SESSIONS_MAX * 4) this.runOwner.delete(this.runOwner.keys().next().value!)
-    this.runOwner.delete(runId); this.runOwner.set(runId, grant.id)
+    // (only while the run lives: a connection that ended while this call waited for its profile ended the run already,
+    // dropGrant, and an entry set now would never be removed)
+    if (this.live.has(runId)) this.runOwner.set(runId, grant.id)
     const client = cleanClientName(o.clientName)
     // the side panel's local engine (docs/decisions/20261218-panel-local-tab.md): the extension checks the key and gives
     // the run the tab in front while that panel is open; the page's site with it as for the team's own panel turn
