@@ -157,3 +157,34 @@ describe('opened for the AI, its extension did not connect', () => {
     } finally { app.stop() }
   })
 })
+
+describe('review of #1575', () => {
+  test('a wait cut short (an MCP call with little time left, a slow cold start) is `short`: the profile stays Connected', async () => {
+    const l = await kit.link('alice', 'Trina (contact@trina.example)')
+    h.ctx.db.query('UPDATE chrome_links SET app_profile = ? WHERE id = ?').run(KEY, l.linkId)
+    const app = await desktop('win-onc-04', PROFILE)
+    try {
+      expect(await h.rt().computers.wake('alice', l.linkId, () => h.rt().chrome.online(l.linkId), { waitMs: COMPUTER_LIMITS.wakeMs - 1000 })).toBe('short')
+      expect(opens()).toEqual(['short'])
+      expect(h.rt().computers.openFailed('alice', l.linkId)).toBe(false)
+      const w = await of(l.linkId)
+      expect(w).toMatchObject({ online: false, available: true })
+      expect(w.notConnected).toBeUndefined()
+      // the AI hears to call again, not that opening it does not help
+      expect(wakeNote('short')).toContain('call again in a moment')
+      expect(wakeNote('short')).not.toContain('does not help')
+      // a full wait after it: now it is known
+      expect(await h.rt().computers.wake('alice', l.linkId, () => h.rt().chrome.online(l.linkId))).toBe('timeout')
+      expect(await of(l.linkId)).toMatchObject({ available: false, notConnected: 'no_connect' })
+    } finally { app.stop() }
+  })
+
+  test('openFailed reads one index row, however many openings the link has had', () => {
+    const plan = (h.ctx.db.query("EXPLAIN QUERY PLAN SELECT at, json_extract(detail, '$.outcome') AS outcome, actor_id FROM audit_log WHERE target = ? AND action = 'chrome.profile_open' ORDER BY rowid DESC LIMIT 1").all('x') as { detail: string }[]).map((r) => r.detail).join(' | ')
+    expect(plan).toContain('audit_log_target_action')
+    expect(plan).not.toContain('TEMP B-TREE')
+    // the same text as the server's query
+    const src = require('node:fs').readFileSync(require('node:path').join(import.meta.dir, '../../server/src/chrome/computer.ts'), 'utf8') as string
+    expect(src).toContain("WHERE target = ? AND action = 'chrome.profile_open' ORDER BY rowid DESC LIMIT 1")
+  })
+})

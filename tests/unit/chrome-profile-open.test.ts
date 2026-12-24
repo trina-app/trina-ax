@@ -493,7 +493,8 @@ describe('browser follow-ups (docs/AGENTS/plan/*-browser-followups.md)', () => {
       expect(Date.now() - t0).toBeLessThan(1000)
       // the opening itself goes on to its own end (another call may share it); it is over before the next test
       for (let i = 0; i < 100 && (h.rt().computers as unknown as { waking: Map<string, unknown> }).waking.size; i++) await Bun.sleep(50)
-      expect(opens().map((o) => o.outcome)).toEqual(['timeout'])
+      // its wait (1500 ms) is shorter than COMPUTER_LIMITS.wakeMs here: `short`, which leaves the profile Connected
+      expect(opens().map((o) => o.outcome)).toEqual(['short'])
     } finally { app.stop() }
   })
 })

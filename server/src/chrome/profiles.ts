@@ -68,7 +68,9 @@ export function sharedChatLabel(label: string): string {
  * got the normal card).
  */
 /** What the AI hears when a closed profile was not opened by the desktop app (after the refusal's own words) */
-export function wakeNote(outcome: 'no_app' | 'old_app' | 'failed' | 'limited' | 'timeout' | 'stopped'): string {
+export function wakeNote(outcome: 'no_app' | 'old_app' | 'failed' | 'limited' | 'timeout' | 'short' | 'stopped'): string {
+  // the call had no time left to wait for it (nothing is known yet: its state stays Connected)
+  if (outcome === 'short') return ` The ${PRODUCT.displayName} desktop app opened it on the user's computer, but this call had no time left to wait for its extension: call again in a moment.`
   if (outcome === 'timeout') return ` The ${PRODUCT.displayName} desktop app opened it on the user's computer, but its extension did not connect, so opening it again does not help: ${connectAgain()}. Do not try that profile again before that.`
   if (outcome === 'limited') return ` It was opened several times in the last minutes and did not connect: ${connectAgain()}.`
   if (outcome === 'old_app') return ` The ${PRODUCT.displayName} desktop app on that computer is too old to open it by itself (it updates itself when restarted).`

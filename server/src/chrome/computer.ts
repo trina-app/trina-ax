@@ -50,8 +50,10 @@ export function parseAppProfile(key: string | null | undefined): { computer: str
   return { computer: m[1]!, browser: m[2] as 'chrome' | 'edge' | 'brave', dir: m[3]! }
 }
 /** why a closed profile was not opened: no desktop app of its computer open (or the link does not know its computer), the
- * app could not (too old, the browser did not start), opened too often lately, or it opened and did not connect in time */
-export type WakeOutcome = 'online' | 'no_app' | 'old_app' | 'failed' | 'limited' | 'timeout' | 'stopped'
+ * app could not (too old, the browser did not start), opened too often lately, or it opened and did not connect in time
+ * (`timeout`: within the full COMPUTER_LIMITS.wakeMs; `short`: the call had less time left than that, so nothing is
+ * known about the profile and its state does not change: docs/decisions/20261224-browser-opened-not-connected.md) */
+export type WakeOutcome = 'online' | 'no_app' | 'old_app' | 'failed' | 'limited' | 'timeout' | 'short' | 'stopped'
 
 /** a profile of the person's computer, and the desktop window that listed it */
 export interface ComputerProfile extends ChromeComputerProfile { windowId: string }
@@ -248,8 +250,11 @@ export class ChromeComputers {
     try {
       const l = this.db.query('SELECT COALESCE(last_seen_at, created_at) AS seen FROM chrome_links WHERE id = ? AND user_id = ?').get(linkId, userId) as { seen: string } | null
       if (!l) return false
-      const r = this.db.query("SELECT at FROM audit_log WHERE target = ? AND action = 'chrome.profile_open' AND actor_id = ? AND json_extract(detail, '$.outcome') = 'timeout' ORDER BY rowid DESC LIMIT 1").get(linkId, userId) as { at: string } | null
-      return !!r && Date.parse(r.at) > Date.parse(l.seen)
+      // the newest opening only: one step down the index audit_log_target_action (rows of one (target, action) are in
+      // rowid order), whatever the link's history. Once `timeout` holds, the profile is not opened again (reach is
+      // `no_connect`, not `opens`), so no later row of this link hides it until it connects
+      const r = this.db.query("SELECT at, json_extract(detail, '$.outcome') AS outcome, actor_id FROM audit_log WHERE target = ? AND action = 'chrome.profile_open' ORDER BY rowid DESC LIMIT 1").get(linkId) as { at: string; outcome: string | null; actor_id: string | null } | null
+      return !!r && r.actor_id === userId && r.outcome === 'timeout' && Date.parse(r.at) > Date.parse(l.seen)
     } catch { return false }
   }
 
@@ -282,9 +287,12 @@ export class ChromeComputers {
     if (!this.allow(`wake\0${linkId}`, userId, COMPUTER_LIMITS.wakesPer10Min, 10 * 60_000)) { note('limited'); return 'limited' }
     const a = await this.ask(userId, win, { op: 'open', browser: where.browser, dir: where.dir, page: versionAtLeast(link.version, WAKE_PAGE_VERSION) }, COMPUTER_LIMITS.openMs)
     if (a?.outcome !== 'opened') { note(a?.outcome ?? 'no_answer'); return online() ? 'online' : a?.outcome === 'unsupported' ? 'old_app' : 'failed' }
-    const end = this.now() + (o.waitMs ?? COMPUTER_LIMITS.wakeMs)
+    const waitMs = o.waitMs ?? COMPUTER_LIMITS.wakeMs
+    const end = this.now() + waitMs
     while (!online() && this.now() < end) await sleep(COMPUTER_LIMITS.pollMs / 2)
-    const out: WakeOutcome = online() ? 'online' : 'timeout'
+    // only a full wait says the extension does not connect when opened (openFailed reads `timeout`); a wait the caller cut
+    // short (an MCP call with little time left, a slow cold start) is `short` and leaves the profile Connected
+    const out: WakeOutcome = online() ? 'online' : waitMs >= COMPUTER_LIMITS.wakeMs ? 'timeout' : 'short'
     note(out)
     return out
   }

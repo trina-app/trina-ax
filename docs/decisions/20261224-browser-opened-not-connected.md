@@ -20,7 +20,11 @@
   `timeout` and newer than its `last_seen_at` is Not connected with reason `no_connect` (`ChromeNotConnected`). It ends
   by itself the moment the link connects (by itself a moment later, the person opening the profile, or a relink: each
   writes `last_seen_at`). Read from the audit log, so it outlives a restart and needs no migration or second record to
-  clear (index `audit_log_target_action`, migration 711).
+  clear. It reads only the link's newest `chrome.profile_open` row (one step down the index `audit_log_target_action`,
+  migration 711): once `timeout` holds the profile is not opened again, so no later row hides it. Only a full wait
+  (`COMPUTER_LIMITS.wakeMs`) records `timeout`; a wait its caller cut short (an MCP call with little of its time left, so
+  a slow cold start is not judged on a few seconds) records `short`, which changes nothing, and the AI hears to call
+  again in a moment (review of #1575).
 - **What the AI does:** after the first opening that does not connect it is told the window opened and the extension did
   not connect, that opening it again does not help, and what does: `connect_browser_profile` with that profile, else the
   user clicks the extension's icon in that profile › Connect, or Open next to it in Settings › AI browser. The next call
