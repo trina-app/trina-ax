@@ -158,8 +158,9 @@ export function ModelPicker(p: ModelPickerProps) {
         aria-expanded={open}
         aria-label={p.name}
         onClick={() => setOpen((v) => !v)}
-        className={clsx('touch-hit flex min-w-0 items-center gap-1.5 text-xs whitespace-nowrap',
-          p.pill ? 'h-9 rounded-full border border-line px-3 text-label text-ink' : clsx(composerControl, 'px-2 text-muted hover:bg-hover hover:text-ink'))}
+        className={clsx('touch-hit flex min-w-0 items-center gap-1.5 whitespace-nowrap',
+          // the pill's size is its own (text-label, TC-391): the menu's text-xs only on the plain control
+          p.pill ? 'h-9 rounded-full border border-line px-3 text-label text-ink' : clsx(composerControl, 'px-2 text-xs text-muted hover:bg-hover hover:text-ink'))}
         data-testid="engine-picker"
         data-engine={p.current.engine ?? ''}
       >

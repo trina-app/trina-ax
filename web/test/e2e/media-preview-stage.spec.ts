@@ -57,7 +57,9 @@ async function openRoom(page: Page, o: { at?: string } = {}) {
 }
 
 const timeline = (page: Page) => page.getByTestId('room-scroller')
-const openChip = (where: Locator, name: string) => where.getByTestId('room-file').filter({ hasText: name }).getByTestId('room-file-open').click()
+// a video under a message is its frame with a play mark (room-video), not a file chip, since 329ca218f6 (QA TC-7239)
+const chip = (where: Locator, name: string) => (/\.(webm|mp4|mov)$/i.test(name) ? where.locator(`[data-testid="room-video"][data-file-name="${name}"]`) : where.getByTestId('room-file').filter({ hasText: name }).getByTestId('room-file-open'))
+const openChip = (where: Locator, name: string) => chip(where, name).click()
 const viewer = (page: Page) => page.getByTestId('image-viewer')
 const stage = (page: Page) => viewer(page).getByTestId('image-viewer-stage')
 const playing = (video: Locator) => expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.readyState)).toBeGreaterThanOrEqual(1)
@@ -176,11 +178,11 @@ test.describe('a phone (390 px)', () => {
 
   test('a portrait video fills the screen between the bars, centred; a landscape one sits in the middle', async ({ page }) => {
     await openRoom(page)
-    await page.getByTestId('room-scroller').getByTestId('room-file').filter({ hasText: 'acme-launch-phone.webm' }).getByTestId('room-file-open').tap()
+    await chip(page.getByTestId('room-scroller'), 'acme-launch-phone.webm').tap()
     await centredAndFits(viewer(page).getByTestId('preview-video'), viewer(page).getByTestId('media-stage'), 360 / 640)
     expect(await darkUpTo(viewer(page).getByTestId('preview-video'), '[data-viewer-stage]')).toEqual([])
     await page.getByTestId('image-viewer-close').tap()
-    await page.getByTestId('room-scroller').getByTestId('room-file').filter({ hasText: 'acme-launch-wide.webm' }).getByTestId('room-file-open').tap()
+    await chip(page.getByTestId('room-scroller'), 'acme-launch-wide.webm').tap()
     await centredAndFits(viewer(page).getByTestId('preview-video'), viewer(page).getByTestId('media-stage'), 640 / 360)
   })
 })

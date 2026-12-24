@@ -252,7 +252,9 @@ test('phone width: the rows and a dialog fit without sideways scrolling', async 
 
 for (const scheme of ['light', 'dark'] as const) {
   test(`AI apps and their dialog have no serious accessibility problems (${scheme})`, async ({ page }) => {
-    await page.emulateMedia({ colorScheme: scheme })
+    // reduced motion: axe reads colours right after the dialog opens, before its fade would end (index.css
+    // animate-pop-in: 150 ms from opacity 0), which under load read the dialog's text as low contrast
+    await page.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' })
     await reset(page)
     const state = await connector(page)
     state.items = [app]

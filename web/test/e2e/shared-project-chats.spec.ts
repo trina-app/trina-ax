@@ -277,12 +277,14 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
       await row.click()
       await expect(b.getByTestId('user-message')).toHaveCount(1)
       await expect(runHead(b.getByTestId('user-message'))).toContainText('Olga')
-      // not his to rename, delete, edit or answer again: the title's menu has 상단에 고정 (anyone who sees it, TC-419) and
-      // 링크 복사, and "Continue in a chat only you see" (a new "Only me" chat of the project with his last question:
+      // not his to rename, delete, edit or answer again: the title's menu has 링크 복사 (a project chat keeps it), and
+      // "Continue in a chat only you see" (a new "Only me" chat of the project with his last question:
       // docs/DECISIONS.md "Team project chats shared by default"); no edit, no "regenerate", no engine
-      // (a phone: the ⋯, which also has who sees it)
+      // (no 상단에 고정 and no 볼 수 있는 사람 here: pinning is the list's ···, the header's faces open who sees it,
+      // docs/decisions/20261212-ux-cuts-chat.md, 2134844197; a phone's ⋯ has the project's way instead of the header's
+      // crumb, 9b14fe8852)
       await b.getByTestId(vp.phone ? 'chat-more' : 'chat-menu').click()
-      await expect(b.getByRole('menuitem')).toHaveText(vp.phone ? ['이 채팅의 댓글', '상단에 고정', '알림 설정', '링크 복사', '볼 수 있는 사람 · 2명', '나만 보는 새 채팅에서 이어 하기'] : ['이 채팅의 댓글', '상단에 고정', '알림 설정', '링크 복사', '나만 보는 새 채팅에서 이어 하기'])
+      await expect(b.getByRole('menuitem')).toHaveText(vp.phone ? ['이 채팅의 댓글', '알림 설정', '링크 복사', "'Launch' 프로젝트 열기", '나만 보는 새 채팅에서 이어 하기'] : ['이 채팅의 댓글', '알림 설정', '링크 복사', '나만 보는 새 채팅에서 이어 하기'])
       await b.keyboard.press('Escape')
       await expect(b.getByTestId('chat-title')).toHaveText(/출시 일정/)
       await expect(b.getByTestId('edit-message')).toHaveCount(0)

@@ -727,7 +727,7 @@ export function Toaster() {
           {x.image && <img src={x.image} alt="" className="mr-1 aspect-video w-[72px] shrink-0 rounded border border-line object-cover" data-testid="toast-image" />}
           <span className="min-w-0 flex-1 break-words">
             {x.text}
-            {x.count && x.count > 1 && <span className="ml-1.5 text-xs font-medium tabular-nums opacity-70" data-testid="toast-count">×{x.count}</span>}
+            {x.count && x.count > 1 && <span className="ml-1.5 text-xs font-medium tabular-nums" data-testid="toast-count">×{x.count}</span>}
             {x.detail && <span className={clsx('block text-xs text-faint', x.progress && 'tabular-nums')}>{x.detail}</span>}
             {x.progress && <ToastBar progress={x.progress} />}
           </span>

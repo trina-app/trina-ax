@@ -779,6 +779,7 @@ export class MockServer {
     { id: 'gh' as const, name: 'GitHub CLI', vendor: 'GitHub', version: '2.83.2', plainFields: [] as string[] },
     { id: 'wrangler' as const, name: 'Cloudflare Wrangler', vendor: 'Cloudflare', version: '4.54.0', plainFields: ['CLOUDFLARE_ACCOUNT_ID'] },
     { id: 'supabase' as const, name: 'Supabase CLI', vendor: 'Supabase', version: '2.65.5', plainFields: [] as string[] },
+    { id: 'vercel' as const, name: 'Vercel CLI', vendor: 'Vercel', version: '68.9.0', plainFields: [] as string[] },
   ]
   teamCliTool(id: string, by: { id: string; name: string } | null, o: Partial<import('@mycel/shared/api').TeamCliAdminTool> = {}): import('@mycel/shared/api').TeamCliAdminTool {
     const c = MockServer.teamCliCatalog.find((x) => x.id === id)
@@ -3090,7 +3091,8 @@ export class MockServer {
     }
     if (/skillsave/i.test(prompt)) {
       // like server/src/chat/turn.ts confirmSkillWrite: the server's card before anything is saved under skills/
-      const requestId = 'k1'
+      // one id per card, as the server's (the chat keeps an answered card closed by its id, a2226d05c3)
+      const requestId = `k-${uuidv7()}`
       const after = '---\nname: 주간 보고서\ndescription: 이번 주 회의록으로 보고서를 만든다\n---\n1. 회의록을 읽는다\n2. 표로 정리한다\n'
       const request: TurnRequest = {
         kind: 'ask_user', origin: 'server', requestId, allowText: false, multiple: false,
@@ -3758,7 +3760,9 @@ export class MockServer {
       const guestsFull = i!.role === 'guest' && this.guestCap !== null && this.users.filter((u) => u.role === 'guest' && u.status === 'active').length >= this.guestCap
       // Join with Google: not for a guest invite, and only where the Google client returns (server/src/auth/google-signup.ts)
       const google = i!.role !== 'guest' && this.googleLogin.client === 'here'
-      return { teamName: this.settings.teamName, role: i!.role, expiresAt: i!.expiresAt, valid: !i!.usedAt, ...(guestsFull ? { full: true } : {}), ...(google ? { googleSignUp: true as const } : {}), ...(i!.leadFor ? { lead: true } : {}), ...(i!.role === 'guest' ? { inviterName: i!.createdBy?.name ?? null } : {}), ...(named ? { guestPlace: { kind: named.kind, name: named.name } } : {}), ...(named && (i as { guestName?: string }).guestName ? { guestName: (i as { guestName?: string }).guestName } : {}) }
+      // the invite's language: its maker's own, else the team's (server/src/auth/accounts.ts inviteInfo)
+      const locale = i!.usedAt ? null : (this.users.find((u) => u.id === i!.createdBy?.id)?.localeChoice ?? this.settings.defaultLocale)
+      return { teamName: this.settings.teamName, role: i!.role, expiresAt: i!.expiresAt, valid: !i!.usedAt, ...(locale ? { locale } : {}), ...(guestsFull ? { full: true } : {}), ...(google ? { googleSignUp: true as const } : {}), ...(i!.leadFor ? { lead: true } : {}), ...(i!.role === 'guest' ? { inviterName: i!.createdBy?.name ?? null } : {}), ...(named ? { guestPlace: { kind: named.kind, name: named.name } } : {}), ...(named && (i as { guestName?: string }).guestName ? { guestName: (i as { guestName?: string }).guestName } : {}) }
     },
     acceptInvite: (c) => {
       const i = this.invites.find((x) => x.token === c.params.token && !x.usedAt)
@@ -4804,7 +4808,40 @@ export class MockServer {
         if (this.users.some((u) => u.status === 'active' && this.access(embedIn, u) !== 'none' && this.access(c.query.path!, u) === 'none'))
           throw new Fail('forbidden', 403, undefined, undefined, { reason: 'embed_narrower' })
       }
-      return new Response(n!.data! as unknown as BodyInit, { headers: { 'content-type': mimeOf(c.query.path!) ?? 'application/octet-stream', 'content-length': String(n!.data!.byteLength), 'content-disposition': 'attachment', 'x-content-type-options': 'nosniff', 'content-security-policy': "sandbox; default-src 'none'" } })
+      const data = n!.data!
+      const headers: Record<string, string> = { 'content-type': mimeOf(c.query.path!) ?? 'application/octet-stream', 'content-disposition': 'attachment', 'accept-ranges': 'bytes', 'x-content-type-options': 'nosniff', 'content-security-policy': "sandbox; default-src 'none'" }
+      // one "bytes=a-b" range, like server/src/team-files/download.ts: the players read a file in parts to seek
+      const m = /^bytes=(\d*)-(\d*)$/.exec(c.req.headers.get('range') ?? '')
+      if (m && (m[1] || m[2])) {
+        const size = data.byteLength
+        const start = m[1] ? Number(m[1]) : Math.max(0, size - Number(m[2]))
+        const end = m[1] && m[2] ? Math.min(Number(m[2]), size - 1) : size - 1
+        if (start >= size || start > end) return new Response(null, { status: 416, headers: { ...headers, 'content-range': `bytes */${size}` } })
+        return new Response(data.subarray(start, end + 1) as unknown as BodyInit, { status: 206, headers: { ...headers, 'content-range': `bytes ${start}-${end}/${size}`, 'content-length': String(end - start + 1) } })
+      }
+      return new Response(data as unknown as BodyInit, { headers: { ...headers, 'content-length': String(data.byteLength) } })
+    },
+    // folder sync (shared/src/api/sync-history.ts): no synced folders in the mock; the Files screen asks for them
+    syncFolders: () => ({ folders: [] }),
+    // before an upload asks Replace or keep both (server/src/team-files/service.ts namesTaken): the names the folder holds
+    // already, compared without case, with the name on disk
+    namesTaken: (c) => {
+      const folder = String(c.body.folder ?? '')
+      // like the server (team-files/errors.ts): missing or not readable is not_found (hidden folders do not leak),
+      // read-only is forbidden, a file is validation (not_folder)
+      const node = folder ? this.files.get(folder) : null
+      if (folder && (!node || this.access(folder, c.user) === 'none')) fail('not_found', 404)
+      if (folder && this.access(folder, c.user) !== 'write') fail('forbidden', 403)
+      if (node && node.type !== 'folder') fail('validation', 400, undefined, { folder: 'not a folder' })
+      const here = new Map<string, { name: string; type: 'file' | 'folder' }>()
+      for (const [p, n] of this.files) {
+        const cut = p.lastIndexOf('/')
+        if ((cut < 0 ? '' : p.slice(0, cut)) !== folder || this.access(p, c.user) === 'none') continue
+        const name = p.slice(cut + 1)
+        here.set(name.normalize('NFC').toLowerCase(), { name, type: n.type })
+      }
+      const taken = (c.body.names as string[]).flatMap((name) => { const h = here.get(name.normalize('NFC').toLowerCase()); return h ? [{ name, existing: h.name, type: h.type }] : [] })
+      return { taken }
     },
     // the Files grid's thumbnail (server/src/routes/files.ts thumb): the picture itself (the server makes a 640 px copy),
     // after the read check; another kind 503 no_preview, a download-only file 503 quarantined, another site 403

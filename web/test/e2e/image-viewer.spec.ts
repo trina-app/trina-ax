@@ -395,8 +395,10 @@ test('a copy still waiting for its original is given up when the viewer closes: 
   await expect(page.getByTestId('toast')).toHaveCount(0)
 })
 
-test('a picture over the 20 MB preview limit copies its thumbnail, and the toast says so', async ({ page }) => {
-  await openRoom(page, { messages: [{ id: id(1), author: BEN, body: '큰 사진', extra: { files: [{ ...shotFile, size: 25 * 1024 * 1024 }] } }] })
+test('a picture over the 100 MB preview limit copies its thumbnail, and the toast says so', async ({ page }) => {
+  // pictures are drawn whole up to 100 MB since cdb19e9d1c (lib/preview.ts previewLimit,
+  // docs/decisions/20261118-audit2-web-limits.md), so the picture is over that
+  await openRoom(page, { messages: [{ id: id(1), author: BEN, body: '큰 사진', extra: { files: [{ ...shotFile, size: 120 * 1024 * 1024 }] } }] })
   await page.getByTestId('room-image').first().click()
   await expect(page.getByTestId('image-viewer-note')).toBeVisible()
   await expect(original(page)).toHaveCount(0)

@@ -267,6 +267,9 @@ for (const [width, reducedMotion] of [[1440, 'no-preference'], [900, 'reduce']] 
     expect(box.y).toBeGreaterThanOrEqual(rowBox.y + rowBox.height)
     for (const x of [box.x + 4, box.x + box.width - 4]) expect(await menu.evaluate((m, p) => m.contains(document.elementFromPoint(p.x, p.y)), { x, y: box.y + box.height / 2 })).toBe(true)
     // the longest item ("Default (from settings) · All messages") on one line, as tall as "Off"
+    // measured once the menu's 150 ms open (scale .98 → 1, 86207a2035) is over
+    const settled = (m: Locator) => m.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)))
+    await settled(menu)
     const height = async (id: string) => (await page.getByTestId(id).boundingBox())!.height
     expect(await height('room-notify-default')).toBe(await height('room-notify-off'))
     // Esc closes it and gives the keyboard back to the row's "⋯"
@@ -281,6 +284,7 @@ for (const [width, reducedMotion] of [[1440, 'no-preference'], [900, 'reduce']] 
     menu = page.getByRole('menu', { name: 'Notify me about' })
     await expect(menu.getByRole('menuitemradio')).toHaveCount(4)
     await inWindow(page, menu)
+    await settled(menu)
     expect(await height('room-notify-default')).toBe(await height('room-notify-off'))
     // its right edge in line with the bell's
     const bell = (await page.getByTestId('room-notify').boundingBox())!
@@ -315,8 +319,9 @@ test.describe('phone', () => {
   test('a long press on a row of the 대화 list opens its menu as a sheet; the 대화 tab leaves a hidden room out', async ({ page }) => {
     const state = await start(page)
     await page.goto('/rooms')
-    // two conversations unread among the rooms shown; the hidden DM is not counted
-    await expect(tabMark(page, 'chats')).toContainText('2')
+    // the tab counts what the app icon counts for rooms, the unread messages (b8d9e1cfed): 2 + 1 among the rooms shown;
+    // the hidden DM's 2 are not counted
+    await expect(tabMark(page, 'chats')).toContainText('안 읽은 메시지 3개')
     const row = page.getByTestId('rooms-row').filter({ hasText: '개발팀' })
     // no "⋯" on a touch screen: the long press is the way
     await expect(page.getByTestId('rooms-row-menu').first()).toBeHidden()

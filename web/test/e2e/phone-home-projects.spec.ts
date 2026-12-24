@@ -251,7 +251,9 @@ test.describe('TC-254: project screens on a phone', () => {
     await menu.click()
     const sheet = page.getByRole('menu')
     await expect(sheet.getByTestId('menu-sheet-title')).toHaveText('Launch')
-    await expect(sheet.getByRole('menuitem')).toHaveText([t['common.edit'], t['common.delete']])
+    // the shared project menu, one word per action (3781ea2cfb, docs/decisions/20261126-shared-menus.md: "이름 바꾸기",
+    // not the page's old "수정")
+    await expect(sheet.getByRole('menuitem')).toHaveText([t['rooms.menu.copyLink'], t['chat.rename'], t['projects.settings'], t['common.delete']])
     await page.keyboard.press('Escape')
     await expect(sheet).toHaveCount(0)
 
@@ -262,7 +264,8 @@ test.describe('TC-254: project screens on a phone', () => {
     await filesRow.click()
     await expect(page).toHaveURL(new RegExp(`/projects/${id}/files$`))
     await expect(await tabButton(page, 'projects')).toHaveAttribute('aria-current', 'page')
-    await expect(bar.getByTestId('topbar-title')).toHaveText(t['files.title'])
+    // a project's own files are 파일 (projects.page.files) since the team area became 드라이브 (8e4c6c40d0)
+    await expect(bar.getByTestId('topbar-title')).toHaveText(t['projects.page.files'])
     await expect(bar.getByTestId('topbar-back-label')).toHaveText('Launch')
     const files = page.getByTestId('project-file')
     await expect(files.filter({ hasText: 'sub' })).toHaveAttribute('data-type', 'folder')

@@ -73,8 +73,9 @@ for (const vp of VIEWPORTS) {
       await shot(page, `room-box-${vp.name}-${scheme}`)
       expect(await box.evaluate((e) => parseFloat(getComputedStyle(e).borderTopWidth))).toBe(1)
       expect(await box.evaluate((e) => parseFloat(getComputedStyle(e).borderTopLeftRadius))).toBeGreaterThan(8)
-      // the AI chat's corner (24px) and side space (16px) (QA TC-1641)
-      expect(await box.evaluate((e) => parseFloat(getComputedStyle(e).borderTopLeftRadius))).toBe(24)
+      // the AI chat's corner (20px since 7f00902928, docs/decisions/20261211-ui-polish-composer.md; was 24px) and side
+      // space (16px) (QA TC-1641)
+      expect(await box.evaluate((e) => parseFloat(getComputedStyle(e).borderTopLeftRadius))).toBe(20)
       if (vp.name === '390') expect(Math.round((await box.boundingBox())!.x)).toBe(16)
       // one line when only + and send: the plain box stays one row high
       if (vp.name === '390') expect((await box.boundingBox())!.height).toBeLessThanOrEqual(64)

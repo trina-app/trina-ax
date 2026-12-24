@@ -135,7 +135,11 @@ test.describe('TC-261: phone Settings sections use rows and switches, not web bu
     await page.getByTestId('devices-more').click()
     await expect(page).toHaveURL(/\/settings\/security\/devices$/)
     await expect(page.getByTestId('settings-section-title')).toHaveText(t['settings.devices'])
-    await expect(page.getByTestId('device-row')).toHaveCount(64)
+    // sign-ins with the same name are one row with a count (bbbfeb7197, docs/decisions/20261203-qa-files-sharing-1203.md):
+    // this Mac, the iPhone, and the 62 other Macs
+    await expect(page.getByTestId('device-row')).toHaveCount(3)
+    await expect(page.getByTestId('device-row').nth(0)).toContainText(t['settings.thisDevice'])
+    await expect(page.getByTestId('device-row').nth(2)).toContainText('62')
     const iphone = page.getByTestId('device-row').nth(1)
     await expect(iphone).toContainText('iPhone')
     await expect(iphone.locator('svg.lucide-smartphone')).toHaveCount(1)
@@ -408,8 +412,9 @@ test.describe('TC-263: phone Settings has no duplicate entries or loops (owner, 
     await expect(page.getByTestId('allowances-part')).toHaveText(t['allowances.part'])
     const sites = page.locator('[data-testid="dev-env-sites"][data-part]')
     await expect(sites).toContainText(t['devEnvSites.full'])
-    // no developer words on the page a non-developer reads
-    for (const word of ['command', 'Full internet', 'IP address', 'Dev environment', 'dev server']) await expect(page.getByTestId('settings-content')).not.toContainText(word)
+    // no developer words on the page a non-developer reads ("AI command internet" is the section's chosen name since
+    // 23346fd2ba, docs/decisions/20261207-devenv-net-one-card.md "Names", so "command" is no longer one of them)
+    for (const word of ['Full internet', 'IP address', 'Dev environment', 'dev server']) await expect(page.getByTestId('settings-content')).not.toContainText(word)
   })
 
   test('the schedule-review banner on a Trina-tab page is one row', async ({ page }) => {

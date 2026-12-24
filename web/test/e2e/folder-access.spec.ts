@@ -7,7 +7,7 @@
 import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Page } from '@playwright/test'
 import { CSRF_HEADER } from '@mycel/shared/api'
-import { TOP_FOLDER_LABELS } from '@mycel/shared'
+import { OWN_FILES_LABEL, TOP_FOLDER_LABELS } from '@mycel/shared'
 import { DICTS, translate } from '../../src/i18n'
 import { reset, signIn } from './helpers'
 
@@ -51,11 +51,10 @@ test('a member: a count where they can write, no names; the panel from the chip 
   await expect(panel(page)).toHaveAttribute('data-path', 'marketing')
   await expect(page.getByTestId('folder-access-headline')).toHaveText(en('folderAccess.openCount', { n: 3 }))
   await page.keyboard.press('Escape')
-  // no entry on users/ ("Personal", a container), and no chip at the root
-  await row(page, TOP_FOLDER_LABELS.users.en).hover()
-  await row(page, TOP_FOLDER_LABELS.users.en).getByTestId('file-menu').click()
-  await expect(page.getByRole('menuitem', { name: t['folderAccess.menu'], exact: true })).toHaveCount(0)
-  await page.keyboard.press('Escape')
+  // no entry on users/ ("Personal", a container): the root no longer lists it, its row is the member's own folder,
+  // "My files" (bbbfeb7197, QA 12-03 #29; its own panel: "a member's own folder" below); and no chip at the root
+  await expect(row(page, OWN_FILES_LABEL.en)).toBeVisible()
+  await expect(row(page, TOP_FOLDER_LABELS.users.en)).toHaveCount(0)
   await expect(chip(page)).toHaveCount(0)
 })
 

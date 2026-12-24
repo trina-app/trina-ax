@@ -10,6 +10,7 @@
 // A computer keeps every page as it was. Each test runs in WebKit (the iPhone app's engine:
 // phone-admin-bar.webkit.spec.ts) and Chromium (Android's: phone-admin-bar.spec.ts).
 import { expect, test, type Locator, type Page } from '@playwright/test'
+import { PRODUCT } from '@mycel/shared'
 import { CSRF_HEADER } from '@mycel/shared/api'
 import { phoneTabs, reset, signIn } from './helpers'
 import { openTab } from './nav'
@@ -134,7 +135,8 @@ export function adminBarCases() {
     // ⋯: the split button's other ways, as a bottom sheet
     await bar(page).getByTestId('invite-new-more').click()
     const sheet = page.getByRole('menu', { name: t['members.inviteMore'] })
-    await expect(sheet.getByRole('menuitem')).toHaveText([t['members.add'], t['teamLink.title']])
+    // and the Chrome set-up ask (04739226f9, docs/decisions/20261130-chrome-extension-guide.md)
+    await expect(sheet.getByRole('menuitem')).toHaveText([t['members.add'], t['teamLink.title'], t['chromeGuide.ask'].replace('{product}', PRODUCT.displayName)])
     expect(Math.round((await box(sheet)).x)).toBe(0)
     for (const it of await sheet.getByRole('menuitem').all()) expect(Math.round((await box(it)).height)).toBeGreaterThanOrEqual(44)
     await sheet.getByTestId('member-add').click()
@@ -259,7 +261,13 @@ export function adminBarCases() {
     const field = page.getByTestId('activity-search-field')
     await fullWidth(field)
     await inside(page.getByTestId('activity-more-toggle'), field)
-    expect(Math.round((await box(page.getByTestId('activity-header'))).height)).toBeLessThanOrEqual(64)
+    // the header is the search row, plus (when this device's zone is not the team's) one quiet line naming the zone
+    // (75cb7bf158, "the phone's activity log names the zone too")
+    const zone = page.getByTestId('audit-zone')
+    const zoneLine = (await zone.count()) > 0 ? Math.round((await box(zone)).height) : 0
+    expect(zoneLine).toBeLessThanOrEqual(20)
+    // the line and the header's 8px gap above it
+    expect(Math.round((await box(page.getByTestId('activity-header'))).height) - (zoneLine ? zoneLine + 8 : 0)).toBeLessThanOrEqual(64)
     await fits(page)
     await filtersIcon(page, 'activity-more', (sheet) => sheet.getByTestId('activity-kinds').getByRole('button', { name: t['activity.chip.auth'], exact: true }).click())
     await expect(page).toHaveURL(/[?&]kind=auth\b/)

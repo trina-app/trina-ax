@@ -28,6 +28,17 @@ describe('a form (Team settings): the changed fields, over what is saved now', (
   })
 })
 
+describe('changesOf compares lists and objects by what they hold', () => {
+  // a key save reads the settings again: recommendedTools comes back as a new array, which is not a change (the save
+  // bar stayed and Save sent {"recommendedTools":[]})
+  test('a fresh copy of the same list is no change; a different list is', () => {
+    const saved = { teamName: 'Acme', recommendedTools: ['slack'] as string[] }
+    expect(changesOf({ ...saved, recommendedTools: ['slack'] }, saved)).toEqual({})
+    expect(changesOf({ ...saved, recommendedTools: [] as string[] }, saved)).toEqual({ recommendedTools: [] })
+    expect(changesOf({ ...saved, recommendedTools: ['slack'] }, { ...saved, recommendedTools: null as unknown as string[] })).toEqual({ recommendedTools: ['slack'] })
+  })
+})
+
 describe('a part that saves on its own (AI defaults): the whole draft, over the same saved value only', () => {
   const ai = { defaultEngine: 'claude-code', defaultModel: null, concurrency: 2 }
   test('put back once when nothing was saved since', () => {

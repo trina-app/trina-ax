@@ -10,6 +10,12 @@ import { reset, signIn } from './helpers'
 
 const SHOTS = process.env.ARTIFACT_SHOTS
 const PAGES: Record<string, string> | null = process.env.ARTIFACT_PAGES ? JSON.parse(fs.readFileSync(process.env.ARTIFACT_PAGES, 'utf8')) : null
+// without $ARTIFACT_PAGES the mock drew a dashboard as three 16:9 slides ('fit'), which the server never does: its
+// renderer draws one static page that scrolls (layout 'scroll'). scrollsToEnd (3150538256) needs that page, so the
+// mock gets one tall page of tiles, as the server's renderer sends it.
+const TILES = Array.from({ length: 12 }, (_, i) => `<div style="height:160px;margin:16px;border:1px solid #ccc;border-radius:12px">타일 ${i + 1}</div>`).join('')
+const DASHBOARD_PAGE = `<!doctype html><html><body style="margin:0;font-family:sans-serif"><h1>월별 매출 현황</h1>${TILES}</body></html>`
+const pagesOf = (which: 'fresh' | 'saved') => ({ pages: [PAGES ? PAGES[which] : DASHBOARD_PAGE] })
 const post = (page: Page, url: string, data: unknown = {}) => page.request.post(url, { headers: { [CSRF_HEADER]: '1' }, data })
 /** the screen as it opens, and the whole page: the viewport made as tall as the frame's page, so nothing is cut */
 const shot = async (page: Page, name: string) => {
@@ -51,7 +57,7 @@ for (const size of [{ w: 1280, h: 860, name: 'desktop' }, { w: 390, h: 844, name
       const readAt = new Date(Date.now() - 3 * 3600_000).toISOString()
       const id = (await (await post(page, '/__test/artifact-doc', {
         path: 'users/olga/Artifacts/월별 매출 현황.tboard', kind: 'dashboard', title: '월별 매출 현황', username: 'olga',
-        ...(PAGES ? { pages: [PAGES.fresh] } : {}),
+        ...pagesOf('fresh'),
         sheetData: { fresh: 3, saved: 0, readAt, files: [FILE], failed: [] },
       })).json()).id as string
       await signIn(page)
@@ -76,7 +82,7 @@ for (const size of [{ w: 1280, h: 860, name: 'desktop' }, { w: 390, h: 844, name
       await reset(page, { teamLocale: 'ko', usersFollowTeam: true })
       const id = (await (await post(page, '/__test/artifact-doc', {
         path: 'users/olga/Artifacts/월별 매출 현황.tboard', kind: 'dashboard', title: '월별 매출 현황', username: 'olga',
-        ...(PAGES ? { pages: [PAGES.saved] } : {}),
+        ...pagesOf('saved'),
         sheetData: { fresh: 0, saved: 3, hidden: 3, readAt: null, files: [], failed: [], savedAt: '2026-12-11T05:00:00.000Z' },
       })).json()).id as string
       await signIn(page)

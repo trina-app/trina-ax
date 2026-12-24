@@ -171,7 +171,9 @@ test('a member makes a team project with a person, then adds one more: the confi
   await b.getByTestId('project-menu').click()
   await b.getByTestId('project-delete').click()
   await expect(b.getByRole('dialog')).toContainText("'주간 보고' 프로젝트를 휴지통으로 옮길까요?")
-  await expect(b.getByRole('dialog')).toContainText('관리자나 만든 사람이 되돌릴 때까지 멤버도 파일과 공유 채팅을 열 수 없어요.')
+  // the team's trash days known (the mock's /api/me sends them as the server does, de3956d9d0): the sentence with them,
+  // where it stays and for how long (78d10928ca)
+  await expect(b.getByRole('dialog')).toContainText('멤버는 이 프로젝트의 파일과 공유 채팅을 열 수 없어요. 드라이브 › 휴지통에 30일 동안 남고, 그동안 관리자나 만든 사람이 되돌릴 수 있어요.')
   await expect(b.getByTestId('project-delete-trash-folder')).toHaveCount(0)
   await b.getByTestId('dialog-confirm').click()
   await expect(b.getByTestId('project-in-trash')).toBeVisible()

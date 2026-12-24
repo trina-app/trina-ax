@@ -6,9 +6,12 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { CSRF_HEADER, uuidv7 } from '@mycel/shared/api'
 import { reset, signIn } from './helpers'
-import { DICTS } from '../../src/i18n'
+import { DICTS, translate } from '../../src/i18n'
 
 const t = DICTS.ko
+// the toasts as the app fills them in: a Korean particle mark reads by the name's sound ("'Bots'로", not "'Bots'(으)로")
+// since 9ff04394d6
+const ko = (key: 'sidebarSections.moved' | 'sidebarSections.movedMany' | 'sidebarSections.movedPinned', params: Record<string, string | number>) => translate('ko', key, params)
 const MEMBER = { username: 'bob', password: 'bob password 1' }
 
 const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString()
@@ -59,7 +62,7 @@ test('a computer (1440): create › add › move › drag in › drag out with U
   const bots = panelSection(page, 'folder')
   await expect(bots.getByTestId('panel-section-name')).toHaveText('Bots')
   await expect(names(bots)).toHaveText(['디자인', 'Bob'])
-  await expect(page.getByTestId('toast').last()).toContainText(t['sidebarSections.movedMany'].replace('{n}', '2').replace('{name}', 'Bots'))
+  await expect(page.getByTestId('toast').last()).toContainText(ko('sidebarSections.movedMany', { n: 2, name: 'Bots' }))
   // a section sits above Channels, a top-level header like it
   const order = await cp(page).locator('[data-testid="chats-panel-section"]').evaluateAll((els) => els.map((e) => e.getAttribute('data-section')))
   expect(order).toEqual(['folder', 'team', 'dm'])
@@ -95,12 +98,30 @@ test('a computer (1440): create › add › move › drag in › drag out with U
   await page.getByTestId('add-conversations-skip').click()
   const empty = panelSection(page, 'folder').filter({ hasText: '비어 있음' })
   // with a mouse the empty section is its header alone; the line shows while the keyboard is in the section
-  // (docs/decisions/20261209-ui-polish-t3-chrome.md)
-  await expect(empty.getByTestId('section-empty')).toBeHidden()
-  await empty.getByTestId('panel-section-fold').focus()
-  await expect(empty.getByTestId('section-empty')).toBeVisible()
+  // (docs/decisions/20261209-ui-polish-t3-chrome.md). Out of sight it is sr-only (Tab still reaches its button), which
+  // toBeHidden does not count as hidden: its box is what says so
+  const line = empty.getByTestId('section-empty')
+  const lineHeight = async () => (await line.boundingBox())?.height ?? 0
+  await expect.poll(lineHeight).toBeLessThanOrEqual(1)
+  // a mouse click on the header (fold, unfold) leaves the focus there, not keyboard focus: still out of sight, nothing
+  // under it moves
+  await empty.getByTestId('panel-section-fold').click()
+  await empty.getByTestId('panel-section-fold').click()
+  await expect(empty.getByTestId('panel-section-fold')).toBeFocused()
+  await expect.poll(lineHeight).toBeLessThanOrEqual(1)
+  // by the keyboard: the line shows for keyboard focus only (:focus-visible, 7979c29c8c), so Tab onto the header
+  await page.keyboard.press('Shift+Tab')
+  await page.keyboard.press('Tab')
+  await expect(empty.getByTestId('panel-section-fold')).toBeFocused()
+  await expect.poll(lineHeight).toBeGreaterThan(10)
+  // shown with its own padding, not flush against the panel's edge
+  await expect(line).toHaveCSS('padding-left', '12px')
   await expect(empty.getByTestId('section-empty')).toContainText(t['sidebarSections.emptyComputer'])
-  await empty.getByTestId('section-empty-add').click()
+  // and its button by the keyboard too (a mouse press takes the keyboard focus away, and the line with it)
+  const add = empty.getByTestId('section-empty-add')
+  for (let i = 0; i < 4 && !(await add.evaluate((e) => e === document.activeElement)); i++) await page.keyboard.press('Tab')
+  await expect(add).toBeFocused()
+  await page.keyboard.press('Enter')
   await expect(page.getByTestId('add-conversations')).toBeVisible()
   await page.getByTestId('add-conversations-skip').click()
 
@@ -180,7 +201,7 @@ test('a computer (1440): Undo never undoes a later move; a pinned one says it st
   // 디자인 › A (toast 1), then › B (toast 2): toast 1's Undo leaves it in B and says why
   const row = () => cp(page).getByTestId('sidebar-room-row').filter({ hasText: '디자인' })
   await row().locator('a').dragTo(panelSection(page, 'folder').first().getByTestId('chats-panel-label'))
-  const first = page.getByTestId('toast').filter({ hasText: t['sidebarSections.moved'].replace('{name}', 'A') })
+  const first = page.getByTestId('toast').filter({ hasText: ko('sidebarSections.moved', { name: 'A' }) })
   await expect(first).toBeVisible()
   await row().locator('a').dragTo(sectionB.getByTestId('chats-panel-label'))
   await expect(sectionB.getByTestId('sidebar-room-row').filter({ hasText: '디자인' })).toHaveCount(1)
@@ -189,7 +210,7 @@ test('a computer (1440): Undo never undoes a later move; a pinned one says it st
   await expect(sectionB.getByTestId('sidebar-room-row').filter({ hasText: '디자인' })).toHaveCount(1)
   // a pinned conversation moved to a section stays under Pinned, and the toast says so
   await panelSection(page, 'pinned').getByTestId('sidebar-room-row').filter({ hasText: '개발' }).locator('a').dragTo(sectionB.getByTestId('chats-panel-label'))
-  await expect(page.getByTestId('toast').filter({ hasText: t['sidebarSections.movedPinned'].replace('{name}', 'B') })).toBeVisible()
+  await expect(page.getByTestId('toast').filter({ hasText: ko('sidebarSections.movedPinned', { name: 'B' }) })).toBeVisible()
   await expect(panelSection(page, 'pinned').getByTestId('sidebar-room-row').filter({ hasText: '개발' })).toHaveCount(1)
   // the conversation's header "⋯" › Move to section: the list opens right under the button, not at the column's bottom
   await page.goto(`/rooms/${design.id}`)

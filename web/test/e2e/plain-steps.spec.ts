@@ -18,8 +18,9 @@ test('the steps list reads in plain words, in Korean and after a switch to Engli
   await expect(answer).toHaveAttribute('data-status', 'done')
   const steps = answer.getByTestId('steps')
   await steps.getByRole('button').first().click()
+  // the AI switch in plainer words since 20b80fe8c4 (QA TC-7050: "the chosen AI is off; … default AI" read as jargon)
   for (const line of [
-    '고른 AI를 지금 쓸 수 없어 팀 기본 AI로 답해요',
+    '이 채팅에서 고른 AI가 꺼져 있어서 팀이 평소 쓰는 AI가 대신 답해요',
     'AI가 답하지 않아 다른 AI로 다시 답해요',
     '자료 지도에서 찾기 "견적"',
     'Tasks · 할 일 만들기',
@@ -37,7 +38,7 @@ test('the steps list reads in plain words, in Korean and after a switch to Engli
   await page.goto(chat)
   const again = page.getByTestId('assistant-message').last().getByTestId('steps')
   await again.getByRole('button').first().click()
-  await expect(again).toContainText("The chosen AI is off; answering with the team's default AI")
+  await expect(again).toContainText("The AI picked for this chat is turned off, so your team's usual AI is answering")
   await expect(again).toContainText('The AI declined; trying again with another AI')
   await expect(again).toContainText('Make a page · 매출 차트')
 })

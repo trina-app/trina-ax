@@ -81,7 +81,8 @@ test.describe('in a Mac browser', () => {
       await page.getByTestId('skills-later').click()
       const line = page.getByTestId('open-app-line')
       await expect(line).toBeVisible()
-      await expect(line).toContainText('Finding work files on this computer works in the Mac and Windows app.')
+      // the desktop app on all three systems since docs/decisions/20261203-linux-work-files.md (3fcd152bff)
+      await expect(line).toContainText('Finding work files on this computer works in the desktop app (Mac, Windows and Linux).')
       await expect(page.getByTestId('welcome-team-files-computer')).toHaveCount(0)
       await shot(page, `${width}-${scheme}-3-files-step-line`)
       // My files: the same line, only at My files' top
@@ -260,7 +261,9 @@ test.describe('a fresh owner who goes on in the Mac app', () => {
 // QA TC-5352 / TC-5072: a Linux browser was "other" and /open-app sent it Home, so it could never hand the sign-in back
 test.describe('in a Linux browser', () => {
   test.use({ userAgent: LINUX_FIREFOX, locale: 'en-US', viewport: { width: 1440, height: 900 } })
-  test('/open-app offers the Linux app and makes its link; no files line (no Find work files on Linux)', async ({ page }) => {
+  // Find work files is in the Linux app too since docs/decisions/20261203-linux-work-files.md (3fcd152bff): My files has
+  // the line, leading to /open-app, as on a Mac
+  test('/open-app offers the Linux app and makes its link; My files has the files line', async ({ page }) => {
     await reset(page, { teamLocale: 'en', usersFollowTeam: true })
     await signIn(page)
     await page.goto('/open-app')
@@ -272,9 +275,11 @@ test.describe('in a Linux browser', () => {
     await minted
     await expect(page.getByTestId('open-app-after')).toBeVisible()
     await page.goto('/files?path=users/olga')
-    // the folder has loaded (rows or its empty state), and My files has no line
+    // the folder has loaded (rows or its empty state), and My files has the line
     await expect(page.getByTestId('file-table').or(page.getByTestId('files-empty-upload'))).toBeVisible()
-    await expect(page.getByTestId('open-app-line')).toHaveCount(0)
+    await expect(page.getByTestId('open-app-line')).toContainText('Finding work files on this computer works in the desktop app (Mac, Windows and Linux).')
+    await page.getByTestId('open-app-line-link').click()
+    await expect(page).toHaveURL(/\/open-app$/)
   })
 })
 
@@ -322,7 +327,8 @@ test.describe('in a Windows browser at this computer\'s own address', () => {
     await page.goto('/files?path=users/olga')
     const origin = new URL(page.url()).origin
     const line = page.getByTestId('open-app-line')
-    await expect(line).toHaveText(`Finding work files on this computer works in the Mac and Windows app. To use it, paste ${origin} on the app's first screen.`)
+    // "the desktop app (Mac, Windows and Linux)" since docs/decisions/20261203-linux-work-files.md (3fcd152bff)
+    await expect(line).toHaveText(`Finding work files on this computer works in the desktop app (Mac, Windows and Linux). To use it, paste ${origin} on the app's first screen.`)
     await expect(page.getByTestId('open-app-line-link')).toHaveCount(0)
     const r = await page.request.post('/api/admin/invites', { headers: { 'x-mycel-csrf': '1' }, data: { role: 'member', groupIds: [] } })
     expect(r.status()).toBe(201)

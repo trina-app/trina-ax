@@ -93,6 +93,8 @@ test('shared meanwhile in another tab: Create link still makes the link', async 
   await expect(page.getByTestId('guest-invite-ready')).toBeVisible()
 })
 
+// guest invites are the owner's and admins' only since docs/decisions/20261209-simple-member-ui.md (a7e351e140): a member's
+// New message offers no guest row, so none of their personal projects either, whether or not the team lets them share
 test('a member whose team lets only admins share projects: their personal projects are not offered', async ({ page }) => {
   await start(page)
   await signIn(page)
@@ -100,19 +102,20 @@ test('a member whose team lets only admins share projects: their personal projec
   await page.context().clearCookies()
   await signIn(page, BOB)
   await page.goto('/rooms?new=1')
-  await page.getByTestId('invite-guest-row').click()
-  // nothing to offer: the plain line
+  // the picker is open and has its people: the missing row is not a list still loading
+  await expect(page.getByTestId('people-search')).toBeVisible()
+  await expect(page.getByRole('dialog').getByText('Olga', { exact: true })).toBeVisible()
+  await expect(page.getByTestId('invite-guest-row')).toHaveCount(0)
   await expect(page.getByTestId('guest-place-project')).toHaveCount(0)
-  await expect(page.getByTestId('guest-place-none')).toHaveText(translate('ko', 'guest.invite.noPlaces'))
 })
 
-test('a member whose team lets them share: New conversation offers their personal project', async ({ page }) => {
+test('a member whose team lets them share: New conversation still offers no guest invite, so no personal project', async ({ page }) => {
   await start(page)
   await signIn(page, BOB)
   await page.goto('/rooms?new=1')
-  await page.getByTestId('invite-guest-row').click()
-  await expect(page.getByTestId('guest-place-project')).toHaveCount(1)
-  await expect(page.getByTestId('guest-place-project')).toContainText('밥의 메모')
-  await page.getByTestId('guest-place-project').click()
-  await expect(page.getByTestId('guest-invite-personal')).toBeVisible()
+  await expect(page.getByTestId('people-search')).toBeVisible()
+  await expect(page.getByRole('dialog').getByText('Olga', { exact: true })).toBeVisible()
+  await expect(page.getByTestId('picker-guest')).toHaveCount(0)
+  await expect(page.getByTestId('invite-guest-row')).toHaveCount(0)
+  await expect(page.getByTestId('guest-place-project')).toHaveCount(0)
 })

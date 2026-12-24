@@ -755,13 +755,13 @@ export function RoomComposer({ roomId, threadRootId = null, members, meId, onSen
         {!voice.recording && (slash.list ?? mention.list) && <div className="max-md:absolute max-md:inset-x-0 max-md:bottom-full max-md:z-10 max-md:border-t max-md:border-line max-md:bg-canvas max-md:pb-1 max-md:shadow-[0_-4px_12px_rgb(0_0_0/0.06)]">{slash.list ?? mention.list}</div>}
         {/* a command's one line: a refusal (the text stays for a fix) or who was here already */}
         {note && note.for === text && !editing && !voice.recording && (
-          <p role={note.tone === 'error' ? 'alert' : 'status'} className={clsx('px-3 pt-2.5 text-sm break-words max-md:px-4', note.tone === 'error' ? 'text-danger' : 'text-muted')} data-testid="room-command-note" data-tone={note.tone}>
+          <p role={note.tone === 'error' ? 'alert' : 'status'} className={clsx('px-3 pt-2.5 text-sm break-words', note.tone === 'error' ? 'text-danger' : 'text-muted')} data-testid="room-command-note" data-tone={note.tone}>
             {note.text}
           </p>
         )}
         {/* the question about "@전체" (hidden while recording, like the "@" list) */}
         {ask && !voice.recording && !editing && (
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 pt-2.5 max-md:px-4" data-testid="room-mention-all-confirm">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 pt-2.5" data-testid="room-mention-all-confirm">
             <p role="status" className="min-w-0 flex-1 text-sm text-ink">
               {t('rooms.mentionAllConfirm', { n: others })}
             </p>
@@ -852,7 +852,7 @@ export function RoomComposer({ roomId, threadRootId = null, members, meId, onSen
           </ImageGroup>
         )}
         {widens > 0 && !editing && (
-          <p className="px-3 pt-1.5 text-xs text-muted max-md:px-4" data-testid="room-team-file-widen">
+          <p className="px-3 pt-1.5 text-xs text-muted" data-testid="room-team-file-widen">
             {t(widening.length > 1 ? 'rooms.teamFileWidenAtLeast' : 'rooms.teamFileWiden', { n: widens })}
           </p>
         )}
