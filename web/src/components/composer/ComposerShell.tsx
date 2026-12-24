@@ -171,7 +171,7 @@ export function ComposerShell({
             )
           ) : (
             <>
-              {voice && <VoiceProgress voice={voice} text={text} className="px-4.5 pt-2.5 max-md:px-4" />}
+              {voice && <VoiceProgress voice={voice} text={text} className="px-4.5 pt-2.5 max-md:px-3" />}
               {line ? (
                 // bottom-aligned; each control centred in a slot as tall as one text line's box (index.css
                 // --spacing-composer-line): one line, one centre; more lines, the buttons stay on the last

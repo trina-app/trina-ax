@@ -98,14 +98,22 @@ test('a computer (1440): create › add › move › drag in › drag out with U
   await page.getByTestId('add-conversations-skip').click()
   const empty = panelSection(page, 'folder').filter({ hasText: '비어 있음' })
   // with a mouse the empty section is its header alone; the line shows while the keyboard is in the section
-  // (docs/decisions/20261209-ui-polish-t3-chrome.md)
-  await expect(empty.getByTestId('section-empty')).toBeHidden()
+  // (docs/decisions/20261209-ui-polish-t3-chrome.md). Out of sight it is sr-only (Tab still reaches its button), which
+  // toBeHidden does not count as hidden: its box is what says so
+  const line = empty.getByTestId('section-empty')
+  const lineHeight = async () => (await line.boundingBox())?.height ?? 0
+  await expect.poll(lineHeight).toBeLessThanOrEqual(1)
+  // a mouse click on the header (fold, unfold) leaves the focus there, not keyboard focus: still out of sight, nothing
+  // under it moves
+  await empty.getByTestId('panel-section-fold').click()
+  await empty.getByTestId('panel-section-fold').click()
+  await expect(empty.getByTestId('panel-section-fold')).toBeFocused()
+  await expect.poll(lineHeight).toBeLessThanOrEqual(1)
   // by the keyboard: the line shows for keyboard focus only (:focus-visible, 7979c29c8c), so Tab onto the header
-  await empty.getByTestId('panel-section-fold').focus()
   await page.keyboard.press('Shift+Tab')
   await page.keyboard.press('Tab')
   await expect(empty.getByTestId('panel-section-fold')).toBeFocused()
-  await expect(empty.getByTestId('section-empty')).toBeVisible()
+  await expect.poll(lineHeight).toBeGreaterThan(10)
   await expect(empty.getByTestId('section-empty')).toContainText(t['sidebarSections.emptyComputer'])
   // and its button by the keyboard too (a mouse press takes the keyboard focus away, and the line with it)
   const add = empty.getByTestId('section-empty-add')

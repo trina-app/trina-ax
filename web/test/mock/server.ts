@@ -3760,7 +3760,9 @@ export class MockServer {
       const guestsFull = i!.role === 'guest' && this.guestCap !== null && this.users.filter((u) => u.role === 'guest' && u.status === 'active').length >= this.guestCap
       // Join with Google: not for a guest invite, and only where the Google client returns (server/src/auth/google-signup.ts)
       const google = i!.role !== 'guest' && this.googleLogin.client === 'here'
-      return { teamName: this.settings.teamName, role: i!.role, expiresAt: i!.expiresAt, valid: !i!.usedAt, ...(guestsFull ? { full: true } : {}), ...(google ? { googleSignUp: true as const } : {}), ...(i!.leadFor ? { lead: true } : {}), ...(i!.role === 'guest' ? { inviterName: i!.createdBy?.name ?? null } : {}), ...(named ? { guestPlace: { kind: named.kind, name: named.name } } : {}), ...(named && (i as { guestName?: string }).guestName ? { guestName: (i as { guestName?: string }).guestName } : {}) }
+      // the invite's language: its maker's own, else the team's (server/src/auth/accounts.ts inviteInfo)
+      const locale = i!.usedAt ? null : (this.users.find((u) => u.id === i!.createdBy?.id)?.localeChoice ?? this.settings.defaultLocale)
+      return { teamName: this.settings.teamName, role: i!.role, expiresAt: i!.expiresAt, valid: !i!.usedAt, ...(locale ? { locale } : {}), ...(guestsFull ? { full: true } : {}), ...(google ? { googleSignUp: true as const } : {}), ...(i!.leadFor ? { lead: true } : {}), ...(i!.role === 'guest' ? { inviterName: i!.createdBy?.name ?? null } : {}), ...(named ? { guestPlace: { kind: named.kind, name: named.name } } : {}), ...(named && (i as { guestName?: string }).guestName ? { guestName: (i as { guestName?: string }).guestName } : {}) }
     },
     acceptInvite: (c) => {
       const i = this.invites.find((x) => x.token === c.params.token && !x.usedAt)
@@ -4825,7 +4827,12 @@ export class MockServer {
     // already, compared without case, with the name on disk
     namesTaken: (c) => {
       const folder = String(c.body.folder ?? '')
+      // like the server (team-files/errors.ts): missing or not readable is not_found (hidden folders do not leak),
+      // read-only is forbidden, a file is validation (not_folder)
+      const node = folder ? this.files.get(folder) : null
+      if (folder && (!node || this.access(folder, c.user) === 'none')) fail('not_found', 404)
       if (folder && this.access(folder, c.user) !== 'write') fail('forbidden', 403)
+      if (node && node.type !== 'folder') fail('validation', 400, undefined, { folder: 'not a folder' })
       const here = new Map<string, { name: string; type: 'file' | 'folder' }>()
       for (const [p, n] of this.files) {
         const cut = p.lastIndexOf('/')
