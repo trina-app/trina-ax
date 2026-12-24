@@ -392,7 +392,9 @@ function useLinkFacts(l: ChromeLink, { every, computers, now, profile }: { every
   const fix = gone ? t('settings.chrome.extensionGone', { product: PRODUCT.displayName })
     : l.notConnected === 'no_app' ? t('settings.chrome.appClosedHint', { product: PRODUCT.displayName })
       : l.notConnected === 'old_app' ? t('settings.chrome.appOldHint', { product: PRODUCT.displayName })
-        : t('settings.chrome.notReachableHint', { product: PRODUCT.displayName })
+        // opened for the AI and its extension did not connect: Open here pairs it again (docs/decisions/20261224-browser-opened-not-connected.md)
+        : l.notConnected === 'no_connect' ? t('settings.chrome.didNotConnectHint', { product: PRODUCT.displayName })
+          : t('settings.chrome.notReachableHint', { product: PRODUCT.displayName })
   // the setting in words; only listed sites with none: everything is blocked there (warning colour)
   const blocked = connected && mode === 'listed' && !l.sites.length
   const summary = !connected ? t('settings.chrome.notConnected')

@@ -2552,6 +2552,7 @@ export const zh: Record<MessageKey, string> = {
   "settings.chrome.notConnectedSince": "未连接 · 上次使用 {when}",
   "settings.chrome.appClosedHint": "请在有这个浏览器个人资料的电脑上打开 {product} 应用。之后 AI 需要时会自动打开这个个人资料。",
   "settings.chrome.appOldHint": "请在有这个浏览器个人资料的电脑上更新 {product} 应用（退出后重新打开即可）。之后 AI 需要时会自动打开这个个人资料。",
+  "settings.chrome.didNotConnectHint": "已为 AI 打开窗口，但这个浏览器个人资料中的 {product} 没有连接。请重新连接：在 {product} 应用中点这里的“打开”，或在该个人资料中点 {product} 图标并选择“连接”。",
   "settings.chrome.notReachableHint": "请打开这个浏览器个人资料，或在 Chrome 中重新添加 {product} 并连接。",
   "settings.chrome.extensionGone": "这个浏览器个人资料中已没有 {product}。重新添加后即可使用。",
   "settings.chrome.addAgain": "重新添加",

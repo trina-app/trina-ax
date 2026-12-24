@@ -2555,6 +2555,7 @@ export const es: Record<MessageKey, string> = {
   "settings.chrome.notConnectedSince": "No conectado · último uso {when}",
   "settings.chrome.appClosedHint": "Abra la app {product} en el ordenador que tiene este perfil del navegador. Así el perfil se abre solo cuando la IA lo necesita.",
   "settings.chrome.appOldHint": "Actualice la app {product} en el ordenador que tiene este perfil del navegador (ciérrela y vuelva a abrirla). Así el perfil se abre solo cuando la IA lo necesita.",
+  "settings.chrome.didNotConnectHint": "La ventana se abrió para la IA, pero {product} no se conectó en este perfil del navegador. Vuelva a conectarlo: pulse Abrir aquí en la app {product}, o haga clic en el icono de {product} en ese perfil y elija Conectar.",
   "settings.chrome.notReachableHint": "Abra este perfil del navegador, o vuelva a añadir {product} en Chrome y conéctelo.",
   "settings.chrome.extensionGone": "{product} ya no está en este perfil del navegador. Vuelva a añadirlo para usar el perfil.",
   "settings.chrome.addAgain": "Añadir de nuevo",

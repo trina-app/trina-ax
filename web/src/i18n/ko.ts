@@ -2583,6 +2583,7 @@ export const ko = {
   "settings.chrome.notConnectedSince": "연결 안 됨 · 마지막 사용 {when}",
   "settings.chrome.appClosedHint": "이 브라우저 프로필이 있는 컴퓨터에서 {product} 앱을 열어 주세요. 그러면 AI가 필요할 때 프로필이 저절로 열려요.",
   "settings.chrome.appOldHint": "이 브라우저 프로필이 있는 컴퓨터에서 {product} 앱을 업데이트해 주세요(앱을 껐다가 다시 열면 돼요). 그러면 AI가 필요할 때 프로필이 저절로 열려요.",
+  "settings.chrome.didNotConnectHint": "AI를 위해 창이 열렸지만 이 브라우저 프로필의 {product}이(가) 연결되지 않았어요. 다시 연결해 주세요. {product} 앱의 여기에서 열기를 누르거나, 그 프로필에서 {product} 아이콘을 누르고 연결을 고르면 돼요.",
   "settings.chrome.notReachableHint": "이 브라우저 프로필을 열거나, Chrome에 {product}을(를) 다시 추가하고 연결해 주세요.",
   "settings.chrome.extensionGone": "이 브라우저 프로필에 {product}이(가) 없어요. 다시 추가하면 이 프로필을 쓸 수 있어요.",
   "settings.chrome.addAgain": "다시 추가",

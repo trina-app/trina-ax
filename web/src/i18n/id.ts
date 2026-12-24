@@ -2583,6 +2583,7 @@ export const id: Record<MessageKey, string> = {
   "settings.chrome.notConnectedSince": "Tidak terhubung · terakhir dipakai {when}",
   "settings.chrome.appClosedHint": "Buka aplikasi {product} di komputer yang punya profil browser ini. Setelah itu profil ini terbuka sendiri saat AI membutuhkannya.",
   "settings.chrome.appOldHint": "Perbarui aplikasi {product} di komputer yang punya profil browser ini (tutup lalu buka lagi). Setelah itu profil ini terbuka sendiri saat AI membutuhkannya.",
+  "settings.chrome.didNotConnectHint": "Jendelanya sudah terbuka untuk AI, tetapi {product} di profil browser ini tidak terhubung. Hubungkan lagi: tekan Buka di sini di aplikasi {product}, atau klik ikon {product} di profil itu lalu pilih Hubungkan.",
   "settings.chrome.notReachableHint": "Buka profil browser ini, atau tambahkan {product} lagi di Chrome lalu hubungkan.",
   "settings.chrome.extensionGone": "{product} sudah tidak ada di profil browser ini. Tambahkan lagi untuk memakai profil ini.",
   "settings.chrome.addAgain": "Tambahkan lagi",

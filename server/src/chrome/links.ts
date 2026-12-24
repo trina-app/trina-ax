@@ -330,7 +330,9 @@ export class ChromeLinks implements WindowTransport {
         clearTimeout(timer)
         uncount()
         const link = linkByToken(this.ctx.db, parsed.token, now())
-        if (!link) { ended = true; conn.close(ChromeWsClose.revoked, 'unknown link'); return }
+        // the extension forgets its token on this close: said in the log (no token, no link id: it names none), so a
+        // profile that "never connects" can be told from one that never tried (the 12-24 report)
+        if (!link) { ended = true; this.ctx.log.info('chrome link refused', { reason: 'unknown or ended link', ip, version: parsed.version ?? null }); conn.close(ChromeWsClose.revoked, 'unknown link'); return }
         const prev = this.byLink.get(link.id)
         if (prev) this.close(prev, ChromeWsClose.replaced, 'replaced by a newer connection')
         s = { conn, userId: link.user_id, linkId: link.id, windowId: chromeWindowOf(link.id), openedAt: now(), touchedAt: now(), closed: false, features: new Set(parsed.features ?? []) }

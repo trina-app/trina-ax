@@ -359,7 +359,7 @@ export class RemoteBrowser {
     for (const [k, until] of this.historyDenied) if (until <= t) this.historyDenied.delete(k)
     const denied = new Set([...this.historyDenied.keys()].filter((k) => k.startsWith(`${userId}\0`)).map((k) => k.slice(userId.length + 1)))
     const before = new Set(denied)
-    const ps: ChromeProfile[] = linksOf(db, userId).map((l) => { const online = rt.chrome.online(l.id); return { linkId: l.id, label: l.label, email: l.email, online, sites: [], onlyListed: l.only_listed === 1, ...(online ? {} : rt.computers.closedState(userId, l.app_profile)) } })
+    const ps: ChromeProfile[] = linksOf(db, userId).map((l) => { const online = rt.chrome.online(l.id); return { linkId: l.id, label: l.label, email: l.email, online, sites: [], onlyListed: l.only_listed === 1, ...(online ? {} : rt.computers.closedState(userId, l.app_profile, l.id)) } })
     if (!ps.length) return text(`No browser profile is connected to ${APP} yet. Call ${CONNECT_PROFILE} first, then call this tool again.`, true)
     // the time spent opening a closed profile comes out of the search's own wait: opening plus asking stays within
     // MCP_HISTORY_WAIT.ask (under Codex's 60 s tool timeout)
@@ -405,7 +405,7 @@ export class RemoteBrowser {
       // (a profile whose connection dropped a moment ago is coming back by itself: connected, chrome/links.ts)
       // (connected also while it reconnects, but only for its first seconds: a profile the person closed does not read
       // as connected for minutes; one its desktop app opens is connected anyway)
-      const reach = rt.chrome.online(l.id) || rt.chrome.droppedWithin(l.id, RECONNECT.listMs) ? 'opens' : rt.computers.reach(userId, l.app_profile)
+      const reach = rt.chrome.online(l.id) || rt.chrome.droppedWithin(l.id, RECONNECT.listMs) ? 'opens' : rt.computers.reach(userId, l.app_profile, l.id)
       return { name: l.label, state: reach === 'opens' ? 'connected' : 'not connected', ...(reach === 'opens' ? {} : { whatToDo: notConnectedFix(reach) }), ...(l.email ? { account: l.email } : {}), ...(l.browser ? { browser: l.browser } : {}), id: l.id, allowedSites: linkSites(db, l.id).length, onlyThoseSites: l.only_listed === 1 }
     })
     const computer = await rt.computers.list(userId)
@@ -579,7 +579,7 @@ export class RemoteBrowser {
     // waking: the desktop app's open answer (up to openMs) comes first, then the wait for the extension
     const wakeWait = () => Math.min(COMPUTER_LIMITS.wakeMs, Math.max(0, left() - COMPUTER_LIMITS.openMs))
     const via = { kind: 'mcp' as const, grantId: grant.id, client: cleanClientName(o.clientName) }
-    const build = (): ChromeProfile[] => linksOf(db, userId).map((l) => { const online = rt.chrome.online(l.id); return { linkId: l.id, label: l.label, email: l.email, online, sites: linkSites(db, l.id), onlyListed: l.only_listed === 1, allSites: linkAllowsAll(db, l), ...(online ? {} : rt.computers.closedState(userId, l.app_profile)) } })
+    const build = (): ChromeProfile[] => linksOf(db, userId).map((l) => { const online = rt.chrome.online(l.id); return { linkId: l.id, label: l.label, email: l.email, online, sites: linkSites(db, l.id), onlyListed: l.only_listed === 1, allSites: linkAllowsAll(db, l), ...(online ? {} : rt.computers.closedState(userId, l.app_profile, l.id)) } })
     let ps = build()
     const ready = (p: ChromeProfile) => rt.chrome.online(p.linkId) || rt.chrome.reconnecting(p.linkId)
     let picked = pickProfile(ps, work.current ?? sess.current, ready, name, raw, 'ask the user which one')
