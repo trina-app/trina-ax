@@ -539,6 +539,8 @@ for (const vp of SIZES) {
       const picker = page.getByTestId('apps-picker')
       // one height whatever the chip: only the grid scrolls, the dialog does not jump
       const dialog = page.getByRole('dialog')
+      // measured once its 150 ms open (scale .98 → 1, 86207a2035) is over
+      await dialog.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)))
       const tall = (await dialog.boundingBox())!.height
       await picker.locator('[data-chip="developers"]').click()
       expect((await dialog.boundingBox())!.height).toBe(tall)

@@ -284,8 +284,9 @@ test('활동 is a tab with the count; its one-time line says Settings are under 
 
 test('the one-time line below the fold is not marked seen until it scrolls into view', async ({ page }) => {
   await start(page)
-  // a short window: the line sits under the empty state, out of view
-  await page.setViewportSize({ width: 390, height: 420 })
+  // a short window: the line sits under the empty state, out of view (360 px: since 81364e0156 the page's top is the
+  // two tabs 전체 · 나를 부른 것, not the filter rows, and the line fits a 420 px window)
+  await page.setViewportSize({ width: 390, height: 360 })
   await page.goto('/activity')
   await expect(page.getByText(t['notifications.empty'])).toBeVisible()
   const hint = page.getByTestId('activity-me-hint')

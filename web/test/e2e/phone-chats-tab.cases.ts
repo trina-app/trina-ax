@@ -242,15 +242,16 @@ export function chatsTabCases() {
       expect(asked.some((q) => q.includes('cursor=30') && !q.includes('only='))).toBe(true)
     })
 
-    test('Settings › 알림: no way to the list on a phone; its own count is every unread notice, the tab\'s what calls me', async ({ page }) => {
+    test('Settings › 알림: no way to the list on a phone and no unread total of its own; the tab\'s what calls me', async ({ page }) => {
       await startBusy(page)
       await expect(tabMark(page, 'activity')).toContainText('1')
       await openTab(page, 'me')
       await page.getByTestId('settings-row-notifications').click()
       await expect(page.getByTestId('notifications')).toBeVisible()
-      // its way to Activity is the computer's (hidden here); its count is the 활동 tab's all the same
+      // its way to Activity is the computer's (hidden here), its words only: no unread total (f73cc998d8, QA 12-10: a
+      // third number that counted something else read as a mismatch)
       await expect(page.getByTestId('notifications-activity')).toBeHidden()
-      await expect(page.getByTestId('notifications-activity')).toContainText('36')
+      await expect(page.getByTestId('notifications-activity')).toHaveText(t['inbox.open'])
     })
   })
 

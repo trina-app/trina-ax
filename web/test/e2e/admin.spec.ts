@@ -901,8 +901,9 @@ test('settings: the team turns sub-agents off', async ({ page }) => {
   expect(realErrors(errors)).toEqual([])
 })
 
-// "한 답변의 도구 사용 한도" (Claude Code --max-turns, docs/DECISIONS.md "Tool rounds per answer"): 150 by default;
-// typed freely, kept within 10-500 when the field is left; only the changed field is saved
+// "한 답변의 도구 사용 한도" (Claude Code --max-turns, docs/DECISIONS.md "Tool rounds per answer"): 500 by default and
+// 10-2000 since docs/decisions/20261118-limits-caps.md (6e010626bb, 5dc074d4dc; the mock team keeps a saved 150);
+// typed freely, kept within 10-2000 when the field is left; only the changed field is saved
 test('settings: tool rounds per answer', async ({ page }) => {
   await reset(page)
   const errors = watchConsole(page)
@@ -912,7 +913,7 @@ test('settings: tool rounds per answer', async ({ page }) => {
   const input = field.getByRole('spinbutton')
   await expect(input).toHaveValue('150')
   await expect(field).toContainText('한 답변의 도구 사용 한도')
-  await expect(field).toContainText('10~500, 기본 150')
+  await expect(field).toContainText('10~2000, 기본 500')
   // typing digit by digit is not clamped on the way ("2" then "20" then "200")
   await input.fill('')
   await input.pressSequentially('200')
@@ -920,7 +921,7 @@ test('settings: tool rounds per answer', async ({ page }) => {
   // out of range: back into range when the field is left
   await input.fill('5000')
   await input.blur()
-  await expect(input).toHaveValue('500')
+  await expect(input).toHaveValue('2000')
   await input.fill('3')
   await input.blur()
   await expect(input).toHaveValue('10')

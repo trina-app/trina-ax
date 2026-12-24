@@ -97,6 +97,13 @@ for (const width of [1440, 390] as const) {
       // Continue → the steps at their step; "나중에 하기"/back → Home and the same card
       await page.getByTestId('member-welcome-setup-button').click()
       await expect(page).toHaveURL(/\/welcome/)
+      // a phone: the steps before the one it resumes at are history entries under it, so Back walks them first
+      // (pages/Welcome.tsx writeSteps, fc2d26512b): 회사 소개, then Home
+      if (width === 390) {
+        await expect(page).toHaveURL(/\/welcome\?step=skills$/)
+        await page.goBack()
+        await expect(page).toHaveURL(/\/welcome\?step=profile$/)
+      }
       await page.goBack()
       await expect(page).toHaveURL(/\/$/)
       await expect(page.getByTestId('member-welcome-setup')).toBeVisible()

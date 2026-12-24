@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type BrowserContext } from '@playwright/test'
 import { OWNER, reset, signIn, watchConsole } from './helpers'
 import { newChatButton, signOut } from './nav'
 import { PRODUCT } from '@mycel/shared'
@@ -95,7 +95,8 @@ test.describe('first-run setup in an English browser', () => {
     await expect(page).toHaveURL(/\/welcome$/)
     await expect(page.getByTestId('welcome-progress')).toBeVisible()
     await page.goto('/')
-    await expect(page.getByRole('heading', { name: 'How can I help you, Kim Owner?' })).toBeVisible()
+    // English greets by the given name, the first word (lib/greetName.ts, 5cce20ad00)
+    await expect(page.getByRole('heading', { name: 'How can I help you, Kim?' })).toBeVisible()
     // the sidebar under the Settings dialog speaks English too
   await expect(await newChatButton(page)).toContainText(askAi('en'))
   })
@@ -237,8 +238,28 @@ test('an invite opens in the team language and offers the browser language, save
   await page.getByTestId('invite-new').click()
   await page.getByTestId('invite-create').click()
   const link = await page.getByTestId('secret-value').innerText()
-  // an Indonesian browser: the team's Korean stays, with one line in Indonesian offering Indonesian
+  // the server's invite info names the invite's language (the inviter's, else the team's: server/src/auth/accounts.ts
+  // inviteInfo); the mock's leaves it out, so it is added here: olga's Korean
+  const withLocale = (ctx: BrowserContext) => ctx.route('**/api/invites/*', async (route) => {
+    if (route.request().method() !== 'GET') return route.fallback()
+    const r = await route.fetch()
+    await route.fulfill({ response: r, json: { ...(await r.json()), locale: 'ko' } })
+  })
+  // a join page starts in the language the person reads (2555ba9246, launch walk P8): a browser that reads only
+  // Indonesian gets the page in Indonesian, with nothing to offer
+  const idOnly = await browser.newContext({ locale: 'id-ID' })
+  await withLocale(idOnly)
+  const p4 = await idOnly.newPage()
+  await p4.goto(link)
+  await expect(p4.getByRole('heading', { name: 'Gabung ke Acme' })).toBeVisible()
+  await expect(p4.getByTestId('auth-locale')).toHaveValue('id')
+  await expect(p4.getByTestId('invite-browser-language')).toHaveCount(0)
+  await idOnly.close()
+  // the invite's Korean when the browser reads it too, at any place in its list: an Indonesian browser that also reads
+  // Korean keeps the team's Korean, with one line in Indonesian offering Indonesian
   const other = await browser.newContext({ locale: 'id-ID' })
+  await withLocale(other)
+  await other.addInitScript(() => Object.defineProperty(navigator, 'languages', { get: () => ['id-ID', 'id', 'ko-KR'] }))
   const p2 = await other.newPage()
   await p2.goto(link)
   await expect(p2.getByRole('heading', { name: 'Acme 팀에 참여하기' })).toBeVisible()
@@ -256,6 +277,7 @@ test('an invite opens in the team language and offers the browser language, save
   await other.close()
   // a Korean browser (the team's language) is offered nothing
   const same = await browser.newContext({ locale: 'ko-KR' })
+  await withLocale(same)
   const p3 = await same.newPage()
   await p3.goto(link)
   await expect(p3.getByTestId('auth-locale')).toHaveValue('ko')
@@ -367,7 +389,7 @@ test('a link opened with a temporary password: after the new password, the page 
   await expect(page).toHaveURL(/\/scheduled$/)
 })
 
-test('an error on the sign-in page stays after a language switch; signing out shows the team default again', async ({ page }) => {
+test('an error on the sign-in page stays after a language switch; signing out shows the person\'s own language', async ({ page }) => {
   // olga has her own language (Korean); the team default is English
   await reset(page, { teamLocale: 'en' })
   await page.goto('/login')
@@ -384,9 +406,11 @@ test('an error on the sign-in page stays after a language switch; signing out sh
   await page.getByTestId('login-password').fill(OWNER.password)
   await page.getByTestId('login-submit').click()
   await expect(page.getByRole('button', { name: askAi('ko') })).toBeVisible()
-  // signed out, the sign-in page is in this browser's pick (English), not olga's language
+  // signed out, the sign-in page is in olga's own language: her choice is this browser's sign-in language too
+  // (docs/decisions/20261127-sign-in-language-follows-settings.md, cc2e4e0dd9)
   await signOut(page)
-  await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '로그인' })).toBeVisible()
+  expect(await page.evaluate(() => localStorage.getItem('mycel.locale'))).toBe('ko')
 })
 
 test('open windows of people who follow the team switch when an admin changes the team default', async ({ page, context }) => {
@@ -409,7 +433,9 @@ for (const locale of ['ko', 'en', 'id'] as const) {
     await reset(page, { teamLocale: locale === 'ko' ? 'en' : locale, usersFollowTeam: locale !== 'ko' })
     await signIn(page)
     await expect(page.locator('html')).toHaveAttribute('lang', locale)
-    expect(await page.evaluate(() => localStorage.getItem('mycel.locale'))).toBeNull()
+    // olga's own Korean is this browser's sign-in language too; followers of the team store none
+    // (docs/decisions/20261127-sign-in-language-follows-settings.md, cc2e4e0dd9)
+    expect(await page.evaluate(() => localStorage.getItem('mycel.locale'))).toBe(locale === 'ko' ? 'ko' : null)
     await page.route('**/api/me', route => route.abort('internetdisconnected'))
     await page.reload()
     const text = {
@@ -488,14 +514,16 @@ test('recovery does not replace an old login pick or pass a previous account lan
   await page.route('**/api/me', route => route.abort('internetdisconnected'))
   await page.reload()
   await expect(page.getByRole('button', { name: '다시 시도', exact: true })).toBeVisible()
-  expect(await page.evaluate(() => localStorage.getItem('mycel.locale'))).toBe('id')
+  // the Settings pick replaces the old sign-in pick: it is this browser's sign-in language too
+  // (docs/decisions/20261127-sign-in-language-follows-settings.md, cc2e4e0dd9)
+  expect(await page.evaluate(() => localStorage.getItem('mycel.locale'))).toBe('ko')
   await page.unroute('**/api/me')
   await page.getByRole('button', { name: '다시 시도', exact: true }).click()
   await expect(page.getByTestId('profile-locale')).toHaveValue('ko')
   // Settings is a dialog over the page: close it to reach the account menu
   await page.keyboard.press('Escape')
   await signOut(page)
-  await expect(page.getByRole('heading', { name: 'Masuk' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '로그인' })).toBeVisible()
   expect(await page.evaluate(() => localStorage.getItem('mycel.recentLocale'))).toBeNull()
   await signIn(page, { username: 'bob', password: 'bob password 1' })
   await expect(page.locator('html')).toHaveAttribute('lang', 'en')

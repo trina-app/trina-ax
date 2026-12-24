@@ -49,11 +49,14 @@ for (const vp of VPS) {
       await bob.goto(`/projects/${project.id}`)
       await bob.getByTestId('project-share').click()
       await expect(bob.getByTestId('project-members-dialog')).toBeVisible()
-      await expect(bob.getByTestId('invite-guest-row')).toBeVisible()
+      // guest invites are the owner's and admins' since docs/decisions/20261209-simple-member-ui.md (a7e351e140): Bob,
+      // a member, gets no row to make one
+      await expect(bob.getByTestId('project-guest')).toHaveCount(0)
       await expect(bob.getByTestId('guest-links')).toHaveCount(0)
       await bob.keyboard.press('Escape')
 
-      // two links made, one with a name
+      // two links Bob made before that rule (they keep working, and their maker still sees, renews and cancels them:
+      // server/src/auth/guest-invites.ts listGuestLinks, renewGuestLink); the mock still lets a member make them now
       for (const data of [{ place: { kind: 'project', id: project.id }, name: 'Kim from Acme' }, { place: { kind: 'project', id: project.id } }]) {
         expect((await bob.request.post('/api/guest-invites', { headers: H, data })).ok()).toBeTruthy()
       }

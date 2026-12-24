@@ -10,11 +10,13 @@ import { realErrors, reset, signIn, watchConsole } from './helpers'
 
 const t = DICTS.en
 const ADMIN: [MessageKey, MessageKey[]][] = [
-  ['admin.group.people', ['admin.members', 'admin.groups', 'admin.folders']],
+  // Sign-in methods since bf6d005a55; Company agent since 0ab16ec7e2 (docs/decisions/20261221-mcp-agent-ask.md); Brand
+  // since bc3d9b3877
+  ['admin.group.people', ['admin.members', 'admin.groups', 'admin.folders', 'admin.signIn']],
   // Slack is not a menu item (owner 2026-11-12): the owner finds it in Connected apps (Integrations.tsx)
-  ['admin.group.connections', ['admin.providers', 'admin.integrations', 'aiApps.title', 'admin.plugins']],
+  ['admin.group.connections', ['admin.providers', 'admin.integrations', 'aiApps.title', 'admin.companyAgent', 'admin.plugins']],
   ['admin.group.activity', ['admin.usage', 'admin.audit']],
-  ['admin.group.team', ['admin.settings', 'admin.system']],
+  ['admin.group.team', ['admin.settings', 'admin.brand', 'admin.system']],
 ]
 /** Settings since Phase 1b (docs/decisions/20261209-simple-member-ui.md): one main list, then a folded 고급; one
  * 앱 받기·정보 since docs/decisions/20261210-remove-more-menu.md; AI 브라우저 after Connectors since

@@ -137,7 +137,7 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
       await page.getByTestId('chat-share').click()
       const ask = page.getByRole('dialog', { name: '이 채팅을 공유해서 2명이 볼 수 있게 할까요?' })
       await expect(ask).toBeVisible()
-      await expect(ask.getByTestId('share-chat-note')).toHaveText('공유하면 지금까지의 대화도 모두 보여요. 공유는 되돌릴 수 없어요.')
+      await expect(ask.getByTestId('share-chat-note')).toHaveText('공유하면 지금까지의 내용도 모두 보여요. 공유는 되돌릴 수 없어요.')
       // what others can't see is no warning: the press is the approval
       await expect(ask.getByTestId('share-chat-warning')).toHaveCount(0)
       // 취소 is the default; the note comes first, before anything else in the dialog's body
@@ -200,7 +200,7 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
       await expect(page.getByTestId('assistant-message')).toHaveAttribute('data-status', 'done')
       await page.getByTestId('chat-share').click()
       const ask = page.getByRole('dialog', { name: '이 채팅을 공유해서 2명이 볼 수 있게 할까요?' })
-      await expect(ask.getByTestId('share-chat-note')).toHaveText('공유하면 지금까지의 대화도 모두 보여요. 공유는 되돌릴 수 없어요.')
+      await expect(ask.getByTestId('share-chat-note')).toHaveText('공유하면 지금까지의 내용도 모두 보여요. 공유는 되돌릴 수 없어요.')
       await expect(ask.getByTestId('share-chat-warning')).toHaveCount(0)
       await expect(page.getByTestId('chat-shared')).toHaveCount(0)
       await ask.getByTestId('share-chat-confirm').click()

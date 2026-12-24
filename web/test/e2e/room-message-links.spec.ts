@@ -233,6 +233,8 @@ test.describe('a phone', () => {
     expect(card.x + card.width).toBeLessThanOrEqual(390)
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
     await shoot(page, 'message-links-ask-390')
+    // an answer counts only after PROMPT_ARM_MS (057f3a1806: a tap held over from Send answers nothing), as above
+    await page.waitForTimeout(450)
     await page.getByTestId('message-link-show').click()
     await expect.poll(() => room.sent.length).toBe(1)
     expect(room.sent[0]!.showMessages).toEqual([target])
