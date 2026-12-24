@@ -114,6 +114,8 @@ test('a computer (1440): create › add › move › drag in › drag out with U
   await page.keyboard.press('Tab')
   await expect(empty.getByTestId('panel-section-fold')).toBeFocused()
   await expect.poll(lineHeight).toBeGreaterThan(10)
+  // shown with its own padding, not flush against the panel's edge
+  await expect(line).toHaveCSS('padding-left', '12px')
   await expect(empty.getByTestId('section-empty')).toContainText(t['sidebarSections.emptyComputer'])
   // and its button by the keyboard too (a mouse press takes the keyboard focus away, and the line with it)
   const add = empty.getByTestId('section-empty-add')
