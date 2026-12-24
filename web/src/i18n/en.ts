@@ -2584,6 +2584,7 @@ export const en: Record<MessageKey, string> = {
   "settings.chrome.notConnectedSince": "Not connected · last used {when}",
   "settings.chrome.appClosedHint": "Open the {product} app on the computer with this browser profile. It then opens the profile by itself when the AI needs it.",
   "settings.chrome.appOldHint": "Update the {product} app on the computer with this browser profile (quit it and open it again). It then opens the profile by itself when the AI needs it.",
+  "settings.chrome.didNotConnectHint": "Its window opened for the AI, but {product} in this browser profile did not connect. Connect it again: press Open here in the {product} app, or click the {product} icon in that profile and choose Connect.",
   "settings.chrome.notReachableHint": "Open this browser profile, or add {product} in Chrome again and connect it.",
   "settings.chrome.extensionGone": "{product} is no longer in this browser profile. Add it again to use the profile.",
   "settings.chrome.addAgain": "Add again",

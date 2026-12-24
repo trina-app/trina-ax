@@ -482,6 +482,13 @@ describe('Settings › AI browser › Your Chrome', () => {
     expect(old).toContain('Not connected · last used 3 hours ago')
     expect(old).toContain(inMarkup(translate('en', 'settings.chrome.appOldHint', { product: 'Trina AX' })))
     expect(old).toContain(translate('en', 'settings.chrome.openProfile'))
+    // the app opened it for the AI and its extension did not connect (docs/decisions/20261224-browser-opened-not-connected.md):
+    // Not connected, never Connected, with how to connect it again and Open, which pairs it again
+    const stuck = at(true, { available: false, notConnected: 'no_connect' })
+    expect(stuck).not.toContain('>Connected<')
+    expect(stuck).toContain('Not connected · last used 3 hours ago')
+    expect(stuck).toContain(inMarkup(translate('en', 'settings.chrome.didNotConnectHint', { product: 'Trina AX' })))
+    expect(stuck).toContain('data-testid="chrome-link-reopen"')
     // a link made from the icon, matched only by its name (maybe another computer's): the general line, no button
     const byName = renderToStaticMarkup(<ChromeLinkView data={{ links: [{ ...l, appProfile: null, available: false, notConnected: 'unknown' }] }} inApp host="acme.trina.app" onDisconnect={noop} onPatch={async () => true} profiles={[p(false)]} onConnectProfile={noop} onConnectAll={noop} openIds={['l1']} />)
     expect(byName).not.toContain('data-testid="chrome-link-reopen"')
@@ -492,6 +499,7 @@ describe('Settings › AI browser › Your Chrome', () => {
       expect(translate(lang, 'settings.chrome.notConnected')).not.toBe('settings.chrome.notConnected')
       expect(translate(lang, 'settings.chrome.appClosedHint', { product: 'Trina AX' })).toContain('Trina AX')
       expect(translate(lang, 'settings.chrome.appOldHint', { product: 'Trina AX' })).toContain('Trina AX')
+      expect(translate(lang, 'settings.chrome.didNotConnectHint', { product: 'Trina AX' })).toContain('Trina AX')
     }
     expect(translate('ko', 'settings.chrome.notConnected')).toBe('연결 안 됨')
   })

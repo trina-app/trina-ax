@@ -47,7 +47,7 @@ export const chromeRoutes: RouteModule = {
       const online = rt.chrome.online(l.id)
       // the person's two states (docs/decisions/20261207-browser-two-states.md): a closed profile whose computer's
       // desktop app opens it by itself is Connected, by the same rule wake() uses (chrome/computer.ts reach)
-      const reach = online ? 'opens' : rt.computers.reach(l.user_id, l.app_profile)
+      const reach = online ? 'opens' : rt.computers.reach(l.user_id, l.app_profile, l.id)
       return {
         id: l.id, label: l.label, email: l.email, browser: l.browser, appProfile: l.app_profile, createdAt: l.created_at, lastSeenAt: l.last_seen_at, online, version: l.version,
         sites: linkSites(ctx.db, l.id), onlyListed: l.only_listed === 1, allSites: l.all_sites === 1 && l.only_listed !== 1, allSitesOffered: teamAllowsProfileAll(ctx.db),

@@ -34,12 +34,14 @@ export function RoomSideColumn({ label, testId, divider, shared, className, onCl
         divider
           ? [
               'flex-1 md:relative md:flex-none',
-              // 400 px (440 from 1280 px) unless resized, never so wide the room keeps under 420 px (THREAD_PANEL), at least 320
-              'md:w-[var(--panel-w,clamp(320px,calc(100%-420px),400px))] md:min-w-[320px] xl:w-[var(--panel-w,clamp(320px,calc(100%-420px),440px))]',
+              // 400 px (440 from 1280 px) unless resized, never so wide the room keeps under 420 px (THREAD_PANEL), at least
+              // 320; the row also holds the panel's 20 px gutter (lib/panelWidth.ts FLOAT_GUTTER): 420 + 20
+              'md:w-[var(--panel-w,clamp(320px,calc(100%-440px),400px))] md:min-w-[320px] xl:w-[var(--panel-w,clamp(320px,calc(100%-440px),440px))]',
             ]
           : shared
-            // beside the other panel: an equal share of what the room's 420 px leaves, 320 to 440 px
-            ? 'w-[clamp(320px,calc((100%-420px)/2),440px)] flex-none'
+            // beside the other panel: an equal share of what the room's 420 px and the two gutters (FLOAT_GUTTER) leave,
+            // 320 to 440 px
+            ? 'w-[clamp(320px,calc((100%-460px)/2),440px)] flex-none'
             : 'border-l border-line',
         className,
       )}

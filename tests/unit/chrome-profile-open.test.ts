@@ -171,14 +171,15 @@ describe("a person's MCP app", () => {
     try {
       expect(textOf(await call(c.token, 'navigate', { url: 'https://example.org/', profile: 'Work' }))).toContain('too old to open it by itself')
     } finally { old.stop() }
-    // opened, but its extension never connects: "try once more", and after three tries in ten minutes no more windows
+    // opened, but its extension never connects: the AI hears how to connect it again, and the next call is told so at
+    // once, with no second window (docs/decisions/20261224-browser-opened-not-connected.md)
     const silent = await desktop('win-open-04', MAC_ID, 'opened')
     try {
-      expect(textOf(await call(c.token, 'navigate', { url: 'https://example.org/', profile: 'Work' }))).toContain('has not connected yet')
+      expect(textOf(await call(c.token, 'navigate', { url: 'https://example.org/', profile: 'Work' }))).toContain(wakeNote('timeout').trim())
       const third = await call(c.token, 'navigate', { url: 'https://example.org/', profile: 'Work' })
-      expect(textOf(third)).toContain('opened several times')
+      expect(textOf(third)).toContain(notConnectedFix('no_connect'))
       expect(silent.asks.length).toBe(1)
-      expect(opens().map((o) => o.outcome)).toEqual(['failed', 'unsupported', 'timeout', 'limited'])
+      expect(opens().map((o) => o.outcome)).toEqual(['failed', 'unsupported', 'timeout'])
     } finally { silent.stop() }
   })
 })
@@ -492,7 +493,8 @@ describe('browser follow-ups (docs/AGENTS/plan/*-browser-followups.md)', () => {
       expect(Date.now() - t0).toBeLessThan(1000)
       // the opening itself goes on to its own end (another call may share it); it is over before the next test
       for (let i = 0; i < 100 && (h.rt().computers as unknown as { waking: Map<string, unknown> }).waking.size; i++) await Bun.sleep(50)
-      expect(opens().map((o) => o.outcome)).toEqual(['timeout'])
+      // its wait (1500 ms) is shorter than COMPUTER_LIMITS.wakeMs here: `short`, which leaves the profile Connected
+      expect(opens().map((o) => o.outcome)).toEqual(['short'])
     } finally { app.stop() }
   })
 })
