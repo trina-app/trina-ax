@@ -36,24 +36,28 @@ memakainya.
 
 ## Skill yang disarankan
 
-Empat skill siap pakai disertakan dalam produk, dalam bahasa tim (Korea atau Inggris; bahasa lain mendapat teks bahasa Inggris). Tidak ada yang menambahkannya secara otomatis: setiap skill baru masuk ketika seseorang menekan tombol yang menyebut namanya.
+Delapan skill siap pakai disertakan dalam produk. Tidak ada yang menambahkannya secara otomatis: setiap skill baru masuk ketika seseorang menekan tombol yang menyebut namanya. Teksnya masuk dalam bahasa tim: empat skill kantor (Notulen rapat, Laporan & pengumuman, Balasan pelanggan, Tinjauan kontrak) dalam bahasa Korea, Inggris, Jepang, Mandarin, Spanyol, atau Indonesia; Tulisan alami dan tiga skill yang dibuat dari profil perusahaan dalam bahasa Korea atau Inggris (bahasa lain mendapat teks bahasa Inggris). Setiap orang melihat nama skill dalam bahasanya sendiri.
 
-| Folder | Skill | Cara masuknya |
-|---|---|---|
-| `skills/general/` | Company slide deck, Promo cards, Promo video | Owner memilihnya di langkah penyiapan **Pilih skill yang akan dipakai tim**, atau owner atau admin menambahkannya nanti di **Skill yang tersedia** |
-| `skills/work/` | Natural writing | Sama seperti di atas |
+| Folder | Skill | Fungsinya | Di langkah penyiapan |
+|---|---|---|---|
+| `skills/work/` | Notulen rapat (`/meeting-notes`) | Merangkum catatan atau transkrip rapat jadi keputusan dan tugas lengkap dengan penanggung jawab dan tenggat | Tercentang |
+| `skills/work/` | Laporan & pengumuman (`/team-report`) | Menulis laporan mingguan, pengumuman tim, dan laporan insiden dengan format kantor yang rapi | Tercentang |
+| `skills/work/` | Balasan pelanggan (`/customer-reply`) | Menyusun draf balasan yang sopan untuk pertanyaan dan keluhan pelanggan | Tercentang |
+| `skills/work/` | Tinjauan kontrak (`/contract-review`) | Menandai klausul berisiko, hal yang kurang, dan pertanyaan yang perlu diajukan dalam kontrak (bukan nasihat hukum) | Ditawarkan, tidak tercentang |
+| `skills/work/` | Tulisan alami (`/humanizer`) | Merapikan tulisan yang terasa buatan AI agar terdengar ditulis manusia | Tercentang |
+| `skills/general/` | Slide perusahaan (`/intro-deck`) | Membuat slide perusahaan 6–10 halaman dari info perusahaan | Ditawarkan, tidak tercentang |
+| `skills/general/` | Kartu promosi (`/card-news`) | Membuat 5 kartu persegi dari info perusahaan | Tidak ditampilkan: hanya di **Skill yang tersedia** |
+| `skills/general/` | Video promosi (`/promo-video`) | Membuat video vertikal 18 detik dari info perusahaan | Tidak ditampilkan: hanya di **Skill yang tersedia** |
 
-- **Di langkah penyiapan**, setiap skill punya satu baris dan **Contoh**. Company slide deck, Promo cards, dan Promo video sudah tercentang jika profil perusahaan sudah disimpan (skill itu dibuat dari profil tersebut); Natural writing awalnya tidak tercentang. Tombolnya menyebut berapa banyak yang masuk, misalnya **Tambahkan 3 skill**.
-- **Di Skill yang tersedia**, owner dan admin melihat satu baris terlipat di bawah daftar, **Skill yang disiapkan Trina AX · 2 lagi**, berisi skill yang belum dimiliki tim. Buka baris itu, centang yang Anda inginkan (awalnya tidak ada yang tercentang), lalu tekan **Tambahkan ke tim**. Baris ini tersembunyi selama Anda mencari dan hilang jika tim sudah memiliki semuanya. Skill yang disertakan di versi berikutnya hanya menambah jumlahnya: tidak ada pemberitahuan.
-- **Contoh** menunjukkan apa yang dibuat skill itu untuk perusahaan rekaan, Example Coffee, dan dari mana skill itu berasal.
-
-Jika tim memiliki salah satunya di akhir langkah penyiapan, layar terakhir menawarkan untuk membuat hasil pertama dengannya (Promo cards lebih dulu): menekannya membuka formulir skill, dan tidak ada yang berjalan sampai Anda menekan **Jalankan**.
+- **Di langkah penyiapan Pilih skill yang akan dipakai tim**, owner melihat enam di antaranya sesuai urutan di atas, masing-masing dengan satu barisnya dan **Contoh**; skill yang sudah dimiliki tim tidak ditampilkan. Notulen rapat, Laporan & pengumuman, Balasan pelanggan, dan Tulisan alami sudah tercentang; Tinjauan kontrak dan Slide perusahaan awalnya tidak tercentang. Tombolnya menyebut apa yang masuk: satu skill dengan namanya (**Tambahkan Notulen rapat**), lebih dari satu dengan jumlahnya (**Tambahkan 4 skill**). Tidak ada yang masuk sebelum Anda menekannya, dan **Nanti saja** tidak menambahkan apa pun. Jika langkah yang sudah selesai dibuka lagi, tidak ada yang tercentang.
+- **Di Skill yang tersedia**, owner dan admin melihat satu baris terlipat di bawah daftar, **Skill yang disiapkan Trina AX · N lagi**, berisi skill siap pakai yang belum dimiliki tim (Kartu promosi dan Video promosi ditambahkan di sini). Buka baris itu, centang yang Anda inginkan (awalnya tidak ada yang tercentang), lalu tekan **Tambahkan ke tim**. Baris ini tersembunyi selama Anda mencari dan hilang jika tim sudah memiliki semuanya. Skill yang disertakan di versi berikutnya hanya menambah jumlahnya: tidak ada pemberitahuan.
+- **Contoh** menunjukkan apa yang dibuat skill itu untuk perusahaan rekaan dan dari mana skill itu berasal. Empat skill kantor punya contoh di masing-masing dari enam bahasa, masing-masing untuk perusahaan rekaan lokal (Kopi Contoh dalam bahasa Indonesia); Slide perusahaan menampilkan perusahaan rekaan Soopteum dalam bahasa tim; Tulisan alami, Kartu promosi, dan Video promosi menampilkan Example Coffee dalam bahasa Korea atau Inggris.
 
 Skill-skill ini adalah file milik tim Anda sendiri: pengelola skill bisa mengedit, memindahkan, atau menghapusnya. Menambahkan lagi hanya menambahkan yang belum ada; skill yang sudah Anda edit tidak pernah diganti, dan skill yang namanya sudah dipakai skill tim lain dilewati. Skill yang Anda hapus hanya kembali jika seseorang menambahkannya lagi berdasarkan namanya.
 
-**Natural writing** menulis ulang teks yang terasa ditulis AI agar terdengar seperti ditulis manusia, tanpa mengubah fakta apa pun. Versi bahasa Korea ditulis oleh perusahaan dan memahami genre tulisan Korea (blog, judul Shorts, Instagram, proposal, pengumuman); versi bahasa Inggris diadaptasi dari skill open-source "humanizer" (Lisensi MIT, pemberitahuannya ada di dalam skill).
+**Tulisan alami** menulis ulang teks yang terasa ditulis AI agar terdengar seperti ditulis manusia, tanpa mengubah fakta apa pun. Versi bahasa Korea ditulis oleh perusahaan dan memahami genre tulisan Korea (blog, judul Shorts, Instagram, proposal, pengumuman); versi bahasa Inggris diadaptasi dari skill open-source "humanizer" milik Siqi Chen (Lisensi MIT, pemberitahuannya ada di dalam skill).
 
-Hanya skill yang asal-usulnya jelas yang disertakan. Versi sebelumnya juga menambahkan skill untuk tugas rapat, ringkasan dokumen, pemasaran, pekerjaan sehari-hari, dan dokumen HR Korea; tim yang sudah memilikinya tetap menyimpannya sebagai file mereka sendiri.
+Hanya skill yang asal-usulnya jelas yang disertakan. Slide perusahaan, Kartu promosi, dan Video promosi dibuat oleh tim Trina AX. Empat skill kantor ditulis ulang dari skill open-source Anthropic berlisensi Apache-2.0: Laporan & pengumuman dari internal-comms (anthropics/skills); Notulen rapat, Balasan pelanggan, dan Tinjauan kontrak dari knowledge-work-plugins. Setiap SKILL.md diakhiri dengan keterangan sumbernya. Versi sebelumnya juga menambahkan skill untuk tugas rapat, ringkasan dokumen, pemasaran, pekerjaan sehari-hari, dan dokumen HR Korea; tim yang sudah memilikinya tetap menyimpannya sebagai file mereka sendiri.
 
 ## Tempat skill disimpan
 
