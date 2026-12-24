@@ -49,11 +49,15 @@ for (const vp of VPS) {
       await bob.goto(`/projects/${project.id}`)
       await bob.getByTestId('project-share').click()
       await expect(bob.getByTestId('project-members-dialog')).toBeVisible()
-      await expect(bob.getByTestId('invite-guest-row')).toBeVisible()
+      // a member invites no guests since Phase 1b (docs/decisions/20261209-simple-member-ui.md: the owner and admins do,
+      // Admin › Guests), so no "Invite a guest" row; a link they made before keeps working and is listed below
+      await expect(bob.getByTestId('project-guest')).toHaveCount(0)
+      await expect(bob.getByTestId('invite-guest-row')).toHaveCount(0)
       await expect(bob.getByTestId('guest-links')).toHaveCount(0)
       await bob.keyboard.press('Escape')
 
-      // two links made, one with a name
+      // two links Bob made before Phase 1b, one with a name (the test server still takes a member's; the real one answers
+      // 403 staff_only now, tests/security/guest-invite-staff-only.test.ts)
       for (const data of [{ place: { kind: 'project', id: project.id }, name: 'Kim from Acme' }, { place: { kind: 'project', id: project.id } }]) {
         expect((await bob.request.post('/api/guest-invites', { headers: H, data })).ok()).toBeTruthy()
       }

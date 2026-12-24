@@ -27,7 +27,7 @@ async function shareFinance(page: Page) {
   await page.context().route('https://accounts.google.com/**', (r) => r.fulfill({ contentType: 'text/html', body: '<p>Synthetic Google consent</p>' }))
   await card(page).getByTestId('drive-share-add').click()
   const dialog = page.getByRole('dialog', { name: 'Google Drive 공유' })
-  await expect(dialog.getByTestId('drive-share-name')).toHaveValue('회사 Drive')
+  await expect(dialog.getByTestId('drive-share-name')).toHaveValue('회사 Google Drive')
   const popup = page.waitForEvent('popup')
   await dialog.getByTestId('drive-share-google').click()
   await popup
@@ -49,7 +49,7 @@ async function shareFinance(page: Page) {
   await dialog.getByTestId('integration-access-everyone').check()
   const saved = page.waitForRequest((r) => r.method() === 'PATCH' && r.url().includes('/api/admin/google-drive/shares/'))
   await dialog.getByTestId('drive-share-save').click()
-  expect((await saved).postDataJSON()).toMatchObject({ name: '회사 Drive', folders: ['folder-finance'], wholeDrive: false, access: { everyone: true } })
+  expect((await saved).postDataJSON()).toMatchObject({ name: '회사 Google Drive', folders: ['folder-finance'], wholeDrive: false, access: { everyone: true } })
   await expect(dialog).toHaveCount(0)
 }
 
@@ -90,13 +90,13 @@ test('a member sees the shared Drive with only its folders, and can connect thei
   // on the list among the connected apps; its page says what is shared
   await page.locator('[data-testid="connected-app"][data-id="google-drive"]').click()
   const shared = page.getByTestId('drive-detail').getByTestId('drive-team-share')
-  await expect(shared).toContainText('팀이 공유한 Drive: 회사 Drive')
+  await expect(shared).toContainText('팀이 공유한 Google Drive: 회사 Google Drive')
   await expect(shared).toContainText('폴더: Finance')
   await expect(shared).not.toContainText('HR')
   // both: the team's Drive and Connect for their own
   await page.goto('/settings/drive')
   await expect(page.getByTestId('drive-detail').getByTestId('drive-connect')).toBeEnabled()
-  await expect(page.getByTestId('drive-detail').getByTestId('drive-team-share')).toContainText('회사 Drive')
+  await expect(page.getByTestId('drive-detail').getByTestId('drive-team-share')).toContainText('회사 Google Drive')
 })
 
 test('phone width and accessibility: the page with a share and the share dialog fit, with no serious problems in both themes', async ({ page }) => {
@@ -111,6 +111,8 @@ test('phone width and accessibility: the page with a share and the share dialog 
     await page.emulateMedia({ colorScheme: scheme })
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
     await card(page).getByTestId('drive-share-add').click()
+    // the dialog fades in: axe reads its colours once that is over (mid-fade a dark theme's text reads as too faint)
+    await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished.catch(() => null))))
     const box = await page.getByRole('dialog').boundingBox()
     expect(box!.width).toBeLessThanOrEqual(390)
     const r = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).exclude('iframe').analyze()
