@@ -536,7 +536,8 @@ export default function Composer({
   )
   // the text's padding (the "#" layer behind it has the same): a line above the text (the AI's question, whose turn it
   // is) leaves less space on top
-  const pad = clsx('px-4.5 pb-1', answering || hold || note ? 'pt-2' : 'pt-3')
+  // the text on top of the row: on a phone it starts where the round + under it does (composer/ComposerShell.tsx fieldPad)
+  const pad = clsx('px-4.5 max-md:px-3 pb-1', answering || hold || note ? 'pt-2' : 'pt-3')
 
   // the engine picker in the box's row: on a phone the choices as a sheet (a tap outside, Escape or Back closes it),
   // named for what it does and what is chosen ("AI 고르기, 지금: 기본 AI"); on a computer the small list

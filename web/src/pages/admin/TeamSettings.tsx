@@ -103,7 +103,8 @@ export default function TeamSettingsPage() {
     if (r && (changed.defaultLocale || changed.speechProvider || changed.chatTrashRetentionDays !== undefined || changed.trashRetentionDays !== undefined || changed.projectCreators !== undefined || changed.teamChat !== undefined)) await api.call(API.me).then(signedIn, () => {})
   }
   // what is not saved yet (text fields and switches alike), and what blocks Save: the save bar says both
-  const unsaved = !!f && !!state.data && Object.entries(f).some(([k, v]) => state.data![k as keyof TeamSettings] !== v)
+  // (by value: a key save reads the settings again, and a list such as recommendedTools comes back as a new array)
+  const unsaved = !!f && !!state.data && Object.keys(changesOf(f, state.data)).length > 0
   const nameOk = !!f?.teamName.trim()
   const fix = !windowOk ? 'window' : !nameOk ? 'name' : null
   // "Go to the field" from another group: General opens, then the field gets the focus

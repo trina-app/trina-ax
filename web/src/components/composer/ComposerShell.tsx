@@ -32,8 +32,10 @@ export const FIELD_MAX = 'max-h-[min(240px,35dvh)]'
 export const phoneFieldMax = (files = false) => (files
   ? 'max-md:max-h-[min(240px,max(2.75rem,calc(var(--app-h,100dvh)*0.35-6rem)))]'
   : 'max-md:max-h-[min(240px,max(2.75rem,calc(var(--app-h,100dvh)*0.35-5rem)))]')
-/** the text's padding: on top of the row (a computer, a stacked phone box), or in a phone's one line */
-export const fieldPad = (line: boolean) => (line ? 'px-1.5 py-2' : 'px-4.5 pt-3 pb-1')
+/** the text's padding: on top of the row (a computer, a stacked phone box), or in a phone's one line. On a phone the
+ * text starts where the round + below it does (the toolbar's px-3, ComposerToolbar.tsx; QA TC-391); a computer's 18 px
+ * lines up with the + glyph in its smaller button */
+export const fieldPad = (line: boolean) => (line ? 'px-1.5 py-2' : 'px-4.5 max-md:px-3 pt-3 pb-1')
 
 /** What the field (ComposerField.tsx) takes from the box around it: the height it had (the text shown while
  * recording starts at it, so the box does not move) and how Esc stops the running answer. */

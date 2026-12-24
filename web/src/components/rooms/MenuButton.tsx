@@ -431,7 +431,8 @@ export function MenuButton({ label, items, className, buttonClassName, compact, 
           onContextMenu={(e) => e.stopPropagation()}
           aria-label={heading ?? label}
           className={clsx(
-            'fixed z-30',
+            // above the list panel's resize edge (PanelDivider, z-30), which a menu wider than a narrow list crosses
+            'fixed z-40',
             menuBoxCls,
             // where fit() puts it (menuSpot), at once: no transition (with reduced motion every property has a short
             // one, index.css), which would leave it at 0,0 for a frame and spoil fit()'s measure at 0,0
