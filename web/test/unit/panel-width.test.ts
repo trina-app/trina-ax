@@ -26,11 +26,11 @@ describe('panel width limits', () => {
     expect(clampPanel(1000, 1160, THREAD_PANEL)).toBe(740)
     expect(clampPanel(612.6, 1160, THREAD_PANEL)).toBe(613)
   })
-  test('the right-hand panel beside an open thread leaves the room 420 px and the thread 320', () => {
+  test('the right-hand panel beside an open thread leaves the room 420 px and the thread 320 with its 20 px gutter', () => {
     expect(SIDE_PANEL_BESIDE_THREAD.key).toBe(SIDE_PANEL.key)
-    // 1440 px window: the page and the panel share 1440 - 280 = 1160
-    expect(panelLimits(1160, SIDE_PANEL_BESIDE_THREAD)).toEqual({ min: 320, max: 420 })
-    expect(fitPanel(0.6, 1160, SIDE_PANEL_BESIDE_THREAD)).toBe(420)
+    // 1440 px window: the page and the panel share 1440 - 280 = 1160; the page keeps 420 + 320 + 20 (the thread floats)
+    expect(panelLimits(1160, SIDE_PANEL_BESIDE_THREAD)).toEqual({ min: 320, max: 400 })
+    expect(fitPanel(0.6, 1160, SIDE_PANEL_BESIDE_THREAD)).toBe(400)
   })
   test('a window too narrow for both: the panel minimum wins', () => {
     expect(panelLimits(600, SIDE_PANEL)).toEqual({ min: 320, max: 320 })
