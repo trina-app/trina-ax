@@ -50,8 +50,9 @@ export const ChromeProfileTag = z.string().regex(/^[A-Za-z0-9_-]{43}$/)
 export const ChromeMark = z.string().regex(/^[A-Za-z0-9_-]{43}$/)
 /** Why a linked profile is not connected (docs/decisions/20261207-browser-two-states.md): the desktop app of its computer
  * is not open (`no_app`), only an older one that cannot open it is (`old_app`), or the link does not know its computer
- * (`unknown`: linked from the extension's own icon) */
-export const ChromeNotConnected = z.enum(['no_app', 'old_app', 'unknown'])
+ * (`unknown`: linked from the extension's own icon), or the app opened it for the AI and its extension did not connect, and
+ * has not connected since (`no_connect`: docs/decisions/20261224-browser-opened-not-connected.md) */
+export const ChromeNotConnected = z.enum(['no_app', 'old_app', 'unknown', 'no_connect'])
 export type ChromeNotConnected = z.infer<typeof ChromeNotConnected>
 export const ChromeLink = z.object({
   id: z.string(),

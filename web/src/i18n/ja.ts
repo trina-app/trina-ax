@@ -2555,6 +2555,7 @@ export const ja: Record<MessageKey, string> = {
   "settings.chrome.notConnectedSince": "未接続 · 最後の使用 {when}",
   "settings.chrome.appClosedHint": "このブラウザープロフィールがあるコンピューターで {product} アプリを開いてください。AI が必要なときにプロフィールが自動で開きます。",
   "settings.chrome.appOldHint": "このブラウザープロフィールがあるコンピューターで {product} アプリを更新してください（一度終了して開き直すと更新されます）。AI が必要なときにプロフィールが自動で開きます。",
+  "settings.chrome.didNotConnectHint": "AI のためにウィンドウは開きましたが、このブラウザープロフィールの {product} がつながりませんでした。もう一度つないでください。{product} アプリのここで「開く」を押すか、そのプロフィールで {product} のアイコンを押して「つなぐ」を選びます。",
   "settings.chrome.notReachableHint": "このブラウザープロフィールを開くか、Chrome に {product} をもう一度追加して接続してください。",
   "settings.chrome.extensionGone": "このブラウザープロフィールに {product} がありません。もう一度追加すると使えます。",
   "settings.chrome.addAgain": "もう一度追加",

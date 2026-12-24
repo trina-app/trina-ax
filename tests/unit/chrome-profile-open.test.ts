@@ -171,14 +171,15 @@ describe("a person's MCP app", () => {
     try {
       expect(textOf(await call(c.token, 'navigate', { url: 'https://example.org/', profile: 'Work' }))).toContain('too old to open it by itself')
     } finally { old.stop() }
-    // opened, but its extension never connects: "try once more", and after three tries in ten minutes no more windows
+    // opened, but its extension never connects: the AI hears how to connect it again, and the next call is told so at
+    // once, with no second window (docs/decisions/20261224-browser-opened-not-connected.md)
     const silent = await desktop('win-open-04', MAC_ID, 'opened')
     try {
-      expect(textOf(await call(c.token, 'navigate', { url: 'https://example.org/', profile: 'Work' }))).toContain('has not connected yet')
+      expect(textOf(await call(c.token, 'navigate', { url: 'https://example.org/', profile: 'Work' }))).toContain(wakeNote('timeout').trim())
       const third = await call(c.token, 'navigate', { url: 'https://example.org/', profile: 'Work' })
-      expect(textOf(third)).toContain('opened several times')
+      expect(textOf(third)).toContain(notConnectedFix('no_connect'))
       expect(silent.asks.length).toBe(1)
-      expect(opens().map((o) => o.outcome)).toEqual(['failed', 'unsupported', 'timeout', 'limited'])
+      expect(opens().map((o) => o.outcome)).toEqual(['failed', 'unsupported', 'timeout'])
     } finally { silent.stop() }
   })
 })

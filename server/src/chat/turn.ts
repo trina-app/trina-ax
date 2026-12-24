@@ -1419,7 +1419,7 @@ export class TurnExec {
       // closed: the desktop app of its computer opens it when a call needs it (chrome/computer.ts wake), else why not
       // (docs/decisions/20261207-browser-two-states.md)
       // (from the live set: a reconnecting profile its desktop app can open keeps `opens`, so it is woken at once)
-      ...(liveIds.has(l.id) ? {} : rt.computers.closedState(spec.userId, l.app_profile)) }))
+      ...(liveIds.has(l.id) ? {} : rt.computers.closedState(spec.userId, l.app_profile, l.id)) }))
     // profiles are offered when one is open now, one opens by itself, or in the desktop app (its own browser is open; a
     // profile that cannot open is listed as not connected, with what the user does about it)
     const opens = this.chromeProfiles.filter((p) => p.opens)

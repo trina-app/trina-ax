@@ -24,6 +24,10 @@ export const NOT_LINKED = `A profile the user names that is not among their link
  * the one thing to do (docs/decisions/20261207-browser-two-states.md) and the server does not try to open it */
 export interface ChromeProfile { linkId: string; label: string; email: string | null; online: boolean; sites: string[]; onlyListed: boolean; allSites?: boolean; app?: boolean; here?: boolean | null; device?: string | null; opens?: boolean; notConnected?: ChromeNotConnected }
 
+/** What fixes a profile whose extension does not connect when opened: its link made again in that profile (the pair page
+ * renews the same link, its sites and settings kept) */
+const connectAgain = () => `if you have connect_browser_profile, call it with this profile to connect it again; else tell the user to click the ${PRODUCT.displayName} icon in that browser profile and choose Connect, or to press Open next to the profile in Settings › AI browser in the ${PRODUCT.displayName} desktop app`
+
 /**
  * A linked profile has two states for the person and the AI (docs/decisions/20261207-browser-two-states.md): connected
  * (online, or closed while its computer's desktop app opens it by itself) or not connected. Whether its window is open is
@@ -33,6 +37,9 @@ export function notConnectedFix(why: ChromeNotConnected): string {
   const app = PRODUCT.displayName
   if (why === 'no_app') return `the ${app} desktop app is not open on the computer that has this profile: tell the user to open the ${app} app on that computer (it then opens the profile by itself whenever you need it)`
   if (why === 'old_app') return `the ${app} desktop app on the computer that has this profile is too old to open it by itself: tell the user to update the ${app} app on that computer (quit and open it again to update)`
+  // the app opened it and its extension did not connect (docs/decisions/20261224-browser-opened-not-connected.md): opening
+  // it again does not help; connecting it again does (the pair page renews this same link)
+  if (why === 'no_connect') return `the ${app} desktop app opened this profile's window, but the ${app} extension in it did not connect (it may be signed out of this team, connected to another team, or turned off), so opening it again does not help: ${connectAgain()}`
   return `${app} does not know which computer this profile is on (it was connected from the extension's icon): tell the user to open that browser profile once, or to connect it again from Settings › AI browser in the ${app} desktop app on that computer, so it opens by itself from then on`
 }
 
@@ -62,8 +69,8 @@ export function sharedChatLabel(label: string): string {
  */
 /** What the AI hears when a closed profile was not opened by the desktop app (after the refusal's own words) */
 export function wakeNote(outcome: 'no_app' | 'old_app' | 'failed' | 'limited' | 'timeout' | 'stopped'): string {
-  if (outcome === 'timeout') return ` The ${PRODUCT.displayName} desktop app opened it on the user's computer, but its extension has not connected yet: try the call once more in a moment; if it still fails, tell the user to check that browser profile.`
-  if (outcome === 'limited') return ` It was opened several times in the last minutes and did not connect: tell the user to check that browser profile (the ${PRODUCT.displayName} extension's icon there).`
+  if (outcome === 'timeout') return ` The ${PRODUCT.displayName} desktop app opened it on the user's computer, but its extension did not connect, so opening it again does not help: ${connectAgain()}. Do not try that profile again before that.`
+  if (outcome === 'limited') return ` It was opened several times in the last minutes and did not connect: ${connectAgain()}.`
   if (outcome === 'old_app') return ` The ${PRODUCT.displayName} desktop app on that computer is too old to open it by itself (it updates itself when restarted).`
   if (outcome === 'failed') return ` The ${PRODUCT.displayName} desktop app could not open it on the user's computer.`
   // its computer's app closed after the list was made

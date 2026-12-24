@@ -2,11 +2,11 @@
 
 - Date (UTC): 2026-12-24 02:10
 - Branch: `fix/chrome-connected-truth`
-- Status: in progress
+- Status: done
 - Where: server/src/chrome/, server/src/routes/chrome.ts, web/src/components/settings/ChromeLink.tsx. Why: the two
   states of a linked profile are the server's (docs/decisions/20261207-browser-two-states.md); Settings only shows them.
 - Version impact: patch: a wrong state and a vague message fixed; no new setting, no API removed (one more
-  `notConnected` value).
+  `notConnected` value). Extension 0.20.6 (`chrome:bump patch`): shared/src/api/chrome.ts is one of its inputs.
 
 ## Goal
 
@@ -64,4 +64,10 @@ chrome-link, e-desktop-chrome-local.
 
 ## Result
 
-(at the end)
+Built as planned. `ChromeComputers.reach(user, appProfile, linkId)` returns `no_connect` from the audit log
+(`openFailed`); every caller passes the link id (routes/chrome.ts view, chat/turn.ts, remote-mcp/browser.ts). The AI's
+texts (`notConnectedFix('no_connect')`, `wakeNote('timeout' | 'limited')`) name connect_browser_profile, the icon's
+Connect and Settings' Open; `connect` renews a `no_connect` profile's link and waits for the renewal. Settings hint
+`settings.chrome.didNotConnectHint` in six languages. Log line `chrome link refused`. Decision
+20261224-browser-opened-not-connected; CONNECTIONS.md row updated. Tests: tests/unit/chrome-opened-not-connected.test.ts
+(new), chrome-profile-open.test.ts (the three-tries case is now one try), web/test/unit/chrome-link.test.tsx.
