@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-27 16:33
 - Branch: `feat/video-play-copy`
-- Status: in progress
+- Status: done
 - Where: server/src/rooms, server/src/files, web/src/components/rooms. Why: room files and their read route are core
   (docs/REPOSITORY-RULES.md)
 - Version impact: minor, a new behaviour (room videos play from a smaller copy) and an additive migration
@@ -62,4 +62,8 @@ as sent and is what a download gives.
 
 ## Result
 
-Filled in at the end.
+Built as planned: files/play-copy.ts (probe, poster, encode in the converters' isolation), rooms/files.ts queuePlayCopy
+(one at a time, skipped on restart), open(…, { play }) for the inline read, the copy removed with the thumbnails on every
+delete path and by file-moves, reconcile() treating `<id>.play.mp4` as the row's side file, migration 713, the web poster
+with preload none. A conversion interrupted by a stop is skipped, not resumed. Tests: tests/unit/room-video-play-copy.test.ts,
+web/test/unit/room-video-frame.test.tsx.

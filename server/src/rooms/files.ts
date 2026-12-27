@@ -34,6 +34,11 @@
 // team folder; abs() refuses such a row, and reconcile() leaves them out. Only an upload taken out before it was sent
 // (a removed chip, an abandoned upload) sends its file to the team trash, when it is the uploader's own, unchanged and
 // shown nowhere else (no other chat's or room's reference to it).
+// A video kept in room storage gets a light play copy in the background (queuePlayCopy, files/play-copy.ts,
+// docs/decisions/20261227-video-play-copy.md): <file id>.play.mp4 beside it (play_size, migration 713) and a poster as its
+// thumbnail. open(…, { play: true }) (the room's inline read) gives the copy when there is one, after the same checks; a
+// download, the AI's reads and everything else get the original. One conversion at a time; one a stop interrupted is
+// not made again (the original plays as before), and its half-written copy is a .moving file reconcile() removes.
 // hwpSource() gives a Hangul file's bytes to the HWP preview (files/hwp-preview.ts, the HWP Preview plugin's renderer;
 // GET /api/rooms/:id/files/:fileId/hwp-preview) with the inline read's checks, made again on every call.
 import { refuseTeamChat, roomOff } from '../admin/team-chat'
@@ -80,6 +85,8 @@ import { FileError } from '../team-files/errors'
 import { componentC } from '../team-files/component'
 import { copyPinned } from '../policy/pinned'
 import { copyOut } from '../files/store'
+import { makePlayCopy } from '../files/play-copy'
+import { copyOffLoop } from '../files/copy-off-loop'
 
 /** How a room file was made (room_files.origin, migration 433): from the computer, a phone's team pick, a copy of a team
  * file an AI answer attached. NULL on older rows. */
@@ -104,6 +111,10 @@ const PURGE_BUDGET_MS = 2000
 export const ORPHAN_KEEP_MS = 30 * 86400_000
 /** a picture's thumbnail beside it: <file id>.thumb.jpg, or .thumb.png for one with transparency (uploads/image.ts) */
 const THUMB = /\.thumb\.(jpg|png)$/
+/** a video's play copy beside it: <file id>.play.mp4 (queuePlayCopy) */
+const PLAY = '.play.mp4'
+/** the files kept beside a room file, by their ending (reconcile: they belong to its row) */
+const SIDE_FILE = /\.(thumb\.(jpg|png)|play\.mp4)$/
 const THUMB_EXTS = ['png', 'jpg'] as const
 /** settings: set once every thumbnail from before transparent ones were PNG was looked at (refreshThumbs) */
 export const THUMBS_REFRESHED_SETTING = 'rooms.thumbsTransparent'
@@ -144,7 +155,17 @@ export class RoomFiles {
   }
   private refs() { return roomFileRefsOf(this.ctx) }
   private thumbBase(f: Pick<FileRow, 'room_id' | 'id'>) { return path.join(this.dir(f.room_id), `${f.id}.thumb`) }
-  private removeThumbs(f: Pick<FileRow, 'room_id' | 'id'>) { for (const e of THUMB_EXTS) fs.rmSync(`${this.thumbBase(f)}.${e}`, { force: true }) }
+  private playPath(f: Pick<FileRow, 'room_id' | 'id'>) { return path.join(this.dir(f.room_id), `${f.id}${PLAY}`) }
+  /** the thumbnails and the play copy of a room-stored file (every path that deletes its bytes deletes these with them) */
+  private removeThumbs(f: Pick<FileRow, 'room_id' | 'id'>) {
+    for (const e of THUMB_EXTS) fs.rmSync(`${this.thumbBase(f)}.${e}`, { force: true })
+    fs.rmSync(this.playPath(f), { force: true })
+  }
+  /** videos get a play copy (queuePlayCopy); off in tests unless a test turns it on */
+  playCopies = process.env.NODE_ENV !== 'test'
+  /** the play copies, one after the other */
+  private playChain: Promise<void> = Promise.resolve()
+  private playStop: AbortController | null = null
 
   /** my member row, or 404 as the room itself is (Rooms.mine: not in it, archived, closed: roomClosed) */
   private member(userId: string, roomId: string) {
@@ -247,6 +268,7 @@ export class RoomFiles {
     }
     this.ctx.db.query(`INSERT INTO room_files (id, room_id, user_id, name, size, mime, kind, width, height, sha256, thumb, created_at, origin)
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(id, roomId, userId, clean, size, mimeOf(clean) ?? 'application/octet-stream', kind, dims?.width ?? null, dims?.height ?? null, stored, thumb ? 1 : 0, nowIso(), o.origin ?? 'upload')
+    if (kind === 'video' && !quarantined) void this.queuePlayCopy({ id, room_id: roomId })
     const out = fileOut(this.ctx.db.query('SELECT * FROM room_files WHERE id = ?').get(id) as FileRow)
     // the uploader is told it stayed in the conversation where files otherwise go to a team folder
     const room = roomRow(this.ctx.db, roomId)
@@ -580,7 +602,7 @@ export class RoomFiles {
    * its bytes are on the team's download-only list (the route then sends it only as a download). A file kept in the team
    * folder (`teamFile`: a project room's): the team file as it is now, while I read its path now; its bytes may change.
    */
-  open(userId: string, roomId: string, fileId: string, thumb: boolean): OpenedRoomFile {
+  open(userId: string, roomId: string, fileId: string, thumb: boolean, o: { play?: boolean } = {}): OpenedRoomFile {
     const { f, quarantined } = this.readable(userId, roomId, fileId)
     // a file kept in the team folder (a project room's, a group channel's): where it is now, while I read it there
     // (rooms/file-refs.ts). Its thumbnail is openThumb's (made from the team file); here only the picture itself when
@@ -594,7 +616,13 @@ export class RoomFiles {
     }
     // a file on its way to a project's Chat attachments (rooms/file-moves.ts): read from where it is staged, with the same
     // checks, until its reference is there
-    const abs = this.stagedOf(f) ?? this.abs(f)
+    const staged = this.stagedOf(f)
+    const abs = staged ?? this.abs(f)
+    // the room's inline read of a video: its play copy when there is one (queuePlayCopy), served as an MP4
+    if (o.play && !thumb && !staged && f.kind === 'video' && f.play_size) {
+      const p = this.playPath(f)
+      try { checkRegular(p); return { abs: p, name: `${f.name.replace(/\.[^.]*$/, '')}.mp4`, quarantined, sha256: f.sha256 } } catch { /* gone: the original below */ }
+    }
     if (thumb) {
       // a PNG one (a picture with transparency), else the JPEG one (every other picture, and those from before)
       if (f.thumb) {
@@ -706,6 +734,81 @@ export class RoomFiles {
     return { key: `room:${roomId}/${fileId}`, bytes: read.bytes, hash, version: f.teamFile ? hash : f.sha256, ext: /\.hwpx$/i.test(f.name) ? 'hwpx' : 'hwp' }
   }
 
+  /**
+   * After a video is kept in room storage: its play copy and poster (files/play-copy.ts), made after the ones before it
+   * (one conversion at a time, below interactive work). Nothing is kept when ffmpeg is missing (an office Mac without
+   * it), the conversion fails, or the copy is not clearly smaller. The row may go, or move to a team folder, while it
+   * runs: then whatever was written goes again. The promise never rejects (tests wait for it).
+   */
+  queuePlayCopy(f: Pick<FileRow, 'id' | 'room_id'>): Promise<void> {
+    if (!this.playCopies) return Promise.resolve()
+    if (!this.playStop) {
+      const stop = new AbortController()
+      this.playStop = stop
+      this.ctx.onClose(() => stop.abort())
+    }
+    const signal = this.playStop.signal
+    const run = this.playChain.then(() => signal.aborted ? undefined : this.makePlay(f, signal))
+      .catch((e) => { if (!signal.aborted) this.ctx.log.warn('room video play copy failed', { err: e }) })
+    this.playChain = run
+    return run
+  }
+
+  /** when the play copies queued so far are done (tests) */
+  playsDone(): Promise<void> { return this.playChain }
+
+  /** ffmpeg and ffprobe for play copies, or null where they are missing (tests replace it) */
+  playTools(): { ffmpeg: string; ffprobe: string } | null {
+    const ffmpeg = which('ffmpeg'), ffprobe = which('ffprobe')
+    return ffmpeg && ffprobe ? { ffmpeg, ffprobe } : null
+  }
+
+  private async makePlay(f: Pick<FileRow, 'id' | 'room_id'>, signal: AbortSignal): Promise<void> {
+    const tools = this.playTools()
+    if (!tools) return
+    const row = () => this.ctx.db.query('SELECT * FROM room_files WHERE id = ? AND room_id = ?').get(f.id, f.room_id) as FileRow | null
+    // still a room-stored video whose bytes are where they were (not deleted, not moved or staged for a team folder)
+    const src = path.join(this.dir(f.room_id), f.id)
+    const here = () => { const r = row(); return r && r.kind === 'video' && !this.refs().isRef(f.id) && !this.stagedOf(r) && fs.existsSync(src) ? r : null }
+    const before = here()
+    if (!before || before.play_size || this.ctx.files.quarantine.hasHash(before.sha256)) return
+    const r = await makePlayCopy(tools, src, { workBase: path.join(this.ctx.config.dataDir, 'work'), signal })
+    if (!r) return
+    let wrote = false
+    try {
+      if (!here()) return
+      let thumb = false
+      if (r.poster && !before.thumb) {
+        const dst = `${this.thumbBase(f)}.jpg`
+        const tmp = `${dst}${MOVING}`
+        fs.writeFileSync(tmp, r.poster, { mode: 0o600 })
+        fs.renameSync(tmp, dst)
+        thumb = wrote = true
+      }
+      if (r.copy) {
+        const dst = this.playPath(f)
+        const tmp = `${dst}${MOVING}`
+        fs.rmSync(tmp, { force: true })
+        wrote = true
+        await copyOffLoop(r.copy, tmp)
+        fs.chmodSync(tmp, 0o600)
+        fs.renameSync(tmp, dst)
+      }
+      // only a row that is still here and room-stored takes them; else they go again
+      const done = here() && this.ctx.db.query(`UPDATE room_files SET play_size = COALESCE(?, play_size), thumb = CASE WHEN ? THEN 1 ELSE thumb END,
+        width = COALESCE(width, ?), height = COALESCE(height, ?)
+        WHERE id = ? AND NOT EXISTS (SELECT 1 FROM room_file_refs rr WHERE rr.room_file_id = room_files.id)`)
+        .run(r.copy ? r.copySize : null, thumb ? 1 : 0, r.width || null, r.height || null, f.id).changes
+      if (!done && wrote) this.removeThumbs(f)
+    } catch (e) {
+      if (wrote && !here()?.play_size) fs.rmSync(this.playPath(f), { force: true })
+      throw e
+    } finally {
+      fs.rmSync(`${this.playPath(f)}${MOVING}`, { force: true })
+      fs.rmSync(r.work, { recursive: true, force: true })
+    }
+  }
+
   /** A message was deleted: its files go from the table, and a room-stored one from disk. A file kept in the team folder
    * (a project room's) stays there as an ordinary team file: deleting a message deletes only the message (owner
    * 2026-11-20, as in Slack); people delete the file from Files themselves. */
@@ -766,7 +869,7 @@ export class RoomFiles {
       try { names = fs.readdirSync(dir) } catch { continue }
       for (const n of names) {
         if (n.endsWith(MOVING)) { fs.rmSync(path.join(dir, n), { force: true }); continue } // an interrupted copy
-        const id = n.replace(THUMB, '')
+        const id = n.replace(SIDE_FILE, '')
         if (known.has(`${room}/${id}`)) continue
         const mv = moved.get(n)
         if (mv) {

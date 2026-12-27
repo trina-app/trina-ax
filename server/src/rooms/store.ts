@@ -88,7 +88,7 @@ export type EventData =
   | { type: 'project_made'; projectId: string; by: string | null }
   /** its files finished moving to the project's Chat attachments (rooms/file-moves.ts): by the system */
   | { type: 'project_files_moved'; projectId: string; moved: number; kept: number }
-export interface FileRow { id: string; room_id: string; user_id: string | null; message_id: string | null; name: string; size: number; mime: string; kind: RoomFile['kind']; width: number | null; height: number | null; sha256: string; thumb: number; created_at: string; team_path?: string | null; team_stamp?: string | null }
+export interface FileRow { id: string; room_id: string; user_id: string | null; message_id: string | null; name: string; size: number; mime: string; kind: RoomFile['kind']; width: number | null; height: number | null; sha256: string; thumb: number; created_at: string; team_path?: string | null; team_stamp?: string | null; play_size?: number | null }
 
 export const MSG_COLS = 'id, room_id, seq, author_kind, author_id, asked_by, visibility, visible_to, body, reply_to_id, mentions, client_id, created_at, edited_at, deleted_at, event, thread_root_id, thread_root_seq, thread_last_seq, also_in_room, mentions_all, answer_at, answer_cut, app_id, app_card, app_quiet, link_previews'
 /** Does the message on room_messages `m` mention the person `?` (picked by name, or "@전체" by someone else)? */

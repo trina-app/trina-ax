@@ -432,7 +432,7 @@ export class RoomFileMoves {
         return 'cancelled'
       }
       roomFileRefsOf(this.ctx).add(fileId, rel, st, row.sha256)
-      this.db.query('UPDATE room_files SET name = ?, thumb = 0 WHERE id = ?').run(name, fileId)
+      this.db.query('UPDATE room_files SET name = ?, thumb = 0, play_size = NULL WHERE id = ?').run(name, fileId)
       this.set(row.id, { state: 'done', staged: null, placed_path: rel, ino: st.ino, dev: st.dev })
       return 'done'
     }).immediate()
@@ -481,7 +481,7 @@ export class RoomFileMoves {
       }
       if (found?.kind === 'tmp') putHome(found.abs)
     }
-    this.db.query('UPDATE room_files SET thumb = 0 WHERE id = ?').run(f.id)
+    this.db.query('UPDATE room_files SET thumb = 0, play_size = NULL WHERE id = ?').run(f.id)
     this.set(row.id, { state: 'kept', staged: null, reason: why })
     this.tellMessage(f.id)
     return 'kept'
@@ -535,6 +535,8 @@ export class RoomFileMoves {
 
   private removeThumbs(f: Pick<FileRow, 'room_id' | 'id'>) {
     for (const e of THUMB_EXTS) fs.rmSync(`${this.roomAbs(f.room_id, f.id)}.thumb.${e}`, { force: true })
+    // a video's play copy (rooms/files.ts queuePlayCopy): the team file has none
+    fs.rmSync(`${this.roomAbs(f.room_id, f.id)}.play.mp4`, { force: true })
   }
 
   /** The message of a file that moved (or stayed) is told again: its chip reads the team file now. */
