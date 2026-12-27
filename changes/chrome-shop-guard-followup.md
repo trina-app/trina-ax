@@ -1,0 +1,1 @@
+- Reserve `shop` as a team name so it cannot conflict with the public shop address.

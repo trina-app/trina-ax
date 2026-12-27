@@ -1,8 +1,8 @@
 // Every host name this team answers on (its public addresses, the hosts it accepts, the office public address, its
 // Tailscale name), and the hosting service's own domain (every hosted team, the console, the relay: another team the
 // person is signed in to must never be driven either; security review): a linked Chrome never opens or sends to them, so the AI can never press its own cards in the
-// person's signed-in team page (docs/decisions/20261128-trina-in-chrome.md). The extension adds the address it linked
-// through itself.
+// person's signed-in team page (docs/decisions/20261128-trina-in-chrome.md). The extension replaces teamHosts with the
+// server's list on hello; it adds the address it linked through only when searching history.
 import type { AppContext } from '../context'
 import { isChromeTeamHostException, SERVICE_HOSTS } from '@mycel/shared/service-hosts'
 

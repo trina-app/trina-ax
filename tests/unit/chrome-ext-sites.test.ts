@@ -194,6 +194,21 @@ describe('public shop exception to the service domain', () => {
     }
   })
 
+  test('the exact shop exception covers HTTP and ports, while other service hosts stay blocked', () => {
+    for (const raw of ['http://shop.trina.app/', 'https://shop.trina.app:8443/', 'http://shop.trina.app:8080/']) {
+      const host = new URL(raw).host
+      expect(hardBlock(new URL(raw), hosts)).toBeNull()
+      expect(checkUrl(raw, {}, hosts)).toEqual({ kind: 'need', host })
+      expect(checkUrl(raw, page.rules, hosts)).toEqual({ kind: 'ok', host })
+      expect(requestVerdict(raw, page, hosts)).toBe('go')
+    }
+    for (const raw of ['http://trina.app/', 'http://acme.trina.app:8080/', 'https://www.shop.trina.app:8443/', 'https://a.shop.trina.app:8443/']) {
+      expect(hardBlock(new URL(raw), hosts)).not.toBeNull()
+      expect(checkUrl(raw, { anySite: true, sites: ['trina.app'] }, hosts).kind).toBe('blocked')
+      expect(requestVerdict(raw, page, hosts)).toBe('fail')
+    }
+  })
+
   test('lookalike external hosts are ordinary sites requiring permission', () => {
     for (const host of ['shop.trina.app.evil.example', 'xshop.trina.app.evil.example']) {
       const raw = `https://${host}/`
