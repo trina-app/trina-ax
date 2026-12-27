@@ -4,6 +4,8 @@
 // "all websites" never covers, office addresses that need the office card.
 import { describe, expect, test } from 'bun:test'
 import { accountPage, allowed, BLOCK, checkUrl, hardBlock, keyMatches, office, sensitive, splitHost, suffixKey } from '../../chrome-extension/src/sites'
+import { shownUrl } from '../../chrome-extension/src/history-filter'
+import { isChromeTeamHostException } from '../../shared/src/service-hosts'
 import { documentSourceVerdict, requestVerdict, teamPatterns } from '../../chrome-extension/src/guard'
 
 const TEAM = ['acme.trina.app', 'acme-office.local']
@@ -161,5 +163,79 @@ describe('guard', () => {
     expect(documentSourceVerdict('example.com', '192.168.1.2', { office: ['example.com'] })).toBeNull()
     expect(documentSourceVerdict('nas.local', '192.168.1.2', {})).toBeNull()
     expect(documentSourceVerdict('example.com', '93.184.216.34', {})).toBeNull()
+  })
+})
+
+
+describe('public shop exception to the service domain', () => {
+  const hosts = ['trina.app']
+  const page = { scripted: true, rules: { sites: ['shop.trina.app'] }, host: 'shop.trina.app' }
+  const open = ['https://shop.trina.app/', 'https://shop.trina.app/products/item', 'https://SHOP.TRINA.APP/', 'https://shop.trina.app./']
+  const blocked = ['trina.app', 'www.trina.app', 'acme.trina.app', 'account.trina.app', 'cp.trina.app', 'relay.trina.app', 'status.trina.app', 'www.shop.trina.app', 'a.shop.trina.app', 'xshop.trina.app', 'shop.acme.trina.app']
+
+  test('the exact shop still needs permission, then opens and appears in history', () => {
+    for (const raw of open) {
+      expect(hardBlock(new URL(raw), hosts)).toBeNull()
+      expect(checkUrl(raw, {}, hosts)).toEqual({ kind: 'need', host: 'shop.trina.app' })
+      expect(checkUrl(raw, page.rules, hosts)).toEqual({ kind: 'ok', host: 'shop.trina.app' })
+      expect(requestVerdict(raw, page, hosts)).toBe('go')
+      expect(shownUrl(raw, hosts)).toBe(new URL(raw).toString())
+    }
+  })
+
+  test('every other service host stays blocked, including www and shop subdomains', () => {
+    for (const host of blocked) {
+      const raw = `https://${host}/`
+      expect(hardBlock(new URL(raw), hosts)).toBe(BLOCK.team(host))
+      expect(checkUrl(raw, { anySite: true, sites: [host] }, hosts).kind).toBe('blocked')
+      expect(requestVerdict(raw, page, hosts)).toBe('fail')
+      expect(shownUrl(raw, hosts)).toBeNull()
+      expect(isChromeTeamHostException(host, 'trina.app')).toBe(false)
+    }
+  })
+
+  test('the exact shop exception covers HTTP and ports, while other service hosts stay blocked', () => {
+    for (const raw of ['http://shop.trina.app/', 'https://shop.trina.app:8443/', 'http://shop.trina.app:8080/']) {
+      const host = new URL(raw).host
+      expect(hardBlock(new URL(raw), hosts)).toBeNull()
+      expect(checkUrl(raw, {}, hosts)).toEqual({ kind: 'need', host })
+      expect(checkUrl(raw, page.rules, hosts)).toEqual({ kind: 'ok', host })
+      expect(requestVerdict(raw, page, hosts)).toBe('go')
+    }
+    for (const raw of ['http://trina.app/', 'http://acme.trina.app:8080/', 'https://www.shop.trina.app:8443/', 'https://a.shop.trina.app:8443/']) {
+      expect(hardBlock(new URL(raw), hosts)).not.toBeNull()
+      expect(checkUrl(raw, { anySite: true, sites: ['trina.app'] }, hosts).kind).toBe('blocked')
+      expect(requestVerdict(raw, page, hosts)).toBe('fail')
+    }
+  })
+
+  test('lookalike external hosts are ordinary sites requiring permission', () => {
+    for (const host of ['shop.trina.app.evil.example', 'xshop.trina.app.evil.example']) {
+      const raw = `https://${host}/`
+      expect(isChromeTeamHostException(host, 'trina.app')).toBe(false)
+      expect(hardBlock(new URL(raw), hosts)).toBeNull()
+      expect(checkUrl(raw, {}, hosts)).toEqual({ kind: 'need', host })
+      expect(requestVerdict(raw, page, hosts)).toBe('fail')
+    }
+  })
+
+  test('the exception belongs only to the service-domain entry', () => {
+    expect(isChromeTeamHostException('SHOP.TRINA.APP.', 'trina.app')).toBe(true)
+    for (const entry of ['shop.trina.app', 'www.trina.app', 'www.shop.trina.app', 'example.com']) {
+      expect(isChromeTeamHostException('shop.trina.app', entry)).toBe(false)
+    }
+    const explicit = [...hosts, 'shop.trina.app']
+    for (const raw of open) {
+      expect(hardBlock(new URL(raw), explicit)).not.toBeNull()
+      expect(checkUrl(raw, page.rules, explicit).kind).toBe('blocked')
+      expect(requestVerdict(raw, page, explicit)).toBe('fail')
+      expect(shownUrl(raw, explicit)).toBeNull()
+    }
+  })
+
+  test('service-domain interception patterns stay intact', () => {
+    expect(teamPatterns(hosts).map((p) => p.urlPattern)).toEqual([
+      '*://trina.app/*', '*://trina.app:*', '*://*.trina.app/*', '*://*.trina.app:*',
+    ])
   })
 })

@@ -8,6 +8,7 @@
 import { z } from 'zod'
 import type { Database } from 'bun:sqlite'
 import { CHROME_HISTORY_MAX, CHROME_HISTORY_TEXT_MAX, type ChromeHistoryResult } from '@mycel/shared/api'
+import { isChromeTeamHostException } from '@mycel/shared/service-hosts'
 import { sensitiveName } from '@mycel/shared/sensitive-sites'
 import { PRODUCT } from '@mycel/shared'
 import { zonedParts, zonedToUtc } from '../system/time-zone'
@@ -126,9 +127,12 @@ export function keepUrl(raw: string, teamHosts: readonly string[]): string | nul
   try { u = new URL(raw) } catch { return null }
   if (u.protocol !== 'http:' && u.protocol !== 'https:') return null
   if (u.username || u.password) return null
-  const host = u.hostname.toLowerCase().replace(/^\[|\]$/g, '')
+  const host = u.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '')
   if (sensitiveName(host)) return null
-  if (teamHosts.some((t) => { const h = t.toLowerCase(); return host === h || host.endsWith(`.${h}`) || host.replace(/^www\./, '') === h })) return null
+  if (teamHosts.some((t) => {
+    const h = t.toLowerCase().replace(/\.$/, '')
+    return !isChromeTeamHostException(host, h) && (host === h || host.endsWith(`.${h}`) || host.replace(/^www\./, '') === h)
+  })) return null
   // the extension's "…" for a hidden value stays readable
   return u.toString().replace(/%E2%80%A6/gi, '…')
 }
