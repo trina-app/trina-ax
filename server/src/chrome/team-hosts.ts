@@ -4,7 +4,7 @@
 // person's signed-in team page (docs/decisions/20261128-trina-in-chrome.md). The extension adds the address it linked
 // through itself.
 import type { AppContext } from '../context'
-import { SERVICE_HOSTS } from '@mycel/shared/service-hosts'
+import { isChromeTeamHostException, SERVICE_HOSTS } from '@mycel/shared/service-hosts'
 
 const hostOf = (s: string): string | null => {
   try { return new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(s) ? s : `https://${s}`).hostname.toLowerCase().replace(/^\[|\]$/g, '') || null } catch { return null }
@@ -22,6 +22,9 @@ export function teamHosts(ctx: AppContext, also: readonly string[] = []): string
 
 /** Would keeping `site` for a profile cover a team host (or is it one)? Such a site is never kept or allowed. */
 export function coversTeam(ctx: AppContext, site: string, also: readonly string[] = []): boolean {
-  const k = site.toLowerCase()
-  return teamHosts(ctx, also).some((h) => h === k || h.endsWith('.' + k) || k.endsWith('.' + h))
+  const k = site.toLowerCase().replace(/\.$/, '')
+  return teamHosts(ctx, also).some((entry) => {
+    const h = entry.toLowerCase().replace(/\.$/, '')
+    return !isChromeTeamHostException(k, h) && (h === k || h.endsWith('.' + k) || k.endsWith('.' + h))
+  })
 }

@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-27 14:15
 - Branch: `fix/chrome-allow-shop-host`
-- Status: in progress
+- Status: done
 - Where: trina-ax server and chrome-extension. Why: the shop is not a team page, but the block on the hosting
   service's domain covers it (see docs/REPOSITORY-RULES.md)
 - Version impact: patch, a page that was blocked by mistake opens as an ordinary site.
@@ -41,4 +41,5 @@ every subdomain itself. History search shows shop pages from then on (query valu
 
 ## Result
 
-Filled in at the end.
+Built as planned. The extension version is bumped only on the branch based on dev (extension releases come from dev;
+main still has an older version number).
