@@ -49,6 +49,23 @@ test("a video's frame: the room's address at 0.1 s, metadata only, a 16:9 box un
   }
 })
 
+test("a video with the server's poster (its play copy's frame): the poster, nothing fetched until it plays, its size from the server", async () => {
+  const f = video({ thumb: true, width: 1080, height: 1920 })
+  const m0 = message({ roomId: R, seq: 1, author: BEN, body: 'a recording', files: [f] as never })
+  installDom()
+  const m = await mount(<RoomMessages roomId={R} messages={[m0]} pending={[]} meId={ME.id} members={[ME, BEN]} onThread={() => {}} />)
+  try {
+    const v = m.get('room-video-frame')
+    expect(v.getAttribute('poster')).toContain(`/rooms/${R}/files/${f.id}`)
+    expect(v.getAttribute('poster')).toContain('thumb=1')
+    expect(v.getAttribute('preload')).toBe('none')
+    expect([m.get('room-video').style.width, m.get('room-video').style.height]).toEqual(['135px', '240px'])
+  } finally {
+    await m.unmount()
+    removeDom()
+  }
+})
+
 test('the viewer column: hidden at first on a short screen, shown elsewhere; what was asked (toggle, ✦, thread) wins', () => {
   expect(columnShown(null, false)).toBe(true)
   expect(columnShown(null, true)).toBe(false)

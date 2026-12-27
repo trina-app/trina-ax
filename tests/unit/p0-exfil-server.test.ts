@@ -525,7 +525,9 @@ describe('existing data (migrations 215, 322)', () => {
   test('earlier scheduled-run messages become auto_sent; personal "allow" connections ask again', () => {
     const dir = path.join(WORK, 'p0-exfil-migrate'), part = path.join(dir, 'before')
     fs.rmSync(dir, { recursive: true, force: true }); fs.mkdirSync(part, { recursive: true })
-    for (const m of readMigrations().filter((m) => m.version < 215 || (m.version >= 300 && m.version < 322) || m.version >= 600)) fs.copyFileSync(path.join(MIGRATIONS_DIR, m.name), path.join(part, m.name))
+    // the database as it was when this test was written (up to 712); every later migration runs in the migrate() below,
+    // as on a real upgrade: one that alters a table of 322-599 (room_files: 713) cannot run before that table exists
+    for (const m of readMigrations().filter((m) => m.version < 215 || (m.version >= 300 && m.version < 322) || (m.version >= 600 && m.version <= 712))) fs.copyFileSync(path.join(MIGRATIONS_DIR, m.name), path.join(part, m.name))
     const db = openDb(path.join(dir, 'app.db'), { migrationsDir: part })
     try {
       db.query("INSERT INTO users (id, username, name, role) VALUES ('alice','alice','Alice','member')").run()
