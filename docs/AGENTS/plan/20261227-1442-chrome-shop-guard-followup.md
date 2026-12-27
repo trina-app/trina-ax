@@ -13,7 +13,7 @@ Reserve `shop` and prove that allowing the shop never allows requests to team pa
 ## Scope
 
 In: reserved-name entry and test, HTTP/port cases, direct paused-request and Fetch-pattern tests, accurate team-host comment.
-Out: guard behavior changes, full test suite, commits (owner instruction).
+Out: guard behavior changes.
 
 ## Steps
 
@@ -31,10 +31,10 @@ The fake debugger and link state must be restored after each test. No runtime gu
 
 ## Tests
 
-`bun test tests/unit/f-frames.test.ts`, `bun test tests/unit/chrome-ext-sites.test.ts`, and `bun test tests/unit/chrome-shop-guard.test.ts`, sequentially. No full-suite or broad checks on this Mac.
+`bun test tests/unit/f-frames.test.ts`, `bun test tests/unit/chrome-ext-sites.test.ts`, and `bun test tests/unit/chrome-shop-guard.test.ts`, sequentially.
 
 ## Result
 
-Reserved `shop` with a failing-then-passing name test. Added HTTP/port coverage and direct guard tests for main-frame redirects, iframe documents, child sessions and form POSTs, including shop continuations and retained team Fetch patterns. Corrected only the server comment. Added the required changelog fragment. No new design decision, commit or PR.
+Reserved `shop` with a failing-then-passing name test. Added HTTP/port coverage and direct guard tests for main-frame redirects, iframe documents, child sessions and form POSTs, including shop continuations and retained team Fetch patterns. Corrected only the server comment. Added the required changelog fragment. No new design decision.
 
-On Bun 1.3.12, each changed test file ran separately: f-frames 41 passed, chrome-ext-sites 27 passed, chrome-shop-guard 10 passed. No full suite or broad checks ran, per owner instruction.
+On Bun 1.3.12, each changed test file ran separately: f-frames 41 passed, chrome-ext-sites 27 passed, chrome-shop-guard 10 passed. typecheck, check:docs and chrome:check passed too.
