@@ -20,10 +20,13 @@
   only. The original stays byte for byte as sent (it is what a download gives), as the team's record.
 - **Rule, cost:** a converter run like the AI's media reads (`tools/isolate.ts` runIsolated, the same input
   allow-lists), below interactive work, 2 threads, 1.5 GB memory, a time limit of 3× the length plus a minute, one
-  conversion at a time, none for a video over 2 hours. Measured on the QA server: a 322 KB copy of the 9.6 MB
+  conversion at a time, none for a video over 2 hours, and none unless three times the video plus 1 GB is free where
+  the work folder and room storage are (its input copy, the copy, the copy on its way in). Its work folder is a media
+  one (`vid-*`), removed at the next start when a stop interrupted it. Measured on the QA server: a 322 KB copy of the 9.6 MB
   recording in about 7 s.
 - **Rule, failures:** no ffmpeg (an office Mac), a failed conversion or a copy that is not smaller: the original
-  alone, as before. A conversion a stop interrupted is not made again (its half copy is a `.moving` file the start's
+  alone, as before. Without a copy the poster is kept only for an H.264 original: with a poster the room's frame loads
+  nothing until a click, so a video the browser cannot decode would no longer turn into its file chip. A conversion a stop interrupted is not made again (its half copy is a `.moving` file the start's
   check removes); the original plays.
 - **Left out:** chat (AI) attachments, videos kept in a team folder (a project's or department's room), team files in
   Files, and videos sent before this change (no backfill).

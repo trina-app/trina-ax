@@ -86,6 +86,8 @@ import { componentC } from '../team-files/component'
 import { copyPinned } from '../policy/pinned'
 import { copyOut } from '../files/store'
 import { makePlayCopy } from '../files/play-copy'
+import { dropWork } from '../files/media'
+import { diskStat } from '../system/disk-stat'
 import { copyOffLoop } from '../files/copy-off-loop'
 
 /** How a room file was made (room_files.origin, migration 433): from the computer, a phone's team pick, a copy of a team
@@ -115,6 +117,8 @@ const THUMB = /\.thumb\.(jpg|png)$/
 const PLAY = '.play.mp4'
 /** the files kept beside a room file, by their ending (reconcile: they belong to its row) */
 const SIDE_FILE = /\.(thumb\.(jpg|png)|play\.mp4)$/
+/** free disk a play copy leaves besides itself (the uploads' margin, uploads/sessions.ts DISK_MARGIN) */
+const PLAY_DISK_MARGIN = 1024 ** 3
 const THUMB_EXTS = ['png', 'jpg'] as const
 /** settings: set once every thumbnail from before transparent ones were PNG was looked at (refreshThumbs) */
 export const THUMBS_REFRESHED_SETTING = 'rooms.thumbsTransparent'
@@ -772,7 +776,12 @@ export class RoomFiles {
     const here = () => { const r = row(); return r && r.kind === 'video' && !this.refs().isRef(f.id) && !this.stagedOf(r) && fs.existsSync(src) ? r : null }
     const before = here()
     if (!before || before.play_size || this.ctx.files.quarantine.hasHash(before.sha256)) return
-    const r = await makePlayCopy(tools, src, { workBase: path.join(this.ctx.config.dataDir, 'work'), signal })
+    const workBase = path.join(this.ctx.config.dataDir, 'work')
+    // a conversion holds up to three times the video on disk for a while (its input copy, the copy in the work folder,
+    // the copy on its way into room storage): none when that and the uploads' margin are not free (a small server's
+    // disk is never filled by a copy that only saves bytes)
+    if (!this.playRoom(workBase, before.size)) return
+    const r = await makePlayCopy(tools, src, { workBase, signal })
     if (!r) return
     let wrote = false
     try {
@@ -805,8 +814,21 @@ export class RoomFiles {
       throw e
     } finally {
       fs.rmSync(`${this.playPath(f)}${MOVING}`, { force: true })
-      fs.rmSync(r.work, { recursive: true, force: true })
+      dropWork(r.work)
     }
+  }
+
+  /** Free disk for one play copy of a video of `size` bytes, where its work folder and room storage are. */
+  private playRoom(workBase: string, size: number): boolean {
+    for (const dir of [workBase, this.root()]) {
+      let free: number
+      try { fs.mkdirSync(dir, { recursive: true, mode: 0o700 }); const s = diskStat(dir); free = Number(s.bavail) * Number(s.bsize) } catch (e) {
+        this.ctx.log.warn('free disk space unreadable: no video play copy', { err: e })
+        return false
+      }
+      if (free < size * 3 + PLAY_DISK_MARGIN) return false
+    }
+    return true
   }
 
   /** A message was deleted: its files go from the table, and a room-stored one from disk. A file kept in the team folder

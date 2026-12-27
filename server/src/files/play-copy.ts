@@ -9,8 +9,8 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { copyOffLoop } from './copy-off-loop'
-import { INPUT_GUARD, MEDIA_MAX_SECONDS, probeMedia, scanDuration, type FfmpegTools } from './media'
-import { makeWorkDir, runIsolated } from '../tools/isolate'
+import { dropWork, INPUT_GUARD, MEDIA_MAX_SECONDS, mediaWork, probeMedia, scanDuration, type FfmpegTools } from './media'
+import { runIsolated } from '../tools/isolate'
 
 /** the copy's long side, at most */
 export const PLAY_MAX_SIDE = 1920
@@ -31,7 +31,7 @@ const ENCODE_MARGIN_MS = 60_000
 const POSTER_TIMEOUT_MS = 20_000
 const COPY = 'play.mp4'
 
-/** What a conversion left in its work folder; the caller removes `work`. */
+/** What a conversion left in its work folder; the caller removes `work` with dropWork (files/media.ts). */
 export interface PlayCopyResult {
   work: string
   /** the copy in `work`, a plain single-link file; null when none was worth keeping */
@@ -76,7 +76,9 @@ function plainOutput(work: string, name: string): fs.Stats | null {
  */
 export async function makePlayCopy(tools: FfmpegTools, src: string, o: { workBase: string; signal?: AbortSignal }): Promise<PlayCopyResult | null> {
   const size = fs.statSync(src).size
-  const work = makeWorkDir(o.workBase)
+  // a media work folder (vid-*): kept while this process runs it, removed at the next start when a stop interrupted it
+  // (files/media.ts cleanMediaWork), so a 2 GB input does not wait for the 24 h scratch sweep
+  const work = mediaWork(o.workBase)
   const input = `in${path.extname(src).toLowerCase().replace(/[^.a-z0-9]/g, '').slice(0, 6)}`
   let kept = false
   try {
@@ -108,9 +110,13 @@ export async function makePlayCopy(tools: FfmpegTools, src: string, o: { workBas
     o.signal?.throwIfAborted()
     const st = !e.killed && e.code === 0 ? plainOutput(work, COPY) : null
     if (st && st.size > 0 && st.size <= size * PLAY_KEEP_RATIO) { out.copy = path.join(work, COPY); out.copySize = st.size }
+    // no copy: the poster is kept only for an H.264 original, which every browser plays. With a poster the room's frame
+    // fetches nothing until a click (preload none), so a video the browser cannot decode (HEVC, ProRes, MPEG-2 …) would
+    // show a play mark that fails instead of becoming its file chip (web rooms/RoomMessages.tsx RoomVideo)
+    if (!out.copy && info.video.codec !== 'h264') out.poster = null
     kept = true
     return out
   } finally {
-    if (!kept) fs.rmSync(work, { recursive: true, force: true })
+    if (!kept) dropWork(work)
   }
 }

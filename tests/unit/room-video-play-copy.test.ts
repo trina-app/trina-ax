@@ -36,6 +36,15 @@ function makeSample(dir: string): Buffer {
   return fs.readFileSync(out)
 }
 
+/** a video already lighter than its H.264 copy would be (a very low bitrate): no copy is kept */
+function makeLight(dir: string, codec: 'libx264' | 'libx265'): Buffer {
+  const out = path.join(dir, `light-${codec}.mp4`)
+  const r = spawnSync(ffmpeg!, ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=320x240:rate=15', '-t', '1', '-c:v', codec,
+    ...(codec === 'libx265' ? ['-tag:v', 'hvc1', '-x265-params', 'log-level=error'] : []), '-b:v', '20k', out], { encoding: 'utf8' })
+  if (r.status !== 0) throw new Error(r.stderr)
+  return fs.readFileSync(out)
+}
+
 async function send(user: Person, name: string, bytes: Buffer, o: { message?: boolean } = {}): Promise<{ id: string; message?: string }> {
   const src = path.join(A.data, `upload-${crypto.randomUUID()}`)
   fs.writeFileSync(src, bytes)
@@ -129,7 +138,7 @@ describe.skipIf(!canConvert)('the play copy, with ffmpeg', () => {
     expect(tags(path.join(roomDir(), id))).toContain('location')
     // nothing left behind in the work folder or as a half copy
     expect(fs.readdirSync(roomDir()).filter((n) => n.endsWith('.moving'))).toEqual([])
-    expect(fs.readdirSync(path.join(A.ctx.config.dataDir, 'work')).filter((n) => n.includes('-conv-'))).toEqual([])
+    expect(fs.readdirSync(path.join(A.ctx.config.dataDir, 'work')).filter((n) => n.includes('-conv-') || n.startsWith('vid-'))).toEqual([])
   })
 
   test('inline plays the copy (video/mp4, Range from it); download=1 is the original; thumb=1 the poster', async () => {
@@ -182,6 +191,30 @@ describe.skipIf(!canConvert)('the play copy, with ffmpeg', () => {
     files().discardUnsent('alice', roomId, [f.id])
     await files().playsDone()
     expect(fs.readdirSync(roomDir()).filter((n) => n.startsWith(f.id))).toEqual([])
+  })
+
+  test('no copy worth keeping: an H.264 original keeps the poster; any other codec gets none (the browser may not decode it, the frame must become its chip)', async () => {
+    const h264 = await send('alice', 'light.mp4', makeLight(A.data, 'libx264'))
+    expect(row(h264.id).play_size).toBeNull()
+    expect(row(h264.id).thumb).toBe(1)
+    const hevc = await send('alice', 'light-hevc.mp4', makeLight(A.data, 'libx265'))
+    expect(row(hevc.id).play_size).toBeNull()
+    expect(row(hevc.id).thumb).toBe(0)
+    expect(fs.readdirSync(roomDir()).filter((n) => n.startsWith(hevc.id))).toEqual([hevc.id])
+  })
+
+  test('too little free disk for a conversion (three times the video and a margin): nothing is made', async () => {
+    const room = files() as unknown as { playRoom: (workBase: string, size: number) => boolean }
+    const workBase = path.join(A.ctx.config.dataDir, 'work')
+    expect(room.playRoom(workBase, sample.length)).toBe(true)
+    expect(room.playRoom(workBase, Number.MAX_SAFE_INTEGER / 4)).toBe(false)
+    const spy = spyOn(room, 'playRoom').mockReturnValue(false)
+    try {
+      const f = await send('alice', 'full-disk.mov', sample)
+      expect(row(f.id).play_size).toBeNull()
+      expect(row(f.id).thumb).toBe(0)
+      expect(fs.readdirSync(roomDir()).filter((n) => n.startsWith(f.id))).toEqual([f.id])
+    } finally { spy.mockRestore() }
   })
 
   test('the start check keeps a copy with its row and sets aside one without', async () => {
