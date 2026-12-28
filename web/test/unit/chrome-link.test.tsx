@@ -368,6 +368,16 @@ describe('Settings › AI browser › Your Chrome', () => {
     expect(off).toContain('data-testid="chrome-all-profiles-switch"')
     expect(off).toContain(inMarkup(translate('en', 'settings.chrome.allProfilesOff')))
     expect(/<option value="ask" selected=""/.test(view({ links: [link()], allProfiles: { on: false, offered: true } }, false, undefined, ['l1']))).toBe(true)
+    // review of #1531: sites alone (a profile's history off took the rest): the switch reads off, the profiles still
+    // follow every site, and one short line says what pressing it adds
+    const sitesOnly = view({ links: [link({ allSitesOffered: true })], allProfiles: { on: false, sites: true, offered: true } })
+    expect(sitesOnly).toContain(inMarkup(translate('en', 'settings.chrome.sitesOnlyNote')))
+    expect(sitesOnly).not.toContain(inMarkup(translate('en', 'settings.chrome.everyOnNote')))
+    expect(sitesOnly).toMatch(/<input id="chrome-all-profiles"[^>]*>/)
+    expect(/<input id="chrome-all-profiles"[^>]*checked=""/.test(sitesOnly)).toBe(false)
+    // ...and a "Turn off" in that line withdraws all sites without granting the rest first
+    expect(sitesOnly).toMatch(new RegExp(`data-testid="chrome-all-profiles-sites-off"[^>]*>${inMarkup(translate('en', 'settings.chrome.sitesOnlyOff'))}<`))
+    expect(view({ links: [link({ allSitesOffered: true })], allProfiles: { on: true, sites: true, offered: true } })).not.toContain('chrome-all-profiles-sites-off')
     const both = { links: [link({ allSitesOffered: true }), link({ id: 'l2', onlyListed: true, allSitesOffered: true, sites: ['a.com'] })], allProfiles: { on: true, offered: true } }
     const list = view(both)
     const on = view(both, false, undefined, ['l1'])
@@ -376,7 +386,7 @@ describe('Settings › AI browser › Your Chrome', () => {
     expect(on).not.toContain('<option value="ask"')
     expect(on.match(/<option value="all" selected=""/g)?.length).toBe(1)
     expect(on2.match(/<option value="listed" selected=""/g)?.length).toBe(1)
-    expect(on).toContain('Follows &quot;Don&#x27;t ask for sites in any profile&quot; above.')
+    expect(on).toContain(inMarkup(translate('en', 'settings.chrome.allByEvery')))
     // "all" says it is the setting for every profile (a profile still narrows to its list), with its note above: the row's
     // words in the list and the option on its page
     expect(list).toContain('data-testid="chrome-link-summary">Allow all sites (all profiles)<')
@@ -472,6 +482,13 @@ describe('Settings › AI browser › Your Chrome', () => {
     expect(old).toContain('Not connected · last used 3 hours ago')
     expect(old).toContain(inMarkup(translate('en', 'settings.chrome.appOldHint', { product: 'Trina AX' })))
     expect(old).toContain(translate('en', 'settings.chrome.openProfile'))
+    // the app opened it for the AI and its extension did not connect (docs/decisions/20261224-browser-opened-not-connected.md):
+    // Not connected, never Connected, with how to connect it again and Open, which pairs it again
+    const stuck = at(true, { available: false, notConnected: 'no_connect' })
+    expect(stuck).not.toContain('>Connected<')
+    expect(stuck).toContain('Not connected · last used 3 hours ago')
+    expect(stuck).toContain(inMarkup(translate('en', 'settings.chrome.didNotConnectHint', { product: 'Trina AX' })))
+    expect(stuck).toContain('data-testid="chrome-link-reopen"')
     // a link made from the icon, matched only by its name (maybe another computer's): the general line, no button
     const byName = renderToStaticMarkup(<ChromeLinkView data={{ links: [{ ...l, appProfile: null, available: false, notConnected: 'unknown' }] }} inApp host="acme.trina.app" onDisconnect={noop} onPatch={async () => true} profiles={[p(false)]} onConnectProfile={noop} onConnectAll={noop} openIds={['l1']} />)
     expect(byName).not.toContain('data-testid="chrome-link-reopen"')
@@ -482,6 +499,7 @@ describe('Settings › AI browser › Your Chrome', () => {
       expect(translate(lang, 'settings.chrome.notConnected')).not.toBe('settings.chrome.notConnected')
       expect(translate(lang, 'settings.chrome.appClosedHint', { product: 'Trina AX' })).toContain('Trina AX')
       expect(translate(lang, 'settings.chrome.appOldHint', { product: 'Trina AX' })).toContain('Trina AX')
+      expect(translate(lang, 'settings.chrome.didNotConnectHint', { product: 'Trina AX' })).toContain('Trina AX')
     }
     expect(translate('ko', 'settings.chrome.notConnected')).toBe('연결 안 됨')
   })
@@ -741,6 +759,24 @@ describe('the site card for Chrome', () => {
       expect(every).toEqual([{ kind: 'browser_site', decision: 'all_profiles' }])
     } finally {
       await m2.unmount()
+      removeDom()
+    }
+  })
+  test('one question for everything (12-17): three buttons, Always allow answers `everything`, a note says what it covers', async () => {
+    const html = card(site({ allSites: true, allProfiles: true, everything: true, profile: 'Work' }))
+    const buttons = html.match(/<button[^>]*>/g) ?? []
+    expect(buttons.length).toBe(3)
+    expect(buttons[1]).toContain('site-card-everything')
+    for (const gone of ['site-card-always', 'site-card-all"', 'site-card-all-profiles']) expect(html).not.toContain(gone)
+    expect(html).toContain('data-testid="site-card-everything-note"')
+    installDom()
+    const answers: unknown[] = []
+    const m = await mount(<AskCard req={{ request: site({ allSites: true, allProfiles: true, everything: true }) }} onAnswer={async (_id, body) => void answers.push(body)} />)
+    try {
+      await m.click('site-card-everything')
+      expect(answers).toEqual([{ kind: 'browser_site', decision: 'everything' }])
+    } finally {
+      await m.unmount()
       removeDom()
     }
   })

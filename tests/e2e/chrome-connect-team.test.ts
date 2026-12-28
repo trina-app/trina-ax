@@ -4,9 +4,9 @@
 // most websites do. The popup opened on the website's tab offers no "Connect to <site>", shows the "Team address" field,
 // and a typed website address opens no tab and says it is not a team; on the team's tab the popup offers the team, and
 // its Connect opens the team's Connect page and links once the page hands back a code.
-// Chrome's prompt for the address cannot be clicked from a test, nor the toolbar icon (whose click lets the popup read
-// the address of the page in front, activeTab): the copy of the build allows http://localhost and 127.0.0.1 already
-// (Chrome then answers the request without a prompt, and the popup reads the tab's address), as after Allow.
+// Since 0.18.0 Chrome asks nothing at Connect: the build holds host access to https sites and localhost from install
+// (docs/decisions/20261217-chrome-ext-one-prompt.md), so the popup reads the tab's address and the pairing tab's done
+// page with the build as shipped.
 // Run: bun chrome-extension/build.ts && bun test ./tests/e2e/chrome-connect-team.test.ts (Playwright's Chromium).
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from 'bun:test'
 import fs from 'node:fs'
@@ -37,19 +37,14 @@ beforeAll(async () => {
   site = Bun.serve({ port: 0, fetch: (req) => new URL(req.url).pathname === '/api/health'
     ? new Response(null, { status: 301, headers: { location: `http://localhost:${site.port}/www/api/health` } })
     : new Response('<!doctype html><html lang="ko"><title>검색</title><h1>어떤 웹사이트</h1><p>여기는 팀이 아니에요. 그냥 웹사이트예요.</p>', { headers: { 'content-type': 'text/html' } }) })
-  // the build, allowed http://localhost already (see above)
+  // the build as shipped
   ext = fs.mkdtempSync(path.join(os.tmpdir(), 'cct-ext-'))
   fs.cpSync(DIST, ext, { recursive: true })
-  const m = JSON.parse(fs.readFileSync(path.join(ext, 'manifest.json'), 'utf8'))
-  m.host_permissions = ['http://localhost/*', 'http://127.0.0.1/*']
-  fs.writeFileSync(path.join(ext, 'manifest.json'), JSON.stringify(m))
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cct-'))
   ctx = await chromium.launchPersistentContext(dir, { channel: 'chromium', headless: true, locale: 'ko-KR', args: [`--disable-extensions-except=${ext}`, `--load-extension=${ext}`, '--lang=ko'] })
   ;[sw] = ctx.serviceWorkers()
   if (!sw) sw = await ctx.waitForEvent('serviceworker')
   id = sw.url().split('/')[2]!
-  // Chrome's one-time ask to read the profile's Google account is a prompt too: answered before (no) in this profile
-  await sw.evaluate(async () => { await (globalThis as unknown as { chrome: { storage: { local: { set(x: unknown): Promise<void> } } } }).chrome.storage.local.set({ emailAsked: true }) })
 })
 afterAll(async () => {
   await ctx?.close().catch(() => {})

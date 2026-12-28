@@ -4,13 +4,13 @@
 //   - the run card, just above the composer, while the AI asks: what it does in the app's own words (never the AI's),
 //     where (the folder's name; "your home folder"), the exact line in one mono row, one seal-coloured line for a risky
 //     line, the AI's note muted, Details with the whole line and the rule Always allow adds, and the buttons in Claude
-//     Code's order: Don't run · Always allow (when offered) · Run. Or the folder question first, or a copy / sync /
+//     Code's order: Don't run · Always allow (when offered) · Run. Or a copy / sync /
 //     GitHub question in the same form.
 //   - the folder panel, under the chat's folder chip or from the app menu: the chat's folder (change, unlink), the
 //     folder sync's line and its few buttons, the first link's question, GitHub mode's line, and the programs the AI
 //     left running, each with Stop.
 // Only this page answers a run (main.ts fromTerm); the team page cannot.
-import { fileListText, RISK_LINES_MAX, RISK_WHAT_MAX, ruleStart, TERM_ASK_LOCK_MS, type FolderPanelView, type RiskLine, type RunQuestion, type RunRisk, type TermState } from '../common/terminal'
+import { fileListText, overlapSentence, RISK_LINES_MAX, RISK_WHAT_MAX, ruleStart, TERM_ASK_LOCK_MS, type FolderPanelView, type RiskLine, type RunQuestion, type RunRisk, type TermState } from '../common/terminal'
 import type { UiKey } from '../common/i18n'
 import { h, locale, onLocaleChange, tr, ui } from './dom'
 
@@ -282,32 +282,6 @@ function queuedLabel(): HTMLElement | null {
   return n ? h('span', { class: 'rc-queued', 'data-testid': 'term-ask-queued' }, tr('run.more', { n: String(n) })) : null
 }
 
-/** the folder question: which folder first (recent and matching folders, the picker, a new folder) */
-function folderCard(q: RunQuestion): HTMLElement {
-  buttons.length = 0
-  const rows = (q.choices ?? []).map((c) => {
-    const b = h('button', { type: 'button', class: 'rc-choice', 'data-testid': 'term-folder-choice', 'data-choice': c.id }, icon('folder', 'rc-choice-icon'), h('span', { class: 'rc-choice-name' }, c.name), h('span', { class: 'rc-choice-path', title: c.path }, middle(c.path, 44))) as HTMLButtonElement
-    b.addEventListener('click', () => can(b) && ui.term.folderChoice(askId, askShown, c.id))
-    buttons.push(b)
-    return b
-  })
-  const pick = btn(tr('folder.pick'), 'term-folder-pick', (b) => can(b) && ui.term.folderPick(askId, askShown), { iconName: 'pick' })
-  const make = btn(tr('folder.new'), 'term-folder-new', (b) => can(b) && ui.term.folderNew(askId, askShown), { iconName: 'plus', title: tr('folder.newNote', { name: q.newName || q.name || 'Trina' }) })
-  // the first focus is Cancel (review M2): an Enter meant for something else never picks a folder
-  const cancel = btn(tr('folder.cancel'), 'term-ask-deny', (b) => can(b) && ui.term.answer(askId, false, askShown), { first: true })
-  return h('section', { class: 'rc-card', role: 'alertdialog', 'aria-labelledby': 'rc-title', 'data-testid': 'term-ask', 'data-kind': 'folder' },
-    h('div', { class: 'rc-head' },
-      icon('folder', 'rc-head-icon'),
-      h('div', { class: 'rc-titles' },
-        h('div', { class: 'rc-title', id: 'rc-title', 'data-testid': 'term-ask-title' }, tr('folder.ask')),
-        h('div', { class: 'rc-where', ...(q.overlap ? { 'data-testid': 'term-folder-overlap' } : {}) }, q.overlap ? tr('sync.offOverlap') : q.missing ? tr('folder.missing', { name: q.missing }) : q.once ? tr('folder.onceNote') : tr('folder.note'),
-          q.otherChat ? ` · ${q.otherChatTitle ? tr('run.otherChat', { chat: serverText(q.otherChatTitle) }) : tr('run.otherChatAny')}` : '')),
-      queuedLabel()),
-    rows.length ? h('div', { class: 'rc-choices', role: 'group', 'aria-label': tr('folder.ask') }, ...rows) : null,
-    h('div', { class: 'rc-foot rc-foot-split' }, h('div', { class: 'rc-actions rc-actions-start' }, pick, make), h('div', { class: 'rc-actions' }, cancel)),
-  )
-}
-
 /** GitHub mode's questions (main/terminal.ts useGitHub, resetGitHub), on the same card */
 function githubCard(q: RunQuestion): HTMLElement {
   buttons.length = 0
@@ -342,8 +316,9 @@ function panel(p: FolderPanelView): HTMLElement {
   if (!p.all || p.project !== null) {
     if (p.chosen && p.folder) out.push(h('div', { class: 'rc-path', 'data-testid': 'term-folder' }, p.folder))
     else if (p.missing) out.push(h('div', { class: 'rc-risk', 'data-testid': 'term-folder-missing' }, icon('warn', 'rc-risk-icon'), h('span', {}, tr('panel.missing'))))
-    // no folder yet: one plain line on what linking does (the owner, 12-09: the panel said only "No folder yet"); a
-    // project chat's folder syncs with the project's team folder, a chat of its own with the chat's own folder
+    // no folder yet: one plain line on what linking does (the owner, 12-09: the panel said only "No folder yet"): the AI
+    // works across the computer now (20261215-chat-any-folder.md); a linked folder keeps the work in one place and is
+    // shared with the project's members or the chat's people
     if (p.project !== null && !p.chosen && !p.missing) out.push(h('div', { class: 'rc-sub', 'data-testid': 'term-folder-what' }, tr(p.chatFolder ? 'panel.whatChat' : 'panel.whatProject')))
     if (p.project !== null) {
       out.push(h('div', { class: 'rc-actions rc-actions-start' },
@@ -352,7 +327,9 @@ function panel(p: FolderPanelView): HTMLElement {
     }
   }
   if (p.linkAsk) out.push(linkQuestion(p.linkAsk))
-  if (p.sync) out.push(syncBlock(p))
+  // while the first link's question waits, it alone says what happens next: the sync's "syncs from the next run" line
+  // beside it read as already decided (QA 12-15)
+  if (p.sync && !(p.linkAsk && p.sync.state === 'waiting')) out.push(syncBlock(p))
   if (p.github) out.push(githubBlock(p))
   // Running shows only when the AI left programs running (the owner, 12-09: an empty "Nothing is running" in a chat with
   // no folder read as noise); the app menu's view, which is only about them, keeps its empty line
@@ -418,7 +395,7 @@ function syncBlock(p: FolderPanelView): HTMLElement {
   else if (v.state === 'waiting') status = tr('sync.waiting')
   else if (v.state === 'off') {
     const off = v.off
-    status = v.message && (off === 'no_access' || off === 'other') ? v.message : off === 'bad_path' ? tr('sync.offBadPath') : off === 'read_only' ? tr('sync.readOnly') : off === 'git_missing' ? tr('sync.offGit') : off === 'github_mode' ? tr('sync.offGitHub') : off === 'repo_gone' ? tr('github.gone') : off === 'left_out' ? tr('sync.offLeftOut') : off === 'no_project' ? tr('sync.offNoPlace') : off === 'no_access' || off === 'bad_subfolder' ? tr('sync.offAccess', { folder: teamPlace(v.folder || p.project || '') }) : off === 'guest' ? tr('sync.offGuest') : off === 'repo_full' ? tr('sync.offFull') : off === 'storage_full' ? tr('sync.offStorage') : off === 'too_many_roots' || off === 'nested_root' ? tr('sync.offRoots') : off === 'missing' ? tr('sync.offMissing') : off === 'too_many_files' ? tr('sync.offMany') : off === 'not_now' || off === 'not_linked' ? tr('sync.offNotNow') : off === 'refused' ? tr('sync.offRefused') : off === 'cloud' ? tr('sync.offCloud') : off === 'overlap' ? tr('sync.offOverlap') : off === 'busy' ? tr('sync.offBusy') : off === 'cloud_check' ? tr('sync.offCloudCheck') : off === 'too_large' ? tr('sync.offTooLarge') : tr('sync.offOther')
+    status = v.message && (off === 'no_access' || off === 'other') ? v.message : off === 'bad_path' ? tr('sync.offBadPath') : off === 'read_only' ? tr('sync.readOnly') : off === 'git_missing' ? tr('sync.offGit') : off === 'github_mode' ? tr('sync.offGitHub') : off === 'repo_gone' ? tr('github.gone') : off === 'left_out' ? tr('sync.offLeftOut') : off === 'no_project' ? tr('sync.offNoPlace') : off === 'no_access' || off === 'bad_subfolder' ? tr('sync.offAccess', { folder: teamPlace(v.folder || p.project || '') }) : off === 'guest' ? tr('sync.offGuest') : off === 'repo_full' ? tr('sync.offFull') : off === 'storage_full' ? tr('sync.offStorage') : off === 'too_many_roots' || off === 'nested_root' ? tr('sync.offRoots') : off === 'missing' ? tr('sync.offMissing') : off === 'too_many_files' ? tr('sync.offMany') : off === 'not_now' || off === 'not_linked' ? tr('sync.offNotNow') : off === 'refused' ? tr('sync.offRefused') : off === 'cloud' ? tr('sync.offCloud') : off === 'overlap' ? tr(overlapSentence(v), { folder: v.overlap || '…' }) : off === 'busy' ? tr('sync.offBusy') : off === 'cloud_check' ? tr('sync.offCloudCheck') : off === 'too_large' ? tr('sync.offTooLarge') : tr('sync.offOther')
   } else if (v.at && !v.combine) {
     const min = Math.floor((Date.now() - v.at) / 60_000)
     status = min < 1 ? tr('sync.justNow') : min < 60 ? tr('sync.minAgo', { n: String(min) }) : tr('sync.hoursAgo', { n: String(Math.floor(min / 60)) })
@@ -445,7 +422,10 @@ function syncBlock(p: FolderPanelView): HTMLElement {
   const first = items.shift()
   const head: Node[] = [h('span', { class: 'rc-sync-text', 'data-testid': 'term-sync-text' }, [status, first?.text].filter(Boolean).join(' · '))]
   if (first?.get) head.push(get())
-  if (v.state === 'off' && (v.off === 'missing' || v.off === 'refused' || v.off === 'cloud' || v.off === 'overlap' || v.off === 'too_many_files')) head.push(h('button', { type: 'button', class: 'rc-btn rc-small', 'data-testid': 'term-sync-choose', onclick: () => ui.term.chooseFolder() }, tr('sync.chooseFolder')))
+  // (a refused first pick: the panel's own Link button above is the same picker, so no second one here)
+  if (v.state === 'off' && (v.off === 'missing' || v.off === 'refused' || v.off === 'cloud' || (v.off === 'overlap' && p.chosen) || v.off === 'too_many_files')) head.push(h('button', { type: 'button', class: 'rc-btn rc-small', 'data-testid': 'term-sync-choose', onclick: () => ui.term.chooseFolder() }, tr('sync.chooseFolder')))
+  // the other chat whose folder is in the way: open it there to unlink (plan 20261221-0158-desktop-folder-pick.md)
+  if (v.state === 'off' && v.off === 'overlap' && v.overlapChat) { const id = v.overlapChat; head.push(h('button', { type: 'button', class: 'rc-link', 'data-testid': 'term-sync-overlap-chat', onclick: () => ui.term.openChat(id) }, tr('run.openChat'))) }
   const more = items.length ? h('details', { class: 'rc-details', 'data-testid': 'term-sync-more' }, h('summary', {}, icon('chevron', 'rc-chev'), tr('sync.details')), ...items.map((x) => h('div', { class: 'rc-sync-item' }, h('span', {}, x.text), ...(x.get ? [get()] : [])))) : null
   if (more) more.addEventListener('toggle', reportSize)
   const github = v.canGitHub && state?.ask?.kind !== 'sync-github' ? h('button', { type: 'button', class: 'rc-link', 'data-testid': 'term-sync-github', onclick: () => ui.term.useGitHub() }, tr('github.switchLink')) : null
@@ -513,7 +493,7 @@ function render() {
     askId = q.id
     askShown = q.command
     askOffer = [...q.offer]
-    const card = q.kind === 'folder' ? folderCard(q) : q.kind === 'sync-github' ? githubCard(q) : q.kind === 'auto-mode' ? autoCard(q) : runCard(q)
+    const card = q.kind === 'sync-github' ? githubCard(q) : q.kind === 'auto-mode' ? autoCard(q) : runCard(q)
     root.replaceChildren(card)
     if (changed) lockAsk(card)
     else if (locked) { card.dataset.locked = 'true'; for (const b of buttons) b.disabled = true }

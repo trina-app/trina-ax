@@ -71,7 +71,9 @@ test('TC-267: a connector\'s address opened from outside has Connectors and Admi
 test('TC-267 step 1: Plugins › a plugin is a page of its own under "‹ Plugins"', async ({ page }) => {
   await openAdminPage(page, 'plugins', /\/admin\/plugins$/)
   const card = page.getByTestId('plugin-catalog').first()
-  const name = (await card.getByTestId('plugin-open').locator('.truncate').first().textContent())!.trim()
+  // the tile's name is its text's first line (a name that may take two lines since 4b99917e29; .truncate is the line
+  // under it)
+  const name = (await card.getByTestId('plugin-open').locator('[data-tile-text] > span').first().textContent())!.trim()
   await card.getByTestId('plugin-open').click()
   await expect(page).toHaveURL(/\/admin\/plugins\/[^/]+$/)
   await expect(page.getByTestId('plugin-detail')).toBeVisible()

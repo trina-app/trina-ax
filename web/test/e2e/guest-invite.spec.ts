@@ -1,6 +1,7 @@
 // Guest invites (components/GuestInvite.tsx; docs/DECISIONS.md "Guests: only what they were invited to"): "Invite a guest"
-// is the first row of a group chat's add list and of a project's members dialog. Its dialog asks a name and the AI
-// (off by default; the owner and admins also get "Team AI", a member only none and own), makes a one-time link with Copy,
+// is the first row of a group chat's add list and of a project's members dialog, for the owner and admins only (Phase 1b,
+// docs/decisions/20261209-simple-member-ui.md). Its dialog asks a name and the AI (off by default: none, Team AI, own),
+// makes a one-time link with Copy,
 // and the plan's guest cap reads "게스트는 N명까지예요" (never a word about seats). The link opens the invite page, which
 // says the guest joins one place only, with the members' sign-up form; joining lands in the guest's own view.
 import { expect, test, type Page } from '@playwright/test'
@@ -14,8 +15,10 @@ const base = { canRename: true, managerId: 'olga', unreadCount: 0, threadsUnread
 const at = new Date(Date.now() - 3600_000).toISOString()
 const ROOMS = [{ ...base, id: GROUP, kind: 'group', name: '견적 준비', groupId: null, memberCount: 2, peers: [{ id: 'bob', name: 'Bob' }], createdAt: at, activityAt: at }]
 
+const ADMIN = { username: 'dana', password: 'dana password 1' }
+
 async function start(page: Page, who = OWNER) {
-  await reset(page)
+  await reset(page, { withAdmin: who === ADMIN })
   expect((await page.request.post('/__test/rooms', { data: { rooms: ROOMS } })).ok()).toBeTruthy()
   await signIn(page, who)
 }
@@ -92,20 +95,19 @@ test("an Office Mac (the server's own sign-in): guests can't use AI, so only No 
   await expect(page.getByTestId('guest-ai-no-account')).toHaveCount(0)
 })
 
-// QA TC-2580: a member cannot read the AI accounts, so their dialog used to offer "Their own sign-in" on an Office Mac and
-// the guest then read "AI isn't on for you". The cap's read (GET /api/guest-invites/limit) now says it for everyone; a
-// member hears only the first sentence (they cannot reinstall the server).
-test("an Office Mac: a member is offered only No AI, with the first sentence only", async ({ page }) => {
-  await start(page, { username: 'bob', password: 'bob password 1' })
+// QA TC-2580: the cap's read (GET /api/guest-invites/limit) says an Office Mac gives guests no AI for everyone who may
+// invite, not only for the owner. Since Phase 1b only the owner and admins invite guests
+// (docs/decisions/20261209-simple-member-ui.md): an admin, with no team AI account of their own to read, gets No AI only.
+test("an Office Mac: an admin is offered only No AI, with the admin's words", async ({ page }) => {
+  await start(page, ADMIN)
   expect((await page.request.post('/__test/host-sign-in', { data: { on: true } })).ok()).toBeTruthy()
   await openRoomAdd(page)
   await page.getByTestId('invite-guest-row').click()
-  await expect(page.getByTestId('guest-ai-host')).toHaveText('이 서버에서는 게스트가 AI를 쓸 수 없어요.')
+  await expect(page.getByTestId('guest-ai-host')).toHaveText('이 서버에서는 게스트가 AI를 쓸 수 없어요. 관리자 설치(.pkg)로 설치하면 쓸 수 있어요.')
   await expect(page.getByTestId('guest-ai-none')).toBeChecked()
   await expect(page.getByTestId('guest-ai-own')).toBeDisabled()
   // the whole choice reads as off (its words too, not only the radio)
   await expect(page.locator('label[data-off]').filter({ has: page.getByTestId('guest-ai-own') })).toHaveCSS('opacity', '0.5')
-  await expect(page.getByTestId('guest-ai-team')).toHaveCount(0)
   const created = page.waitForRequest((r) => r.url().endsWith('/api/guest-invites') && r.method() === 'POST')
   await page.getByTestId('guest-invite-create').click()
   expect((await created).postDataJSON()).toMatchObject({ ai: { mode: 'none' } })
@@ -121,29 +123,29 @@ test('Cancel goes back to the add list', async ({ page }) => {
   await expect(page.getByTestId('people-search')).toBeVisible()
 })
 
-test('a member sees no Team AI', async ({ page }) => {
+// Guest invites are the owner's and admins' since Phase 1b (docs/decisions/20261209-simple-member-ui.md; the server
+// answers a member 403 staff_only): a member's add list has the people search and no "Invite a guest" row
+test('a member sees no Invite a guest', async ({ page }) => {
   await start(page, { username: 'bob', password: 'bob password 1' })
-  await openRoomAdd(page)
-  await page.getByTestId('invite-guest-row').click()
-  await expect(page.getByTestId('guest-ai-none')).toBeChecked()
-  await expect(page.getByTestId('guest-ai-own')).toBeVisible()
-  await expect(page.getByTestId('guest-ai-team')).toHaveCount(0)
-  // nothing about a cap while there is room
-  await expect(page.getByTestId('guest-invite-full')).toHaveCount(0)
+  await page.goto(`/rooms/${GROUP}`)
+  await page.getByTestId('room-members-button').click()
+  await page.getByTestId('room-invite').click()
+  await expect(page.getByTestId('people-search')).toBeVisible()
+  await expect(page.getByTestId('invite-guest-row')).toHaveCount(0)
+  await expect(page.getByTestId('picker-guest')).toHaveCount(0)
 })
 
-test('a full plan: the limit at the top instead of the form; a member is told to ask an admin', async ({ page }) => {
-  await start(page, { username: 'bob', password: 'bob password 1' })
+test('a full plan for an admin: the limit at the top instead of the form, and what to do', async ({ page }) => {
+  await start(page, ADMIN)
   expect((await page.request.post('/__test/guest-limit', { data: { guests: 0 } })).ok()).toBeTruthy()
   await openRoomAdd(page)
   await page.getByTestId('invite-guest-row').click()
   await expect(page.getByTestId('guest-invite-full')).toContainText('게스트는 0명까지예요. 이미 다 찼어요.')
-  await expect(page.getByTestId('guest-invite-full-next')).toHaveText('더 초대해야 하면 관리자에게 물어보세요.')
+  await expect(page.getByTestId('guest-invite-full-next')).toHaveText('더 초대하려면 필요 없는 게스트를 내보내거나 요금제를 바꿔 주세요.')
   await expect(page.getByTestId('guest-invite-full')).not.toContainText('자리')
-  // no form to fill in first, and no plan link for a member
+  // no form to fill in first
   await expect(page.getByTestId('guest-invite-name')).toHaveCount(0)
   await expect(page.getByTestId('guest-invite-create')).toHaveCount(0)
-  await expect(page.getByTestId('guest-invite-plans')).toHaveCount(0)
   await page.getByTestId('guest-invite-full-close').click()
   await expect(page.getByTestId('invite-guest-row')).toBeVisible()
 })

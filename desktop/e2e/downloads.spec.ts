@@ -76,7 +76,9 @@ test('start, progress and done for a slow file; 취소; 열기 only after a real
     await page.evaluate(() => (window as unknown as { mycelDesktop: any }).mycelDesktop.downloads.cancel(2))
     await expect.poll(async () => (await events()).some((e) => e.ch === 'progress' && e.d.id === 2 && e.d.cancelled === true), { timeout: 10_000 }).toBe(true)
     expect((await events()).filter((e) => e.ch === 'done' && e.d.id === 2)).toEqual([])
-    expect(existsSync(join(dir, 'big.zip'))).toBe(false)
+    // the part that arrived goes away a moment after the page hears it: Chromium tells "cancelled" (Electron's done,
+    // and so the page) at once and deletes the file after that on its own file thread (a slow Mac runner: still there)
+    await expect.poll(() => existsSync(join(dir, 'big.zip')), { timeout: 10_000 }).toBe(false)
   } finally {
     await close(app)
   }

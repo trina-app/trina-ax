@@ -1,7 +1,7 @@
 # A chat's runs start in a folder the person chose: asked once, then the default; never the home folder by itself
 
 - Date: 2026-12-06
-- Status: accepted
+- Status: superseded by [20261215-chat-any-folder](20261215-chat-any-folder.md)
 - Supersedes: none (narrows [20261130-desktop-terminal](20261130-desktop-terminal.md): "else the home folder")
 - Branch: fix/terminal-pane-run-ui (plan `docs/AGENTS/plan/20261206-0939-terminal-pane-run-ui.md`, PR 3 of 4; the owner
   Dion, 2026-12-06)

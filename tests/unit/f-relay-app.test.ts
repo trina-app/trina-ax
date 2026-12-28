@@ -1,7 +1,7 @@
 // The real server app behind the relay: route module "relay" starts the client from config, creates the team key
 // (0600), registers the address, then relayed requests reach the Hono app with via 'relay' and the real client IP,
-// and GET /api/ws as a relay stream is attached through RealtimeHub.attach (component B's hub in production;
-// a stand-in here). ctx.services.relay.status() is what GET /api/admin/connection shows.
+// and GET /api/ws as a relay stream takes the app's own route to the realtime hub (signed-in sockets: i-relay.test.ts).
+// ctx.services.relay.status() is what GET /api/admin/connection shows.
 import { afterAll, beforeAll, expect, test } from 'bun:test'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -13,13 +13,11 @@ import type { AppContextC } from '../../server/src/http/env'
 import { silentLogger } from '../../server/src/log'
 import { recentRelayEvents } from '../../server/src/relay-client/registration'
 import { ROUTE_MODULES, type RouteModule } from '../../server/src/routes'
-import type { RealtimeConn, RequestInfo } from '../../server/src/services'
 import { F_WORK, startRelay, teamUrl, until, type InProcessRelay } from '../lib/f-relay'
 
 const PORT = 19166
 let R: InProcessRelay
 let ctx: AppContext
-const attached: { info: RequestInfo; url: string; protocol: string }[] = []
 
 // after the real modules (B's chats init installs the real hub; init() runs in order) but before web's catch-all
 const modules = (): RouteModule[] => [...ROUTE_MODULES.filter((m) => m.name !== 'web'), testModule, ROUTE_MODULES.find((m) => m.name === 'web')!]
@@ -27,16 +25,6 @@ const modules = (): RouteModule[] => [...ROUTE_MODULES.filter((m) => m.name !== 
 const testModule: RouteModule = {
   name: 'f-test',
   owner: 'F',
-  init(c) {
-    c.services.realtime = {
-      publish() {}, publishEach() {}, disconnectUser() {}, forgetReplay() {},
-      async attach(conn: RealtimeConn, req: Request, info: RequestInfo) {
-        attached.push({ info, url: req.url, protocol: req.headers.get('sec-websocket-protocol') ?? '' })
-        conn.onMessage((d) => conn.send(`echo:${d}`))
-        conn.send(JSON.stringify({ type: 'hello' }))
-      },
-    }
-  },
   register(kit) {
     kit.raw('GET', '/api/test/whoami', (c) => {
       const info = (c as unknown as AppContextC).get('info')
@@ -92,16 +80,24 @@ test('relayed requests reach the app in-process with via relay and the real clie
   expect(((await missing.json()) as { error: { code: string } }).error.code).toBe('not_found')
 })
 
-test('GET /api/ws over the relay is attached through RealtimeHub.attach', async () => {
-  const ws = new WebSocket(teamUrl(PORT, 'appteam', '/api/ws?windowId=win12345').replace('http', 'ws'), ['mycel.v1'])
-  const msgs: string[] = []
-  ws.onmessage = (e) => msgs.push(String(e.data))
-  await new Promise<void>((r) => { ws.onopen = () => r() })
-  ws.send('hi')
-  await until(() => msgs.length >= 2)
-  expect(msgs).toEqual(['{"type":"hello"}', 'echo:hi'])
-  expect(attached.at(-1)).toEqual({ info: { ip: '127.0.0.1', via: 'relay' }, url: `http://appteam.localhost:${PORT}/api/ws?windowId=win12345`, protocol: 'mycel.v1' })
-  ws.close()
+test('GET /api/ws over the relay takes its own route to the realtime hub (no session: 4401); an unknown path is a 404', async () => {
+  const ws = new WebSocket(teamUrl(PORT, 'appteam', '/api/ws?windowId=win12345').replace('http', 'ws'), { headers: { origin: `http://appteam.localhost:${PORT}` }, protocols: ['mycel.v1'] } as unknown as string[])
+  let opened = false
+  let closed = null as { code: number; reason: string } | null
+  ws.onopen = () => { opened = true }
+  ws.onclose = (e) => { closed = { code: e.code, reason: e.reason } }
+  await until(() => closed, 5000, 'hub closed')
+  expect(opened).toBe(true)
+  expect(ws.protocol).toBe('mycel.v1')
+  expect(closed).toEqual({ code: 4401, reason: 'sign in required' })
+  // no WebSocket route there: the handshake fails instead of reaching the hub
+  const nowhere = new WebSocket(teamUrl(PORT, 'appteam', '/api/nope').replace('http', 'ws'))
+  let nowhereOpened = false
+  let nowhereClosed = false
+  nowhere.onopen = () => { nowhereOpened = true }
+  nowhere.onclose = () => { nowhereClosed = true }
+  await until(() => nowhereClosed, 5000, 'unknown path refused')
+  expect(nowhereOpened).toBe(false)
 })
 
 test('a relay that forgot the team (registry reset): the server registers the address again by itself', async () => {

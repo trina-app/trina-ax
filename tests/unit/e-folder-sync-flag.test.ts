@@ -1,11 +1,11 @@
 // The folder sync's received-code flag at the terminal (desktop/src/main/terminal.ts; review of #1028 H2, H3, M4). The
 // flags are per folder by real path (main/sync/flags.ts), so these tests set them directly and run lines through a
 // TerminalHost whose helper ends at once (no real shell). The chat's project is linked to a folder, where a rule of that
-// folder holds; the home folder is reached only when the person picks it for one run on the folder question (never by
-// itself), where a rule of the home folder holds.
+// folder holds; a chat with no folder runs in the home folder (docs/decisions/20261215-chat-any-folder.md), where a rule
+// of the home folder holds.
 //
 // Covered: H3, a run reaches every flagged folder inside or above its start folder or a `cd` target, whichever chat set
-// it (a run in the picked home folder reaches every folder under home; a `cd` that cannot be told reaches all); H2, only
+// it (a run in the home folder reaches every folder under home; a `cd` that cannot be told reaches all); H2, only
 // a click on a run a rule would have let through, started in the flagged folder, clears that folder's flag; M4, from the
 // check until the line is typed, a receive into those folders holds its code.
 import { afterAll, describe, expect, test } from 'bun:test'
@@ -37,12 +37,12 @@ function fakeHelper(): string {
 }
 const PROJECT = { id: 'p1', name: 'Site' }
 /** a host whose shown chat's project is linked to a folder (`work`), with the rule `make *` of that folder for person A,
- * and its flag store. `home`: the chat has no project; the folder question's picker gives the home folder, and the rule
- * is of the home folder. */
+ * and its flag store. `home`: the chat has no project, so it runs in the home folder, and the rule is of the home
+ * folder. */
 function setup(o: { home?: boolean } = {}) {
   const userData = temp()
   const work = temp()
-  const t = new TerminalHost({ userData, helper: fakeHelper(), program: 'test', version: '0', send: () => {}, testShell: '/bin/sh', pickFolder: async () => HOME })
+  const t = new TerminalHost({ userData, helper: fakeHelper(), program: 'test', version: '0', send: () => {}, testShell: '/bin/sh' })
   hosts.push(t)
   ;(t as unknown as { saved: { rules: Record<string, unknown[]> } }).saved.rules = { 'team/A': [{ id: 'r1', pattern: 'make *', folder: o.home ? HOME : work, at: '2026-12-01T00:00:00Z' }] }
   if (o.home) t.setContext('team', 'chat1', null)
@@ -68,16 +68,10 @@ async function nextAsk(t: TerminalHost, not?: string): Promise<Ask> {
   return ask
 }
 
-/** start a run (a folder question first: the home folder through the picker), wait for its Run question, check it,
- * click Run after the settle time; the result */
+/** start a run, wait for its Run question, check it, click Run after the settle time; the result */
 async function clickRun(t: TerminalHost, command: string, check: (ask: Ask) => void | Promise<void>): Promise<BrowserResult> {
   const p = t.aiCall('team', 'A', runCall(command))
-  let ask = await nextAsk(t)
-  if (ask.kind === 'folder') {
-    await sleep(1100)
-    await t.pickForFolder(ask.id, ask.command, 'Choose a folder')
-    ask = await nextAsk(t, ask.id)
-  }
+  const ask = await nextAsk(t)
   expect(ask.kind).toBe('run')
   await check(ask)
   await sleep(1100)
@@ -96,7 +90,7 @@ describe('which runs a flag reaches (H3)', () => {
     expect(cdTargets('cd && make', '/w/a', '/h')).toBeNull()
   })
 
-  test('a run in the home folder (picked for this run) reaches a folder synced from another project under home: asked, the line names it', async () => {
+  test('a run in the home folder (a chat with no folder) reaches a folder synced from another project under home: asked, the line names it', async () => {
     const { t, flags } = setup({ home: true })
     flags.set(join(HOME, 'Trina-test-synced-elsewhere'), ['src/scene.js'])
     const r = await clickRun(t, 'make build', (ask) => {
@@ -107,7 +101,7 @@ describe('which runs a flag reaches (H3)', () => {
     expect(r.terminal?.rule).toBeUndefined()
     // run in a folder above the flagged one: the click does not clear it (H2)
     expect(flags.get(join(HOME, 'Trina-test-synced-elsewhere'))).not.toBeNull()
-    // the home folder was for that run only: never linked, so the next run asks for a folder again
+    // a run in the home folder links nothing
     expect(t.folder().path).toBeNull()
   })
 

@@ -7,8 +7,9 @@ import manifest from '../resources/hwp/manifest.json'
 export type HwpTarget = keyof typeof manifest.targets
 const hash = (p: string) => crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex')
 /**
- * Repo (destination === repo): provision the pinned rhwp CLI into ignored native/bin/hwp (`bun run prepare:hwp`; the
- * HWP plugin build, scripts/plugins/build-hwp.ts, and local tests use it).
+ * Repo (destination === repo): provision the pinned rhwp CLI into ignored native/bin/hwp and the pinned fonts that are
+ * not in git into ignored resources/hwp/fonts files (`bun run prepare:hwp`; the HWP plugin build,
+ * scripts/plugins/build-hwp.ts, and local tests use them).
  * Release staging (any other destination): server, office and desktop bundles never carry the renderer, its font or
  * any plugin package, whatever the environment says. HWP now ships only as the separately built HWP Preview plugin
  * package, and only once its licence and platform review is cleared (docs/PLUGINS.md). Stale assets are removed.
@@ -18,6 +19,7 @@ export async function stageHwp(repo: string, destination: string, targets: HwpTa
     for (const rel of ['native/bin/hwp', 'resources/hwp']) fs.rmSync(path.join(destination, rel), { recursive: true, force: true })
     return
   }
+  await stageHwpFonts(repo)
   const bins = path.join(repo, 'native/bin/hwp')
   fs.mkdirSync(bins, { recursive: true })
   for (const target of targets) {
@@ -39,6 +41,21 @@ export async function stageHwp(repo: string, destination: string, targets: HwpTa
         fs.copyFileSync(extracted, bin); fs.chmodSync(bin, 0o755)
       } finally { fs.rmSync(work, { recursive: true, force: true }) }
     }
+  }
+}
+/** A pinned font with a download address (the optional second font, which is not in git) into resources/hwp/fonts,
+ * checked against its SHA-256. A font already there with the pinned bytes is kept. */
+export async function stageHwpFonts(repo: string) {
+  for (const pin of manifest.fonts as { file: string; sha256: string; url?: string }[]) {
+    if (!pin.url) continue
+    const file = path.join(repo, 'resources/hwp/fonts', pin.file)
+    if (fs.existsSync(file) && hash(file) === pin.sha256) continue
+    const response = await fetch(pin.url)
+    if (!response.ok) throw new Error(`${pin.file} download failed: ${response.status}`)
+    const bytes = Buffer.from(await response.arrayBuffer())
+    if (crypto.createHash('sha256').update(bytes).digest('hex') !== pin.sha256) throw new Error(`${pin.file} checksum mismatch`)
+    fs.writeFileSync(`${file}.part`, bytes)
+    fs.renameSync(`${file}.part`, file)
   }
 }
 if (import.meta.main) {

@@ -118,6 +118,8 @@ describe('frame messages', () => {
     expect(parsePhoneCheckMessage({ ...m, event: 'done', nonce })).toEqual({ ...m, event: 'done', nonce } as never)
     expect(parsePhoneCheckMessage({ ...m, event: 'closed', nonce: null, reason: 'texts_off' })).toEqual({ ...m, event: 'closed', nonce: null, reason: 'texts_off' } as never)
     expect(parsePhoneCheckMessage({ ...m, event: 'closed', nonce, reason: 'cancel' })).not.toBeNull()
+    // Google's reCAPTCHA bot check refused the text (a page follows it with `failed` for older team pages)
+    expect(parsePhoneCheckMessage({ ...m, event: 'closed', nonce, reason: 'bot_check' })).toEqual({ ...m, event: 'closed', nonce, reason: 'bot_check' } as never)
     expect(parsePhoneCheckMessage({ ...m, event: 'height', px: 420 })).toEqual({ ...m, event: 'height', px: 420 } as never)
   })
   test('anything else is null', () => {

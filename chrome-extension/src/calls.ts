@@ -9,7 +9,7 @@ import { errorResult, resultBytes, toBrowserResult } from '../../desktop/src/com
 import { ToolError } from '../../desktop/src/common/input'
 import { live, refreshBadge } from './state'
 import { allRuns, endRun, hereRun, runFor } from './runs'
-import { panelTargetOf } from './panel-targets'
+import { panelTargetOf, panelTargetOfKey } from './panel-targets'
 import { takeNotices } from './tabs'
 import { stripMark } from './title-mark'
 import { hardBlock, hostKey, office, sensitive, type SiteRules } from './sites'
@@ -146,14 +146,13 @@ async function runOnce(call: BrowserCall, source?: CallSource): Promise<BrowserR
   const parsed = parseBrowserToolInput(call.tool, call.args)
   if (!parsed.ok) return errorResult(call.callId, parsed.error)
   const run = await runFor(runId, call.run.title)
-  // sent from this profile's side panel: the run works on the person's own tab there, while that panel is open
-  const here = call.run.here ? panelTargetOf(runId) : null
+  const { here, exact } = callHere(call.run)
   if (here) await hereRun(run, here, call.turnId)
   const ctx: CallCtx = {
     callId: call.callId, turnId: call.turnId, run, abort: new AbortController(), cancelled: false, notes: [], tabs: new Set(),
     // the sites this profile may use (the server's list), and every public site when the person chose "Allow all sites
     // in this profile" (anySite: banking, payment and crypto still need their own Allow; hard blocks always apply)
-    rules: source ? source.rules : { sites: call.sites ?? [], office: call.office ?? [], ...(call.anySite ? { anySite: true } : {}), ...(here && call.run.pageSite ? { exact: panelPageSite(here.url) } : {}) },
+    rules: source ? source.rules : { sites: call.sites ?? [], office: call.office ?? [], ...(call.anySite ? { anySite: true } : {}), ...(exact ? { exact } : {}) },
     ...(source ? { local: true } : {}),
   }
   running.set(call.callId, ctx)
@@ -177,6 +176,15 @@ async function runOnce(call: BrowserCall, source?: CallSource): Promise<BrowserR
     stoppedCalls.delete(call.callId)
     changed()
   }
+}
+
+/** Where a call works and which page site it may use without a card: sent from this profile's side panel, the run works
+ * on the person's own tab there while that panel is open (a local engine's call: by its send's key, bound to the first
+ * run that used it; docs/decisions/20261218-panel-local-tab.md), and `pageSite` is that tab's exact host. Neither when
+ * the panel's tab does not resolve (an unknown, ended or expired key, another run's key, the panel closed). */
+export function callHere(run: NonNullable<BrowserCall['run']>): { here: { windowId: number; tabId: number; url?: string } | null; exact: string[] | null } {
+  const here = run.here ? panelTargetOf(run.id) : run.panelKey ? panelTargetOfKey(run.panelKey, run.id) : null
+  return { here, exact: here && run.pageSite ? panelPageSite(here.url) : null }
 }
 
 /** The page the person asked about from this profile's side panel (its address when they sent): that host exactly

@@ -15,11 +15,11 @@ import type { Logger } from '../../log'
 import { typstJobs } from '../../system/limits'
 import { makeWorkDir, readOutput, runIsolated } from '../../tools/isolate'
 import { imageSize } from '../../uploads/image'
-import { SLIDE_H, SLIDE_W, flat, type Page } from './display'
+import { SLIDE_H, SLIDE_W, flat, type DeckFont, type Page } from './display'
 import { pretendardDir } from './fonts'
 import { decodePng, type Rgba } from './png'
 import { extOf } from './pptx'
-import { buildTypst, type TypstOptions } from './typst'
+import { buildTypst, type TypstDoc, type TypstOptions } from './typst'
 
 /** the typst binary (as files.ts finds it: MYCEL_TYPST_BIN, else on the PATH) */
 const typstBin = () => { const p = process.env.MYCEL_TYPST_BIN ?? which('typst'); return p && fs.existsSync(p) ? p : null }
@@ -76,6 +76,14 @@ export interface RenderOptions extends TypstOptions {
   maxRssMiB?: number
   /** false: the wall-clock limit is timeoutMs even inside background work (a thumbnail someone waits for) */
   background?: boolean
+  /** the deck's family (Rendered.font, the brand kit's font); absent: Pretendard */
+  font?: DeckFont
+}
+
+/** The typst source of the slides as renderSlidePngs draws them (`font`: the deck's family, Rendered.font). */
+export function slidesTypst(slides: readonly Page[], o: TypstOptions & { font?: DeckFont }): TypstDoc {
+  const { font, ...typst } = o
+  return buildTypst({ slides, ...(font ? { font } : {}) }, typst)
 }
 
 /** The slides as PNG pictures from one typst run (the same source as the PDF), and with `ground` the same slides with
@@ -86,7 +94,7 @@ export async function renderSlidePngs(slides: readonly Page[], o: RenderOptions)
   const pages = o.ground ? [...slides, ...slides.map((s) => ({ ...s, items: flat(s.items).filter((it) => it.t !== 'text') }))] : slides
   const { ppi, ground, log, timeoutMs, signal, maxRssMiB, background, ...typst } = o
   let t: { source: string; files: [string, Uint8Array][] }
-  try { t = buildTypst({ slides: pages }, typst) } catch (err) { log?.warn('intro deck slide render: no typst source', { err: String(err) }); return null }
+  try { t = slidesTypst(pages, typst) } catch (err) { log?.warn('intro deck slide render: no typst source', { err: String(err) }); return null }
   const pngs = await typstPngs(t.source, t.files, pages.length, { ppi: ppi ?? 72, what: 'slide', log, timeoutMs, signal, maxRssMiB, background })
   if (!pngs) return null
   return { full: pngs.slice(0, slides.length), ground: ground ? pngs.slice(slides.length) : null, ms: Math.round(performance.now() - started) }

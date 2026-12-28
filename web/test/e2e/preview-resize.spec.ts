@@ -19,7 +19,8 @@ async function openPreview(page: Page) {
   await expect(answer).toHaveAttribute('data-status', 'done')
   const summary = answer.getByTestId('file-summary')
   await summary.getByRole('button').first().click()
-  await summary.getByRole('button', { name: 'marketing/report.md' }).click()
+  // the place in words (QA TC-8922); the path is the button's title
+  await summary.getByRole('button', { name: 'marketing › report.md' }).click()
   await expect(page.getByTestId('file-panel')).toContainText('Report')
 }
 

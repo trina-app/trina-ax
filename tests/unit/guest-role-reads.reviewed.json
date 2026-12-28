@@ -328,5 +328,10 @@
   "file": "routes/chats.ts",
   "sql": "SELECT id, username, name, role, locale, must_change_password FROM users WHERE id = ? AND status = 'active' AND deleted_at IS NULL",
   "reason": "the server's send of a person's own waiting messages (chat/send-queue.ts) builds their AuthInfo with the raw role exactly as auth/service.ts resolve does (a guest stays 'guest'), then runs the same checks as their own POST /messages"
+ },
+ {
+  "file": "connectors/remote-mcp/agent/ask.ts",
+  "sql": "SELECT id, role FROM users WHERE id = ? AND status = 'active' AND deleted_at IS NULL AND guest = 0",
+  "reason": "guest = 0 in the query: a guest never gets a company agent turn; the role is the asker's own, for their turn"
  }
 ]

@@ -9,13 +9,13 @@ import { ChromeServerFrame, type ChromeClientFrame } from '../../shared/src/api/
 import type { BrowserCall, BrowserResult } from '../../shared/src/api/browser'
 import { cancelCall, handleCall, setRunStoppedHandler } from './calls'
 import { helperCanSetUp } from './setup-guide'
-import { allRuns, endRun, finishRun } from './runs'
+import { allRuns, endRun, finishRun, finishRunsOf } from './runs'
 import { forgetRun } from './outline'
 import { searchHistory } from './history'
 import { dropLocalFiles, forgetLocalFiles, putLocalFile } from './local-files'
 import { live } from './state'
 import { chromeProfileLabel } from '../../shared/src/chrome-native'
-import { addOnce, applyDecision, askKind, EMPTY, LOCAL_SETTINGS_KEY, mergeOffer, offerOf, offerSites, offersAll, ONCE_MS, parseSettings, removeSite, rulesFor, type AskDecision, type AskKind, type LocalSettings, type OnceGrants } from './local-rules'
+import { addOnce, applyDecision, askKind, EMPTY, LOCAL_SETTINGS_KEY, mergeOffer, offerOf, offerSites, offersAll, ONCE_MS, parseSettings, removeSite, rulesFor, teamEverything, type AskDecision, type AskKind, type LocalSettings, type OnceGrants } from './local-rules'
 
 /** off: standalone is not on here; connecting; ready; missing: Chrome found no helper (the setup command was not run, or
  * it was removed); blocked: Chrome refused it (a managed browser's policy, or this copy's id is not in its list);
@@ -147,6 +147,9 @@ async function openPort(force: boolean): Promise<void> {
     const why = String(chrome.runtime.lastError?.message ?? '')
     if (port === p) port = null
     dropLocalFiles()
+    // the helper is gone, and with it every AI app session's line: nobody can end their runs now, so their windows may
+    // go to a new task (a session that comes back through the next helper goes on in its window while it still has it)
+    void finishRunsOf((id) => id.startsWith(LOCAL_RUN_PREFIX)).catch(() => {})
     st.clients = []
     st.readyAt = 0
     if (/not found/i.test(why)) { st.state = 'missing'; st.tries++; return }
@@ -312,7 +315,8 @@ export async function runLocalCall(call: BrowserCall, on: chrome.runtime.Port | 
   for (let i = 0; i < 5; i++) {
     const s = await loadSettings()
     const o = once.get(call.run.id)
-    const rules = rulesFor(s, o && o.until > Date.now() ? o.g : undefined)
+    // the person's one Always allow at their team: every site here too (banking and payment still ask: sites.ts)
+    const rules = rulesFor((await teamEverything()) ? { ...s, allSites: true } : s, o && o.until > Date.now() ? o.g : undefined)
     const result = await new Promise<BrowserResult>((resolve) => handleCall(inner, (f) => {
       if (f.type === 'browser.ack') { if (!acked) { acked = true; post({ type: 'browser.ack', callId: id }) } }
       else if (f.type === 'browser.result') resolve(f.result)
@@ -396,7 +400,8 @@ async function askSite(host: string, app: string, ms: number): Promise<Answer> {
 /** Standalone history search: this profile's person allowed it in the extension's own window (kept); `ask` false (no
  * window may open now): null when not allowed yet */
 async function historyAllowed(ask: boolean): Promise<boolean | null> {
-  if ((await loadSettings()).history) return true
+  // the person's one Always allow at their team covers the AI apps here too (local-rules.ts teamEverything)
+  if ((await loadSettings()).history || (await teamEverything())) return true
   if (!ask) return null
   const d = await openAsk({ kind: 'history' }, ASK_MS)
   if (d === 'none') return null

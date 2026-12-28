@@ -4,6 +4,8 @@
 //   by itself and, when that works, the notice goes and the data shows without a click; a draft typed meanwhile stays;
 // - [다시 시도] reads at once; a failed read keeps the notice;
 // - the server's own error: the red note with its words, and no read by itself; `soft`: the calm "불러오지 못했어요";
+// - a read refused for the admin step-up (403 step_up_required; Invite people's team link, QA 2026-12-22): the red note
+//   with "본인 확인하기" in place of "다시 시도"; it opens "Confirm it's you" and, once confirmed, the place reads again;
 // - while the app's connection banner shows: a quiet spinner and no words, no read; the connection back: read at once;
 // - a hidden page reads nothing; shown again, it reads at once; the browser back online reads at once;
 // - two places on screen: one says it (the main one before a list panel's `minor`), the other waits quietly;
@@ -16,14 +18,17 @@ import { act, useCallback, useEffect, useState } from 'react'
 import { ApiError } from '@mycel/shared/api'
 import { translate, useLocaleStore, type MessageKey } from '../../src/i18n'
 import { LoadError } from '../../src/components/LoadError'
+import { useStepUpDialog } from '../../src/components/stepup/StepUpDialog'
 import Composer from '../../src/components/chat/Composer'
 import { useUi } from '../../src/store/ui'
+import { useSession } from '../../src/store/session'
 import { CHAT } from './fixtures'
 import { FakeEvent, installDom, mount, removeDom, type FakeElement, type Mounted } from './dom-host'
 
 const ko = (k: MessageKey) => translate('ko', k)
 const offline = () => new TypeError('Failed to fetch')
 const serverError = () => new ApiError(500, { code: 'internal', message: '서버 오류가 발생했어요.' })
+const stepUpError = () => new ApiError(403, { code: 'forbidden', message: '권한이 없어요.', params: { reason: 'step_up_required' } })
 
 /** A place that reads like the app's lists: the error stays until a read works. `next` answers each read. */
 let next: () => Promise<string> = async () => 'data'
@@ -125,6 +130,40 @@ describe('the connection', () => {
       await m.click('load-error-retry')
       await m.until(() => m.find('data-place'), 'the data')
     } finally { await m.unmount() }
+  })
+
+  test('refused for the step-up: "본인 확인하기", not "다시 시도"; it opens the dialog and reads again once confirmed', async () => {
+    let fail = true
+    next = async () => { if (fail) throw stepUpError(); return 'ok' }
+    const status = useSession.getState().status
+    const admin = (verified: boolean) => ({ kind: 'signed-in', me: {
+      user: { id: 'ada', username: 'ada', name: 'Ada', role: 'admin', prefs: {} }, team: { name: 'Acme' }, groups: [], server: { version: '0' },
+      session: { id: 's', client: 'web', stepUp: { verified, methods: { totp: true, google: false }, googleLinked: false, recoveryLeft: 10 } },
+    } }) as never
+    useSession.setState({ status: admin(false) })
+    const m = await mount(<Place />)
+    try {
+      await m.until(() => m.find('load-error-step-up'), 'the confirm button')
+      expect(m.container.querySelector('[role="alert"]')!.textContent).toContain(ko('stepUp.requiredHere'))
+      expect(m.get('load-error-step-up').textContent).toBe(ko('stepUp.confirm'))
+      expect(m.container.textContent).not.toContain(ko('common.retry'))
+      // closed (×, Esc) while still not confirmed: nothing reads, the way out stays
+      await m.click('load-error-step-up')
+      expect(useStepUpDialog.getState().why).toBe('action')
+      await act(async () => { useStepUpDialog.getState().close() })
+      expect(reads).toBe(1)
+      expect(m.find('load-error-step-up')).toBeTruthy()
+      // confirmed (in the dialog, or in another tab meanwhile, where the dialog finishes without running what waited):
+      // the dialog closes and the place reads again by itself
+      await m.click('load-error-step-up')
+      fail = false
+      await act(async () => {
+        useSession.setState({ status: admin(true) })
+        useStepUpDialog.getState().close()
+      })
+      await m.until(() => m.find('data-place'), 'the data')
+      expect(reads).toBe(2)
+    } finally { useStepUpDialog.getState().close(); useSession.setState({ status }); await m.unmount() }
   })
 })
 

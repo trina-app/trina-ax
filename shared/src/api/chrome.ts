@@ -5,13 +5,18 @@
 import { z } from 'zod'
 import { BrowserResult, BrowserCall } from './browser'
 import { Locale } from './common'
-import { endpoint, empty, stream } from './endpoint'
+import { binary, endpoint, empty, stream } from './endpoint'
+import { FRAME_POST_LIMIT } from './frame-post'
 
 /** the extension's live connection: subprotocols CHROME_WS_PROTOCOL and CHROME_TOKEN_PREFIX + token */
 export const CHROME_WS_PATH = '/api/chrome/ws'
 export const CHROME_WS_PROTOCOL = 'mycel.chrome.v1'
 /** the first frame must come this soon (it carries the token) */
 export const CHROME_AUTH_WAIT_MS = 5000
+/** one extension frame over HTTPS (body: a ChromeClientFrame; Authorization: Bearer <link token>) while its socket is open:
+ * a frame of more than FRAME_POST_BYTES (frame-post.ts) goes this way when hello said `postFrames` (a relayed team's socket takes
+ * at most 4 MB, docs/decisions/20261223-large-frames-over-http.md) */
+export const CHROME_FRAMES_PATH = '/api/chrome/frames'
 /** the team page that links a Chrome signed in to the team (`?challenge=`) and the page it moves to with the code in its fragment */
 export const CHROME_CONNECT_PATH = '/connect-chrome'
 export const CHROME_CONNECT_DONE_PATH = '/connect-chrome/done'
@@ -45,8 +50,9 @@ export const ChromeProfileTag = z.string().regex(/^[A-Za-z0-9_-]{43}$/)
 export const ChromeMark = z.string().regex(/^[A-Za-z0-9_-]{43}$/)
 /** Why a linked profile is not connected (docs/decisions/20261207-browser-two-states.md): the desktop app of its computer
  * is not open (`no_app`), only an older one that cannot open it is (`old_app`), or the link does not know its computer
- * (`unknown`: linked from the extension's own icon) */
-export const ChromeNotConnected = z.enum(['no_app', 'old_app', 'unknown'])
+ * (`unknown`: linked from the extension's own icon), or the app opened it for the AI and its extension did not connect, and
+ * has not connected since (`no_connect`: docs/decisions/20261224-browser-opened-not-connected.md) */
+export const ChromeNotConnected = z.enum(['no_app', 'old_app', 'unknown', 'no_connect'])
 export type ChromeNotConnected = z.infer<typeof ChromeNotConnected>
 export const ChromeLink = z.object({
   id: z.string(),
@@ -84,10 +90,12 @@ export const ChromeLink = z.object({
   notConnected: ChromeNotConnected.optional(),
 })
 export type ChromeLink = z.infer<typeof ChromeLink>
-/** "Don't ask for sites in any profile" (docs/decisions/20261130-browser-all-profiles.md): the person's choice for every
+/** "Allow all sites and history in every profile" (docs/decisions/20261130-browser-all-profiles.md, 20261218-settings-switch-equals-always-allow.md): the person's choice for every
  * profile of theirs, linked now or later; a profile limited to its list stays limited. `offered`: the team lets people
- * turn it on. */
-export const ChromeAllProfiles = z.object({ on: z.boolean(), offered: z.boolean() })
+ * turn it on. `on`: all it says holds (every site, the history yes and the AI apps' record); `sites`: every site holds
+ * (the profiles follow it), also when a profile's history off took the rest away (an older server leaves it out:
+ * read `on`). */
+export const ChromeAllProfiles = z.object({ on: z.boolean(), sites: z.boolean().optional(), offered: z.boolean() })
 export type ChromeAllProfiles = z.infer<typeof ChromeAllProfiles>
 /** a person links at most this many browser profiles */
 export const CHROME_LINKS_MAX = 20
@@ -154,6 +162,15 @@ export const ChromeHistorySearch = z.object({
   closed: z.boolean(),
   /** the extension may open its window that asks Chrome's permission (the person is in a chat now); else `needed` */
   ask: z.boolean(),
+  /** Trina's own AI (docs/decisions/20261215-history-one-ask-all-profiles.md): `ask` the person has not said yes yet, so
+   * the window, if it opens, asks once for every browser profile of theirs, always; `yes` they did, so no window asks
+   * for it again (only Chrome's own prompt, in a profile that has not given its permission). Absent: this profile's own
+   * yes (the person's MCP apps). An older extension ignores it. */
+  all: z.enum(['ask', 'yes']).optional(),
+  /** with `all: 'ask'`: the same Always allow also lets the AI use every site in all the person's profiles (one question
+   * for sites and history, docs/decisions/20261217-chrome-ext-one-prompt.md); the window says so. Absent: history only
+   * (the team does not let people allow all sites, or the person did already). An older extension ignores it. */
+  sites: z.literal(true).optional(),
   /** the server stops waiting then (its clock) */
   deadline: z.number().int(),
 })
@@ -166,6 +183,13 @@ export const ChromeHistoryResult = z.object({
   closed: z.array(ChromeClosedTab).max(CHROME_HISTORY_MAX).optional(),
   /** pages left out by the extension's own rules (team, account, banking and payment pages, non-web addresses) */
   hidden: z.number().int().min(0).optional(),
+  /** the person pressed Allow on the window that asked for every profile (`all: 'ask'`): the server keeps that yes */
+  allowedAll: z.literal(true).optional(),
+  /** on `needed`: Chrome's own `history` permission is there in this profile (only the person's yes is missing) */
+  permission: z.boolean().optional(),
+  /** on `needed` after `ask`: the time ran out while another window that asks was still open in this profile, so this
+   * search's own window never opened (not a window the person left unanswered) */
+  waited: z.literal(true).optional(),
 })
 export type ChromeHistoryResult = z.infer<typeof ChromeHistoryResult>
 /** what one extension version can do beyond the browser tools (the auth frame says it; an older one says nothing) */
@@ -180,9 +204,22 @@ export const ChromeServerFrame = z.discriminatedUnion('type', [
     /** this server handles run.stopped for every run (a chat's too: its answer stops and the AI asks what next); without
      * it the extension reports only `mcp:` runs (an older server closes the socket on a frame it does not know) */
     runStops: z.boolean().optional(),
+    /** this server takes a side panel's key with an AI app's call (`run.panelKey`, docs/decisions/20261218-panel-local-tab.md):
+     * without it the extension makes no key (an older server would drop it and the AI would look for a tab it never gets) */
+    panelKeys: z.boolean().optional(),
+    /** this server takes a frame over HTTPS too (POST CHROME_FRAMES_PATH with the link token): the extension sends a frame
+     * larger than FRAME_POST_BYTES that way, which a team reached through the relay would refuse on the socket
+     * (docs/decisions/20261223-large-frames-over-http.md). Without it the extension sends every frame on the socket */
+    postFrames: z.boolean().optional(),
     /** the person turned history search off for this profile (Settings › AI browser): the extension drops Chrome's
      * history permission. An older server leaves it out. */
-    historyOff: z.boolean().optional() }),
+    historyOff: z.boolean().optional(),
+    /** the person's one Always allow (every site and the history in all their profiles) holds now: the AI apps on this
+     * computer (the helper program) use it too, as Trina's AI does (docs/decisions/20261217-chrome-ext-one-prompt.md).
+     * Only to an extension that said `features: ['consent']`; an older server leaves it out. */
+    everything: z.boolean().optional() }),
+  /** the same, when it changes while the profile is connected (only to an extension with `consent`) */
+  z.object({ type: z.literal('consent'), everything: z.boolean() }),
   z.object({ type: z.literal('browser.call'), call: BrowserCall }),
   z.object({ type: z.literal('browser.cancel'), callId: z.string() }),
   z.object({ type: z.literal('pong'), t: z.number() }),
@@ -198,6 +235,10 @@ export const ChromeServerFrame = z.discriminatedUnion('type', [
   /** the person's language changed while linked (their own choice, or the team default they follow): the popup and the
    * side panel speak it from now on (QA TC-9608). An older extension ignores it. */
   z.object({ type: z.literal('locale'), locale: Locale }),
+  /** one of the person's own AI apps (over <app> MCP) needs their OK for a site in this profile: open the team's ask page
+   * for it as a tab here (`<the link's own origin>/browser-ask/<id>`; the extension builds the address, never takes one).
+   * Only to an extension that said `features: ['ask-tab']`. */
+  z.object({ type: z.literal('ask.open'), id: z.string().regex(/^[0-9a-f]{32}$/) }),
 ])
 export type ChromeServerFrame = z.infer<typeof ChromeServerFrame>
 /** extension -> server */
@@ -270,7 +311,7 @@ export type ChromePanelSession = z.infer<typeof ChromePanelSession>
 
 export const CHROME = {
   chromeLinks: endpoint({ method: 'GET', path: '/api/chrome/links', auth: 'user', owner: 'B', response: z.object({ links: z.array(ChromeLink), allProfiles: ChromeAllProfiles.optional() }), summary: 'The browser profiles (Chrome, Edge, Brave) this person linked to the team, each with its name, state and site rules. Every turn of theirs may use them (in the desktop app next to its own browser): the AI picks one per step.' }),
-  chromeSetAllProfiles: endpoint({ method: 'PUT', path: '/api/chrome/all-profiles', auth: 'user', owner: 'B', body: z.strictObject({ on: z.boolean() }), response: ChromeAllProfiles, summary: 'Don\'t ask for sites in any profile: every browser profile of this person, linked now or later, lets the AI use any site without asking unless that profile is limited to its own list (banking, payment and crypto sites still ask; the extension\'s hard blocks stay). On: 403 while the team does not allow it (Admin › Team AI settings: Always allow and Allow all websites). Audited.' }),
+  chromeSetAllProfiles: endpoint({ method: 'PUT', path: '/api/chrome/all-profiles', auth: 'user', owner: 'B', body: z.strictObject({ on: z.boolean() }), response: ChromeAllProfiles, summary: 'Allow all sites and history in every profile, the same as the chat\'s Always allow: every browser profile of this person, linked now or later, lets the AI (Trina\'s and the AI apps connected to the team) use any site without asking unless that profile is limited to its own list, and search the history where that profile\'s history switch is on (banking, payment and crypto sites still ask; the extension\'s hard blocks stay). Off clears all of it. On: 403 while the team does not allow it (Admin › Team AI settings: Always allow and Allow all websites). Audited.' }),
   chromeUnlink: endpoint({ method: 'DELETE', path: '/api/chrome/links/:id', auth: 'user', owner: 'B', response: empty, status: 204, summary: 'Disconnect one of this person\'s Chromes: its token stops working and its connection closes at once. 404: not theirs.' }),
   chromeUpdateLink: endpoint({ method: 'PATCH', path: '/api/chrome/links/:id', auth: 'user', owner: 'B', body: z.strictObject({ label: ChromeLinkLabel.optional(), onlyListed: z.boolean().optional(), allSites: z.boolean().optional(), addSite: ChromeSite.optional(), removeSite: ChromeSite.optional(), history: z.boolean().optional(), appProfile: ChromeAppProfile.optional() }), response: ChromeLink, summary: 'Rename one of this person\'s browser profiles, name the profile of their computer it is (appProfile: the desktop app learned it from that profile\'s extension; the key leaves their other links), limit it to its site list, let the AI use all sites there without asking (allSites; 403 while the team does not allow it), add or remove a site the AI may use there without asking, or let the AI search that profile\'s browsing history or not (history; off also drops the extension\'s Chrome permission). 404: not theirs.' }),
   chromePair: endpoint({ method: 'POST', path: '/api/chrome/pair', auth: 'user', owner: 'B', body: z.strictObject({ challenge: ChromeSecret, appProfile: ChromeAppProfile.optional(), profileTag: ChromeProfileTag.optional() }), response: z.object({ code: ChromeSecret, expiresAt: z.string() }), summary: 'The signed-in team page in Chrome (/connect-chrome) makes a one-time code for the extension that opened it (bound to its challenge, 5 minutes); the page puts it only in the fragment of /connect-chrome/done. The desktop app\'s page names the profile it opened (appProfile: its computer, browser and folder); the Connect page in a profile names that profile\'s own tag (profileTag). The link keeps them, and a link of that same profile is renewed instead of a second row. Cookie sessions only; a guest: 403.' }),
@@ -278,6 +319,7 @@ export const CHROME = {
   browserAsk: endpoint({ method: 'GET', path: '/api/chrome/asks/:id', auth: 'user', owner: 'B', response: BrowserAskView, summary: 'A question one of this person\'s own MCP apps needs answered in their browser profile (a site, an address, an office address). Only the person it is for; another person\'s, an answered or an expired one: 404.' }),
   browserAskDecide: endpoint({ method: 'POST', path: '/api/chrome/asks/:id', auth: 'user', owner: 'B', body: z.strictObject({ decision: BrowserAskDecision }), response: empty, status: 204, summary: 'Answer it: once (this app, 10 minutes), always (kept for that profile, as the site card\'s Always) or no. 404 as for GET.' }),
   chromePanelSession: endpoint({ method: 'POST', path: '/api/chrome/panel-session', auth: 'public', owner: 'B', response: ChromePanelSession, summary: 'The side panel of a linked browser profile signs in with its link (Authorization: Bearer <link token>; no sign-in in the profile): a session of the person for CHROME_PANEL_SESSION_HOURS that reaches only the panel\'s endpoints (chats, messages, cards, attachments) and the realtime socket, is not listed among their devices and ends with the link. A guest, an unknown or ended link: 401. At most CHROME_PANEL_SESSIONS_MAX per link (the oldest ends). Audited.' }),
+  chromeFrame: endpoint({ method: 'POST', path: CHROME_FRAMES_PATH, auth: 'public', owner: 'B', body: binary(FRAME_POST_LIMIT), response: empty, status: 204, summary: 'One frame (a ChromeClientFrame, JSON) of a linked browser profile\'s extension sent over HTTPS instead of its WebSocket (Authorization: Bearer <link token>), because it is larger than a team reached through the relay takes on the socket: handled as if it came on that link\'s open socket. The token is checked before the body is read. An unknown or ended link: 401 (counted per address); not a frame of the contract: 400; a link with no open socket: 404 (the call is sent again when it reconnects).' }),
   chromeUpload: endpoint({ method: 'GET', path: '/api/chrome/uploads/:ticket', auth: 'public', owner: 'B', response: stream(false), summary: 'One file of a file_upload call for the person\'s linked Chrome (Authorization: Bearer <link token>; single use, the person\'s own ticket; every failure is 404).' }),
 } as const
 

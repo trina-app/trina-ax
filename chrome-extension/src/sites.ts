@@ -7,6 +7,7 @@
 // need the person's own Allow for that site. Office addresses (private IPs, local names) need the office card.
 // Pure: unit-tested in tests/unit/chrome-ext-sites.test.ts.
 import { classifyIp, isIpLiteral, isLocalName, isLoopbackName } from '../../desktop/src/common/netaddr'
+import { isChromeTeamHostException } from '../../shared/src/service-hosts'
 import { sensitiveName } from '../../shared/src/sensitive-sites'
 import { siteOfHost } from '../../shared/src/web-site'
 
@@ -141,6 +142,7 @@ export function isTeamHost(name: string, teamHosts: readonly string[]): boolean 
   const n = norm(name)
   const bare = n.replace(/^www\./, '')
   return teamHosts.some((t) => {
+    if (isChromeTeamHostException(n, t)) return false
     const th = splitHost(norm(t)).name
     return Boolean(th) && (n === th || n.endsWith(`.${th}`) || bare === th)
   })

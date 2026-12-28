@@ -217,7 +217,7 @@ export const en = {
     },
     /** one line under the numbers: what this usually takes */
     usually: 'usually ~2 days',
-    signup: 'See plans',
+    signup: 'Talk to us',
     explore: 'Look around',
     /** the live demo (demo.trina.app) after the story: its button, and the line while it cannot take a visitor */
     tryLive: 'Now try it yourself',

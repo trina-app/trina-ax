@@ -35,6 +35,17 @@ test('consent is explicit, one-use, session-bound and credentials are stored onl
   expect(JSON.stringify(f.h.ctx.db.query('SELECT * FROM audit_log').all())).not.toContain(token.access_token)
 })
 
+test('registration stores only the return addresses it takes and drops the rest (RFC 7591 3.2.1); none taken is refused', async () => {
+  const f = await fixture('drop-redirects')
+  const vscode = f.svc.register({ client_name: 'Visual Studio Code', redirect_uris: ['https://insiders.vscode.dev/redirect', 'https://vscode.dev/redirect', 'http://127.0.0.1/', 'http://127.0.0.1:33418/'] })
+  expect(vscode.redirect_uris).toEqual(['http://127.0.0.1/', 'http://127.0.0.1:33418/'])
+  expect(JSON.parse(f.svc.client(vscode.client_id).redirects)).toEqual(['http://127.0.0.1/', 'http://127.0.0.1:33418/'])
+  const count = () => (f.h.ctx.db.query('SELECT count(*) AS n FROM remote_mcp_clients').get() as { n: number }).n, before = count()
+  for (const redirect_uris of [['https://vscode.dev/redirect'], ['http://127.0.0.1/', 7], ['http://127.0.0.1/', 'x'.repeat(2049)], Array(11).fill(redirect)])
+    expect(() => f.svc.register({ redirect_uris })).toThrow('invalid_redirect_uri')
+  expect(count()).toBe(before)
+})
+
 test('PKCE, resource and client binding cannot exchange or revoke another client grant', async () => {
   const f = await fixture('binding'), code = f.code()
   expect(() => f.exchange(code, { code_verifier: 'b'.repeat(43) })).toThrow('invalid_grant')

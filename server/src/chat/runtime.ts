@@ -27,7 +27,7 @@ import { startRoomTyping } from '../rooms/typing'
 import { startLooking, type Looking } from '../realtime/looking'
 import { ChatStore, type ChatRow, type MessageRow } from './store'
 import { LocalEngines, safeModel, type EngineProvider } from './engines'
-import { STALL_TIMEOUT_MS, TurnExec, composeMessage, settleWaitingStep, type LauncherStop, type TurnSpec } from './turn'
+import { STALL_TIMEOUT_MS, TurnExec, composeMessage, settleAskStep, settleWaitingStep, type LauncherStop, type TurnSpec } from './turn'
 import { engineError, tr } from './i18n'
 import { sendGates } from './send-gates'
 import { cutOffReason, RESUME_CHAIN_MAX, RESUME_WINDOW_MS, resumeCause, resumeCid, resumedOf } from './restart-resume'
@@ -1300,6 +1300,8 @@ export class ChatRuntime {
     // the step under the asking answer stops waiting and says the person went past it ("답하지 않고 넘어가서 하지 않았어요")
     // (the server's continue: nobody went past it, the step just stops waiting)
     for (const m of movedOn) settleWaitingStep(this, m.userId, m.messageId, m.tool, o.autoSent ? null : 'moved_on')
+    // the AI's questions this turn closed: each one's step holds its answer, or says it was not answered
+    for (const q of closedQuestions) if (q.ask) settleAskStep(this, q.userId, q.ask, this.userLocale(q.userId))
     if (o.scheduled) this.publishChat(o.userId, chat.id, 'created')
     if (userMessage) this.hub.publish(o.userId, { type: 'message.created', data: { chatId: chat.id, message: userMessage } })
     this.hub.publish(o.userId, { type: 'message.created', data: { chatId: chat.id, message: assistantMessage } })
@@ -1624,7 +1626,7 @@ export class ChatRuntime {
       if (!reason) continue
       // looked at once: a later pass (the launcher back again) leaves it to the person, whatever happens below
       tried.run(new Date(now).toISOString(), t.id)
-      if (t.client_kind === 'slack' || t.client_kind === 'schedule') continue
+      if (t.client_kind === 'slack' || t.client_kind === 'schedule' || t.client_kind === 'mcp') continue
       if (this.activeTurn(t.chat_id) || this.endingUnconfirmed(t.chat_id)) continue
       // the AI asked the person something there that still waits (ask_user, kept over the restart: open-questions.ts):
       // their answer starts the next turn, which goes on from it; a continue now would drop the question

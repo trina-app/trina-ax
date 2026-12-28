@@ -4,7 +4,7 @@
 // never covered by "all sites", banking/payment/crypto never by "all sites" nor for scripts, tokens hidden in network
 // bodies; and team calls keep their hard block on this computer (sites.ts, guard.ts).
 import { describe, expect, test } from 'bun:test'
-import { addOnce, applyDecision, askKind, EMPTY, maskTokens, mergeOffer, offerSites, offersAll, parseSettings, removeSite, rulesFor, scriptRefused } from '../../chrome-extension/src/local-rules'
+import { addOnce, applyDecision, askKind, EMPTY, maskTokens, mergeOffer, offerSites, offersAll, parseSettings, removeSite, rulesFor, scriptRefused, setTeamEverything, teamEverything } from '../../chrome-extension/src/local-rules'
 import { allowed, checkUrl, loopbackKey } from '../../chrome-extension/src/sites'
 import { documentSourceVerdict, requestVerdict } from '../../chrome-extension/src/guard'
 
@@ -109,5 +109,31 @@ describe('scripts and network bodies', () => {
     expect(out).toContain('"user":"kim"')
     // a key inside a longer word is not a secret's name
     expect(maskTokens('inside=abcdefgh')).toBe('inside=abcdefgh')
+  })
+})
+
+// the owner, 12-17: the person's one Always allow at their team covers the AI apps on this computer too
+// (docs/decisions/20261217-chrome-ext-one-prompt.md): read live from what the team said, never copied into the settings
+describe('the team\'s one Always allow (consent)', () => {
+  test('kept while the team says so, gone when it says no or the link ends; a bank still needs its own yes', async () => {
+    const m = new Map<string, unknown>()
+    const g = globalThis as Record<string, unknown>
+    const had = g.chrome
+    g.chrome = { storage: { local: {
+      get: async (k: string) => (m.has(k) ? { [k]: m.get(k) } : {}),
+      set: async (o: Record<string, unknown>) => { for (const [k, v] of Object.entries(o)) m.set(k, v) },
+      remove: async (k: string) => { m.delete(k) },
+    } } }
+    try {
+      expect(await teamEverything()).toBe(false)
+      await setTeamEverything(true)
+      expect(await teamEverything()).toBe(true)
+      // local.ts runs a call with allSites on then: any public site, never a bank without its own yes
+      const rules = rulesFor({ ...EMPTY, allSites: true })
+      expect(allowed('news.example.com', rules)).toBe(true)
+      expect(allowed('www.kbstar.com', rules)).toBe(false)
+      await setTeamEverything(false)
+      expect(await teamEverything()).toBe(false)
+    } finally { g.chrome = had }
   })
 })

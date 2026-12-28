@@ -14,11 +14,12 @@ import {
   decodeHwpEditRequest, encodeHwpEditRequest, encodeVerifyPictures, hwpEditMismatch, hwpPartsMismatch, hwpxPartsMismatch, hwpxReadLines, type HwpChange,
 } from '../../server/src/files/hwpx-check'
 import { hwpText, hwpxText } from '../../server/src/files/hwp'
-import { parsePagination, parseRenderTree, placePicture, sanitizeImage, type CleanImage, type HwpLayout, type LPage } from '../../server/src/files/hwp-picture'
+import { inCell, parsePagination, parseRenderTree, placePicture, sanitizeImage, type CleanImage, type HwpLayout, type LPage, type PictureSpot } from '../../server/src/files/hwp-picture'
 import { pictureInput } from '../../server/src/files/hwp-changes'
 import { NativeHwpEngine, localHwpAssets } from '../../server/src/files/hwp-engine'
 import { readZip, writeZip } from '../../server/src/files/zip-write'
-import { employmentForm, hwpxDoc, para as hwpxPara } from '../lib/hwpx'
+import { employmentForm, hwpxDoc, para as hwpxPara, table as hwpxTable } from '../lib/hwpx'
+import { defaultSecPrXml } from '../../server/src/files/hwpx-template'
 import { defaultScript, hwpDoc, hwpEmploymentForm, hwpStreams, para, sectionDef, sectionRecords, table } from '../lib/hwp'
 import { emptyScript } from '../../server/src/files/hwpx-write'
 
@@ -262,14 +263,216 @@ describe('placing and checking, more cases', () => {
     expect((g.data.readUInt32LE(4) >>> 3) & 3).toBe(0) // from the paper
   })
 
-  test('a page that is one table: the picture is in the cell, never in the paragraph holding the table', () => {
-    const doc = hwpDoc([Buffer.concat([para([[0, sectionDef()]]), table([[{ text: '서명', width: 8000 }, { text: '', width: 8000 }]]), para('끝', { last: true })])])
-    const cells = [{ table: 1, row: 0, col: 0, x: 117, y: 198, w: 100, h: 17 }, { table: 1, row: 0, col: 1, x: 217, y: 198, w: 200, h: 17 }]
-    const layout: HwpLayout = { pages: [page([{ text: '서명', x: 124, y: 200, cell: 0 }, { text: '', x: 290, y: 200, cell: 1 }], cells, [{ para: 1, table: true }])] }
-    const c: HwpChange = { image: 's.png', cell: { next_to: '서명' } }
-    const r = editHwp(doc, [c], { layout, images: new Map([[0, clean()]]) })
-    expect(gsos(r.file)[0]!.level).toBeGreaterThan(1)
-    expect(r.report.pictures![0]!.fromParagraph).toBeUndefined()
+  // a made-up 주주명부: the page is one table placed as a character, in the paragraph that also holds the section setting;
+  // the representative's line with ㊞ in its last, merged cell (no real company or person)
+  const ledgerRows = (lines?: number) => {
+    const cell = (text: string, width: number) => ({ text, width, height: 2000, paras: para(text, { level: 2, paraShape: 2, last: true, lines }) })
+    return [
+      [cell('성명', 8000), cell('주소', 16000), cell('주식수', 8000), cell('지분율', 8000)],
+      [cell('가나다', 8000), cell('서울시 테스트구 1', 16000), cell('6,000', 8000), cell('60%', 8000)],
+      [{ width: 40000, colSpan: 4, height: 6000, nParas: 3, paras: Buffer.concat([
+        para('위 주주명부는 사실과 다름없음을 확인합니다.', { level: 2, paraShape: 2, lines }),
+        para('주식회사 가나다테스트', { level: 2, paraShape: 2, lines }),
+        para('대표이사 홍 길 동 ㊞', { level: 2, paraShape: 2, last: true, lines }),
+      ]) }],
+    ]
+  }
+  const ledger = (o: { lines?: number; tableLines?: number } = {}) => writeCfb(readCfb(hwpDoc([table(ledgerRows(o.lines), { lead: sectionDef(), inline: true, lines: o.tableLines ?? o.lines })])))
+  /** the ledger as drawn: the merged cell and its three lines */
+  const ledgerLayout = (starts: { para: number; table?: boolean }[], continued: number[] = []): HwpLayout => {
+    const pg = page([
+      { text: '위 주주명부는 사실과 다름없음을 확인합니다.', x: 124, y: 225, cell: 0 },
+      { text: '주식회사 가나다테스트', x: 124, y: 246, cell: 0 },
+      { text: '대표이사 홍 길 동 ㊞', x: 124, y: 268, cell: 0 },
+    ], [{ table: 1, row: 2, col: 0, x: 117, y: 213, w: 533, h: 80 }], starts)
+    pg.lines.forEach((l) => { l.w = 520; l.para = `9:${l.para.split(':')[1]}` })
+    pg.lines[2]!.runs = [{ x: 124, w: 120, text: '대표이사 홍 길 동 ㊞' }]
+    pg.continued = continued
+    return { pages: [pg] }
+  }
+  const STAMP: HwpChange = { image: 's.png', at: '㊞' }
+  const ctrlIds = (b: Uint8Array) => sectionRecords(b).filter((x) => x.tag === 71 && x.level === 1).map((x) => x.data.toString('latin1', 0, 4))
+
+  test('a page that is one table: the picture goes in the paragraph holding the table, right before the table, from the paper', () => {
+    const doc = ledger({ tableLines: 4 })
+    const r = editHwp(doc, [STAMP], { layout: ledgerLayout([{ para: 0, table: true }]), images: new Map([[0, clean()]]) })
+    const g = gsos(r.file)[0]!
+    expect(g.level).toBe(1) // the body paragraph's control, not a cell's
+    expect((g.data.readUInt32LE(4) >>> 3) & 3).toBe(0) // from the paper
+    expect((g.data.readUInt32LE(4) >>> 8) & 3).toBe(0)
+    // the controls' records in the order of their characters: section, columns, the picture, then the table
+    expect(ctrlIds(r.file)).toEqual(['dces', 'dloc', ' osg', ' lbt'])
+    const text = sectionRecords(r.file).find((x) => x.tag === 67 && x.level === 1)!.data
+    const codes = Array.from({ length: text.length / 2 }, (_, k) => text.readUInt16LE(k * 2))
+    expect([codes[16], codes[24]]).toEqual([11, 11])
+    expect([text.toString('latin1', 34, 38), text.toString('latin1', 50, 54)]).toEqual([' osg', ' lbt'])
+    // the layout cache's lines: one that started after the table's place (WCHAR 16) starts 8 WCHARs later, the others stay
+    const starts = (b: Uint8Array) => { const d = sectionRecords(b).find((x) => x.tag === 69 && x.level === 1)!.data; return Array.from({ length: d.length / 36 }, (_, k) => d.readUInt32LE(k * 36)) }
+    expect(starts(doc)).toEqual([0, 6, 12, 18])
+    expect(starts(r.file)).toEqual([0, 6, 12, 26])
+    const note = r.report.pictures![0]!
+    expect([note.page, note.where.includes('row 3, column 1, over'), note.where.includes('kept inside'), note.fromParagraph]).toEqual([1, true, false, undefined])
+    expect(hwpText(r.file)).toBe(hwpText(doc))
+    expect(new TextDecoder().decode(hwpVerifyRequest(encodeVerifyPictures(doc, r.file)))).toBe('ok')
+  })
+
+  test('a .hwpx page that is one table: the picture goes right before the table in its run, and that paragraph\'s layout cache goes', () => {
+    const rows = [[{ text: '성명', width: 8000 }, { text: '대표이사 홍 길 동 ㊞', width: 32000 }]]
+    const doc = hwpxDoc([''], { firstPara: `<hp:p id="0" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0"><hp:run charPrIDRef="0">${defaultSecPrXml()}<hp:ctrl><hp:colPr id="" type="NEWSPAPER" layout="LEFT" colCount="1" sameSz="1" sameGap="0"/></hp:ctrl></hp:run>${hwpxTable(rows).match(/<hp:run[\s\S]*<\/hp:run>/)![0]}<hp:linesegarray><hp:lineseg textpos="0" vertpos="0" vertsize="1000" textheight="1000" baseline="850" spacing="600" horzpos="0" horzsize="42520" flags="393216"/></hp:linesegarray></hp:p>` })
+    const lay: HwpLayout = { pages: [page([{ text: '성명', x: 124, y: 200, cell: 0 }, { text: '대표이사 홍 길 동 ㊞', x: 230, y: 200, cell: 1 }], [{ table: 1, row: 0, col: 0, x: 117, y: 198, w: 107, h: 32 }, { table: 1, row: 0, col: 1, x: 224, y: 198, w: 427, h: 32 }], [{ para: 0, table: true }])] }
+    lay.pages[0]!.lines.forEach((l, k) => { l.para = `${k + 1}:0` })
+    const r = editHwpx(doc, [STAMP], { layout: lay, images: new Map([[0, clean()]]) })
+    const xml = new TextDecoder().decode(readZip(r.file).find((e) => e.name === 'Contents/section0.xml')!.data)
+    expect(xml).toMatch(/<hp:pic [^>]*>[\s\S]*?vertRelTo="PAPER" horzRelTo="PAPER"[\s\S]*?<\/hp:pic><hp:tbl /)
+    expect(xml).toMatch(/<\/hp:tbl><hp:t\/><\/hp:run><\/hp:p><\/hs:sec>$/) // the body paragraph's layout cache went; the cells' stay
+    expect(hwpxText(r.file)).toBe(hwpxText(doc))
+  })
+
+  test('a table that goes on from the page before: the picture is in the cell, placed from its paragraph, kept in the cell at its size', () => {
+    const doc = ledger()
+    // nothing starts on this page: the table (paragraph 0) goes on from the page before
+    const r = editHwp(doc, [{ ...STAMP, shift: { x_mm: 0, y_mm: 40 } }], { layout: ledgerLayout([], [0]), images: new Map([[0, clean()]]) })
+    const g = gsos(r.file)[0]!
+    expect(g.level).toBeGreaterThan(1)
+    const attr = g.data.readUInt32LE(4)
+    expect([(attr >>> 3) & 3, (attr >>> 8) & 3]).toEqual([2, 3]) // vertically and horizontally from the paragraph
+    // kept in the cell (Hangul places it from its paragraph, on this page, only so; else from the table's first page)
+    expect((attr >>> 13) & 1).toBe(1)
+    const p = r.report.pictures![0]!
+    expect(p.fromParagraph).toBe(true)
+    expect(p.unverified).toBeUndefined()
+    // the seal's 15 mm (it was made as small as the row: 3.5 mm in Hancom Docs)
+    expect([p.widthMm, p.heightMm]).toEqual([15, 15])
+    // moved 40 mm down, it cannot go below the cell, and it is taller than the room below its paragraph (268..293 px):
+    // at the paragraph's top, and the row grows
+    expect(p.where).toContain('kept inside its table cell')
+    expect(p.where).toContain('the row grows')
+    const px = (mm: number) => (mm * 96) / 25.4
+    expect(Math.abs(px(p.yMm) - 268)).toBeLessThan(0.2)
+    // the offsets are from the label's paragraph: its line at x 124, y 268 px
+    expect(Math.abs(g.data.readInt32LE(12) - (Math.round(px(p.xMm) * 75) - 124 * 75))).toBeLessThan(10)
+    expect(g.data.readInt32LE(8)).toBe(0)
+  })
+
+  test('a table that goes on from the page before, its cell split across the break: the picture goes in a paragraph that starts on this page', () => {
+    const doc = ledger()
+    const layout = ledgerLayout([], [0])
+    // the page before: the same cell (row 3, column 1) of its last table with the merged cell's first two paragraphs
+    const before = page([{ text: '위 주주명부는 사실과 다름없음을 확인합니다.', x: 124, y: 1000, cell: 0 }, { text: '주식회사', x: 124, y: 1021, cell: 0 }], [{ table: 1, row: 2, col: 0, x: 117, y: 990, w: 533, h: 60 }], [{ para: 0, table: true }])
+    before.lines.forEach((l) => { l.para = `4:${l.para.split(':')[1]}` })
+    // this page: the second paragraph goes on (its second line), the third starts here
+    const pg = layout.pages[0]!
+    pg.lines.splice(0, 1)
+    pg.lines[0]!.text = pg.lines[0]!.runs[0]!.text = '가나다테스트'
+    layout.pages = [before, pg]
+    const r = editHwp(doc, [{ image: 's.png', at: '가나다테스트' }], { layout, images: new Map([[0, clean()]]) })
+    const p = r.report.pictures![0]!
+    // in the third paragraph, from its first line (y 268 px): its top
+    expect(p.page).toBe(2)
+    const px = (mm: number) => (mm * 96) / 25.4
+    expect(Math.abs(px(p.yMm) - 268)).toBeLessThan(0.2)
+    const recs = sectionRecords(r.file)
+    const k = recs.findIndex((x) => x.tag === 71 && x.data.toString('latin1', 0, 4) === ' osg')
+    // the paragraph before the picture's records is the third one: its text record reads 대표이사
+    const text = recs.slice(0, k).reverse().find((x) => x.tag === 67)!.data.toString('utf16le')
+    expect(text).toContain('대표이사')
+    // when no paragraph of that cell starts on the page: refused, with what to give instead
+    const third = ledgerLayout([], [0]).pages[0]!
+    before.lines.push({ ...before.lines[1]!, text: '대표이사', runs: [{ x: 124, w: 50, text: '대표이사' }], para: '4:2', y: 1042 })
+    expect(() => editHwp(doc, [{ image: 's.png', at: '가나다테스트' }], { layout: { pages: [before, { ...third, lines: [pg.lines[0]!, ...third.lines.slice(2)] }] }, images: new Map([[0, clean()]]) })).toThrow(/no paragraph of the cell .* starts on page 2/)
+  })
+
+  // the owner's case (2026-12-21): a seal next to "대표이사 … ㊞" on a page that is one table was drawn at the table's
+  // corner by the preview, while the note said it was at ㊞, and moving it changed nothing
+  test.skipIf(!fs.existsSync(localHwpAssets().bin))('with the pinned renderer: the seal is drawn where the note says, at ㊞, and no text moves (.hwp with and without a stored layout, .hwpx)', async () => {
+    const engine = new NativeHwpEngine()
+    const px = (mm: number) => (mm * 96) / 25.4
+    const hwpxLedger = () => {
+      const cell = (text: string, width: number) => ({ text, width })
+      const sec = `<hp:run charPrIDRef="0">${defaultSecPrXml()}<hp:ctrl><hp:colPr id="" type="NEWSPAPER" layout="LEFT" colCount="1" sameSz="1" sameGap="0"/></hp:ctrl></hp:run>`
+      const t = hwpxTable([[cell('성명', 8000), cell('주소', 24000), cell('주식수', 8000)], [cell('가나다', 8000), cell('서울시 테스트구 1', 24000), cell('6,000', 8000)], [{ text: '대표이사 홍 길 동 ㊞', width: 40000, colSpan: 3, height: 6000 }]])
+      return hwpxDoc([''], { firstPara: t.replace(/^(<hp:p [^>]*>)/, `$1${sec}`) })
+    }
+    for (const [ext, doc] of [['hwp', ledger()], ['hwp', ledger({ lines: 0 })], ['hwpx', hwpxLedger()]] as const) {
+      const before = Buffer.from(doc)
+      const layout = await engine.layout(before, ext)
+      const line = layout.pages[0]!.lines.find((l) => l.text.endsWith('㊞'))!
+      const r = ext === 'hwp' ? editHwp(doc, [STAMP], { layout, images: new Map([[0, clean()]]) }) : editHwpx(doc, [STAMP], { layout, images: new Map([[0, clean()]]) })
+      const note = r.report.pictures![0]!
+      expect(note.where.includes('kept inside')).toBe(false)
+      const again = await engine.layout(Buffer.from(r.file), ext)
+      const drawn = again.pages[0]!.images![0]!
+      // drawn where the note says (within 1 px), its centre on the ㊞ (the last character of the line)
+      expect(Math.abs(drawn.x - px(note.xMm))).toBeLessThan(1)
+      expect(Math.abs(drawn.y - px(note.yMm))).toBeLessThan(1)
+      const end = line.runs.at(-1)!
+      expect(Math.abs(drawn.x + drawn.w / 2 - (end.x + end.w - line.h / 2))).toBeLessThan(line.h)
+      expect(Math.abs(drawn.y + drawn.h / 2 - (line.y + line.h / 2))).toBeLessThan(2)
+      const text = (l: HwpLayout) => l.pages[0]!.lines.filter((x) => x.text).map((x) => [x.text, x.x, x.y])
+      expect(text(again)).toEqual(text(layout))
+    }
+  }, 60_000)
+
+  // the cell case in Hancom Docs (2026-12-21): a seal for ㊞ on a page the table goes on to was drawn 3.5 mm wide at the
+  // table's top, on its first page. Here a table runs over three pages and ㊞ is in a cell on page 2 or 3, where no body
+  // paragraph starts: the seal is in the cell's paragraph, kept in the cell, at its size, drawn on that page at ㊞
+  test.skipIf(!fs.existsSync(localHwpAssets().bin))('with the pinned renderer: a seal in a table that goes on from the page before is drawn on that page at ㊞, at its size', async () => {
+    const engine = new NativeHwpEngine()
+    const px = (mm: number) => (mm * 96) / 25.4
+    const hwpxLong = () => {
+      const cell = (text: string, width: number) => ({ text, width })
+      const rows: Parameters<typeof hwpxTable>[0] = [[cell('성명', 8000), cell('주소', 24000), cell('주식수', 8000)]]
+      for (let r = 1; r <= 110; r++) {
+        rows.push([cell(`가나다${r}`, 8000), cell(`서울시 테스트구 ${r}`, 24000), cell(`${r},000`, 8000)])
+        if (r === 60) rows.push([{ text: '대표이사 홍 길 동 ㊞', width: 40000, colSpan: 3 }])
+      }
+      const sec = `<hp:run charPrIDRef="0">${defaultSecPrXml()}<hp:ctrl><hp:colPr id="" type="NEWSPAPER" layout="LEFT" colCount="1" sameSz="1" sameGap="0"/></hp:ctrl></hp:run>`
+      return hwpxDoc([''], { firstPara: hwpxTable(rows, { treatAsChar: false }).replace(/^(<hp:p [^>]*>)/, `$1${sec}`) })
+    }
+    // .hwpx only: this test kit's .hwp tables do not split across pages in the renderer (the .hwp writer's bits are checked
+    // above, and the .hwp case was checked in Hancom Docs on a file Hancom saved)
+    const ext = 'hwpx', doc = hwpxLong()
+    const layout = await engine.layout(Buffer.from(doc), ext)
+    const at = layout.pages.findIndex((p) => p.lines.some((l) => l.text.endsWith('㊞')))
+    const pg = layout.pages[at]!, line = pg.lines.find((l) => l.text.endsWith('㊞'))!
+    // the case: a page the table goes on to, where no body paragraph starts
+    expect([at > 0, pg.starts.length, pg.continued]).toEqual([true, 0, [0]])
+    const r = editHwpx(doc, [STAMP], { layout, images: new Map([[0, clean()]]) })
+    const note = r.report.pictures![0]!
+    expect([note.page, note.widthMm, note.heightMm, note.where.includes('kept inside its table cell')]).toEqual([at + 1, 15, 15, true])
+    const xml = new TextDecoder().decode(readZip(r.file).find((e) => e.name === 'Contents/section0.xml')!.data)
+    expect(xml).toMatch(/㊞<\/hp:t><hp:pic [\s\S]*?flowWithText="1"[\s\S]*?vertRelTo="PARA" horzRelTo="PARA"/)
+    const again = await engine.layout(Buffer.from(r.file), ext)
+    // drawn on that page only, at its size, its centre over ㊞ across, within the row that grew to hold it
+    expect(again.pages.map((p) => p.images?.length ?? 0)).toEqual(layout.pages.map((_, k) => (k === at ? 1 : 0)))
+    const drawn = again.pages[at]!.images![0]!
+    expect(Math.abs(drawn.w - px(15))).toBeLessThan(1)
+    const end = line.runs.at(-1)!
+    expect(Math.abs(drawn.x + drawn.w / 2 - (end.x + end.w - line.h / 2))).toBeLessThan(line.h)
+    const row = again.pages[at]!.lines.find((l) => l.text.endsWith('㊞'))!
+    const cell = again.pages[at]!.cells[row.cell]!
+    expect(drawn.y).toBeGreaterThanOrEqual(cell.y)
+    expect(drawn.y).toBeLessThan(cell.y + cell.h)
+    expect(drawn.y - row.y).toBeLessThan(row.h + 1)
+  }, 60_000)
+
+  test('a picture kept in a cell keeps its size, is made narrower only to the paragraph\'s width, and is never above its paragraph', () => {
+    // a seal 57 px over a row 17 px high: its size stays, at the paragraph's top, the row grows
+    const spot: PictureSpot = { page: 0, box: { x: 100 * 75, y: 100 * 75, w: 57 * 75, h: 57 * 75 } }
+    expect(inCell(spot, { x: 90, y: 110, w: 200, h: 17 }, { x: 97, y: 112, w: 186 })).toBe(true)
+    expect(spot).toMatchObject({ box: { x: 100 * 75, y: 112 * 75, w: 57 * 75, h: 57 * 75 }, fromParaX: 3 * 75, fromPara: 0, inCell: true })
+    // one that fits stays where it was asked, inside the cell
+    const low: PictureSpot = { page: 0, box: { x: 100 * 75, y: 130 * 75, w: 20 * 75, h: 20 * 75 } }
+    expect(inCell(low, { x: 90, y: 110, w: 200, h: 80 }, { x: 97, y: 112, w: 186 })).toBe(false)
+    expect(low).toMatchObject({ box: { y: 130 * 75 }, fromPara: 18 * 75 })
+    // and is moved up into it when asked below it
+    const below: PictureSpot = { page: 0, box: { x: 100 * 75, y: 300 * 75, w: 20 * 75, h: 20 * 75 } }
+    expect(inCell(below, { x: 90, y: 110, w: 200, h: 80 }, { x: 97, y: 112, w: 186 })).toBe(false)
+    expect(below.box.y + below.box.h).toBe(190 * 75 - 141)
+    // wider than the paragraph: as wide as it, its shape kept, about its centre
+    const wide: PictureSpot = { page: 0, box: { x: 50 * 75, y: 112 * 75, w: 300 * 75, h: 150 * 75 } }
+    inCell(wide, { x: 90, y: 110, w: 200, h: 17 }, { x: 97, y: 112, w: 186 })
+    expect(wide.box).toMatchObject({ x: 97 * 75, w: 186 * 75, h: 93 * 75 })
   })
 
   test('Hangul\'s empty script template passes, with a handler per check box; a statement in a handler does not', () => {

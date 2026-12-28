@@ -77,6 +77,7 @@ export const TEXT = {
   siteOnce: t('이번만 허용', 'Allow once', 'Izinkan sekali', "今回だけ許可", "Permitir una vez", "仅本次允许"),
   siteAlways: t('항상 허용', 'Always allow', 'Selalu izinkan', "常に許可", "Permitir siempre", "始终允许"),
   siteAllInProfile: t('이 프로필에서 모든 사이트 허용', 'Allow all sites in this profile', 'Izinkan semua situs di profil ini', "このプロフィールですべてのサイトを許可", "Permitir todos los sitios en este perfil", "在此配置文件中允许所有网站"),
+  siteEverything: t('항상 허용 (모든 프로필의 사이트, 켜 둔 방문 기록)', 'Always allow (sites in every profile, history where it is on)', 'Selalu izinkan (situs di semua profil, riwayat yang aktif)', "常に許可（すべてのプロフィールのサイト、オンの履歴）", "Permitir siempre (sitios en todos los perfiles, historial donde esté activado)", "始终允许（所有配置文件中的网站，以及已开启的历史记录）"),
   siteAllProfiles: t('모든 프로필에서 모든 사이트 허용', 'Allow all sites in every profile', 'Izinkan semua situs di semua profil', "すべてのプロフィールですべてのサイトを許可", "Permitir todos los sitios en todos los perfiles", "在所有配置文件中允许所有网站"),
   siteDeny: t('허용 안 함', "Don't allow", 'Jangan izinkan', "許可しない", "No permitir", "不允许"),
   /** a picked option on the AI's question card in a shared chat whose labels may hold what others may not see
@@ -221,6 +222,16 @@ export const TEXT = {
   notRemembered: STEP_TEXT.notRemembered,
   rememberAsking: STEP_TEXT.rememberAsking,
   forgot: STEP_TEXT.forgot,
+  // remember in a shared chat on a memory kept outside it: changed, or already kept, with no words (they are the
+  // asker's alone: docs/decisions/20261222-shared-chat-own-memories.md). Here, not in shared/src/step-labels.ts, which
+  // the Chrome extension bundles: the step keeps the asker's language
+  memoryChanged: t('기억 고침', 'Updated a memory', 'Ingatan diperbarui', "メモリを更新しました", "Se actualizó una memoria", "已更新一条记忆"),
+  alreadyKept: t('이미 기억하고 있음', 'Already remembered', 'Sudah diingat', "すでに記憶しています", "Ya se recordaba", "已经记住了"),
+  // a shared chat: a remember step's words before its result, a save from a memory kept outside it, and one not kept
+  // (the words may be the asker's private memory's)
+  remembering: t('기억하는 중', 'Remembering…', 'Mengingat…', "記憶しています…", "Recordando…", "正在记住…"),
+  rememberedQuiet: t('기억함', 'Remembered', 'Diingat', "記憶しました", "Recordado", "已记住"),
+  notRememberedQuiet: t('기억하지 않음', 'Not remembered', 'Tidak diingat', "記憶しませんでした", "No se recordó", "未记住"),
   rememberUpdated: STEP_TEXT.rememberUpdated,
   notRememberedSecret: STEP_TEXT.notRememberedSecret,
   forgotText: STEP_TEXT.forgotText,
@@ -602,6 +613,7 @@ export const TEXT = {
   chatThreadFull: t('이 스레드는 답글이 가득 찼어요. 채팅에서 이어가 주세요.', 'This thread is full. Continue in the chat.', 'Utas ini sudah penuh. Lanjutkan di obrolan.', 'このスレッドは返信がいっぱいです。チャットで続けてください。', 'Este hilo está lleno. Continúe en el chat.', '这个话题的回复已满。请在对话中继续。'),
   chatThreadNotShared: t('이 채팅은 이제 공유되지 않아서 답글을 달 수 없어요.', "This chat isn't shared anymore, so no new replies.", 'Obrolan ini tidak dibagikan lagi, jadi tidak bisa dibalas.', 'このチャットは共有されなくなったため、返信できません。', 'Este chat ya no se comparte, así que no admite respuestas nuevas.', '这个对话已不再共享，所以不能再回复。'),
   // a shared chat as a group chat (chat/people-messages.ts, chat/reply-quote.ts; docs/decisions/20261210-shared-chat-group-chat.md)
+  chatMentionAll: t('팀 전체가 보는 채팅에서는 팀장과 관리자만 @전체를 쓸 수 있어요.', 'In a chat the whole team sees, only the owner and admins can use @everyone.', 'Di obrolan yang dilihat seluruh tim, hanya owner dan admin yang bisa memakai @semua.', 'チーム全員が見ているチャットで@全員を使えるのはオーナーと管理者だけです。', 'En un chat que ve todo el equipo, solo el propietario y los administradores pueden usar @todos.', '在全团队都能看到的对话中，只有所有者和管理员可以使用@所有人。'),
   peopleMessagesSharedOnly: t('사람들에게 보내는 메시지는 공유된 채팅에서만 쓸 수 있어요.', 'Messages to people work only in a shared chat.', 'Pesan untuk orang lain hanya bisa dipakai di obrolan bersama.', '人へのメッセージは共有チャットでのみ使えます。', 'Los mensajes a personas solo funcionan en un chat compartido.', '发给其他人的消息只能在共享对话中使用。'),
   replyQuoteWithheld: t('볼 수 없는 답변', "An answer you can't see", 'Jawaban yang tidak bisa Anda lihat', '表示できない回答', 'Una respuesta que usted no puede ver', '你无法查看的回答'),
   replyQuoteDeleted: t('삭제된 메시지', 'Deleted message', 'Pesan yang dihapus', '削除されたメッセージ', 'Mensaje eliminado', '已删除的消息'),

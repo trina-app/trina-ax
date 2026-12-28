@@ -10,12 +10,12 @@ import { MIGRATIONS_DIR, migrate } from '../../server/src/db'
 import { LegacyRuleSet, type LegacyRow } from '../../server/src/policy/legacy-deepest'
 
 let oldDir: string | null = null
-/** The migrations folder without 121, 122, the guests migrations on top of 122 (123, 125, 126) and 432 (reader 9) (made
- * once per process). */
+/** The migrations folder without 121, 122, the guests migrations on top of 122 (123, 125, 126; 380 puts triggers on
+ * its table) and 432 (reader 9) (made once per process). */
 export function oldMigrations(): string {
   if (oldDir) return oldDir
   oldDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mycel-old-migrations-'))
-  for (const f of fs.readdirSync(MIGRATIONS_DIR)) if (!['121_', '122_', '123_', '125_', '126_', '432_'].some((n) => f.startsWith(n))) fs.copyFileSync(path.join(MIGRATIONS_DIR, f), path.join(oldDir, f))
+  for (const f of fs.readdirSync(MIGRATIONS_DIR)) if (!['121_', '122_', '123_', '125_', '126_', '380_', '432_'].some((n) => f.startsWith(n))) fs.copyFileSync(path.join(MIGRATIONS_DIR, f), path.join(oldDir, f))
   process.on('exit', () => { try { fs.rmSync(oldDir!, { recursive: true, force: true }) } catch {} })
   return oldDir
 }

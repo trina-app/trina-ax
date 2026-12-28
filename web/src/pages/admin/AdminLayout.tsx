@@ -25,7 +25,7 @@
 // answers. Until then (Me.session.stepUp not verified), and while the recovery codes it made are on screen, Admin shows
 // the step-up screen (components/stepup/StepUp.tsx) in place of every page, with "Back to the app"; nothing else in the
 // app waits for it.
-import { Activity, Bot, Cable, Cpu, FolderLock, Gauge, House, KeyRound, Palette, Puzzle, ScrollText, Settings2, Users, UsersRound } from 'lucide-react'
+import { Activity, Bot, BotMessageSquare, Cable, Cpu, FolderLock, Gauge, House, KeyRound, Palette, Puzzle, ScrollText, Settings2, Users, UsersRound } from 'lucide-react'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { Link, Navigate, NavLink, useLocation, useParams } from 'react-router-dom'
 import clsx from 'clsx'
@@ -58,6 +58,7 @@ const Folders = lazy(() => import('./Folders'))
 const Engines = lazy(() => import('./Engines'))
 const Integrations = lazy(() => import('./Integrations'))
 const AiApps = lazy(() => import('./AiApps'))
+const CompanyAgent = lazy(() => import('./CompanyAgent'))
 const Plugins = lazy(() => import('./Plugins'))
 const TeamSettingsPage = lazy(() => import('./TeamSettings'))
 const Brand = lazy(() => import('./Brand'))
@@ -89,6 +90,8 @@ const MENU: { label: MessageKey | null; items: Section[] }[] = [
       { id: 'providers', label: 'admin.providers', icon: Cpu },
       { id: 'connectors', label: 'admin.integrations', icon: Cable },
       { id: 'ai-apps', label: 'aiApps.title', icon: Bot },
+      // AI apps asking the team's own AI over MCP (CompanyAgent.tsx; off by default)
+      { id: 'company-agent', label: 'admin.companyAgent', icon: BotMessageSquare },
       { id: 'plugins', label: 'admin.plugins', icon: Puzzle },
     ],
   },
@@ -284,6 +287,7 @@ export default function AdminLayout() {
       {section === 'providers' && <Engines />}
       {section === 'connectors' && <Integrations />}
       {section === 'ai-apps' && <AiApps />}
+      {section === 'company-agent' && <CompanyAgent />}
       {section === 'plugins' && <Plugins />}
       {section === 'usage' && <Usage />}
       {section === 'audit' && <Audit />}

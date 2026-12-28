@@ -179,8 +179,9 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
       await page.goto('/')
       let { row, menu } = await rowMenu(page, 'Competitor notes')
       // (no 폴더로 옮기기: the 트리나 list's own folders left the screen, docs/DECISIONS.md "Projects: a place of their own";
-      // 공유 opens the Share dialog for a chat outside projects, docs/DECISIONS.md "Chats shared with people and groups")
-      await expect(menu.getByRole('menuitem')).toHaveText([t['chat.pin'], t['sidebarSections.moveTo'], t['rooms.menu.copyLink'], t['chat.rename'], t['chat.project.add'], t['chat.share.menu'], t['chat.fork'], t['common.delete']])
+      // 공유 opens the Share dialog for a chat outside projects, docs/DECISIONS.md "Chats shared with people and groups";
+      // no 섹션으로 옮기기: history sections left the screen, docs/decisions/20261209-simple-member-ui.md, bbc15647eb)
+      await expect(menu.getByRole('menuitem')).toHaveText([t['chat.pin'], t['rooms.menu.copyLink'], t['chat.rename'], t['chat.project.add'], t['chat.share.menu'], t['chat.fork'], t['common.delete']])
       await audit(page, 'chat row menu open')
       await menu.getByRole('menuitem', { name: t['chat.project.add'] }).click()
       // the dialog is named by the item that opened it (QA TC-1086)
@@ -200,7 +201,13 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
       await page.keyboard.press('Escape')
       await expect(menu).toHaveCount(0)
       await row.getByRole('link').click()
-      await expect(page.getByTestId('chat-project')).toHaveText('Launch')
+      if (!vp.phone) await expect(page.getByTestId('chat-project')).toHaveText('Launch')
+      else {
+        // a phone's header gives the title the room: its project is in the title's menu (9b14fe8852, QA 12-11)
+        await page.getByTestId('chat-menu').click()
+        await expect(page.getByTestId('chat-open-project')).toHaveText(translate('ko', 'chat.project.open', { name: 'Launch' }))
+        await page.keyboard.press('Escape')
+      }
     })
 
     test('a shared project chat has no move in its row\'s "…" (it stays in its project)', async ({ page }) => {
@@ -212,8 +219,10 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
       await chat(page, 'Competitor notes')
       await page.goto('/')
       const { menu } = await rowMenu(page, 'Launch plan (shared)')
-      // mine: the pin, the link, rename and delete, never the move (a project's chat stays in its project)
-      await expect(menu.getByRole('menuitem')).toHaveText([t['chat.pin'], t['sidebarSections.moveTo'], t['rooms.menu.copyLink'], t['chat.rename'], t['chat.continuePrivately'], t['common.delete']])
+      // mine: the pin, the link, rename and delete, never the move (a project's chat stays in its project); no section
+      // (docs/decisions/20261209-simple-member-ui.md, bbc15647eb); 알림 끄기, as a shared chat is a group chat
+      // (docs/decisions/20261210-shared-chat-group-chat.md, 294edf5ea4)
+      await expect(menu.getByRole('menuitem')).toHaveText([t['chat.pin'], t['chat.group.notifyOff'], t['rooms.menu.copyLink'], t['chat.rename'], t['chat.continuePrivately'], t['common.delete']])
       await expect(menu.getByTestId('chat-row-move')).toHaveCount(0)
       await audit(page, 'shared chat row menu open')
     })
@@ -272,7 +281,8 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
       // Files › Trash: one row, the project; for good from there
       await page.goto('/files?view=trash')
       const row = page.locator('[data-testid="trash-item"][data-kind="project"]').filter({ hasText: 'Falcon' })
-      await expect(row.getByTestId('trash-where')).toHaveText(t['projects.title'])
+      // projects/ is 프로젝트 폴더 everywhere Files names it (docs/decisions/20261203-qa-files-sharing-1203.md #29, bbbfeb7197)
+      await expect(row.getByTestId('trash-where')).toHaveText(t['filesPanel.projects'])
       await row.getByTestId('trash-project-delete').click()
       dialog = page.getByRole('dialog')
       await expect(dialog.getByRole('heading')).toHaveText(translate('ko', 'projects.deleteForGoodTitle', { name: 'Falcon' }))

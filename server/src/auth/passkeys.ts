@@ -117,6 +117,23 @@ const transportsOf = (r: PasskeyRow): AuthenticatorTransport[] | undefined => {
   } catch { return undefined }
 }
 
+/**
+ * Where the person's live passkeys (suspect ones left out) can answer, for Me.session.stepUp.methods: `synced`, one is
+ * kept by a password manager (iCloud Keychain, Google Password Manager: other devices of the person have it too);
+ * `roaming`, one can come to any computer (a security key: usb, nfc or ble, or no transports known; `hybrid` alone is
+ * no sign, a device-bound Touch ID or Windows Hello passkey may list it).
+ * Neither: every passkey is bound to the one authenticator that made it (Touch ID in the desktop app or in a browser
+ * profile, Windows Hello), so a browser or app that did not make it holds none, and the step-up screen opens on the next
+ * way instead of a system sheet that can only say "no passkey here" (docs/AGENTS/plan/20261215-1303-desktop-passkey-stepup.md).
+ */
+export function passkeyReachOf(db: Database, userId: string): { synced: boolean; roaming: boolean } {
+  const live = passkeysOf(db, userId).filter((r) => !r.suspect_at)
+  return {
+    synced: live.some((r) => !!r.backed_up),
+    roaming: live.some((r) => { const t = transportsOf(r); return !t?.length || t.some((x) => x === 'usb' || x === 'nfc' || x === 'ble') }),
+  }
+}
+
 type Purpose = 'register' | 'assert'
 /** A new challenge for this sign-in and purpose (the one before it ends). */
 function newChallenge(db: Database, o: { userId: string; sessionId: string; purpose: Purpose; page: PasskeyPage; now: number }): string {

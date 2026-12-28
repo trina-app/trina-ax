@@ -22,8 +22,9 @@ import crypto from 'node:crypto'
 import { parseDriveBrokerAuthorization } from '@mycel/shared/cloud-protocol/drive-broker'
 import {
   parsePhoneCheckResult, parsePhoneCheckTicket, phoneCheckTicketSigningString, PHONE_CHECK_RESULT_TTL_MS, PHONE_CHECK_TICKET_TTL_MS, SMS_PATHS,
-  smsSigningString, splitPhoneCheckTicket, type PhoneCheckTicket, type SmsPath,
+  smsSigningString, splitPhoneCheckTicket, PHONE_CHECK_MESSAGE, type PhoneCheckCloseReason, type PhoneCheckTicket, type SmsPath,
 } from '@mycel/shared/cloud-protocol/sms'
+import { phoneCheckListener } from '../../web/src/components/stepup/phone-check-frame'
 import { base32Decode, hasStepUpMethod, resetMfa, stepOf, totpAt, trustDevice, useTrustedDevice } from '../../server/src/auth/mfa'
 import { normalPhone, phoneCheckSid, refreshSmsAvailability, setSmsGateway, smsWaitSec, sweepSms, SMS_PENDING_MS } from '../../server/src/auth/sms'
 import { harness, OWNER_PW, withOwner, addMember, type Client, type Harness } from './a-lib'
@@ -571,5 +572,42 @@ describe('the number never leaks', () => {
     // sealed at rest
     const row = h.ctx.db.query('SELECT phone_enc FROM mfa_sms').get() as { phone_enc: string }
     expect(row.phone_enc).not.toContain(digits)
+  })
+})
+
+describe('the frame listener: the first closed counts', () => {
+  const origin = 'https://account.trina.app'
+  const nonce = 'n'.repeat(22)
+  const win = { postMessage: () => {} }
+  const closedMsg = (reason: string) => ({ source: win, origin, data: { type: PHONE_CHECK_MESSAGE, v: 1, event: 'closed', nonce, reason } })
+  const listener = () => {
+    const closed: PhoneCheckCloseReason[] = []
+    let done = 0
+    const listen = phoneCheckListener({ frame: () => win, origin, nonce, ticket: () => {}, height: () => {}, done: () => { done++ }, closed: (r) => { closed.push(r) } })
+    return { listen, closed, done: () => done }
+  }
+  test('closed bot_check then closed failed (what the page sends) calls onClosed once, with bot_check', () => {
+    const l = listener()
+    l.listen(closedMsg('bot_check'))
+    l.listen(closedMsg('failed'))
+    expect(l.closed).toEqual(['bot_check'])
+  })
+  test('a reason this contract does not know (as bot_check is to an older team server) is dropped: only failed acts', () => {
+    const l = listener()
+    l.listen(closedMsg('some_newer_reason'))
+    l.listen(closedMsg('failed'))
+    expect(l.closed).toEqual(['failed'])
+  })
+  test('after done, a closed is ignored; after closed, a done is ignored', () => {
+    const a = listener()
+    a.listen({ source: win, origin, data: { type: PHONE_CHECK_MESSAGE, v: 1, event: 'done', nonce } })
+    a.listen(closedMsg('failed'))
+    expect(a.done()).toBe(1)
+    expect(a.closed).toEqual([])
+    const b = listener()
+    b.listen(closedMsg('cancel'))
+    b.listen({ source: win, origin, data: { type: PHONE_CHECK_MESSAGE, v: 1, event: 'done', nonce } })
+    expect(b.closed).toEqual(['cancel'])
+    expect(b.done()).toBe(0)
   })
 })

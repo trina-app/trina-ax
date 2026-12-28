@@ -117,7 +117,10 @@ for (const width of [1440, 390]) {
       await expect(card.getByTestId('ask-note')).toContainText('Files inside that were shared one by one stay shared.')
       await fits(page, card)
       await shot(page, 'folder-access-links-card', card)
-      await card.getByRole('button', { name: 'Always allow', exact: true }).click()
+      // one press only for the AI's own questions since 13d8b2437a: this server card's four choices are radios and
+      // Answer (components/chat/AskCard.tsx; four buttons only with the request's row flag, f386ea3172)
+      await card.getByRole('radio', { name: 'Always allow', exact: true }).check()
+      await card.getByRole('button', { name: 'Answer', exact: true }).click()
       await expect(lastAnswer(page)).toHaveAttribute('data-status', 'done')
       const result = lastAnswer(page).getByTestId('team-folder-card')
       await expect(result.getByTestId('action-card-title')).toHaveText(/^Took the Sales group( \(3 people\))? off Reports$/)

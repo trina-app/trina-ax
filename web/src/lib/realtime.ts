@@ -17,7 +17,7 @@
 // - `room.typing` (someone else is writing in a room's or thread's box, docs/DECISIONS.md "입력 중 표시") is a state too:
 //   no seq, never replayed (onTyping). This window's own `room.typing` is never queued while disconnected (a "typing"
 //   from a minute ago would be wrong when it arrives; the receivers expire it anyway).
-import { ClientFrame, PresenceFrame as PresenceFrameSchema, ServerEvent as ServerEventSchema, ServerFrame, WS_PATH, WS_PROTOCOL, WsClose, type PresenceFrame, type RoomTypingFrame, type ServerEvent } from '@mycel/shared/api'
+import { ClientFrame, frameOverPostSize, PresenceFrame as PresenceFrameSchema, ServerEvent as ServerEventSchema, ServerFrame, WS_PATH, WS_PROTOCOL, WsClose, type PresenceFrame, type RoomTypingFrame, type ServerEvent } from '@mycel/shared/api'
 
 /** the event names this page knows (one it cannot read is then a shape it no longer agrees with) */
 const KNOWN_EVENTS: ReadonlySet<string> = new Set(ServerEventSchema.options.map((o) => o.shape.type.value as string))
@@ -55,6 +55,10 @@ export interface RealtimeOptions {
   device?: () => { name?: string; osVersion?: string; computer?: string } | undefined
   renewWindowId: () => string
   createSocket: (url: string, protocols: string[]) => WsLike
+  /** send one frame (its JSON) by POST /api/ws/frames instead of the socket; true: the server took it. A frame larger than
+   * FRAME_POST_BYTES goes this way when given: a team reached through the relay closes a socket whose message is over
+   * 4 MB (docs/decisions/20261223-large-frames-over-http.md) */
+  postFrame?: (json: string) => Promise<boolean>
   /** replay: sent again after a reconnect (it happened while this window was away), not just now */
   onEvent: (ev: ServerEvent, meta: { replay: boolean }) => void
   /** server restarted / we missed too much: reload chats and messages from REST */
@@ -191,15 +195,29 @@ export class RealtimeClient {
    */
   send(frame: ClientFrame): boolean {
     const s = JSON.stringify(ClientFrame.parse(frame))
-    if (this.ws && this.ws.readyState === OPEN && this.state === 'open') { this.ws.send(s); return true }
+    if (this.ws && this.ws.readyState === OPEN && this.state === 'open') { this.out(this.ws, s); return true }
     // (`looking`, what this window shows: only the newest state matters, and it goes again after each hello,
     // lib/lookingAt.ts)
-    if (frame.type !== 'ping' && frame.type !== 'presence' && frame.type !== 'room.typing' && frame.type !== 'looking') {
-      this.outbox.push(s)
-      this.outboxBytes += s.length
-      while (this.outbox.length > OUTBOX_MAX_FRAMES || (this.outboxBytes > OUTBOX_MAX_BYTES && this.outbox.length > 1)) this.outboxBytes -= this.outbox.shift()!.length
-    }
+    if (frame.type !== 'ping' && frame.type !== 'presence' && frame.type !== 'room.typing' && frame.type !== 'looking') this.queue(s)
     return false
+  }
+
+  private queue(s: string) {
+    this.outbox.push(s)
+    this.outboxBytes += s.length
+    while (this.outbox.length > OUTBOX_MAX_FRAMES || (this.outboxBytes > OUTBOX_MAX_BYTES && this.outbox.length > 1)) this.outboxBytes -= this.outbox.shift()!.length
+  }
+
+  /** One frame on the open socket, or by POST when it is larger than a relayed socket takes. A POST the server did not
+   * take goes on this socket when it is still the open one (a team on its own address takes 16 MB there), else it waits
+   * in the outbox for the reconnect. */
+  private out(ws: WsLike, s: string) {
+    if (!this.o.postFrame || !frameOverPostSize(s)) { ws.send(s); return }
+    void this.o.postFrame(s).catch(() => false).then((ok) => {
+      if (ok) return
+      if (this.ws === ws && ws.readyState === OPEN && this.state === 'open') ws.send(s)
+      else if (!this.stopped) this.queue(s)
+    })
   }
 
   /** Frames waiting for the connection (tests). */
@@ -339,7 +357,7 @@ export class RealtimeClient {
     while (ws && this.outbox.length && ws.readyState === OPEN) {
       const s = this.outbox.shift()!
       this.outboxBytes -= s.length
-      ws.send(s)
+      this.out(ws, s)
     }
   }
 

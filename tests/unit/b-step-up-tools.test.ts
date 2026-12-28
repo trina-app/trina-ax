@@ -166,6 +166,9 @@ describe('static: the tool layer\'s manage checks come with the step-up answer',
     'team-files/service.ts': 'the file service; its AI callers say the step-up (tools/file-moves.ts, skills/folder-actions.ts)',
     // its own step-up refusal: a remote connector's sign-in, approved from the app's admin pages
     'connectors/remote-mcp/share.ts': 'refused: step_up (the connector\'s own approval anchor)',
+    // the company agent's answer card (docs/decisions/20261221-mcp-card-answer.md): the admin's button is offered only
+    // while the person may manage now; its answer goes to the card's page, never to an AI
+    'connectors/remote-mcp/agent/card-answer.ts': 'the answer card\'s admin button (page-only tool, no AI tool result)',
   }
   test('every manage-gated file of the tool layer imports the step-up answer or is reviewed', () => {
     const root = path.join(import.meta.dir, '../../server/src')

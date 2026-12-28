@@ -3,12 +3,11 @@
 // tests/unit/e-desktop-common.test.ts. The flow itself is main/create-team.ts; the console contract is
 // shared/src/cloud-protocol/owner-claim.ts.
 import { SERVICE_HOSTS } from '@mycel/shared/service-hosts'
+import { contactPageUrl } from '@mycel/shared/contact-page'
 import { OWNER_CLAIM_SETUP_PATH, parseAppError, readOwnerClaimFragment, type AppFreePlan } from '@mycel/shared/cloud-protocol/owner-claim'
 
 /** "Just look around first": the demo team, the same in every build (also the Mac App Store build) */
 export const DEMO_URL = 'https://demo.trina.app'
-/** "See plans" after the free team was used */
-export const PRICING_URL = 'https://ax.trina.app/pricing'
 
 /**
  * The hosting console the app signs in to: the account host. A development run (not packaged) may name another one
@@ -26,10 +25,11 @@ export function consoleOrigin(o: { packaged: boolean; env: Record<string, string
   return fallback
 }
 
-/** The links the first-run and create screens may open. The Mac App Store build names no plan and no price
- * (App Review 3.1.1): `pricing` is null there. */
-export function createLinks(o: { macAppStore: boolean; console: string }): { demo: string; pricing: string | null; console: string } {
-  return { demo: DEMO_URL, pricing: o.macAppStore ? null : PRICING_URL, console: o.console }
+/** The links the first-run and create screens may open. `contact`: "Talk to us" after the free team was used, the
+ * website's contact page in the app's language (paid plans start there, owner decision 2026-12-22; no checkout). The
+ * Mac App Store build names no plan and no price (App Review 3.1.1): `contact` is null there. */
+export function createLinks(o: { macAppStore: boolean; console: string; locale?: string }): { demo: string; contact: string | null; console: string } {
+  return { demo: DEMO_URL, contact: o.macAppStore ? null : contactPageUrl(o.locale), console: o.console }
 }
 
 /** Whether the first-run screen offers "Create a team for free": the console's `GET /api/app/v1/me` without a token

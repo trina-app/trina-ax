@@ -171,14 +171,15 @@ describe("a person's MCP app", () => {
     try {
       expect(textOf(await call(c.token, 'navigate', { url: 'https://example.org/', profile: 'Work' }))).toContain('too old to open it by itself')
     } finally { old.stop() }
-    // opened, but its extension never connects: "try once more", and after three tries in ten minutes no more windows
+    // opened, but its extension never connects: the AI hears how to connect it again, and the next call is told so at
+    // once, with no second window (docs/decisions/20261224-browser-opened-not-connected.md)
     const silent = await desktop('win-open-04', MAC_ID, 'opened')
     try {
-      expect(textOf(await call(c.token, 'navigate', { url: 'https://example.org/', profile: 'Work' }))).toContain('has not connected yet')
+      expect(textOf(await call(c.token, 'navigate', { url: 'https://example.org/', profile: 'Work' }))).toContain(wakeNote('timeout').trim())
       const third = await call(c.token, 'navigate', { url: 'https://example.org/', profile: 'Work' })
-      expect(textOf(third)).toContain('opened several times')
+      expect(textOf(third)).toContain(notConnectedFix('no_connect'))
       expect(silent.asks.length).toBe(1)
-      expect(opens().map((o) => o.outcome)).toEqual(['failed', 'unsupported', 'timeout', 'limited'])
+      expect(opens().map((o) => o.outcome)).toEqual(['failed', 'unsupported', 'timeout'])
     } finally { silent.stop() }
   })
 })
@@ -278,6 +279,79 @@ describe("the in-app AI (chat)", () => {
       expect(app.asks).toEqual([expect.objectContaining({ op: 'open', browser: 'chrome', dir: 'Profile 1' })])
       expect(e!.calls().filter((x) => x.turnId === r.turnId).length).toBe(1)
     } finally { stopServe(); (e as { ws: WebSocket } | null)?.ws.close(); app.stop(); web.close() }
+  })
+})
+
+describe('a profile that just dropped and its desktop app opens: woken at once, not left waiting (PR #1533 review)', () => {
+  const closed = async (id: string) => { const end = Date.now() + 5000; while (h.rt().chrome.online(id)) { if (Date.now() > end) throw new Error('still online'); await Bun.sleep(20) } }
+  test('MCP: the call wakes it at once instead of waiting for the reconnect', async () => {
+    const l = await kit.link('alice', 'Work')
+    h.ctx.db.query('UPDATE chrome_links SET app_profile = ? WHERE id = ?').run(`${MAC_ID}:chrome/Profile 1`, l.linkId)
+    const first = await kit.ext(l.token)
+    first.ws.close()
+    await closed(l.linkId)
+    expect(h.rt().chrome.reconnecting(l.linkId)).toBe(true)
+    let stopServe = () => {}
+    let e: Awaited<ReturnType<typeof kit.ext>> | null = null
+    const app = await desktop('win-quick-01', MAC_ID, 'opened', async () => { e = await kit.ext(l.token); stopServe = kit.serve(e) })
+    try {
+      const c = kit.connect('alice', true, 'Claude Code')
+      const t0 = Date.now()
+      const r = await call(c.token, 'navigate', { url: 'https://example.org/', profile: 'Work' })
+      expect(r.isError).toBeFalsy()
+      expect(Date.now() - t0).toBeLessThan(3000)
+      expect(app.asks.length).toBe(1)
+      expect(e!.calls().length).toBe(1)
+    } finally { stopServe(); (e as { ws: WebSocket } | null)?.ws.close(); app.stop() }
+  })
+
+  test('Trina\'s own AI: a call without a profile name wakes it at once', async () => {
+    const l = await kit.link('alice', 'Work')
+    h.ctx.db.query('UPDATE chrome_links SET app_profile = ? WHERE id = ?').run(`${MAC_ID}:chrome/Profile 1`, l.linkId)
+    const first = await kit.ext(l.token)
+    first.ws.close()
+    await closed(l.linkId)
+    let stopServe = () => {}
+    let e: Awaited<ReturnType<typeof kit.ext>> | null = null
+    const app = await desktop('win-quick-02', MAC_ID, 'opened', async () => { e = await kit.ext(l.token); stopServe = kit.serve(e) })
+    const web = await h.ws('alice', { windowId: 'win-quick-web', userAgent: MAC_WEB })
+    await web.next('hello')
+    try {
+      const chat = (await h.api('alice').call(API.createChat, { body: {} })).id
+      const content = '@fake ' + JSON.stringify({ tool: 'navigate', args: { url: 'https://example.org/' }, sayResult: true })
+      const t0 = Date.now()
+      const r = await h.api('alice', { window: 'win-quick-web', client: 'web' }).call(API.sendMessage, { params: { id: chat }, body: { content, clientMessageId: cm(), attachmentIds: [] } })
+      await web.next('message.done', (f) => f.data.messageId === r.assistantMessage.id, 30_000)
+      expect(Date.now() - t0).toBeLessThan(5000)
+      expect(app.asks.length).toBe(1)
+      expect(e!.calls().filter((x) => x.turnId === r.turnId).length).toBe(1)
+    } finally { stopServe(); (e as { ws: WebSocket } | null)?.ws.close(); app.stop(); web.close() }
+  })
+})
+
+describe('a reconnecting profile its desktop app cannot open (PR #1533 review)', () => {
+  test('Trina\'s own AI: the app answers it could not open it; the answer says so within seconds, and the profile is no longer reconnecting', async () => {
+    const l = await kit.link('alice', 'Work')
+    h.ctx.db.query('UPDATE chrome_links SET app_profile = ? WHERE id = ?').run(`${MAC_ID}:chrome/Profile 1`, l.linkId)
+    const first = await kit.ext(l.token)
+    first.ws.close()
+    for (let end = Date.now() + 5000; h.rt().chrome.online(l.linkId) && Date.now() < end;) await Bun.sleep(20)
+    expect(h.rt().chrome.reconnecting(l.linkId)).toBe(true)
+    const app = await desktop('win-fail-01', MAC_ID, 'failed')
+    const web = await h.ws('alice', { windowId: 'win-fail-web', userAgent: MAC_WEB })
+    await web.next('hello')
+    try {
+      const chat = (await h.api('alice').call(API.createChat, { body: {} })).id
+      const content = '@fake ' + JSON.stringify({ tool: 'navigate', args: { url: 'https://example.org/' }, sayResult: true })
+      const t0 = Date.now()
+      const r = await h.api('alice', { window: 'win-fail-web', client: 'web' }).call(API.sendMessage, { params: { id: chat }, body: { content, clientMessageId: cm(), attachmentIds: [] } })
+      await web.next('message.done', (f) => f.data.messageId === r.assistantMessage.id, 30_000)
+      expect(Date.now() - t0).toBeLessThan(8000)
+      expect(app.asks.length).toBe(1)
+      const row = h.ctx.db.query('SELECT content, steps FROM messages WHERE id = ?').get(r.assistantMessage.id) as { content: string; steps: string }
+      expect(row.content + row.steps).toContain(wakeNote('failed').trim())
+      expect(h.rt().chrome.reconnecting(l.linkId)).toBe(false)
+    } finally { app.stop(); web.close() }
   })
 })
 
@@ -419,7 +493,8 @@ describe('browser follow-ups (docs/AGENTS/plan/*-browser-followups.md)', () => {
       expect(Date.now() - t0).toBeLessThan(1000)
       // the opening itself goes on to its own end (another call may share it); it is over before the next test
       for (let i = 0; i < 100 && (h.rt().computers as unknown as { waking: Map<string, unknown> }).waking.size; i++) await Bun.sleep(50)
-      expect(opens().map((o) => o.outcome)).toEqual(['timeout'])
+      // its wait (1500 ms) is shorter than COMPUTER_LIMITS.wakeMs here: `short`, which leaves the profile Connected
+      expect(opens().map((o) => o.outcome)).toEqual(['short'])
     } finally { app.stop() }
   })
 })

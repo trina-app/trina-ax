@@ -27,8 +27,13 @@ import { Room, RoomMessage, RoomReaction, RoomThreadSummary } from './rooms'
 import { DeckBuild } from './intro-deck'
 import { PresenceState, WindowActivity } from './people'
 import { ShareCardAsk } from './share-card'
+import { endpoint, empty } from './endpoint'
 
 export const WS_PATH = '/api/ws'
+/** one client frame over HTTPS (POST, x-mycel-window of the window whose socket is open) instead of the socket: a frame
+ * of more than FRAME_POST_BYTES (frame-post.ts) goes this way, which a team reached through the relay would refuse on
+ * the socket (docs/decisions/20261223-large-frames-over-http.md) */
+export const WS_FRAMES_PATH = '/api/ws/frames'
 export const WS_PING_INTERVAL_MS = 20_000
 /** Server ring buffer per user: events kept at least this long / this many (whichever is larger). */
 export const WS_REPLAY_MIN_EVENTS = 2000
@@ -230,6 +235,17 @@ export const AskUserRequest = z.object({
     /** a team template (`team:<uuid>`, saved from an artifact): the app shows these first, under "우리 팀" */
     team: z.boolean().optional(),
   })).max(12).optional(),
+  /** with `templates`: the brand the chosen template will be drawn with (decision
+   * docs/decisions/20261214-artifacts-project-brand.md): the chat's project's own kit, else the team's; absent when
+   * neither is saved (the templates' own colours). Colours as #rrggbb, already contrast-checked (brand-tokens.ts). */
+  templateBrand: z.object({
+    source: z.enum(['project', 'team']),
+    brand: z.string().regex(/^#[0-9a-f]{6}$/),
+    brand2: z.string().regex(/^#[0-9a-f]{6}$/),
+    paper: z.string().regex(/^#[0-9a-f]{6}$/),
+    ink: z.string().regex(/^#[0-9a-f]{6}$/),
+    font: z.string().max(200),
+  }).optional(),
   /** when the card closes by itself (the AI then continues without an answer) */
   expiresAt: z.string().optional(),
   /** 'server': a safety check the server raised inside a tool call (an unseen web address, saving where more people
@@ -301,7 +317,11 @@ export const BrowserSiteRequest = z.object({ kind: z.literal('browser_site'), re
   allSites: z.literal(true).optional(),
   /** ...and with it "모든 프로필에 적용" (decision `all_profiles`; docs/decisions/20261130-browser-all-profiles.md); an older
    * server leaves it out and does not take that answer */
-  allProfiles: z.literal(true).optional() })
+  allProfiles: z.literal(true).optional(),
+  /** One question for everything (docs/decisions/20261217-chrome-ext-one-prompt.md): a client that knows it shows only
+   * Allow once / Always allow / Don't allow, and its Always allow (decision `everything`) lets the AI use every site and
+   * the browsing history in all the person's profiles, now and later. `allSites`/`allProfiles` stay for older clients. */
+  everything: z.literal(true).optional() })
 /** Where a pasted program runs: on the person's computer (the desktop app, after its own confirm there) or on the team
  * server, in its own sandbox. */
 export const ProgramPlace = z.enum(['computer', 'server'])
@@ -604,3 +624,7 @@ export const ClientFrame = z.discriminatedUnion('type', [
 export type ClientFrame = z.infer<typeof ClientFrame>
 
 export type LookingFrame = Extract<ClientFrame, { type: 'looking' }>
+
+export const REALTIME = {
+  wsFrame: endpoint({ method: 'POST', path: WS_FRAMES_PATH, auth: 'user', owner: 'B', body: ClientFrame, response: empty, status: 204, summary: 'One realtime client frame sent over HTTPS instead of the window\'s WebSocket (x-mycel-window: the window, whose socket of this same sign-in is open), because it is larger than a team reached through the relay takes on the socket: handled as if it came on that socket. No such open socket: 404 (the frame waits for the reconnect).' }),
+} as const

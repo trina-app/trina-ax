@@ -82,14 +82,15 @@ export function timingInZone<T extends ZonedTiming>(t: T, teamZone: string, view
   return { timing: next, shifted: true, exact: true, teamTime }
 }
 
-/** The city of each common zone in the app languages (Intl has no city names: its zone names are shared by many cities,
+/** The city of each common zone (web/src/lib/time-zones.ts COMMON_ZONES: every one, in every language listed) in the app
+ * languages (Intl has no city names: its zone names are shared by many cities,
  * "Indochina Time" is Bangkok and Ho Chi Minh alike); English and any other zone use the IANA city. */
 const CITY: Record<string, Record<string, string>> = {
   ko: { 'Asia/Seoul': '서울', 'Asia/Jakarta': '자카르타', 'Asia/Makassar': '마카사르', 'Asia/Jayapura': '자야푸라', 'Asia/Tokyo': '도쿄', 'Asia/Singapore': '싱가포르', 'Asia/Bangkok': '방콕', 'Asia/Ho_Chi_Minh': '호찌민', 'Asia/Manila': '마닐라', 'Asia/Kuala_Lumpur': '쿠알라룸푸르', 'Asia/Taipei': '타이베이', 'Asia/Hong_Kong': '홍콩', 'Australia/Sydney': '시드니', 'Europe/London': '런던', 'America/Los_Angeles': '로스앤젤레스', 'America/New_York': '뉴욕' },
   ja: { 'Asia/Seoul': 'ソウル', 'Asia/Jakarta': 'ジャカルタ', 'Asia/Makassar': 'マカッサル', 'Asia/Jayapura': 'ジャヤプラ', 'Asia/Tokyo': '東京', 'Asia/Singapore': 'シンガポール', 'Asia/Bangkok': 'バンコク', 'Asia/Ho_Chi_Minh': 'ホーチミン', 'Asia/Manila': 'マニラ', 'Asia/Kuala_Lumpur': 'クアラルンプール', 'Asia/Taipei': '台北', 'Asia/Hong_Kong': '香港', 'Australia/Sydney': 'シドニー', 'Europe/London': 'ロンドン', 'America/Los_Angeles': 'ロサンゼルス', 'America/New_York': 'ニューヨーク' },
-  zh: { 'Asia/Seoul': '首尔', 'Asia/Jakarta': '雅加达', 'Asia/Tokyo': '东京', 'Asia/Singapore': '新加坡', 'Asia/Bangkok': '曼谷', 'Asia/Ho_Chi_Minh': '胡志明市', 'Asia/Manila': '马尼拉', 'Asia/Kuala_Lumpur': '吉隆坡', 'Asia/Taipei': '台北', 'Asia/Hong_Kong': '香港', 'Australia/Sydney': '悉尼', 'Europe/London': '伦敦', 'America/Los_Angeles': '洛杉矶', 'America/New_York': '纽约' },
-  es: { 'Asia/Seoul': 'Seúl', 'Asia/Tokyo': 'Tokio', 'Asia/Singapore': 'Singapur', 'Asia/Manila': 'Manila', 'Asia/Taipei': 'Taipéi', 'Asia/Hong_Kong': 'Hong Kong', 'Australia/Sydney': 'Sídney', 'Europe/London': 'Londres', 'America/Los_Angeles': 'Los Ángeles', 'America/New_York': 'Nueva York' },
-  id: { 'Asia/Singapore': 'Singapura', 'Asia/Seoul': 'Seoul', 'Asia/Tokyo': 'Tokyo' },
+  zh: { 'Asia/Seoul': '首尔', 'Asia/Jakarta': '雅加达', 'Asia/Makassar': '望加锡', 'Asia/Jayapura': '查亚普拉', 'Asia/Tokyo': '东京', 'Asia/Singapore': '新加坡', 'Asia/Bangkok': '曼谷', 'Asia/Ho_Chi_Minh': '胡志明市', 'Asia/Manila': '马尼拉', 'Asia/Kuala_Lumpur': '吉隆坡', 'Asia/Taipei': '台北', 'Asia/Hong_Kong': '香港', 'Australia/Sydney': '悉尼', 'Europe/London': '伦敦', 'America/Los_Angeles': '洛杉矶', 'America/New_York': '纽约' },
+  es: { 'Asia/Seoul': 'Seúl', 'Asia/Jakarta': 'Yakarta', 'Asia/Makassar': 'Makassar', 'Asia/Jayapura': 'Jayapura', 'Asia/Tokyo': 'Tokio', 'Asia/Singapore': 'Singapur', 'Asia/Bangkok': 'Bangkok', 'Asia/Ho_Chi_Minh': 'Ho Chi Minh', 'Asia/Manila': 'Manila', 'Asia/Kuala_Lumpur': 'Kuala Lumpur', 'Asia/Taipei': 'Taipéi', 'Asia/Hong_Kong': 'Hong Kong', 'Australia/Sydney': 'Sídney', 'Europe/London': 'Londres', 'America/Los_Angeles': 'Los Ángeles', 'America/New_York': 'Nueva York' },
+  id: { 'Asia/Seoul': 'Seoul', 'Asia/Jakarta': 'Jakarta', 'Asia/Makassar': 'Makassar', 'Asia/Jayapura': 'Jayapura', 'Asia/Tokyo': 'Tokyo', 'Asia/Singapore': 'Singapura', 'Asia/Bangkok': 'Bangkok', 'Asia/Ho_Chi_Minh': 'Ho Chi Minh', 'Asia/Manila': 'Manila', 'Asia/Kuala_Lumpur': 'Kuala Lumpur', 'Asia/Taipei': 'Taipei', 'Asia/Hong_Kong': 'Hong Kong', 'Australia/Sydney': 'Sydney', 'Europe/London': 'London', 'America/Los_Angeles': 'Los Angeles', 'America/New_York': 'New York' },
 }
 
 /** A zone's city in the reader's language ("Asia/Seoul" → "서울", "Seoul"); "UTC" as it is. */

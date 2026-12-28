@@ -82,7 +82,9 @@ test.describe('media previews', () => {
     })
   }
 
-  test('WebM above 60 MB stays download-only', async ({ page }) => {
+  // since cdb19e9d1c (docs/decisions/20261118-audit2-web-limits.md) a player gets the file's address and asks for parts,
+  // so there is no size limit: a WebM above the old 60 MB limit plays, never read whole into the window (no blob)
+  test('WebM above 60 MB plays from its address, never read whole', async ({ page }) => {
     await reset(page, { teamLocale: 'en', usersFollowTeam: true })
     await signIn(page)
     await page.goto('/files?path=marketing')
@@ -93,9 +95,11 @@ test.describe('media previews', () => {
       await route.fulfill({ response, headers: { ...response.headers(), 'content-length': String(60 * 1024 * 1024 + 1) } })
     })
     const panel = await open(page, 'video.webm')
-    await expect(panel).toContainText('This file is too large to preview')
-    await expect(panel.locator('audio, video')).toHaveCount(0)
-    await expect(panel.getByRole('button', { name: 'Download', exact: true })).toBeVisible()
+    const video = panel.getByTestId('preview-video')
+    await expect(video).toBeVisible()
+    await expect(video).toHaveAttribute('src', /^\/api\/files\/download\?/)
+    await expect(panel).not.toContainText('This file is too large to preview')
+    await expect.poll(() => video.evaluate((m: HTMLMediaElement) => m.readyState)).toBeGreaterThanOrEqual(1)
   })
 })
 
@@ -236,7 +240,7 @@ test('PDF preview draws scanned pages and Korean text in a font the file does no
   expect(realErrors(errors)).toEqual([])
 })
 
-test('links inside Word and Excel previews: javascript: is not a link, web links ask first, altChunk HTML is not drawn', async ({ page }) => {
+test('links inside Word and Excel previews: javascript: is not a link, web links open a new tab without an opener, altChunk HTML is not drawn', async ({ page }) => {
   await reset(page)
   const errors = watchConsole(page)
   const popups: string[] = []
@@ -258,20 +262,28 @@ test('links inside Word and Excel previews: javascript: is not a link, web links
   const web = panel.locator('a', { hasText: 'web link' })
   await expect(web).toHaveAttribute('href', 'https://example.com/doc')
   await expect(web).toHaveAttribute('rel', 'noopener noreferrer nofollow')
-  // a web link asks first; saying no opens nothing
+  // a web link opens a new tab without an opener, with no question first (bd612601c5,
+  // docs/decisions/20261123-ask-registry-findings.md): the call is recorded here instead of opening example.com
   const asked: string[] = []
-  page.once('dialog', (d) => {
+  page.on('dialog', (d) => {
     asked.push(d.message())
     void d.dismiss()
   })
+  await page.evaluate(() => {
+    const w = window as unknown as { __opened: unknown[][]; open: (...a: unknown[]) => null }
+    w.__opened = []
+    w.open = (...a: unknown[]) => { w.__opened.push(a); return null }
+  })
   await web.click()
-  await expect.poll(() => asked.length).toBe(1)
-  expect(asked[0]).toContain('https://example.com/doc')
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __opened: unknown[][] }).__opened)).toEqual([['https://example.com/doc', '_blank', 'noopener,noreferrer']])
+  expect(asked).toEqual([])
 
   panel = await open(page, 'links.xlsx')
   await expect(panel.locator('table')).toContainText('evil cell')
-  await expect(panel.locator('a', { hasText: 'evil cell' })).not.toHaveAttribute('href', /.*/)
-  await panel.locator('a', { hasText: 'evil cell' }).click()
+  // the sheet is drawn as the app's own escaped table since a0c61a982f / cb48fb968c: the javascript: cell is plain text,
+  // not even a link without an address; a click on it does nothing
+  await expect(panel.locator('a', { hasText: 'evil cell' })).toHaveCount(0)
+  await panel.getByRole('cell', { name: 'evil cell', exact: true }).click()
   await expect(panel.locator('a', { hasText: 'web cell' })).toHaveAttribute('href', 'https://example.com/sheet')
 
   await page.waitForTimeout(300)

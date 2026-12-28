@@ -5,7 +5,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { type Me } from '@mycel/shared/api'
 import { setNavigator } from '../../src/lib/nav'
-import { capped, KEPT_MESSAGES, KEPT_ROOMS, keptPlace, withKept, withMessage, withReactions, withThreadSummary, withUpdatedMessage, withoutRoom, useRooms, type KeptTimeline, type RoomsData } from '../../src/store/rooms'
+import { capped, freshSend, KEPT_MESSAGES, KEPT_ROOMS, keptPlace, openingPlace, withKept, withMessage, withReactions, withThreadSummary, withUpdatedMessage, withoutRoom, useRooms, type KeptTimeline, type PendingSend, type RoomsData } from '../../src/store/rooms'
 import { CHAT_PLACES, chatEnd, chatPlace, keepChatPlace, useChats } from '../../src/store/chats'
 import { useSession } from '../../src/store/session'
 import { useUi } from '../../src/store/ui'
@@ -350,6 +350,26 @@ describe('where the reader was', () => {
     // a message came while away (the events added it): the newest, with it in sight
     const d = withMessage(data({ rooms: [r], kept: { [r.id]: k } }), r.id, message({ roomId: r.id, seq: 3 }), ME.id)
     expect(keptPlace(d.kept![r.id]!)).toBeNull()
+  })
+
+  test('a send of mine since the room was left (the share sheet sends, then opens it): at the bottom, with it in sight', () => {
+    const r = room()
+    const m1 = message({ roomId: r.id, seq: 1 }), m2 = message({ roomId: r.id, seq: 2 })
+    const place = { messageId: m1.id, offset: 8 }
+    const leftAt = Date.parse('2026-12-15T10:00:00Z')
+    const k = kept(r.id, [m1, m2], { place, leftAt })
+    const send = (o: Partial<PendingSend> = {}): PendingSend => ({ clientMessageId: `c-${Math.random()}`, body: 'hi', mentions: [], files: [], threadRootId: null, alsoInRoom: false, state: 'sending', createdAt: '2026-12-15T10:05:00Z', ...o })
+    expect(openingPlace(k, [])).toEqual(place)
+    expect(openingPlace(k, [send()])).toBeNull()
+    // not a fresh send: one from before it was left, a failed one, one put back from an earlier page, a thread reply
+    expect(openingPlace(k, [send({ createdAt: '2026-12-15T09:59:00Z' })])).toEqual(place)
+    expect(openingPlace(k, [send({ state: 'failed' })])).toEqual(place)
+    expect(openingPlace(k, [send({ restored: true })])).toEqual(place)
+    expect(openingPlace(k, [send({ keptFailed: true })])).toEqual(place)
+    expect(freshSend([send({ threadRootId: m1.id })])).toBeNull()
+    // the newest counts: an older fresh one under a failed one is not followed again
+    expect(freshSend([send(), send({ state: 'failed' })])).toBeNull()
+    expect(openingPlace(null, [send()])).toBeNull()
   })
 
   type Box = { top: number; bottom: number }

@@ -1,7 +1,7 @@
 // Wires the relay client into the server (component F). Started by routes/relay.ts init() when config.relay.url is
 // set: load / create the team key, register the team address at that relay if needed, keep the control connections,
-// serve relayed requests with ctx.appFetch(req, { ip, via: 'relay' }) and relayed WebSockets with the realtime hub's
-// RealtimeHub.attach() (wrapped by realtime-conn.ts). ctx.services.relay.status() feeds GET /api/admin/connection (component G).
+// serve relayed requests with ctx.appFetch(req, { ip, via: 'relay' }) and relayed WebSockets through the same app
+// routes as direct upgrades (upgrade.ts). ctx.services.relay.status() feeds GET /api/admin/connection (component G).
 import { X509Certificate } from 'node:crypto'
 import { isFreeRoam } from '../app-config'
 import fs from 'node:fs'
@@ -12,7 +12,7 @@ import { isServiceHost } from '@mycel/shared/service-hosts'
 import type { AppContext } from '../context'
 import type { RelayStatusProvider } from '../services'
 import { RelayClient, relayApiBase, type RelayClientState } from './client'
-import { relayConn } from './realtime-conn'
+import { routeThroughApp } from './upgrade'
 import { noteEgressIp } from '../tools/egress'
 import { REGISTRATION_FILE, RelayRegistrationError, ensureRegistered, forgetRegistration, heartbeat, loadOrCreateKey, recordRelayEvent, recoverWithCode, rejectRegistrationFile, type Registration } from './registration'
 import { isHosted } from '../system/deployment'
@@ -164,14 +164,7 @@ export function startRelayClient(ctx: AppContext): RelayService {
     client = new RelayClient({
       url, teamId: r.teamId, key, log,
       fetch: (req, info) => ctx.appFetch(req, { ip: info.ip, via: 'relay' }),
-      attachWs: (ws, req, info) => {
-        const conn = relayConn(ws)
-        ctx.services.realtime.attach(conn, req, { ip: info.ip, via: 'relay' }).catch((err: unknown) => {
-          log.error('relayed websocket attach failed', { err })
-          conn.close(1011, 'internal error')
-        })
-        return true
-      },
+      routeWs: routeThroughApp((req, env) => ctx.appFetch(req, env)),
       onState: (s) => {
         // the relay no longer knows this team (its registry was reset, or the address was released): register again
         if (s.state === 'offline' && s.detail === 'auth_failed' && s.lastError === 'unknown team' && client) {

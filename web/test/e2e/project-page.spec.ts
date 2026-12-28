@@ -208,14 +208,12 @@ for (const vp of [{ name: '1440', size: { width: 1440, height: 900 } }, { name: 
     await expect(page.getByText('plan.md')).toHaveCount(0)
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
     await audit(page, `not a member (${vp.name})`)
-    // Add me: the app's confirm first
+    // Add me: adding only me has nothing to choose, so no confirm: it goes ahead and one line says the members are told
+    // (docs/decisions/20261123-do-then-undo.md, a4e889c87b; the question stays only when the save does more)
     await page.getByTestId('project-add-me').click()
-    const dialog = page.getByRole('dialog')
-    await expect(dialog.getByRole('heading')).toHaveText("'Falcon'에 나를 추가할까요?")
-    await expect(dialog).toContainText('멤버들에게 내가 들어왔다고 알려요.')
-    await expect(dialog.getByTestId('dialog-confirm')).toHaveText('나를 멤버로 추가')
-    await audit(page, `Add me confirm (${vp.name})`)
-    await dialog.getByTestId('dialog-confirm').click()
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    await expect(page.getByTestId('toast').filter({ hasText: "'Falcon'에 나를 추가해요. 멤버들에게 내가 들어왔다고 알려요." })).toBeVisible()
+    await audit(page, `Add me notice (${vp.name})`)
     // a member's page now: the box, the instructions, the files
     await expect(page.getByTestId('composer-input')).toBeVisible()
     await expect(block).toHaveCount(0)
@@ -261,7 +259,9 @@ test('a project in the trash: its note with Restore and Delete for good, no name
   await page.getByTestId('project-delete').click()
   await expect(page.getByRole('dialog').getByRole('heading')).toHaveText("'Falcon' 프로젝트를 휴지통으로 옮길까요?")
   // only what happens: no "its files and chats go with it" (her own chats there stay hers)
-  await expect(page.getByRole('dialog')).toContainText('관리자나 만든 사람이 되돌릴 때까지 멤버도 파일과 공유 채팅을 열 수 없어요.')
+  // the team's trash days known (the mock's /api/me sends them as the server does, de3956d9d0): the sentence with them,
+  // where it stays and for how long (78d10928ca)
+  await expect(page.getByRole('dialog')).toContainText('멤버는 이 프로젝트의 파일과 공유 채팅을 열 수 없어요. 드라이브 › 휴지통에 30일 동안 남고, 그동안 관리자나 만든 사람이 되돌릴 수 있어요.')
   await page.getByTestId('dialog-confirm').click()
   // still here, in the trash; the note has Restore and Delete for good, and there is no name menu beside them
   await expect(page.getByTestId('project-in-trash')).toContainText('이 프로젝트는 휴지통에 있어요.')

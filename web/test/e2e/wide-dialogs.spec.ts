@@ -412,7 +412,9 @@ for (const vp of SIZES) {
       await noOverflow(dialog)
       if (process.env.SHOTS_TAG === 'before') return
       if (!phone) wideAndShort(r, 700)
-      await dialog.getByRole('button', { name: 'finance' }).first().click().catch(() => {})
+      // a folder the owner may write: finance is read-only for the owner in the mock (f1cd13b2be), and the picker
+      // rightly keeps 옮기기 off there (files.pickNeedsWrite)
+      await dialog.getByRole('button', { name: 'docs', exact: true }).first().click()
       await expect(dialog.getByTestId('folder-pick')).toBeEnabled()
     })
 

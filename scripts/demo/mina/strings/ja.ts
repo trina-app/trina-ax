@@ -207,7 +207,7 @@ export const ja: Strings = {
       emails: '送ったメール',
     },
     usually: 'ふつうは2日ほど',
-    signup: 'プランを見る',
+    signup: 'お問い合わせ',
     explore: '見て回る',
     tryLive: '今度はご自身で試してみましょう',
     liveBusy: 'ライブデモは今混み合っています',

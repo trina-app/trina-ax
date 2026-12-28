@@ -90,7 +90,9 @@ test('1440: ✦ on a thread keeps the thread: three columns, the list folds; the
   const [r, th, s] = [await box(page.getByTestId('room')), await box(thread), await box(side)]
   expect(r.x + r.width).toBeLessThanOrEqual(th.x + 1)
   expect(th.x + th.width).toBeLessThanOrEqual(s.x + 1)
-  expect(Math.round(s.x + s.width)).toBe(1440)
+  // the side chat floats 12 px in from the window's edge (docs/decisions/20261211-right-panel-floating.md), once its
+  // slide-in is over
+  await expect.poll(async () => { const b = (await box(side)); return Math.round(b.x + b.width) }).toBe(1440 - 12)
   expect(r.width).toBeGreaterThanOrEqual(420)
   expect(Math.round(th.width)).toBe(Math.round(s.width))
   expect(th.width).toBeGreaterThanOrEqual(320)

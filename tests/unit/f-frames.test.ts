@@ -143,7 +143,7 @@ describe('team names', () => {
     expect(checkTeamName('ab')).toBe('too_short')
     expect(checkTeamName('x'.repeat(41))).toBe('too_long')
     for (const bad of ['Acme', '-acme', 'acme-', 'ac_me', 'ac.me', '한글팀', 'xn--abc', 'ab--c', 'acme ']) expect(checkTeamName(bad)).toBe('invalid')
-    for (const r of ['www', 'relay', 'releases', 'api', 'mail', 'admin', 'treesoop']) expect(checkTeamName(r)).toBe('reserved')
+    for (const r of ['www', 'relay', 'releases', 'api', 'mail', 'admin', 'treesoop', 'shop']) expect(checkTeamName(r)).toBe('reserved')
     expect(checkTeamName('blocked', ['blocked'])).toBe('reserved')
   })
   test('host routing', () => {

@@ -7,7 +7,8 @@
 #
 # Secrets (repository secrets, docs/RELEASE-CI.md "Mac app"): MAC_DEVELOPER_ID_P12_BASE64 (the certificate and its key,
 # .p12 as base64), MAC_DEVELOPER_ID_P12_PASSWORD, APPLE_API_KEY_ID, APPLE_API_ISSUER_ID, APPLE_API_KEY_P8 (the App
-# Store Connect API key notarytool uses). Only the steps that use them see them; the keychain and the key file live
+# Store Connect API key notarytool uses), MAC_DEVELOPER_ID_PROFILE_BASE64 (the provisioning profile Touch ID passkeys
+# need; a release must have it, Run workflow and a fork build without). Only the steps that use them see them; the keychain and the key file live
 # under $RUNNER_TEMP and are removed whatever happens.
 name: Mac app
 
@@ -31,7 +32,7 @@ on:
         required: false
         default: 7
         type: number
-    # a called workflow sees only the secrets it declares (release.yml passes these five)
+    # a called workflow sees only the secrets it declares (release.yml passes these six)
     secrets:
       MAC_DEVELOPER_ID_P12_BASE64:
         required: true
@@ -43,6 +44,9 @@ on:
         required: true
       APPLE_API_KEY_P8:
         required: true
+      # not required here, so a fork without one still builds; the profile step stops an official release without it
+      MAC_DEVELOPER_ID_PROFILE_BASE64:
+        required: false
   workflow_dispatch:
     inputs:
       version:
@@ -142,14 +146,19 @@ jobs:
           printf '%s\n' "$P8" > "$RUNNER_TEMP/AuthKey.p8"
           echo "APPLE_API_KEY=$RUNNER_TEMP/AuthKey.p8" >> "$GITHUB_ENV"
       # Touch ID passkeys (desktop/src/common/passkeys.ts): the Developer ID provisioning profile that allows the keychain
-      # group. Optional: without it the app is built as before and offers no passkey (docs/RELEASE-CI.md "Mac app")
-      - name: Provisioning profile for Touch ID passkeys (optional)
+      # group. An official release (release.yml at a v* tag of this repository) stops without it; Run workflow and a fork
+      # build the app without passkeys. A profile that is expired or for another app, team or certificate stops every
+      # build: macOS would not start the app (docs/RELEASE-CI.md "Mac app")
+      - name: Provisioning profile for Touch ID passkeys
         env:
           PROFILE: ${{ secrets.MAC_DEVELOPER_ID_PROFILE_BASE64 }}
+          OFFICIAL: ${{ startsWith(github.workflow_ref, 'trina-app/trina-ax/.github/workflows/release.yml@refs/tags/v') }}
         run: |
+          if [ -z "$PROFILE" ] && [ "$OFFICIAL" = true ]; then echo "::error::secret MAC_DEVELOPER_ID_PROFILE_BASE64 is not set: the released Mac app would have no Touch ID passkey (docs/RELEASE-CI.md \"Mac app\")"; exit 1; fi
           if [ -z "$PROFILE" ]; then echo "::warning::secret MAC_DEVELOPER_ID_PROFILE_BASE64 is not set: this Mac app offers no Touch ID passkey"; exit 0; fi
           umask 077
           printf '%s' "$PROFILE" | base64 --decode > "$RUNNER_TEMP/devid.provisionprofile"
+          bun scripts/release/mac-app.ts --check-profile "$RUNNER_TEMP/devid.provisionprofile"
           echo "MAC_DEVID_PROVISIONING_PROFILE=$RUNNER_TEMP/devid.provisionprofile" >> "$GITHUB_ENV"
       - name: Build, sign and notarize the app (dmg + update zip + latest-mac.yml)
         env:

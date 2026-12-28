@@ -22,6 +22,7 @@ import { mergeSources, ROOM_SEND, ROOM_TOOLS, roomReadTools, roomSendTool, roomT
 import { BROWSER_TOOL_NAMES, remoteBrowserOf, type BrowserOut, type Elicit } from './browser'
 import { grantApp } from './oauth'
 import { invalidInput, takes, withAliases } from './input'
+import { AGENT_TOOLS, agentCall, agentTools } from './agent/ask'
 
 const WRITE = new Set(['write', 'edit', 'upload_file', 'create_upload_link', 'share_skills'])
 // the connector's own tools (not FILE_TOOLS); create_download_link is read-scope (not in WRITE)
@@ -54,7 +55,9 @@ export class RemoteTools {
     return [...[...toolList, uploadTool, uploadLinkTool, downloadLinkTool].filter(t => !WRITE.has(t.name) || scopes.includes('mcp:write')), skillTool,
       ...(scopes.includes('mcp:write') ? [shareSkillsTool] : []), ...(rooms ? roomReadTools : []), ...(roomsWrite ? [roomSendTool] : []), ...(admin ? groupTools : []),
       // the person's own browser profiles (mcp:browser, browser.ts)
-      ...remoteBrowserOf(this.ctx).list(g)]
+      ...remoteBrowserOf(this.ctx).list(g),
+      // ask the team's AI (mcp:agent and the team's switch, agent/ask.ts)
+      ...agentTools(this.ctx, g)]
   }
   private policy(user: string) {
     return hash(JSON.stringify({
@@ -98,6 +101,11 @@ export class RemoteTools {
     args = withAliases(name, args)
     if (BROWSER_TOOL_NAMES.has(name)) return this.browser(token, name, args, signal, session) as unknown as ReturnType<typeof result>
     oauth.rate('tool-user', grant.user_id, 120)
+    // ask the team's AI (agent/ask.ts): outside this connection's file queue, since an answer may take a while
+    if (AGENT_TOOLS.has(name)) {
+      try { return await agentCall(this.ctx, oauth, grant, this.ctx.files.principal(grant.user_id), name, args, signal) as unknown as ReturnType<typeof result> }
+      catch (e) { if (e instanceof OAuthError) throw e; return result('Tool unavailable or access denied.', true) }
+    }
     if (name !== 'skills_list' && name !== 'share_skills' && !CONNECTOR_ONLY.has(name) && !GROUP_TOOLS.has(name) && !ROOM_TOOLS.has(name) && !Object.hasOwn(FILE_TOOLS, name)) return result('Unknown tool.', true)
     // Bound idle memory; read sources survive eviction/restart in remote_mcp_scopes.
     for (const [id, m] of this.memory) if (!m.queued && m.touched < oauth.now() - 10 * 60_000) this.memory.delete(id)

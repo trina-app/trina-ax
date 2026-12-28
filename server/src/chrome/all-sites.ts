@@ -20,7 +20,7 @@ export function allProfilesOn(db: Database, userId: string): boolean {
 }
 
 /** Turn it on or off for this person. true: it changed. Audited by the caller (one action per surface). */
-export function setAllProfiles(db: Database, userId: string, on: boolean, via: 'settings' | 'card' | 'address_card' | 'mcp-ask' | 'panel'): boolean {
+export function setAllProfiles(db: Database, userId: string, on: boolean, via: 'settings' | 'card' | 'address_card' | 'mcp-ask' | 'panel' | 'history'): boolean {
   if (on) return db.query('INSERT OR IGNORE INTO user_chrome_all_profiles (user_id, via, created_at) VALUES (?, ?, ?)').run(userId, via, new Date().toISOString()).changes > 0
   return db.query('DELETE FROM user_chrome_all_profiles WHERE user_id = ?').run(userId).changes > 0
 }

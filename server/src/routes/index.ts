@@ -20,6 +20,7 @@ import { systemRoutes } from './system'
 import { webRoutes } from './web'
 import { wsRoutes } from './ws'
 import { remoteMcpRoutes } from './remote-mcp'
+import { companyAgentRoutes } from './company-agent'
 import { devEnvRoutes } from './dev-env'
 import { onboardingPacksRoutes } from './onboarding-packs'
 import { onboardingRoutes } from './onboarding'
@@ -69,6 +70,7 @@ export const ROUTE_MODULES: readonly RouteModule[] = [
   jobsRoutes, // C
   relayRoutes, // F
   remoteMcpRoutes, // Optional external apps, separate OAuth audience and core file permissions.
+  companyAgentRoutes, // A: Admin › AI apps asking the team's AI over MCP (docs/decisions/20261221-mcp-agent-ask.md)
   devEnvRoutes, // dev environment EXPERIMENT (feat/dev-env; 404 unless MYCEL_DEV_ENV=1)
   onboardingPacksRoutes, // recommended skill packs (onboarding stream C)
   onboardingRoutes, // onboarding: the company profile and its drafts (docs/DECISIONS.md "D — Company profile")

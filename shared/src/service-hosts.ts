@@ -16,6 +16,16 @@ export const SERVICE_HOSTS = {
   pushGatewayUrl: 'https://push.trina.app',
 } as const
 
+/** The public shop is an ordinary Chrome site only under the hosting service's domain block. */
+export const CHROME_SHOP_HOST: string = 'shop.trina.app'
+
+/** Skip only the service-domain entry for this exact host; configured team hosts still block it. */
+export function isChromeTeamHostException(hostname: string, blockedHost: string): boolean {
+  return CHROME_SHOP_HOST === `shop.${SERVICE_HOSTS.teamDomain}`
+    && blockedHost.toLowerCase().replace(/\.$/, '') === SERVICE_HOSTS.teamDomain
+    && hostname.toLowerCase().replace(/\.$/, '') === CHROME_SHOP_HOST
+}
+
 /** Is this host the hosted service's own (the official relay, a hosted team address)? */
 export function isServiceHost(hostname: string): boolean {
   const h = hostname.toLowerCase()

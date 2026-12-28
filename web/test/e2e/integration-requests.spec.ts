@@ -223,7 +223,8 @@ test('Add connection menu: ask a member in a popup, the request is a row, withdr
 
 for (const scheme of ['light', 'dark'] as const) {
   test(`asking a member: the menu, the popup and a request row have no serious accessibility problems (${scheme})`, async ({ page }) => {
-    await page.emulateMedia({ colorScheme: scheme })
+    // reduced motion: the popup opens with a 150 ms fade (86207a2035), and axe measured its text mid-fade
+    await page.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' })
     await reset(page, { teamLocale: 'en', usersFollowTeam: true })
     await signIn(page)
     const r = await page.request.post('/api/admin/integration-requests', { headers: { [CSRF_HEADER]: '1' }, data: { userId: 'bob', kind: 'mcp', name: 'Board', url: 'https://mcp.board.example/mcp', auth: 'oauth' } })

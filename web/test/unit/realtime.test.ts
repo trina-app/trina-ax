@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { uuidv7, WsClose, type ServerEvent } from '@mycel/shared/api'
-import { backoffMs, OUTBOX_MAX_BYTES, OUTBOX_MAX_FRAMES, RealtimeClient, UNREADABLE_RESYNC_EVERY_MS, UNREADABLE_RESYNC_MS, type ConnState, type Timers, type WsLike } from '../../src/lib/realtime'
+import { backoffMs, OUTBOX_MAX_BYTES, OUTBOX_MAX_FRAMES, RealtimeClient, UNREADABLE_RESYNC_EVERY_MS, UNREADABLE_RESYNC_MS, type ConnState, type RealtimeOptions, type Timers, type WsLike } from '../../src/lib/realtime'
 
 class FakeSocket implements WsLike {
   readyState = 0
@@ -64,7 +64,7 @@ const MSG = uuidv7()
 const delta = (seq: number, offset: number, text: string) => ({ type: 'message.delta', seq, at: 0, data: { chatId: CHAT, messageId: MSG, offset, text } })
 const hello = (epoch: string, seq: number, resumed = false) => ({ type: 'hello', epoch, seq, resumed, windowId: 'w1234567', serverVersion: '1.0.0', pingIntervalMs: 20000 })
 
-function setup() {
+function setup(extra: Partial<RealtimeOptions> = {}) {
   const sockets: FakeSocket[] = []
   const events: ServerEvent[] = []
   const reloads: string[] = []
@@ -87,6 +87,7 @@ function setup() {
     onHello: (h) => versions.push(h.serverVersion),
     timers,
     random: () => 0.5,
+    ...extra,
   })
   return { client, sockets, events, reloads, states, timers, versions, win: () => win }
 }
@@ -391,5 +392,68 @@ describe('RealtimeClient', () => {
     for (let i = 0; i < 10; i++) r.client.send({ type: 'browser.result', result: { callId: `b${i}`, ok: true, content: [{ type: 'text', text: big }] } })
     expect(r.client.queued).toBeLessThanOrEqual(Math.ceil(OUTBOX_MAX_BYTES / big.length))
     expect(r.client.queued).toBeGreaterThan(0)
+  })
+})
+
+// A frame larger than a relayed socket takes (the relay closes a message over 4 MB with 1009) goes by POST
+// /api/ws/frames (docs/decisions/20261223-large-frames-over-http.md)
+describe('RealtimeClient large frames', () => {
+  const big = (id: string) => ({ type: 'browser.result' as const, result: { callId: id, ok: true, content: [{ type: 'text' as const, text: 'x'.repeat(1_500_000) }] } })
+  const flush = () => new Promise((r) => setTimeout(r, 0))
+
+  test('a frame over 1 MB goes by POST, a small one on the socket', async () => {
+    const posted: string[] = []
+    const r = setup({ postFrame: async (j) => { posted.push(j); return true } })
+    r.client.start()
+    const s = r.sockets[0]!
+    s.open()
+    s.recv(hello('E1', 0))
+    r.client.send({ type: 'browser.ack', callId: 'c1' })
+    r.client.send(big('c1'))
+    await flush()
+    expect(s.sent.map((x) => JSON.parse(x).type)).toEqual(['browser.ack'])
+    expect(posted.map((x) => JSON.parse(x).result.callId)).toEqual(['c1'])
+  })
+
+  test('a POST the server did not take goes on the open socket; while disconnected it waits and is posted after the reconnect', async () => {
+    let ok = false
+    const posted: string[] = []
+    const r = setup({ postFrame: async (j) => { posted.push(j); return ok } })
+    r.client.start()
+    const s = r.sockets[0]!
+    s.open()
+    s.recv(hello('E1', 0))
+    r.client.send(big('c1'))
+    await flush()
+    expect(s.sent.map((x) => JSON.parse(x).result.callId)).toEqual(['c1'])
+    // the socket drops while the POST is out: the frame waits for the reconnect
+    let release = (_: boolean) => {}
+    const r2 = setup({ postFrame: (j) => { posted.push(j); return new Promise<boolean>((res) => { release = res }) } })
+    r2.client.start()
+    const a = r2.sockets[0]!
+    a.open()
+    a.recv(hello('E1', 0))
+    r2.client.send(big('c2'))
+    a.drop(1006)
+    release(false)
+    await flush()
+    expect(r2.client.queued).toBe(1)
+    r2.timers.advance(1000)
+    const b = r2.sockets[1]!
+    b.open()
+    b.recv(hello('E1', 0))
+    // posted again (still out), not put on the new socket
+    expect(b.sent).toEqual([])
+    expect(posted.filter((x) => JSON.parse(x).result.callId === 'c2').length).toBe(2)
+  })
+
+  test('without postFrame (tests, an older page): on the socket as before', () => {
+    const r = setup()
+    r.client.start()
+    const s = r.sockets[0]!
+    s.open()
+    s.recv(hello('E1', 0))
+    r.client.send(big('c1'))
+    expect(s.sent.length).toBe(1)
   })
 })

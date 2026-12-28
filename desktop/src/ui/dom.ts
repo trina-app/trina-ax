@@ -71,7 +71,7 @@ export interface MycelUi {
     /** `confirmed`: the person said yes to an address the hosted service does not run (error 'confirmOutside') */
     add(address: string, confirmed?: boolean): Promise<AddTeamResult | null>
     /** the first-run and create screens' links; the main process picks the address */
-    openLink(kind: 'demo' | 'pricing' | 'console' | 'terms' | 'privacy' | 'consoleTerms' | 'consolePrivacy'): void
+    openLink(kind: 'demo' | 'contact' | 'console' | 'terms' | 'privacy' | 'consoleTerms' | 'consolePrivacy'): void
     /** screen ④'s answer for the host it showed: the connect result, or null (nothing done) */
     answerLink(yes: boolean, host: string): Promise<AddTeamResult | null>
     /** ④ is on screen for this offer */
@@ -161,10 +161,6 @@ export interface MycelUi {
     /** Escape on the card: Don't run, taken once the question has been on the screen a moment (moves of the card do
      * not hold it back as they hold the buttons) */
     escape(id: string, shown: string): void
-    /** the folder question: one of its folders, the system's picker, or a new folder under ~/Trina */
-    folderChoice(id: string, shown: string, choice: string): void
-    folderPick(id: string, shown: string): void
-    folderNew(id: string, shown: string): void
     /** the run card's "자동 모드로 바꾸기": the mode sheet in front of the card */
     autoMode(id: string, shown: string): void
     /** the card's content height (its place over the page follows it) */

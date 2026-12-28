@@ -4,7 +4,9 @@
 // scripts/artifacts/template-previews.ts; the kind's icon when there is none), its name and its layouts. One press
 // answers with the template id, as the AI's other single-choice questions do; the last row is "템플릿 없이"
 // (free-form). Skip leaves it to the AI. The team's own templates (`team: true`, saved from artifacts) come first, under
-// "우리 팀", with their kind's icon (no preview file is drawn for them).
+// "우리 팀", with their kind's icon (no preview file is drawn for them). With `templateBrand`, the brand the artifact will be
+// drawn with (the chat's project's own kit, else the team's; decision 20261214-artifacts-project-brand) is a line above
+// the cards and a band in its colours on each preview.
 import clsx from 'clsx'
 import { ArrowRight, CodeXml, FileText, LayoutDashboard, LayoutTemplate, Presentation, Users } from 'lucide-react'
 import { useState } from 'react'
@@ -23,7 +25,7 @@ const LAYOUTS_SHOWN = 4
 
 /** The static preview of a slide template, or its kind's icon (documents and dashboards have no preview file yet, so
  * none is asked for; a slide preview that fails to load shows the icon too). */
-function Preview({ card }: { card: Card }) {
+function Preview({ card, brand }: { card: Card; brand?: AskUser['templateBrand'] }) {
   const [failed, setFailed] = useState(false)
   const Icon = ICON[card.kind]
   return (
@@ -32,6 +34,13 @@ function Preview({ card }: { card: Card }) {
         <img src={`/artifact-templates/${card.id}.png`} alt="" loading="lazy" draggable={false} className="size-full object-cover" onError={() => setFailed(true)} data-testid="template-preview" />
       ) : (
         <span className="flex size-full items-center justify-center text-faint"><Icon size={22} aria-hidden /></span>
+      )}
+      {/* the brand it will be drawn with (the chat's project's own kit, else the team's): a band in its two colours */}
+      {brand && (
+        <span className="absolute inset-x-0 bottom-0 flex h-1.5" aria-hidden data-testid="template-preview-brand">
+          <span className="flex-[3]" style={{ background: brand.brand }} />
+          <span className="flex-1" style={{ background: brand.brand2 }} />
+        </span>
       )}
     </span>
   )
@@ -73,7 +82,7 @@ export function TemplatePicker({ r, busy, picked, error, onPick, onSkip, titleId
         data-value={c.id}
         data-team={c.team ? '' : undefined}
       >
-        <Preview card={c} />
+        <Preview card={c} brand={r.templateBrand} />
         <span className="min-w-0 px-0.5 pb-0.5">
           <span className="block truncate text-sm font-medium">{c.name}</span>
           <span className="block truncate text-xs text-muted">
@@ -92,6 +101,15 @@ export function TemplatePicker({ r, busy, picked, error, onPick, onSkip, titleId
       </div>
       <div className="space-y-3 px-4 pt-3 pb-3">
         <p id={titleId} className="whitespace-pre-wrap text-sm font-medium [overflow-wrap:anywhere]">{r.question}</p>
+        {r.templateBrand && (
+          <p className="flex items-center gap-1.5 text-xs text-muted" data-testid="template-brand" data-source={r.templateBrand.source}>
+            <span className="flex shrink-0 -space-x-1" aria-hidden>
+              <span className="size-3 rounded-full border border-line" style={{ background: r.templateBrand.brand }} />
+              <span className="size-3 rounded-full border border-line" style={{ background: r.templateBrand.brand2 }} />
+            </span>
+            {t(r.templateBrand.source === 'project' ? 'templatePicker.brand.project' : 'templatePicker.brand.team')}
+          </p>
+        )}
         {/* the team's own templates first (saved from artifacts: decision 20261214-artifacts-team-templates), then the
             built-in ones by kind */}
         {team.length > 0 && (

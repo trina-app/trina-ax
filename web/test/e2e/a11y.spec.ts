@@ -6,6 +6,11 @@ import { navRail, openRail, reset, signIn, adv, choose } from './helpers'
 import { makePng, SVG } from '../../../tests/lib/images'
 import { DICTS } from '../../src/i18n'
 
+// a dialog, a menu and a toast open over 150-200 ms from transparent (86207a2035, docs/decisions/20261209-ui-polish-t3-chrome.md):
+// audited during that fade, axe reads a mix nobody sees for long (a dialog's badge and button "low contrast"). Under
+// reduced motion they open at once (index.css), so every audit here measures the colours people read
+test.use({ reducedMotion: 'reduce' })
+
 // Keyboard order needs real key presses: axe cannot detect autofocus skipping the skip link.
 for (const address of ['/', '/?prompt=Draft%20from%20a%20link']) {
   test(`home keyboard entry starts at the skip link (${address})`, async ({ page }) => {
@@ -324,9 +329,16 @@ async function auditIntegrations(page: Page, where: string) {
   // Popular is on the same page, under the connected apps
   await expect(page.getByTestId('connector-list')).toBeVisible()
   await audit(page, `settings/integrations discover${where}`)
-  // a listed service's + is one click (QA TC-6928): the new connection's page, its sign-in in a new window
+  // a listed service's + is one click (QA TC-6928): the new connection's page, its sign-in in a new window. Discover
+  // shows Google's and the team's picks first, the rest behind "More services" (bbc15647eb,
+  // docs/decisions/20261209-simple-member-ui.md)
+  await page.getByTestId('connector-show-all').click()
   const signIn = page.context().waitForEvent('page')
-  await page.getByRole('button', { name: 'Notion 추가' }).click()
+  if (where.includes('phone')) {
+    // a phone's two columns have no + on a tile: the tile opens the service, whose main button connects (62dd48e535)
+    await page.locator('[data-testid="connector-card"][data-id="notion"]').getByTestId('connector-open').click()
+    await page.getByTestId('connector-connect').click()
+  } else await page.getByRole('button', { name: 'Notion 추가' }).click()
   await (await signIn).close()
   await expect(page).toHaveURL(/\/connectors\/mcp\//)
   await audit(page, `added from discover${where}`)

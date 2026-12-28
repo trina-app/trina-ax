@@ -14,6 +14,10 @@ export interface TermSyncView {
   off?: 'busy' | 'bad_path' | 'read_only' | 'old_server' | 'git_missing' | 'github_mode' | 'repo_gone' | 'left_out' | 'no_project' | 'guest' | 'no_access' | 'bad_subfolder' | 'repo_full' | 'storage_full' | 'too_many_roots' | 'nested_root' | 'too_many_files' | 'not_now' | 'not_linked' | 'refused' | 'missing' | 'cloud_check' | 'too_large' | 'other' | 'cloud' | 'overlap'
   /** the team server's own plain sentence for an off state (a person removed: "You're no longer a member of …") */
   message?: string
+  /** off 'overlap': the other chat's or project's linked folder that is in the way ("~/Desktop/Trina"), and that chat's
+   * id when it is a chat with no project (the panel's "Open the chat") */
+  overlap?: string
+  overlapChat?: string
   /** the team folder ("Projects/Promo") */
   folder: string
   /** when it last synced (epoch ms) */
@@ -91,12 +95,12 @@ export interface RiskLine {
 }
 
 /** A question on the run card (docs/AGENTS/plan/20261206-0939-terminal-pane-run-ui.md "Plan review"): built by the main
- * process for every question, answered run / always / deny (or a folder for `folder`). Auto mode reuses it. */
+ * process for every question, answered run / always / deny. Auto mode reuses it. */
 export interface RunQuestion {
   id: string
-  /** run a line; which folder first (`folder`); copy files into the folder (in: `command` lists the names) or out to the
+  /** run a line; copy files into the folder (in: `command` lists the names) or out to the
    * team (out: the paths); a large delete of the folder sync (sync-deletes); GitHub mode's steps (sync-github) */
-  kind: 'run' | 'folder' | 'in' | 'out' | 'sync-deletes' | 'sync-github' | 'write' | 'blocked' | 'auto-mode'
+  kind: 'run' | 'in' | 'out' | 'sync-deletes' | 'sync-github' | 'write' | 'blocked' | 'auto-mode'
   /** blocked (Auto mode: a run the review refused): the review's category ("[Destructive or Unwanted Actions]") */
   blockReason?: string
   /** write (terminal_write): the start of the new text, under Details; the path is a protected one (hooks, CI, settings) */
@@ -160,16 +164,6 @@ export interface RunQuestion {
   said?: string
   replace?: boolean
   repos?: string[]
-  /** folder: the folders offered (recent links first, then folders named like the project or chat); `missing`: the
-   * name of the linked folder that is gone; `once`: the chat has nothing to link a folder to (the pick is for this run) */
-  choices?: { id: string; name: string; path: string }[]
-  missing?: string
-  once?: boolean
-  /** folder: the folder picked last overlaps a folder linked to another project (the same one, inside it or around it),
-   * so it could not be linked: the card says so and asks again (final QA 12-07) */
-  overlap?: boolean
-  /** folder: the name "New folder" gives the folder it makes in ~/Trina (main/terminal.ts newFolderName) */
-  newName?: string
 }
 
 /** A program the AI started that still runs (the folder panel's "Running" list, with Stop) */
@@ -384,8 +378,19 @@ export class TailText {
 
 /** A short form of a folder for the dock: the home folder as ~. */
 export function shortFolder(folder: string, home: string): string {
-  if (home && (folder === home || folder.startsWith(home + '/') || folder.startsWith(home + '\\'))) return '~' + folder.slice(home.length)
+  // a Windows home (C:\Users\x) is compared without letter case: a path may come back as c:\users\x\…
+  const fold = /^[A-Za-z]:[\\/]/.test(home) ? (p: string) => p.toLowerCase() : (p: string) => p
+  const f = fold(folder)
+  const h = fold(home)
+  if (home && (f === h || f.startsWith(h + '/') || f.startsWith(h + '\\'))) return '~' + folder.slice(home.length)
   return folder
+}
+
+/** The folder panel's sentence for a folder in the way (TermSyncView.overlap): "another chat … unlink it in that chat"
+ * only when that chat is known (overlapChat); a project's folder, another team's or one not found again gets the
+ * neutral "another chat or project" (review of #1547) */
+export function overlapSentence(v: Pick<TermSyncView, 'overlapChat'>): 'sync.offOverlap' | 'sync.offOverlapOther' {
+  return v.overlapChat ? 'sync.offOverlap' : 'sync.offOverlapOther'
 }
 
 // ------------------------------------------------------------------ the AI's run question (client review D1, D2)

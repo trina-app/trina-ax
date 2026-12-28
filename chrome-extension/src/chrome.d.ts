@@ -163,6 +163,8 @@ declare namespace chrome {
     function remove(id: number): Promise<void>
     function update(id: number, o: { focused?: boolean; drawAttention?: boolean; state?: string }): Promise<Window>
     const onRemoved: Event<(windowId: number) => void>
+    /** -1 (WINDOW_ID_NONE): no Chrome window has the focus */
+    const onFocusChanged: Event<(windowId: number) => void>
   }
 
   // `debugger` is a reserved word: declared under another name and exported as chrome.debugger

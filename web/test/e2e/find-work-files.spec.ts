@@ -14,6 +14,9 @@ import { translate } from '../../src/i18n'
 import { answer, app, fakeApp, look, notNow, pickHolds, refuseAdds, roots, type Meta } from './fake-work-files'
 
 const BOB = { username: 'bob', password: 'bob password 1' }
+/** the run's line: the folder's name ends in 에서, so the 에 after it is left out (9ff04394d6,
+ * docs/decisions/20261130-korean-particle-marks.md) */
+const ADDED = (n: number) => `내 파일 › 이 컴퓨터에서 ${n}개를 넣었어요`
 
 const tree = async (page: Page, path: string) => ((await (await page.request.get(`/api/files/tree?path=${encodeURIComponent(path)}`)).json()).entries ?? []) as { name: string; type: string }[]
 
@@ -61,7 +64,8 @@ test('a member on My files: the app asks first; Cancel does nothing; nothing tic
   await expect(page.getByTestId('find-work')).toHaveAttribute('data-screen', 'list')
   await expect(page.getByTestId('find-work-ai')).toBeVisible()
   await expect(page.getByTestId('find-work-title')).toHaveText('업무 파일로 보이는 4개를 찾았어요')
-  await expect(page.getByTestId('find-work')).toContainText('아무것도 체크하지 않았어요. 체크한 파일만 내 파일 › 이 컴퓨터에서에 들어가고, 나만 볼 수 있어요.')
+  // the place's name since a0b146dccb (no doubled 에서): "내 파일 › 이 컴퓨터에서 가져온 파일"
+  await expect(page.getByTestId('find-work')).toContainText('아무것도 체크하지 않았어요. 체크한 파일만 내 파일 › 이 컴퓨터에서 가져온 파일에 들어가고, 나만 볼 수 있어요.')
   for (const c of await page.getByTestId('find-work-check').all()) await expect(c).not.toBeChecked()
   await expect(page.getByTestId('find-work-add')).toBeDisabled()
   await expect(page.getByTestId('find-work-blocked')).toContainText('다운로드 폴더를 볼 수 없어요')
@@ -135,7 +139,7 @@ test('Add: only the ticked files are read, they land in My files › From this c
   expect((await app(page)).scans).toBe(1)
   await expect(page.getByTestId('find-work-run')).toHaveAttribute('data-status', 'done', { timeout: 15_000 })
   await notNow(page)
-  await expect(page.getByTestId('find-work-run-title')).toHaveText('내 파일 › 이 컴퓨터에서에 2개를 넣었어요')
+  await expect(page.getByTestId('find-work-run-title')).toHaveText(ADDED(2))
   // exactly the two ticked files were named to the app at Add (TC-3300) and read, each once
   expect((await app(page)).adds.map((a) => [...a].sort())).toEqual([['id0', 'id3']])
   expect((await app(page)).reads.sort()).toEqual(['id0', 'id3'])
@@ -171,7 +175,7 @@ test('the share step: nothing ticked, a hint on the kinds teams keep, Share is t
   await page.getByTestId('find-work-add').click()
   // after the add: the step, with what was added said above it
   await expect(page.getByTestId('find-work-run')).toHaveAttribute('data-stage', 'share', { timeout: 15_000 })
-  await expect(page.getByTestId('find-work-share-added')).toHaveText('내 파일 › 이 컴퓨터에서에 2개를 넣었어요')
+  await expect(page.getByTestId('find-work-share-added')).toHaveText(ADDED(2))
   await expect(page.getByTestId('find-work-share-title')).toHaveText('이 중에 팀과 공유할 파일이 있나요?')
   const rows = page.getByTestId('find-work-share-row')
   // the hinted kind first (a form), the proposal with no hint; nothing ticked, Share off
@@ -303,7 +307,7 @@ test('the share step is skipped when the team turned off members\' file sharing'
   await page.getByTestId('find-work-add').click()
   await expect(page.getByTestId('find-work-run')).toHaveAttribute('data-stage', 'result', { timeout: 15_000 })
   await expect(page.getByTestId('find-work-share-again')).toHaveCount(0)
-  await expect(page.getByTestId('find-work-run-title')).toHaveText('내 파일 › 이 컴퓨터에서에 1개를 넣었어요')
+  await expect(page.getByTestId('find-work-run-title')).toHaveText(ADDED(1))
 })
 
 test('My files\' dialog stays open at 390 and through resizes (QA TC-3504): the look goes on, the search works, Add lands', async ({ page }) => {
@@ -337,7 +341,7 @@ test('My files\' dialog stays open at 390 and through resizes (QA TC-3504): the 
   expect((await app(page)).scans).toBe(1)
   await page.getByTestId('find-work-add').click()
   await expect(page.getByTestId('find-work-run')).toHaveAttribute('data-status', 'done', { timeout: 15_000 })
-  await expect(page.getByTestId('find-work-run-title')).toHaveText('내 파일 › 이 컴퓨터에서에 1개를 넣었어요')
+  await expect(page.getByTestId('find-work-run-title')).toHaveText(ADDED(1))
   await page.getByTestId('find-work-done').click()
   await expect(page.getByTestId('find-work-run')).toHaveCount(0)
   expect((await tree(page, 'users/bob/From this computer/Documents/Sales')).map((e) => e.name)).toEqual(['Quote template 2026.xlsx'])

@@ -74,6 +74,7 @@ import { z } from 'zod'
 import type { DriveShare as MockDriveShare, DriveShareFolder as MockDriveFolder } from '@mycel/shared/api'
 import type { LocalSpeechTool } from '@mycel/shared/api'
 import type { Effort } from '@mycel/shared/api'
+import type { ArtifactDocBoundData } from '@mycel/shared/api'
 import type { AdminTeamTemplate } from '@mycel/shared/api'
 import type { ReplyQuote } from '@mycel/shared/api'
 import { cleanRecommended } from '@mycel/shared/api'
@@ -94,7 +95,7 @@ import { MOCK_ANSWER_HEADER } from '../e2e/coverage-report'
 // Keep the server renderer outside the browser TypeScript program; this module runs only in Bun.
 const hwpEngine = import('../../../server/src/files/' + 'hwp-engine.ts').then(m => new m.NativeHwpEngine())
 import {
-  AiAllowance, type MyAutoMode, ApiErrorResponse, CSRF_HEADER, sideQuoteOf, Room, RoomMessage, answerShareBody, TeamGoal, type AnswerSharePlace, type RoomFile, type SkillChange, type SkillManagerGrant, type SkillSuggestion, DEV_SESSION_COOKIE, CHAT_ERROR_MESSAGES, type ChatErrorReason, ERROR_MESSAGES, LOCALE_HEADER, Locale, PresenceFrame, RoomTypingFrame, ServerEvent, UPLOAD_CHUNK_SIZE, WS_PATH, WsClose, isSchema, listEndpoints, uuidv7,
+  AiAllowance, type MyAutoMode, ApiErrorResponse, CSRF_HEADER, sideQuoteOf, Room, RoomMessage, answerShareBody, TeamGoal, type AnswerSharePlace, type RoomFile, type SkillChange, type SkillManagerGrant, type SkillSuggestion, DEV_SESSION_COOKIE, CHAT_ERROR_MESSAGES, type ChatErrorReason, ERROR_MESSAGES, LOCALE_HEADER, Locale, PresenceFrame, RoomTypingFrame, ServerEvent, UPLOAD_CHUNK_SIZE, WS_PATH, WsClose, isSchema, listEndpoints, roomMentionAllIn, uuidv7,
   type ApiName, type Artifact, type Attachment, type SkillInput, type DevEnvRun, type Chat, type Endpoint, type ErrorCode, type FileEntry, type FileVersion, type Folder, type Group, type Invite, type Job, type Me, type Message,
   SetStatusBody, type MyStatus, type StatusClear, NAV_FOLDER_ITEMS_MAX,
   MemberEngineChoice, CARD_NEWS_ARTIFACT_KEY, PROMO_ARTIFACT_KEY, PROMO_STYLES, DECK_ARTIFACT_KEY, NOTES_FOLDER, BRAND_FOLDER, BRAND_IMAGES_FOLDER, type WelcomeProgress, type Project, type ConnectionStatus, type ServerEventInput, type Step, type TrashItem, type TurnRequest, type UploadSession, type User, type Memory, type Budget, type TeamSettings, type AuditEntry, type Schedule, type DeckBuild,
@@ -275,7 +276,7 @@ const MOCK_BRAND_VARS = { '--brand': '#1f6feb', '--brand-2': '#f2b705', '--font'
 /** a free-form page as the AI writes one (/tpage): Tailwind and the brand's base colour, run only in the sandbox */
 const MOCK_FREE_PAGE = 'import { useState } from "react"\nexport default function App() {\n  const [n, setN] = useState(3)\n  return (\n    <div className="min-h-screen bg-slate-50 p-8">\n      <h1 className="text-2xl font-bold" style={{ color: "var(--brand)" }}>대출 이자 계산기</h1>\n      <p className="mt-2 text-slate-600">기간을 바꾸면 월 이자가 바로 바뀌어요.</p>\n      <div className="mt-6 flex items-center gap-3">\n        <button className="rounded-lg bg-slate-900 px-3 py-2 text-white" onClick={() => setN(Math.max(1, n - 1))}>-</button>\n        <span className="text-lg tabular-nums">{n}년</span>\n        <button className="rounded-lg bg-slate-900 px-3 py-2 text-white" onClick={() => setN(n + 1)}>+</button>\n      </div>\n      <p className="mt-6 text-4xl font-semibold tabular-nums" data-testid="free-result">{(1200 / (n * 12)).toFixed(1)}만 원 / 월</p>\n    </div>\n  )\n}\n'
 interface MockArtifactComment { id: string; version: number; page: number | null; slot: string | null; slotLabel: string | null; authorId: string; body: string; mentions: string[]; resolved: { by: string; at: string } | null; editId: string | null; createdAt: string }
-interface MockArtifactDoc { /** POST /__test/artifact-doc-hold-over: its holds' 15 minutes are over (hold answers held: false) */ holdOver?: boolean; /** people typing in the edit mode now (server/src/artifacts/edit-session.ts holds): user → until (ms) */ holds?: Map<string, number>; id: string; chatId: string; userId: string; title: string; path: string; createdAt: string; versions: MockArtifactDocVersion[]; /** comments (server/src/artifacts/comments.ts) */ comments?: MockArtifactComment[]; /** the request box's AI edits (server/src/artifacts/edit-session.ts) */ edits?: MockArtifactEdit[]; kind?: 'slides' | 'document' | 'dashboard' | 'page'; /** a chat page saved to Drive (Drive에 저장): `<chat id>/<key>` */ sourceArtifact?: string; /** POST /__test/artifact-doc: the first page's thumbnail (GET /api/files/thumb); none: 503 no_preview */ thumb?: Uint8Array; /** made in a confidential chat: never reaches a folder share (server/src/files/folder-shares.ts openChild) */ confidential?: boolean; /** pages drawn by the server's own renderer (POST /__test/artifact-doc `pages`): 'scroll' for a document or dashboard */ layout?: 'fit' | 'scroll' }
+interface MockArtifactDoc { /** POST /__test/artifact-doc-hold-over: its holds' 15 minutes are over (hold answers held: false) */ holdOver?: boolean; /** people typing in the edit mode now (server/src/artifacts/edit-session.ts holds): user → until (ms) */ holds?: Map<string, number>; id: string; chatId: string; userId: string; title: string; path: string; createdAt: string; versions: MockArtifactDocVersion[]; /** comments (server/src/artifacts/comments.ts) */ comments?: MockArtifactComment[]; /** the request box's AI edits (server/src/artifacts/edit-session.ts) */ edits?: MockArtifactEdit[]; kind?: 'slides' | 'document' | 'dashboard' | 'page'; /** a chat page saved to Drive (Drive에 저장): `<chat id>/<key>` */ sourceArtifact?: string; /** POST /__test/artifact-doc: the first page's thumbnail (GET /api/files/thumb); none: 503 no_preview */ thumb?: Uint8Array; /** made in a confidential chat: never reaches a folder share (server/src/files/folder-shares.ts openChild) */ confidential?: boolean; /** pages drawn by the server's own renderer (POST /__test/artifact-doc `pages`): 'scroll' for a document or dashboard */ layout?: 'fit' | 'scroll'; /** a dashboard bound to a sheet (server/src/artifacts/sheet-bind.ts): what the newest version's pages say of its data (POST /__test/artifact-doc `sheetData`) */ sheetData?: ArtifactDocBoundData }
 /** a slide as the server draws it (server/src/artifacts/engine/html.ts pageHtml): a static 16:9 page, no script */
 /** A made-up report for direct editing: every editable block kind, and a chart that stays "ask the AI". */
 const mockDocBlocks = (): MockDocBlock[] => {
@@ -667,6 +668,9 @@ export class MockServer {
   brandLogo: TeamIconFile | null = null
   /** an upload waiting for Save (server/src/admin/brand.ts brand-logo.pending): only Admin › Brand's preview sees it */
   brandPending: TeamIconFile | null = null
+  /** a project's own brand kit (server/src/artifacts/project-brand.ts, migration 379), by project id; its logos */
+  projectBrands = new Map<string, BrandKitFields & { version: number; updatedAt: string }>()
+  projectBrandLogos = new Map<string, { live: TeamIconFile | null; pending: TeamIconFile | null }>()
   speechKey: { set: boolean; hint: string | null; updatedAt: string | null } = { set: false, hint: null, updatedAt: null }
   /** an admin chose the speech provider (stored); false: like server/src/admin/settings.ts, it reads OpenRouter while the
    * team's key is set and off without it (speechNow) */
@@ -775,6 +779,7 @@ export class MockServer {
     { id: 'gh' as const, name: 'GitHub CLI', vendor: 'GitHub', version: '2.83.2', plainFields: [] as string[] },
     { id: 'wrangler' as const, name: 'Cloudflare Wrangler', vendor: 'Cloudflare', version: '4.54.0', plainFields: ['CLOUDFLARE_ACCOUNT_ID'] },
     { id: 'supabase' as const, name: 'Supabase CLI', vendor: 'Supabase', version: '2.65.5', plainFields: [] as string[] },
+    { id: 'vercel' as const, name: 'Vercel CLI', vendor: 'Vercel', version: '68.9.0', plainFields: [] as string[] },
   ]
   teamCliTool(id: string, by: { id: string; name: string } | null, o: Partial<import('@mycel/shared/api').TeamCliAdminTool> = {}): import('@mycel/shared/api').TeamCliAdminTool {
     const c = MockServer.teamCliCatalog.find((x) => x.id === id)
@@ -862,6 +867,27 @@ export class MockServer {
     const colors = this.companyProfile?.colors ?? []
     const name = (this.companyProfile?.name?.trim() || this.settings.teamName).slice(0, 60)
     return { name, logo: this.teamIcon ? 'team-icon' : null, primary: colors[0] ?? BRAND_NEUTRAL, secondary: colors[1] ?? null, font: 'pretendard', footer: name.slice(0, 80), pageNumbers: true, confidential: false, theme: 'auto' }
+  }
+  /** GET /api/projects/:id/brand (routes/project-brand.ts): its members only, else 404 as for a missing project */
+  projectBrandOf(id: string, u: User) {
+    const p = this.projects.find((x) => x.id === id)
+    if (!p || p.inTrash || !this.projectSees(p, u) || u.role === 'guest') return fail('not_found', 404)
+    const editor = p.createdBy?.id === u.id || u.role === 'owner' || u.role === 'admin'
+    const own = this.projectBrands.get(id) ?? null
+    const logos = this.projectBrandLogos.get(id) ?? { live: null, pending: null }
+    const team = this.brandKit ? this.brandAdmin() : null
+    const teamFields = this.brandFields()
+    const fields: BrandKitFields = own ? (({ version: _v, updatedAt: _u, ...f }) => f)(own) : { ...teamFields, logo: teamFields.logo === 'upload' ? (this.teamIcon ? 'team-icon' : null) : teamFields.logo }
+    const lv = fields.logo === 'team-icon' ? this.teamIcon?.version : fields.logo === 'upload' ? logos.live?.version : null
+    return {
+      kit: { ...fields, version: own?.version ?? 0, updatedAt: own?.updatedAt ?? null, logoUrl: own && lv ? `/api/projects/${id}/brand/logo?v=${lv}` : null },
+      saved: !!own, prefill: null,
+      logos: { teamIcon: this.teamIcon?.version ?? null, upload: logos.live?.version ?? null, pending: editor ? logos.pending?.version ?? null : null },
+      profileColors: (this.companyProfile?.colors ?? []).filter((c) => /^#[0-9a-f]{6}$/.test(c)),
+      warnings: brandWarnings(fields), tokens: brandTokens(fields),
+      own: !!own, canEdit: editor,
+      team: team ? { kit: team.kit, tokens: team.tokens } : null,
+    }
   }
   brandAdmin() {
     const f = this.brandFields()
@@ -1039,6 +1065,8 @@ export class MockServer {
     this.brandKit = null
     this.brandLogo = null
     this.brandPending = null
+    this.projectBrands.clear()
+    this.projectBrandLogos.clear()
     this.speechKey = { set: false, hint: null, updatedAt: null }
     this.speechChosen = true
     this.pushGateway = { choice: 'default', url: null, defaultHost: 'push.trina.app', lockedBy: null }
@@ -1172,7 +1200,7 @@ export class MockServer {
   // docs/decisions/20261210-shared-chat-group-chat.md: people talk to each other in a shared chat (no turn); a quote
   // (답장) of a message of the chat; "@" mentions of who sees it (the mock: its active members and guests); my notice
   // level. Every window of the mock hears every chat.people event. No read count (as the server).
-  peopleMsgs: { id: string; chatId: string; authorId: string; content: string; mentions: string[]; replyTo?: { kind: 'message' | 'people'; id: string }; clientId: string; createdAt: string; editedAt: string | null; deleted?: true; attachments?: Attachment[]; answerId?: string | null }[] = []
+  peopleMsgs: { id: string; chatId: string; authorId: string; content: string; mentions: string[]; replyTo?: { kind: 'message' | 'people'; id: string }; clientId: string; createdAt: string; editedAt: string | null; deleted?: true; attachments?: Attachment[]; answerId?: string | null; mentionsAll?: true }[] = []
   /** chatId/userId/answer ('' the chat's own) → when that person read those comments to (POST …/comments/read) */
   commentReads = new Map<string, string>()
   notifyLevels = new Map<string, 'all' | 'mentions' | 'off'>()
@@ -1209,7 +1237,7 @@ export class MockServer {
     const mine = p.authorId === viewer
     if (p.deleted) return { id: p.id, chatId: p.chatId, author: u ? { id: u.id, name: u.name } : null, content: '', mentions: [], createdAt: p.createdAt, editedAt: p.editedAt, deleted: true as const, canEdit: false, canDelete: false, answerId: p.answerId ?? null }
     const quote = p.replyTo ? this.quoteOf(p.chatId, p.replyTo) : null
-    return { id: p.id, chatId: p.chatId, author: u ? { id: u.id, name: u.name } : null, content: p.content, mentions: p.mentions, ...(quote ? { replyTo: quote } : {}), ...(p.attachments?.length ? { attachments: p.attachments } : {}), createdAt: p.createdAt, editedAt: p.editedAt, canEdit: mine, canDelete: mine || this.sharerOf(p.chatId) === viewer, answerId: p.answerId ?? null }
+    return { id: p.id, chatId: p.chatId, author: u ? { id: u.id, name: u.name } : null, content: p.content, mentions: p.mentions, ...(quote ? { replyTo: quote } : {}), ...(p.attachments?.length ? { attachments: p.attachments } : {}), ...(p.mentionsAll ? { mentionsAll: true as const } : {}), createdAt: p.createdAt, editedAt: p.editedAt, canEdit: mine, canDelete: mine || this.sharerOf(p.chatId) === viewer, answerId: p.answerId ?? null }
   }
   /** the comments under an answer as `viewer` sees them (server people-messages.ts commentSummaries) */
   commentSummary(chatId: string, answerId: string, viewer: string) {
@@ -3063,7 +3091,8 @@ export class MockServer {
     }
     if (/skillsave/i.test(prompt)) {
       // like server/src/chat/turn.ts confirmSkillWrite: the server's card before anything is saved under skills/
-      const requestId = 'k1'
+      // one id per card, as the server's (the chat keeps an answered card closed by its id, a2226d05c3)
+      const requestId = `k-${uuidv7()}`
       const after = '---\nname: 주간 보고서\ndescription: 이번 주 회의록으로 보고서를 만든다\n---\n1. 회의록을 읽는다\n2. 표로 정리한다\n'
       const request: TurnRequest = {
         kind: 'ask_user', origin: 'server', requestId, allowText: false, multiple: false,
@@ -3731,7 +3760,9 @@ export class MockServer {
       const guestsFull = i!.role === 'guest' && this.guestCap !== null && this.users.filter((u) => u.role === 'guest' && u.status === 'active').length >= this.guestCap
       // Join with Google: not for a guest invite, and only where the Google client returns (server/src/auth/google-signup.ts)
       const google = i!.role !== 'guest' && this.googleLogin.client === 'here'
-      return { teamName: this.settings.teamName, role: i!.role, expiresAt: i!.expiresAt, valid: !i!.usedAt, ...(guestsFull ? { full: true } : {}), ...(google ? { googleSignUp: true as const } : {}), ...(i!.leadFor ? { lead: true } : {}), ...(i!.role === 'guest' ? { inviterName: i!.createdBy?.name ?? null } : {}), ...(named ? { guestPlace: { kind: named.kind, name: named.name } } : {}), ...(named && (i as { guestName?: string }).guestName ? { guestName: (i as { guestName?: string }).guestName } : {}) }
+      // the invite's language: its maker's own, else the team's (server/src/auth/accounts.ts inviteInfo)
+      const locale = i!.usedAt ? null : (this.users.find((u) => u.id === i!.createdBy?.id)?.localeChoice ?? this.settings.defaultLocale)
+      return { teamName: this.settings.teamName, role: i!.role, expiresAt: i!.expiresAt, valid: !i!.usedAt, ...(locale ? { locale } : {}), ...(guestsFull ? { full: true } : {}), ...(google ? { googleSignUp: true as const } : {}), ...(i!.leadFor ? { lead: true } : {}), ...(i!.role === 'guest' ? { inviterName: i!.createdBy?.name ?? null } : {}), ...(named ? { guestPlace: { kind: named.kind, name: named.name } } : {}), ...(named && (i as { guestName?: string }).guestName ? { guestName: (i as { guestName?: string }).guestName } : {}) }
     },
     acceptInvite: (c) => {
       const i = this.invites.find((x) => x.token === c.params.token && !x.usedAt)
@@ -3966,11 +3997,14 @@ export class MockServer {
       if (attachments.length !== new Set((c.body.attachmentIds ?? []) as string[]).size) fail('validation', 400, '첨부 파일을 찾을 수 없어요. 다시 올려 주세요.')
       const answerId = (c.body.answerId ?? null) as string | null
       if (answerId && !this.messages.some((m) => m.id === answerId && m.chatId === chat.id && m.role === 'assistant')) fail('not_found', 404)
-      const p = { id: uuidv7(), chatId: chat.id, authorId: c.user.id, content: String(c.body.content ?? ''), mentions, ...(replyTo ? { replyTo } : {}), clientId: String(c.body.clientId), createdAt: now(), editedAt: null, ...(attachments.length ? { attachments } : {}), answerId }
+      // "@전체" (server people-messages.ts mentionAllOf; the mock has no team-wide rule): the word in the text, everyone told
+      const all = c.body.mentionsAll === true
+      if (all && !roomMentionAllIn(String(c.body.content ?? ''))) fail('validation', 400)
+      const p = { id: uuidv7(), chatId: chat.id, authorId: c.user.id, content: String(c.body.content ?? ''), mentions, ...(replyTo ? { replyTo } : {}), clientId: String(c.body.clientId), createdAt: now(), editedAt: null, ...(attachments.length ? { attachments } : {}), answerId, ...(all ? { mentionsAll: true as const } : {}) }
       this.peopleMsgs.push(p)
       this.publish({ type: 'chat.people', data: { chatId: chat.id, change: 'created', message: { ...this.peopleOut(p, '-'), canEdit: false, canDelete: false } } })
       // each person it mentions: a mention row in their Inbox, told at once (server/src/chat/message-notices.ts note)
-      for (const uid of mentions) this.note(uid, { kind: 'chat_mention', chatId: chat.id, peopleId: p.id, byId: c.user.id })
+      for (const uid of all ? [...new Set([...mentions, ...allowed])] : mentions) this.note(uid, { kind: 'chat_mention', chatId: chat.id, peopleId: p.id, byId: c.user.id })
       return { status: 201, body: this.peopleOut(p, c.user.id) }
     },
     editPeopleMessage: (c) => {
@@ -4002,7 +4036,9 @@ export class MockServer {
     },
     chatMentionPeople: (c) => {
       const chat = this.chats.find((x) => x.id === c.params.id) ?? fail('not_found', 404)
-      return { people: this.sharerOf(chat.id) ? this.mentionPeople(c.user.id, chat.id) : [] }
+      const people = this.sharerOf(chat.id) ? this.mentionPeople(c.user.id, chat.id) : []
+      // "@전체": how many it tells (2+; the mock hides no answer, so answerId changes nothing)
+      return { people, ...(people.length >= 2 ? { everyone: people.length } : {}) }
     },
     setChatNotifyLevel: async (c) => {
       const chat = this.chats.find((x) => x.id === c.params.id) ?? fail('not_found', 404)
@@ -4772,7 +4808,40 @@ export class MockServer {
         if (this.users.some((u) => u.status === 'active' && this.access(embedIn, u) !== 'none' && this.access(c.query.path!, u) === 'none'))
           throw new Fail('forbidden', 403, undefined, undefined, { reason: 'embed_narrower' })
       }
-      return new Response(n!.data! as unknown as BodyInit, { headers: { 'content-type': mimeOf(c.query.path!) ?? 'application/octet-stream', 'content-length': String(n!.data!.byteLength), 'content-disposition': 'attachment', 'x-content-type-options': 'nosniff', 'content-security-policy': "sandbox; default-src 'none'" } })
+      const data = n!.data!
+      const headers: Record<string, string> = { 'content-type': mimeOf(c.query.path!) ?? 'application/octet-stream', 'content-disposition': 'attachment', 'accept-ranges': 'bytes', 'x-content-type-options': 'nosniff', 'content-security-policy': "sandbox; default-src 'none'" }
+      // one "bytes=a-b" range, like server/src/team-files/download.ts: the players read a file in parts to seek
+      const m = /^bytes=(\d*)-(\d*)$/.exec(c.req.headers.get('range') ?? '')
+      if (m && (m[1] || m[2])) {
+        const size = data.byteLength
+        const start = m[1] ? Number(m[1]) : Math.max(0, size - Number(m[2]))
+        const end = m[1] && m[2] ? Math.min(Number(m[2]), size - 1) : size - 1
+        if (start >= size || start > end) return new Response(null, { status: 416, headers: { ...headers, 'content-range': `bytes */${size}` } })
+        return new Response(data.subarray(start, end + 1) as unknown as BodyInit, { status: 206, headers: { ...headers, 'content-range': `bytes ${start}-${end}/${size}`, 'content-length': String(end - start + 1) } })
+      }
+      return new Response(data as unknown as BodyInit, { headers: { ...headers, 'content-length': String(data.byteLength) } })
+    },
+    // folder sync (shared/src/api/sync-history.ts): no synced folders in the mock; the Files screen asks for them
+    syncFolders: () => ({ folders: [] }),
+    // before an upload asks Replace or keep both (server/src/team-files/service.ts namesTaken): the names the folder holds
+    // already, compared without case, with the name on disk
+    namesTaken: (c) => {
+      const folder = String(c.body.folder ?? '')
+      // like the server (team-files/errors.ts): missing or not readable is not_found (hidden folders do not leak),
+      // read-only is forbidden, a file is validation (not_folder)
+      const node = folder ? this.files.get(folder) : null
+      if (folder && (!node || this.access(folder, c.user) === 'none')) fail('not_found', 404)
+      if (folder && this.access(folder, c.user) !== 'write') fail('forbidden', 403)
+      if (node && node.type !== 'folder') fail('validation', 400, undefined, { folder: 'not a folder' })
+      const here = new Map<string, { name: string; type: 'file' | 'folder' }>()
+      for (const [p, n] of this.files) {
+        const cut = p.lastIndexOf('/')
+        if ((cut < 0 ? '' : p.slice(0, cut)) !== folder || this.access(p, c.user) === 'none') continue
+        const name = p.slice(cut + 1)
+        here.set(name.normalize('NFC').toLowerCase(), { name, type: n.type })
+      }
+      const taken = (c.body.names as string[]).flatMap((name) => { const h = here.get(name.normalize('NFC').toLowerCase()); return h ? [{ name, existing: h.name, type: h.type }] : [] })
+      return { taken }
     },
     // the Files grid's thumbnail (server/src/routes/files.ts thumb): the picture itself (the server makes a 640 px copy),
     // after the read check; another kind 503 no_preview, a download-only file 503 quarantined, another site 403
@@ -5137,7 +5206,9 @@ export class MockServer {
       const n = c.query.version ? Number(c.query.version) : d.versions.length
       const v = d.versions[n - 1] ?? fail('not_found', 404)
       if (v.free) return { version: n, layout: 'scroll' as const, pages: [], free: { ...v.free, brand: MOCK_BRAND_VARS } }
-      return { version: n, layout: d.layout ?? 'fit' as const, pages: v.slides.map((html, i) => ({ label: d.layout === 'scroll' ? d.title : `slide ${i + 1}`, html })) }
+      // a bound dashboard's newest version: its data line (refresh=1 reads again: now)
+      const data = d.sheetData && n === d.versions.length ? { ...d.sheetData, ...(c.query.refresh === '1' && d.sheetData.fresh > 0 ? { readAt: now() } : {}) } : undefined
+      return { version: n, layout: d.layout ?? 'fit' as const, pages: v.slides.map((html, i) => ({ label: d.layout === 'scroll' ? d.title : `slide ${i + 1}`, html })), ...(data ? { data } : {}) }
     },
     restoreArtifactDoc: (c) => {
       const d = this.mockDoc(c)
@@ -6400,6 +6471,53 @@ export class MockServer {
     },
     deleteAdminBrandLogo: () => { this.brandPending = null; return undefined },
     brand: () => { const { kit, saved, tokens } = this.brandAdmin(); return { kit, saved, tokens } },
+    // ---- a project's own brand kit, like server/src/routes/project-brand.ts ----
+    getProjectBrand: (c) => this.projectBrandOf(c.params.id!, c.user),
+    putProjectBrand: (c) => {
+      const id = c.params.id!
+      const cur = this.projectBrandOf(id, c.user)
+      if (!cur.canEdit) fail('forbidden', 403, undefined, undefined, { reason: 'project_brand_read_only' })
+      const body = c.body as (BrandKitFields & { own: true; version: number }) | { own: false; version: number }
+      const had = this.projectBrands.get(id)
+      if ((had?.version ?? 0) !== body.version) fail('conflict', 409, BRAND_TEXT.stale.ko, undefined, { reason: 'stale' })
+      const logos = this.projectBrandLogos.get(id) ?? { live: null, pending: null }
+      if (!body.own) { this.projectBrands.delete(id); this.projectBrandLogos.delete(id); return this.projectBrandOf(id, c.user) }
+      const { own: _o, version, ...input } = body
+      if (input.logo === 'upload' && !logos.live && !logos.pending) throw new Fail('validation', 400, BRAND_TEXT.noUpload.ko, { 'body.logo': 'no_upload' }, { reason: 'no_upload' })
+      this.projectBrands.set(id, { ...input, version: version + 1, updatedAt: now() })
+      this.projectBrandLogos.set(id, input.logo === 'upload' ? { live: logos.pending ?? logos.live, pending: null } : { live: null, pending: null })
+      return this.projectBrandOf(id, c.user)
+    },
+    putProjectBrandLogo: async (c) => {
+      const id = c.params.id!
+      if (!this.projectBrandOf(id, c.user).canEdit) fail('forbidden', 403)
+      const bytes = new Uint8Array(await c.req.arrayBuffer())
+      const r = bytes.byteLength > TEAM_ICON_MAX_BYTES ? ({ ok: false, problem: 'too_big' } as const) : checkTeamIcon(bytes, c.query.type!)
+      if (!r.ok) {
+        if (r.problem === 'too_big') fail('payload_too_large', 413, TEAM_ICON_TEXT.too_big.ko)
+        throw new Fail('validation', 400, TEAM_ICON_TEXT[r.problem].ko, { body: r.problem }, { reason: r.problem })
+      }
+      const pending = { bytes, type: r.type, width: r.width, height: r.height, version: sha256Hex(bytes).slice(0, 16) }
+      this.projectBrandLogos.set(id, { live: this.projectBrandLogos.get(id)?.live ?? null, pending })
+      return { version: pending.version, width: r.width, height: r.height, size: bytes.byteLength }
+    },
+    deleteProjectBrandLogo: (c) => {
+      const id = c.params.id!
+      if (!this.projectBrandOf(id, c.user).canEdit) fail('forbidden', 403)
+      const l = this.projectBrandLogos.get(id)
+      if (l) l.pending = null
+      return undefined
+    },
+    getProjectBrandLogo: (c) => {
+      const id = c.params.id!
+      const cur = this.projectBrandOf(id, c.user)
+      const src = c.query.source ?? (cur.own ? cur.kit.logo : null)
+      if (src === 'pending' && !cur.canEdit) fail('forbidden', 403)
+      const l = this.projectBrandLogos.get(id)
+      const logo = src === 'team-icon' ? this.teamIcon : src === 'upload' ? l?.live ?? null : src === 'pending' ? l?.pending ?? null : null
+      if (!logo) return fail('not_found', 404)
+      return new Response(logo.bytes as unknown as BodyInit, { headers: { 'content-type': logo.type, 'cache-control': 'private, no-cache', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; sandbox" } })
+    },
     brandLogo: (c) => {
       const site = c.req.headers.get('sec-fetch-site')
       if (site !== null && site !== 'same-origin') fail('forbidden', 403, undefined, undefined, { reason: 'cross_site' })
@@ -8239,7 +8357,7 @@ export class MockServer {
       const text = kind === 'document' && body.text === true
       const versions = Array.from({ length: n }, (_, i) => ({ version: i + 1, messageId: null, askedBy: { id: me.id, name: me.name }, request: null, restoredFrom: null, createdAt: now(), slides: text ? [mockDocPage(title, mockDocBlocks())] : given ?? (kind === 'page' ? [] : [title, '이번 주 요약', '다음 주 계획'].map((x, k) => mockSlidePage(title, x, k))), ...(kind === 'page' ? { free: { type: 'react' as const, source: MOCK_FREE_PAGE, language: null } } : {}), ...(text ? { doc: mockDocBlocks() } : {}) }))
       const id = uuidv7().replace(/-/g, '').slice(0, 22)
-      this.artifactDocs.push({ id, chatId: '', userId: me.id, title, path, createdAt: now(), versions, kind, ...(typeof body.thumb === 'string' ? { thumb: new Uint8Array(Buffer.from(body.thumb, 'base64')) } : {}), ...(body.confidential === true ? { confidential: true } : {}), ...(given || text ? { layout: kind === 'slides' ? 'fit' as const : 'scroll' as const } : {}) })
+      this.artifactDocs.push({ id, chatId: '', userId: me.id, title, path, createdAt: now(), versions, kind, ...(typeof body.thumb === 'string' ? { thumb: new Uint8Array(Buffer.from(body.thumb, 'base64')) } : {}), ...(body.confidential === true ? { confidential: true } : {}), ...(given || text ? { layout: kind === 'slides' ? 'fit' as const : 'scroll' as const } : {}), ...(body.sheetData && typeof body.sheetData === 'object' ? { sheetData: { savedAt: now(), ...(body.sheetData as Partial<ArtifactDocBoundData>) } as ArtifactDocBoundData } : {}) })
       return Response.json({ id })
     }
     else if (p === '/__test/artifact-doc-hold-over') {

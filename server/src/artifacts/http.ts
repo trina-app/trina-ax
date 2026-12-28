@@ -4,7 +4,8 @@
 // itself. Someone openDoc refuses gets the 404 a missing artifact gets, so the answer says nothing about it.
 //   meta      the file's title, kind, template, newest version; canEdit = the folder rules' write check on the file
 //   versions  newest first; request words only where store.ts requestVisible allows
-//   pages     the version laid out by its template, one static HTML page a slide (engine/html.ts pageHtml)
+//   pages     the version laid out by its template, one static HTML page a slide (engine/html.ts pageHtml); a
+//             dashboard bound to a sheet: its newest version with the sheet's values now, as the caller (sheet-bind.ts)
 //   restore   store.ts restoreDoc, the tool's own restore (write needed: 403 for a reader); 30 a minute per person
 //   chat      the artifacts a chat's turns saved, for its answer cards (the chat check first, then openDoc each)
 //   copy      Make a copy: tool.ts copyChecked into the caller's own My files › Artifacts; 20 a minute per person
@@ -32,10 +33,12 @@ import { pageHtml } from './engine/html'
 import { exportArtifactDoc, exportFormats } from './export'
 import type { PageContent, SlidesContent } from './model'
 import { brandVars, pageForReader } from './page'
-import { brandState } from '../admin/brand'
+import { resolveBrand, resolveProjectBrand, tokensOf, type ResolvedBrand } from './project-brand'
 import { docRow, latestOf, openDoc, requestVisible, saveVersion, versionKept, versionsOf, type Opened } from './store'
 import { copyChecked, restoreChecked } from './tool'
 import { maskPictures, validateArtifact } from './validate'
+import { stripServerMarks } from './model'
+import { freshAtOpen, hasBindings, hideNarrower } from './sheet-bind'
 import { audit } from '../admin/audit'
 import { fileSharesOf } from '../files/shares'
 import { getChatRuntime } from '../chat/runtime'
@@ -131,16 +134,45 @@ export function artifactDocVersions(ctx: AppContext, userId: string, id: string)
   return { items }
 }
 
-export function artifactDocPages(ctx: AppContext, userId: string, id: string, version: number | undefined, lang: Locale): ArtifactDocPages {
-  const { o } = open(ctx, userId, id, version)
+/** Refreshes of a bound dashboard (`refresh=1`) a person may ask in a minute */
+export const ARTIFACT_SHEET_REFRESHES_PER_MINUTE = 30
+const refreshes = new Map<string, number[]>()
+export async function artifactDocPages(ctx: AppContext, userId: string, id: string, version: number | undefined, lang: Locale, o2: { refresh?: boolean } = {}): Promise<ArtifactDocPages> {
+  const { c, o } = open(ctx, userId, id, version)
   const t = resolveTemplate(ctx.db, o.doc.template_id, o.doc.template_version)
   // the template drew this version's content when it was saved; laying it out again gives the same pages (pure)
   // through a grant: a picture the reader cannot open themselves is drawn from a placeholder, so no path of the owner's
   // folders reaches the page (the frame fails closed either way; review of #1323)
-  const content = t && o.via === 'grant' ? maskPictures(t, o.file.content, (p) => readable(ctx, userId, p)) : o.file.content
+  let content = t && o.via === 'grant' ? maskPictures(t, o.file.content, (p) => readable(ctx, userId, p)) : o.file.content
+  // a dashboard bound to a sheet (sheet-bind.ts): the newest version with the sheet's values now, read with the caller's
+  // own rights; an older version keeps the values it was saved with
+  let data: ArtifactDocPages['data']
+  // the brand of where the file is now (project-brand.ts: the project's own kit, else the team's), applied as it is drawn
+  const brand = resolveBrand(ctx, o.doc.path)
+  const tokens = tokensOf(brand)
+  // the saved values of a sheet someone who reads the dashboard now cannot read: stand-ins, whatever the version
+  const hid = t && o.file.kind === 'dashboard' ? hideNarrower(ctx, t, content, o.doc.path) : null
+  if (hid) content = hid.content
+  if (t && o.file.kind === 'dashboard' && o.version === o.latest && hasBindings(t, content)) {
+    if (o2.refresh) {
+      // (after the read check: someone who cannot open it gets the 404 first, never a 429)
+      const at = Date.now()
+      const recent = (refreshes.get(userId) ?? []).filter((x) => at - x < 60_000)
+      if (recent.length >= ARTIFACT_SHEET_REFRESHES_PER_MINUTE) throw new HttpError('rate_limited', undefined, { retryAfter: Math.max(1, Math.ceil((60_000 - (at - recent[0]!)) / 1000)) })
+      recent.push(at)
+      refreshes.set(userId, recent)
+      if (refreshes.size > 10_000) for (const [k, ts] of refreshes) if (!ts.some((x) => at - x < 60_000)) refreshes.delete(k)
+    }
+    const f = await freshAtOpen(ctx, c.user, t, content, { fresh: o2.refresh, hidden: hid?.hidden, ...(tokens ? { tokens } : {}) })
+    if (f) {
+      content = f.content
+      const v = versionsOf(ctx.db, id).find((x) => x.version === o.version)
+      data = { ...f.data, savedAt: v?.created_at ?? o.doc.updated_at }
+    }
+  }
   if (t?.engine && o.file.kind === 'slides') {
-    const out = t.engine.layout(content as SlidesContent)
-    return { version: o.version, layout: 'fit', pages: out.slides.map((s) => ({ label: s.label, html: pageHtml(s, { fontCss: DECK_FONT_CSS, lang, title: o.file.title }) })) }
+    const out = t.engine.layout(content as SlidesContent, tokens ? { tokens } : undefined)
+    return { version: o.version, layout: 'fit', pages: out.slides.map((s) => ({ label: s.label, html: pageHtml(s, { fontCss: DECK_FONT_CSS, lang, title: o.file.title, ...(out.font ? { font: out.font } : {}) }) })) }
   }
   // a free-form page: its source for the sandbox frame (the web builds the frame's document, as the chat panel does);
   // through a grant too, since this route is the viewer (raw download through the share stays refused)
@@ -148,19 +180,16 @@ export function artifactDocPages(ctx: AppContext, userId: string, id: string, ve
     // through a grant: every team path in the source the reader cannot open is masked (page.ts maskPageSource), so the
     // viewer, its Download and the frame never carry a name from the owner's folders (review of #1327)
     const c = o.via === 'grant' ? pageForReader(ctx, ctx.files.principal(userId), o.file.content as PageContent) : (o.file.content as PageContent)
-    return { version: o.version, layout: 'scroll', pages: [], free: { type: c.type, source: c.source, language: c.language ?? null, brand: pageBrand(ctx) } }
+    return { version: o.version, layout: 'scroll', pages: [], free: { type: c.type, source: c.source, language: c.language ?? null, brand: pageBrand(brand) } }
   }
-  if (t?.print) return { version: o.version, layout: 'scroll', pages: [{ label: o.file.title, html: t.print.html(content, { lang, title: o.file.title, fontCss: DECK_FONT_CSS }) }] }
+  if (t?.print) return { version: o.version, layout: 'scroll', pages: [{ label: o.file.title, html: t.print.html(content, { ...(tokens ? { tokens } : {}), lang, title: o.file.title, fontCss: DECK_FONT_CSS }) }], ...(data ? { data } : {}) }
   return { version: o.version, layout: o.file.kind === 'slides' ? 'fit' : 'scroll', pages: [] }
 }
 
-/** The saved brand kit's base for a free-form page (page.ts brandVars); none while no kit is saved (the page keeps its
- * own look, nothing is guessed from the company profile here). */
-function pageBrand(ctx: AppContext): Record<string, string> {
-  try {
-    const st = brandState(ctx.db, () => ({ profileColors: [], companyName: '', teamName: '', teamIcon: false }))
-    return st.saved ? brandVars(st.fields) : {}
-  } catch { return {} }
+/** The resolved brand kit's base for a free-form page (page.ts brandVars): the project's own kit, else the team's saved
+ * one; none while neither is saved (the page keeps its own look, nothing is guessed from the company profile here). */
+function pageBrand(b: ResolvedBrand): Record<string, string> {
+  try { return b.fields ? brandVars(b.fields) : {} } catch { return {} }
 }
 
 /** a team path the person can read by the folder rules (a picture of a shared artifact) */
@@ -205,7 +234,7 @@ export async function restoreArtifactDocByPerson(ctx: AppContext, userId: string
   return { version: r.version, restoredFrom: version }
 }
 /** Tests only: forget the restore and copy counts. */
-export const resetArtifactDocRestores = () => { restores.clear(); copies.clear(); quietAsks.clear() }
+export const resetArtifactDocRestores = () => { restores.clear(); copies.clear(); quietAsks.clear(); refreshes.clear() }
 
 /** copies a person may make in a minute */
 export const ARTIFACT_DOC_COPIES_PER_MINUTE = 20
@@ -444,7 +473,8 @@ export async function saveArtifactDocText(ctx: AppContext, userId: string, id: s
         throw e
       }
       // a document has no pictures (grounding then checks nothing); any it ever had would fail closed here
-      const checked = await validateArtifact(t, next, { canRead: () => false })
+      // the server's marks (a stand-in chart's `hidden`) are never taken from what a person sends
+      const checked = await validateArtifact(t, stripServerMarks(next), { canRead: () => false })
       if (!checked.ok) return { saved: false as const, problems: checked.problems.slice(0, 200).map(problemOf) }
       const v = saveVersion(ctx, c, id, { base, content: checked.content, grants: true, direct: true })
       return { saved: true as const, version: v.version }
@@ -510,10 +540,12 @@ export function previewTeamTemplate(ctx: AppContext, userId: string, id: string,
   let sourceDocId: string | null = null
   if (ver.source_doc_id) { try { openDoc(ctx, ctxOf(ctx, userId), ver.source_doc_id, undefined, { grants: true }); sourceDocId = ver.source_doc_id } catch {} }
   const title = row.name
+  // Admin › Brand › Templates is the team's: drawn with the team's kit (a project's own kit applies in that project)
+  const tokens = tokensOf(resolveProjectBrand(ctx, null))
   if (t.engine && t.kind === 'slides') {
-    const out = t.engine.layout(content as SlidesContent)
-    return { version: row.version, layout: 'fit', pages: out.slides.map((s) => ({ label: s.label, html: pageHtml(s, { fontCss: DECK_FONT_CSS, lang, title }) })), sourceDocId }
+    const out = t.engine.layout(content as SlidesContent, tokens ? { tokens } : undefined)
+    return { version: row.version, layout: 'fit', pages: out.slides.map((s) => ({ label: s.label, html: pageHtml(s, { fontCss: DECK_FONT_CSS, lang, title, ...(out.font ? { font: out.font } : {}) }) })), sourceDocId }
   }
-  if (t.print) return { version: row.version, layout: 'scroll', pages: [{ label: title, html: t.print.html(content, { lang, title, fontCss: DECK_FONT_CSS }) }], sourceDocId }
+  if (t.print) return { version: row.version, layout: 'scroll', pages: [{ label: title, html: t.print.html(content, { ...(tokens ? { tokens } : {}), lang, title, fontCss: DECK_FONT_CSS }) }], sourceDocId }
   return { version: row.version, layout: t.kind === 'slides' ? 'fit' : 'scroll', pages: [], sourceDocId }
 }

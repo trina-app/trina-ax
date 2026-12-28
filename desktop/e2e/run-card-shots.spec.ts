@@ -96,20 +96,11 @@ for (const locale of ['ko', 'en'] as const) {
       await shots(app, page, 'run-deletes', locale)
       await deny(c)
 
-      c = await ask('terminal_run', { command: "find ~ -name '*.mov'" })
+      // (a walk that only lists names runs at once: docs/decisions/20261215-chat-any-folder.md)
+      c = await ask('terminal_run', { command: "grep -rl 'clip' ~" })
       await expect(term.getByTestId('term-ask-risk')).toHaveAttribute('data-risk', 'home')
       await shots(app, page, 'home-walk', locale)
       await deny(c)
-
-      // a chat with no folder: the folders linked before are offered
-      const loose = uuid7()
-      await page.evaluate((id) => history.pushState(null, '', `/c/${id}`), loose)
-      // (a read would run with no folder: docs/decisions/20261210-free-reads-like-claude-code.md)
-      c = await ask('terminal_run', { command: 'printf hi' }, loose)
-      await expect(term.getByTestId('term-folder-choice')).toHaveCount(2)
-      await shots(app, page, 'folder-question', locale)
-      await deny(c)
-      await page.evaluate((id) => history.pushState(null, '', `/c/${id}`), chat)
 
       const ticket = (await (await fetch('http://127.0.0.1:19151/test/upload', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'logo.png', base64: Buffer.from('png').toString('base64') }) })).json())
       c = await ask('terminal_files', { in: [ticket] })

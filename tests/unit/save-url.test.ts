@@ -567,7 +567,8 @@ describe('database', () => {
     // the database 0.2.16 would meet: every migration but those that need a newer reader for reasons of their own
     // (250_b_group_rooms: reader 5)
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mig-reader4-'))
-    for (const x of readMigrations()) if (x.minCompatibleReader <= 4) fs.writeFileSync(path.join(dir, x.name), x.sql)
+    // (up to 325: a later migration may build on tables of the left-out ones, as 380's triggers on guests do)
+    for (const x of readMigrations()) if (x.version <= 325 && x.minCompatibleReader <= 4) fs.writeFileSync(path.join(dir, x.name), x.sql)
     const db = openDb(':memory:', { migrationsDir: dir })
     try { expect(() => checkReadable(db, 4)).not.toThrow() } finally { db.close(); fs.rmSync(dir, { recursive: true, force: true }) }
   })

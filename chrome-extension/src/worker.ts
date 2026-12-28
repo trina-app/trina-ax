@@ -2,7 +2,7 @@
 // the connection. The popup talks to it with chrome.runtime messages (popup.ts).
 import { runningCalls, stopAllRuns, stopRun, WINDOW_CLOSED, workingRuns } from './calls'
 import { connect, linked, rename, unlink } from './link'
-import { cancelPairing, cleanLabel, deniedConnect, installPairingListeners, pairState, profileEmail, shouldAskEmail, startPairing, teamOrigin, wantPairing } from './pairing'
+import { cancelPairing, cleanLabel, installPairingListeners, pairState, startPairing, teamOrigin } from './pairing'
 import { live, loadLink, refreshBadge, rememberedLocale, saveLink } from './state'
 
 /** the popup's last rename could not be kept (offline): it says so once */
@@ -10,6 +10,7 @@ let renameFailed = false
 import { browserLabel } from './ids'
 import { installRunListeners, setBusyRuns, setRunClosedHandler, sweepRuns, sweepStray, tasksActive } from './runs'
 import { installTabListeners, setUserStopHandler } from './tabs'
+import { installFocusGuard } from './focus-guard'
 import { answerAsk } from './history'
 import { PANEL_COMMAND, panelMessage } from './panel-worker'
 import { installPanelPorts } from './panel-targets'
@@ -31,12 +32,6 @@ export interface PopupStatus {
   label?: string
   /** the name an empty Connect field falls back to ("Chrome on Mac") */
   suggestedLabel: string
-  /** the profile's Google account, when the extension may read it: the Connect field starts with it */
-  email?: string
-  /** Connect asks Chrome, once, for the permission to read that account (an empty field then becomes the email) */
-  askEmail: boolean
-  /** the last Connect's Chrome prompt was answered No (the popup was closed then): it says so once */
-  denied?: true
   online: boolean
   /** the tasks working now, each with its own Stop */
   runs: { id: string; title: string; tabs: number }[]
@@ -60,6 +55,7 @@ installTabListeners()
 // a link made from the icon: the desktop app learns which profile holds it
 installPairingListeners(async () => { await linked(); void tellApp() })
 installRunListeners()
+installFocusGuard()
 installPanelPorts()
 // the shortcut opens the side panel of the window it was pressed in (a user gesture, as Chrome requires)
 chrome.commands.onCommand.addListener((command, tab) => {
@@ -117,12 +113,10 @@ async function appLink(): Promise<boolean> {
 }
 void chrome.alarms.create('reconnect', { periodInMinutes: 1 })
 
-/** `asking`: the popup that asks is waiting on Chrome's prompt now: no "not allowed" before the prompt was answered */
-async function status(asking = false): Promise<PopupStatus> {
+async function status(): Promise<PopupStatus> {
   if (!live.link) live.link = await loadLink()
   const l = live.link
   // only the Connect screen needs the account
-  const email = l ? null : await profileEmail()
   const locale = l?.locale ?? (await rememberedLocale())
   return {
     linked: Boolean(l),
@@ -131,9 +125,6 @@ async function status(asking = false): Promise<PopupStatus> {
     user: l?.user.name,
     label: l?.label,
     suggestedLabel: browserLabel(navigator.userAgent, navigator.userAgentData, Boolean(navigator.brave)),
-    ...(email ? { email } : {}),
-    askEmail: l ? false : await shouldAskEmail(),
-    ...(!l && !asking && (await deniedConnect()) ? { denied: true as const } : {}),
     online: live.online,
     runs: workingRuns(),
     stopped: live.stoppedAt > 0 && Date.now() - live.stoppedAt < 60_000,
@@ -220,11 +211,6 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         if (origin) await startPairing(origin, String(msg.label ?? ''))
         break
       }
-      case 'want': {
-        const origin = teamOrigin(String(msg.origin ?? ''))
-        if (origin) await wantPairing(origin, String(msg.label ?? ''), msg.askEmail === true)
-        break
-      }
       case 'cancelPair':
         await cancelPairing()
         break
@@ -259,7 +245,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         return
     }
     void connect()
-    reply(await status(msg?.asking === true))
+    reply(await status())
   })()
   return true
 })

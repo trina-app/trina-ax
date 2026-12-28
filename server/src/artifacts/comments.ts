@@ -30,6 +30,8 @@ import { canWrite, open, startArtifactDocEdit } from './http'
 import type { ArtifactContent, DashboardContent, DocumentContent, SlidesContent } from './model'
 import { docRow, grantOf, openDoc, type DocRow, type Opened } from './store'
 import { editRow } from './edit-session'
+import { standInAll } from './sheet-bind'
+import { resolveTemplate } from './team-templates'
 import { audit } from '../admin/audit'
 
 interface CommentRow {
@@ -105,6 +107,15 @@ export function blocksOf(kind: string, content: ArtifactContent): ArtifactCommen
   }
   return out
 }
+/** A version's content for its comment blocks: a dashboard's bound slots as their stand-ins (sheet-bind.ts standInAll),
+ * whoever reads it now. A block's label is kept with its comment and outlives today's readers (the dashboard may move
+ * to a wider folder, or be shared, later), so it never carries a sheet's values (a KPI written value first would
+ * otherwise be labelled by its number). */
+function shownContent(ctx: AppContext, o: Opened): ArtifactContent {
+  if (o.file.kind !== 'dashboard') return o.file.content
+  const t = resolveTemplate(ctx.db, o.doc.template_id, o.doc.template_version)
+  return t ? standInAll(t, o.file.content) : o.file.content
+}
 /** How many pages a version has for an anchor: its slides, else one. */
 const pagesOf = (kind: string, content: ArtifactContent) => (kind === 'slides' ? (content as SlidesContent).slides?.length ?? 0 : 1)
 
@@ -164,7 +175,7 @@ export function listComments(ctx: AppContext, userId: string, id: string, versio
   return {
     items: rows.map((r) => view(ctx, r, userId, editor, nameOf, moderator)),
     canApply: editor && !o.outside && !o.doc.confidential,
-    blocks: kept ? shownBlocks(o.file.kind, o.file.content) : [],
+    blocks: kept ? shownBlocks(o.file.kind, shownContent(ctx, o)) : [],
   }
 }
 
@@ -203,7 +214,7 @@ export function postComment(ctx: AppContext, userId: string, id: string, input: 
   if (page !== null && page >= pagesOf(o.file.kind, o.file.content)) throw new HttpError('validation', undefined, { fields: { page: 'no_such_page' } })
   let slotLabel: string | null = null
   if (slot !== null) {
-    const b = page === null ? undefined : blocksOf(o.file.kind, o.file.content).find((x) => x.slot === slot && x.page === page)
+    const b = page === null ? undefined : blocksOf(o.file.kind, shownContent(ctx, o)).find((x) => x.slot === slot && x.page === page)
     if (!b) throw new HttpError('validation', undefined, { fields: { slot: 'no_such_block' } })
     slotLabel = b.label
   }

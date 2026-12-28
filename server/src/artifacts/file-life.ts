@@ -33,6 +33,9 @@ const drop = (db: Database, ids: string[]) => {
     db.query('DELETE FROM artifact_comment_notices WHERE doc_id = ?').run(id)
     db.query('DELETE FROM artifact_comments WHERE doc_id = ?').run(id)
     db.query('DELETE FROM artifact_doc_versions WHERE doc_id = ?').run(id)
+    // the sheets its versions read, as the re-seal recorded them (artifacts/sheet-reseal.ts, migration 380)
+    db.query('DELETE FROM artifact_reseal_links WHERE doc_id = ?').run(id)
+    db.query('DELETE FROM artifact_reseal_marks WHERE doc_id = ?').run(id)
     db.query('DELETE FROM artifact_docs WHERE id = ?').run(id)
   }
 }

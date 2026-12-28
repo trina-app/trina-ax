@@ -82,7 +82,8 @@ describe('a refused change opens "Confirm it\'s you" where it happened', () => {
     const m = await mount(<MemoryRouter initialEntries={['/chats']}><StepUpDialogHost /></MemoryRouter>)
     try {
       markGesture()
-      await api.call(API.changePassword, { body: { currentPassword: 'a long password 1', newPassword: 'a long password 2' } }).catch(() => {})
+      // the change waits for the dialog (lib/api.ts): it comes back refused once the dialog closes unconfirmed
+      const call = api.call(API.changePassword, { body: { currentPassword: 'a long password 1', newPassword: 'a long password 2' } }).then(() => 'sent', () => 'refused')
       await m.until(() => m.find('step-up-dialog'), 'the step-up dialog')
       expect(m.get('step-up-dialog').getAttribute('data-why')).toBe('action')
       expect(m.html()).toContain(en('stepUp.dialog.action'))
@@ -93,6 +94,8 @@ describe('a refused change opens "Confirm it\'s you" where it happened', () => {
       expect(m.get('step-up-dialog').getAttribute('data-why')).toBe('password')
       expect(m.html()).toContain(en('stepUp.dialog.password'))
       expect(ran).toBe(false)
+      useStepUpDialog.getState().close()
+      expect(await call).toBe('refused')
     } finally { await m.unmount() }
   })
 

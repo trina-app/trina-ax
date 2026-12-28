@@ -170,6 +170,19 @@ export class FolderShares {
     this.db.query('UPDATE file_shares SET folder_id = ?, dev = ? WHERE id = ?').run(cur, Number(d2), row.id)
     return 'same'
   }
+  /** Would pin() say 'same' for `row` at `segs` (actual names)? Only looks: nothing is written (a renumbered device is
+   * taken as the same folder, not saved), nothing paused, and any error (EMFILE, EIO, …) is a no. For a check that
+   * runs on someone else's page (artifacts/sheet-bind.ts folderReaders). */
+  pinHolds(row: Pick<ShareRow, 'folder_id'>, segs: readonly string[]): boolean {
+    try {
+      lstatPinned(path.join(this.fx.root, ...segs))
+      const cur = saveFolderId(this.fx, segs)
+      if (!cur || !row.folder_id) return false
+      if (cur === row.folder_id) return true
+      const [d1, i1, b1] = row.folder_id.split(':'), [d2, i2, b2] = cur.split(':')
+      return i1 === i2 && b1 === b2 && d1 !== d2
+    } catch { return false }
+  }
   private liveAt(rel: string): ShareRow | null {
     const s = this.shares.liveAt(rel)
     return s?.kind === 'folder' ? s : null

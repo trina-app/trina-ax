@@ -24,6 +24,7 @@ import { INTEGRATIONS } from './integrations'
 import { NOTIFICATIONS } from './notifications'
 import { PUSH } from './push'
 import { REMOTE_MCP } from './remote-mcp'
+import { COMPANY_AGENT } from './company-agent'
 import { PLUGINS } from './plugins'
 import { DEV_ENV } from './dev-env'
 import { TEAM_CLI } from './team-cli'
@@ -55,18 +56,20 @@ import { ACCESS_REQUESTS } from './access-requests'
 import { LINK_NAMES } from './link-names'
 import { PROBLEM_REPORTS } from './problem-reports'
 import { CHROME } from './chrome'
+import { REALTIME } from './ws'
 import { SYNC } from './sync'
 import { SYNC_HISTORY } from './sync-history'
 import { SYNC_GITHUB } from './sync-github'
 import { TERMINAL_AUTO } from './terminal-auto'
 import { BRAND } from './brand'
+import { PROJECT_BRAND } from './project-brand'
 import type { Endpoint } from './endpoint'
 
-export const API = { ...AUTH, ...CHATS, ...MEMORIES, ...SKILLS, ...SCHEDULES, ...CONNECTED, ...FILES, ...ARTIFACTS, ...ARTIFACT_DOCS, ...ARTIFACT_TEMPLATES, ...ARTIFACT_COMMENTS, ...JOBS, ...BROWSER, ...LOCAL_APPS, ...ADMIN, ...CREDENTIALS, ...DRIVE, ...GOOGLE_APPS, ...INTEGRATIONS, ...NOTIFICATIONS, ...PUSH, ...REMOTE_MCP, ...SYSTEM, ...OFFICE_UPDATE, ...PLUGINS, ...DEV_ENV, ...TEAM_CLI, ...ONBOARDING_PACKS, ...ONBOARDING, ...TEAM_LINKS, ...WELCOME, ...ONBOARDING_FILES, ...FILES_ORGANIZE, ...ONBOARDING_GOAL, ...DEMO, ...PEOPLE, ...ROOMS, ...ACCOUNT_DELETION, ...SLACK, ...PROMO_VIDEO, ...INTRO_DECK, ...SKILL_SHARES, ...AI_ALLOWANCES, ...HANDOVER, ...FILE_LIST, ...MEMBER_WELCOME, ...SERVICE_REQUESTS, ...NAV_FOLDERS, ...ROOM_CATEGORIES, ...ROOM_APPS, ...FILE_SHARES, ...ACCESS_REQUESTS, ...LINK_NAMES, ...PROBLEM_REPORTS, ...CHROME, ...SYNC, ...SYNC_HISTORY, ...SYNC_GITHUB, ...TERMINAL_AUTO, ...BRAND } as const
+export const API = { ...AUTH, ...CHATS, ...MEMORIES, ...SKILLS, ...SCHEDULES, ...CONNECTED, ...FILES, ...ARTIFACTS, ...ARTIFACT_DOCS, ...ARTIFACT_TEMPLATES, ...ARTIFACT_COMMENTS, ...JOBS, ...BROWSER, ...LOCAL_APPS, ...ADMIN, ...CREDENTIALS, ...DRIVE, ...GOOGLE_APPS, ...INTEGRATIONS, ...NOTIFICATIONS, ...PUSH, ...REMOTE_MCP, ...COMPANY_AGENT, ...SYSTEM, ...OFFICE_UPDATE, ...PLUGINS, ...DEV_ENV, ...TEAM_CLI, ...ONBOARDING_PACKS, ...ONBOARDING, ...TEAM_LINKS, ...WELCOME, ...ONBOARDING_FILES, ...FILES_ORGANIZE, ...ONBOARDING_GOAL, ...DEMO, ...PEOPLE, ...ROOMS, ...ACCOUNT_DELETION, ...SLACK, ...PROMO_VIDEO, ...INTRO_DECK, ...SKILL_SHARES, ...AI_ALLOWANCES, ...HANDOVER, ...FILE_LIST, ...MEMBER_WELCOME, ...SERVICE_REQUESTS, ...NAV_FOLDERS, ...ROOM_CATEGORIES, ...ROOM_APPS, ...FILE_SHARES, ...ACCESS_REQUESTS, ...LINK_NAMES, ...PROBLEM_REPORTS, ...CHROME, ...REALTIME, ...SYNC, ...SYNC_HISTORY, ...SYNC_GITHUB, ...TERMINAL_AUTO, ...BRAND, ...PROJECT_BRAND } as const
 export type Api = typeof API
 export type ApiName = keyof Api
 
-export const API_GROUPS = { AUTH, CHATS, MEMORIES, SKILLS, SCHEDULES, CONNECTED, FILES, ARTIFACTS, ARTIFACT_DOCS, ARTIFACT_TEMPLATES, ARTIFACT_COMMENTS, JOBS, BROWSER, LOCAL_APPS, ADMIN, CREDENTIALS, DRIVE, GOOGLE_APPS, INTEGRATIONS, NOTIFICATIONS, PUSH, REMOTE_MCP, SYSTEM, OFFICE_UPDATE, PLUGINS, DEV_ENV, TEAM_CLI, ONBOARDING_PACKS, ONBOARDING, TEAM_LINKS, WELCOME, ONBOARDING_FILES, FILES_ORGANIZE, ONBOARDING_GOAL, DEMO, PEOPLE, ROOMS, ACCOUNT_DELETION, SLACK, PROMO_VIDEO, INTRO_DECK, SKILL_SHARES, AI_ALLOWANCES, HANDOVER, FILE_LIST, MEMBER_WELCOME, SERVICE_REQUESTS, NAV_FOLDERS, ROOM_CATEGORIES, ROOM_APPS, FILE_SHARES, ACCESS_REQUESTS, LINK_NAMES, PROBLEM_REPORTS, CHROME, SYNC, SYNC_HISTORY, SYNC_GITHUB, TERMINAL_AUTO, BRAND } as const
+export const API_GROUPS = { AUTH, CHATS, MEMORIES, SKILLS, SCHEDULES, CONNECTED, FILES, ARTIFACTS, ARTIFACT_DOCS, ARTIFACT_TEMPLATES, ARTIFACT_COMMENTS, JOBS, BROWSER, LOCAL_APPS, ADMIN, CREDENTIALS, DRIVE, GOOGLE_APPS, INTEGRATIONS, NOTIFICATIONS, PUSH, REMOTE_MCP, COMPANY_AGENT, SYSTEM, OFFICE_UPDATE, PLUGINS, DEV_ENV, TEAM_CLI, ONBOARDING_PACKS, ONBOARDING, TEAM_LINKS, WELCOME, ONBOARDING_FILES, FILES_ORGANIZE, ONBOARDING_GOAL, DEMO, PEOPLE, ROOMS, ACCOUNT_DELETION, SLACK, PROMO_VIDEO, INTRO_DECK, SKILL_SHARES, AI_ALLOWANCES, HANDOVER, FILE_LIST, MEMBER_WELCOME, SERVICE_REQUESTS, NAV_FOLDERS, ROOM_CATEGORIES, ROOM_APPS, FILE_SHARES, ACCESS_REQUESTS, LINK_NAMES, PROBLEM_REPORTS, CHROME, REALTIME, SYNC, SYNC_HISTORY, SYNC_GITHUB, TERMINAL_AUTO, BRAND, PROJECT_BRAND } as const
 
 /** All endpoints with their registry key. */
 export function listEndpoints(): { name: ApiName; ep: Endpoint }[] {
@@ -96,6 +99,7 @@ export * from './browser'
 export * from './browser-app'
 export * from './terminal-auto'
 export * from './brand'
+export * from './project-brand'
 export * from './local-apps'
 export * from './admin'
 export * from './handover'
@@ -121,6 +125,7 @@ export * from './team-tools'
 export * from './notifications'
 export * from './push'
 export * from './remote-mcp'
+export * from './company-agent'
 export * from './system'
 export * from './office-update'
 export * from './plugins'
@@ -148,4 +153,5 @@ export * from './intro-deck'
 export * from './skill-shares'
 export * from './ai-allowances'
 export * from './ws'
+export * from './frame-post'
 export * from './client'

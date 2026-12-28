@@ -12,6 +12,7 @@ import { createRelayLog } from '../../relay/src/log.ts'
 import { Registry } from '../../relay/src/registry.ts'
 import { RelayServer } from '../../relay/src/relay.ts'
 import { RelayClient, type RelayClientOptions } from '../../server/src/relay-client/client.ts'
+import type { VirtualWebSocket } from '../../server/src/services.ts'
 import { WORK } from './env'
 
 export const REPO = path.resolve(import.meta.dir, '..', '..')
@@ -48,6 +49,15 @@ export async function registerTeam(apiBase: string, name: string, kp: TeamKeyPai
   })
   if (res.status !== 201) throw new Error(`register ${name}: ${res.status} ${await res.text()}`)
   return { ...((await res.json()) as RegisterResponse), kp }
+}
+
+/** A fake app's WebSocket handler as RelayClientOptions.routeWs: every path is accepted (subprotocol mycel.v1 when
+ * offered, else the first offered) and the handler takes the socket; a handler that answers false closes it 1013. */
+export function acceptWs(attach: (ws: VirtualWebSocket, req: Request) => boolean): NonNullable<RelayClientOptions['routeWs']> {
+  return async (req) => {
+    const offered = (req.headers.get('sec-websocket-protocol') ?? '').split(',').map((p) => p.trim()).filter(Boolean)
+    return { protocol: offered.includes('mycel.v1') ? 'mycel.v1' : (offered[0] ?? ''), attach: (ws) => { if (!attach(ws, req)) ws.close(1013, 'realtime not available') } }
+  }
 }
 
 export function client(o: Partial<RelayClientOptions> & Pick<RelayClientOptions, 'url' | 'teamId' | 'fetch'> & { kp: TeamKeyPair }): RelayClient {

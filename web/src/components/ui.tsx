@@ -2,13 +2,14 @@
 // back to where it was (tab 5 "접근성").
 import clsx from 'clsx'
 import { Check, ChevronDown, CircleAlert, Copy, ExternalLink, Loader2, X } from 'lucide-react'
-import { cloneElement, createContext, isValidElement, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type AnchorHTMLAttributes, type ButtonHTMLAttributes, type ReactNode } from 'react'
+import { cloneElement, createContext, isValidElement, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type AnchorHTMLAttributes, type ButtonHTMLAttributes, type Ref, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { create } from 'zustand'
 import { useT } from '../i18n'
 import { useUi, type Toast } from '../store/ui'
 import { writeRich } from '../lib/clipboard'
 import { edgeFade } from '../lib/edgeFade'
+import { confirmThenRetry, isStepUpRefusal } from '../lib/stepUpRefusal'
 import { useOverlayEntry } from '../lib/backCloses'
 import { useSwipeDown } from '../lib/sheetSwipe'
 import { Tooltip } from './Tooltip'
@@ -31,11 +32,15 @@ type Variant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'ghost-danger'
 /** The look of a Button, also for a link that must look like one (LinkButton) */
 export function buttonClass({ variant = 'secondary', size = 'md', busy, className }: { variant?: Variant; size?: 'sm' | 'md'; busy?: boolean; className?: string } = {}) {
   return clsx(
-    'inline-flex items-center justify-center gap-1.5 rounded-lg font-medium whitespace-nowrap transition disabled:cursor-not-allowed disabled:opacity-50',
+    // a busy button is working, not off: it keeps its full colour (at half opacity a busy main button turned a muddy
+    // brown in dark mode, which read as broken: the owner's step-up screenshot, 2026-12-15) and shows the wait cursor
+    'inline-flex items-center justify-center gap-1.5 rounded-lg font-medium whitespace-nowrap transition',
+    busy ? 'disabled:cursor-wait' : 'disabled:cursor-not-allowed disabled:opacity-50',
     size === 'sm' ? 'h-8 px-2.5 text-label' : 'h-9 px-3.5 text-sm',
     PHONE_TARGET,
     'max-md:min-w-11',
-    variant === 'primary' && 'bg-accent text-accent-ink hover:bg-accent-hover',
+    // a busy main button keeps its colour under the pointer too (it is working, nothing to press)
+    variant === 'primary' && (busy ? 'bg-accent text-accent-ink' : 'bg-accent text-accent-ink hover:bg-accent-hover'),
     // dark mode: the half-transparent accent turned a muddy brown with dim text; a disabled main button is neutral
     // (a busy one, with its spinner, keeps the accent: it is working, not off)
     // with a quiet edge, so it still reads as a button that is off (and not as one to press) (QA: "Create link" vanished on a dialog)
@@ -49,7 +54,7 @@ export function buttonClass({ variant = 'secondary', size = 'md', busy, classNam
   )
 }
 
-export function Button({ variant = 'secondary', size = 'md', busy, className, children, disabled, ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant; size?: 'sm' | 'md'; busy?: boolean }) {
+export function Button({ variant = 'secondary', size = 'md', busy, className, children, disabled, ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant; size?: 'sm' | 'md'; busy?: boolean; ref?: Ref<HTMLButtonElement> }) {
   return (
     <button
       type="button"
@@ -240,9 +245,19 @@ export function EmptyState({ icon, title, children, screen }: { icon?: ReactNode
   )
 }
 
-/** An error with an icon, the message in the body colour and an optional small detail (such as "HTTP 503") under it. */
-export function ErrorNote({ children, onRetry, detail }: { children: ReactNode; onRetry?: () => void; detail?: ReactNode }) {
+/** An error with an icon, the message in the body colour and an optional small detail (such as "HTTP 503") under it.
+ * `onRetry`: its one button, "다시 시도" unless `retryLabel` names another way out (LoadError's "본인 확인하기"). */
+/** A red line with what went wrong and, with `onRetry`, "다시 시도". `error`: the error it says; a refusal for the admin
+ * step-up outside Admin (lib/stepUpRefusal.ts) gets "본인 확인하기" in place of "다시 시도", which would only be refused
+ * again: it opens "Confirm it's you", then `onRetry` once confirmed (without `onRetry` the button is there all the same). */
+export function ErrorNote({ children, onRetry, detail, retryLabel, retryTestId, error }: { children: ReactNode; onRetry?: () => void; detail?: ReactNode; retryLabel?: string; retryTestId?: string; error?: unknown }) {
   const t = useT()
+  if (error !== undefined && isStepUpRefusal(error)) {
+    retryLabel = t('stepUp.confirm')
+    retryTestId = retryTestId ?? 'error-step-up'
+    const retry = onRetry
+    onRetry = () => confirmThenRetry(retry)
+  }
   return (
     <div role="alert" className="flex flex-wrap items-center gap-2 rounded-lg bg-danger-soft px-3 py-2.5 text-sm text-ink">
       {/* at least ~12rem for the text: on a phone the button wraps below instead of squeezing it to a column */}
@@ -254,8 +269,8 @@ export function ErrorNote({ children, onRetry, detail }: { children: ReactNode; 
         </span>
       </span>
       {onRetry && (
-        <Button size="sm" variant="secondary" className="ml-auto" onClick={onRetry}>
-          {t('common.retry')}
+        <Button size="sm" variant="secondary" className="ml-auto" onClick={onRetry} data-testid={retryTestId}>
+          {retryLabel ?? t('common.retry')}
         </Button>
       )}
     </div>
@@ -358,7 +373,9 @@ export function useFocusTrap(ref: React.RefObject<HTMLElement | null>, open: boo
 /** The footer of the Modal around it, set by what is inside (a step of a dialog whose buttons change with it): its
  * buttons go to the Modal's footer row, which stays in sight under the scrolling body (the sheet's bottom padding and
  * the phone's safe area kept), the same row as Modal's `footer`. Outside a Modal: drawn where it is. */
-const ModalFooterSlot = createContext<{ slot: HTMLElement | null; use: (on: boolean) => void } | null>(null)
+const ModalFooterSlot = createContext<{ slot: HTMLElement | null; use: (on: boolean) => void; close: () => void } | null>(null)
+/** Closes the Modal around it; null outside one. */
+export const useModalClose = (): (() => void) | null => useContext(ModalFooterSlot)?.close ?? null
 export function ModalFooter({ children }: { children: ReactNode }) {
   const ctx = useContext(ModalFooterSlot)
   const use = ctx?.use
@@ -398,7 +415,9 @@ export function Modal({ open, onClose, title, children, width: widthIn = 480, si
   const [slot, setSlot] = useState<HTMLElement | null>(null)
   const [inner, setInner] = useState(0)
   const use = useCallback((on: boolean) => setInner((n) => n + (on ? 1 : -1)), [])
-  const slotCtx = useMemo(() => ({ slot, use }), [slot, use])
+  const closeRef = useRef(onClose)
+  closeRef.current = onClose
+  const slotCtx = useMemo(() => ({ slot, use, close: () => closeRef.current() }), [slot, use])
   const hasFooter = !!footer || inner > 0
   if (!open) return null
   return (
@@ -708,7 +727,7 @@ export function Toaster() {
           {x.image && <img src={x.image} alt="" className="mr-1 aspect-video w-[72px] shrink-0 rounded border border-line object-cover" data-testid="toast-image" />}
           <span className="min-w-0 flex-1 break-words">
             {x.text}
-            {x.count && x.count > 1 && <span className="ml-1.5 text-xs font-medium tabular-nums opacity-70" data-testid="toast-count">×{x.count}</span>}
+            {x.count && x.count > 1 && <span className="ml-1.5 text-xs font-medium tabular-nums" data-testid="toast-count">×{x.count}</span>}
             {x.detail && <span className={clsx('block text-xs text-faint', x.progress && 'tabular-nums')}>{x.detail}</span>}
             {x.progress && <ToastBar progress={x.progress} />}
           </span>

@@ -48,10 +48,10 @@ export interface SessionService {
 
 /**
  * A WebSocket that did not come through Bun.serve's upgrade: a browser WebSocket proxied by the relay as a stream
- * (component F, server/src/relay-client). Tab 4 "중계로 들어온 요청": the relay client wraps it as a RealtimeConn
- * (relay-client/realtime-conn.ts) and the realtime hub attaches it with RealtimeHub.attach exactly like a direct
- * upgrade (same cookie / Origin / ticket checks on `req`, same seq / resume rules); only keep-alive differs (the
- * relay pings the browser). The handshake is already complete when the hub sees it (subprotocol in `protocol`).
+ * (component F, server/src/relay-client). Tab 4 "중계로 들어온 요청": the relay client routes it through the app like
+ * a direct upgrade (relay-client/upgrade.ts), so /api/ws reaches RealtimeHub.attach and /api/chrome/ws the Chrome
+ * links with the same checks on `req`; only keep-alive differs (the relay pings the browser). The route picks the
+ * subprotocol (`protocol`) before the handshake completes.
  */
 export interface VirtualWebSocket {
   readonly protocol: string

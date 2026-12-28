@@ -18,7 +18,7 @@ import type { ServerConfig } from '../config'
 import { getTeamSettings, HOSTED_SPEECH_KEY_SETTING, teamDefaultLocale, teamTimeZone } from '../admin/settings'
 import { audit } from '../admin/audit'
 import { atLeast, isStaff, loadPrincipal, RuleSet, setProjectsCaseInsensitive, type Principal } from '../policy/access'
-import { authorize, type Authorized, type FsCtx } from '../policy/authorize'
+import { authorize, visiblePath, type Authorized, type FsCtx } from '../policy/authorize'
 import { Denied, ToolError } from '../policy/errors'
 import { HEAD_BYTES, producedTypeProblem } from '../uploads/file-type'
 import { LOST_ACCESS_NOTE, lostAccess, movedFact, movedNoteForAi, refusedFolder, refusedPath } from './moved'
@@ -41,7 +41,7 @@ import { CHAT_FILES_NONE, PLACE_WORDS } from './places'
 import { copyWorkFile, isWorkPath, namesWorkFolder, noWorkText, readWorkSmall, shownWorkPath, walkWork, workAliasRel, workEntries, workRel, NO_WORK_WORDS, WORK_GREP_TOTAL_MAX, WORK_RENEWED_WORDS, WORK_WRITE_WORDS, WORK_WALK_MAX, type NoWorkWhy, type WorkFolder } from '../devenv/work-files'
 import { locsOfRange } from './locations'
 import type { SourceLoc } from '@mycel/shared/api'
-import { atomicWrite, conflictCopyName, KEPT_BOTH_SAY, fileEvent, moveToTrash, readHead, readRegular, recordConflictCopy, saveVersion, sha256 } from './store'
+import { atomicWrite, conflictCopyName, KEPT_BOTH_SAY, fileEvent, isTboardPath, moveToTrash, preparingNote, readHead, readRegular, recordConflictCopy, saveVersion, sealedView, sealForToolRead, sealForToolReadUnder, sha256 } from './store'
 import { newId } from '../db'
 import { consumeSkillApproval, editedText, requireSkillApproval } from '../skills/guard'
 import { refuseSkillScriptCopy } from '../skills/script-copies'
@@ -640,6 +640,19 @@ export class FileService {
   /** A read tool's file: what the folder rules let `user` read, else a file shared with them by a grant (by its path;
    * read() turns a link into the path first). The rules' own refusal stands when there is no grant. */
   private readAuth(ctx: Pick<ToolCtx, 'files' | 'sharedChild'>, user: Principal, input: string): Authorized {
+    const r = this.readAuthOnce(ctx, user, input)
+    // a sheet dashboard waiting for its re-seal: sealed before the AI reads it, then looked at again (a seal writes a
+    // new file); not sealable now: the AI is told to try again (artifacts/sheet-reseal.ts)
+    if (r.st?.isFile() && isTboardPath(r.rel)) {
+      sealForToolRead(this.db, r.rel)
+      const again = this.readAuthOnce(ctx, user, input)
+      // bytes that are not the dashboard's own (written outside artifact_doc): its copy with every bound slot a stand-in
+      const v = sealedView(this.db, again.rel)
+      return v ? { ...again, abs: v.abs, st: v.st } : again
+    }
+    return r
+  }
+  private readAuthOnce(ctx: Pick<ToolCtx, 'files' | 'sharedChild'>, user: Principal, input: string): Authorized {
     // a file inside a folder shared with the person, by its link (read): every check of openChild again, never the path
     const child = ctx.sharedChild
     if (child && input === child.rel) {
@@ -979,6 +992,11 @@ export class FileService {
     const vp = this.virtualPath(ctx, a.path)
     const { rules, r, isFile } = vp ? { rules: vp.rules, r: authorize(this.fx, vp.rules, ctx.user, vp.segs.slice(0, -1).join('/'), 'list'), isFile: false } : this.base(ctx, a.path)
     const virtual = vp ? new Map([[vp.rel, vp.file.text]]) : isFile ? new Map<string, string>() : new Map([...this.virtualUnder(ctx, rules, r.segs)].filter(([k]) => !skippedBy(skip, k)).map(([k, v]) => [k, v.text]))
+    // the sheet dashboards under the search waiting for their re-seal: sealed first (within a short budget); those that
+    // cannot be now are left out of this search, and the answer says so
+    // (only what the person may see is sealed or counted)
+    const preparing = vp ? [] : sealForToolReadUnder(this.db, r.rel, (p) => !!visiblePath(this.fx, rules, ctx.user, p))
+    skip = [...skip, ...preparing]
     const ctxN = a['-C'] ?? 0
     // the person's own background share, not the shared "system" owner (one AI grep must not fill the queue for all)
     const res = await grepFiles({ fx: this.fx, rules, user: ctx.user, rg: this.cfg.rg, timeoutMs: this.cfg.grepTimeoutMs, office: this.office, virtual, virtualOnly: !!vp, skip }, r.segs, isFile, {
@@ -1013,6 +1031,7 @@ export class FileService {
         return { text: `No matches: '${r.rel}' is UTF-16 text without a byte-order mark, which grep cannot search. Read it with read (it shows the text; offset and limit go through it).`, summary: summary + ' (utf-16, not searched)' }
       }
     }
+    if (preparing.length) return { text: `${text}\n(${preparingNote(preparing.length)})`, summary: `${summary}, ${preparing.length} left out (being prepared)` }
     return { text, summary }
   }
 
@@ -1195,13 +1214,18 @@ export class FileService {
       let places: string[] | null = null
       try { places = this.versions!.places(ctx.user.id, base.id) } catch {}
       for (const p of places ?? []) ctx.files.readPaths.add(p)
-      let oldBytes: Uint8Array | 'gone' | 'large' = 'gone'
+      let oldBytes: Uint8Array | 'gone' | 'large' | 'busy' = 'gone'
       // the stored copy can be gone or unreadable (the history store's own errors) or over the read limit: the list stays
       // a plain text file is read whole on both sides: over the cap by its stored size, not read at all
       if (places && !isOffice(r.rel) && Math.max(r.st!.size, base.size) > VERSION_DIFF_BYTES_MAX) oldBytes = 'large'
-      else if (places) try { oldBytes = this.versions!.bytes(ctx.user.id, base.id, readMaxBytes()) } catch (e) { if (e instanceof ToolError && /too large/.test(e.message)) oldBytes = 'large' }
+      else if (places) try { oldBytes = this.versions!.bytes(ctx.user.id, base.id, readMaxBytes()) } catch (e) {
+        if (e instanceof ToolError && /too large/.test(e.message)) oldBytes = 'large'
+        // a sheet dashboard's version being sealed for who reads it now: a moment later it compares
+        if (e instanceof ToolError && e.code === 'busy') oldBytes = 'busy'
+      }
       if (!places) diff = `Changes (${label}): could not be compared (where version ${base.version} was saved cannot be checked now, e.g. its folder is in the trash); only the list above.`
       else if (oldBytes === 'gone') diff = `Changes (${label}): the content of version ${base.version} is no longer kept, so it cannot be compared.`
+      else if (oldBytes === 'busy') diff = `Changes (${label}): version ${base.version} is being prepared; try again in a moment to compare it.`
       else if (oldBytes === 'large') diff = `Changes (${label}): the file is too large to compare here; only the list above.`
       else try {
         const now = await extractText(r.rel, readRegular(r.abs, readMaxBytes(), r.st).bytes, tools, ctx.signal)

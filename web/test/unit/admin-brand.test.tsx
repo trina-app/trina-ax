@@ -5,7 +5,7 @@ import { describe, expect, test } from 'bun:test'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { brandTokens, brandWarnings, type BrandKitFields } from '@mycel/shared'
 import type { AdminBrandResponse } from '@mycel/shared/api'
-import { BrandForm } from '../../src/pages/admin/Brand'
+import { BrandForm } from '../../src/components/brand/BrandForm'
 import { BrandPreview } from '../../src/components/brand/BrandPreview'
 
 const noop = () => {}

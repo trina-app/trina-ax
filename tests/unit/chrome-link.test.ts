@@ -313,6 +313,20 @@ describe('turns', () => {
     expect(relay.result('alice', { callId: c.callId, ok: true, content: [{ type: 'text', text: 'forged' }] })).toBe(false)
     e.send({ type: 'browser.result', result: { callId: c.callId, ok: true, content: [{ type: 'text', text: 'real' }] } })
     expect((await done).content[0]).toEqual({ type: 'text', text: 'real' })
+    // a side panel's key (docs/decisions/20261218-panel-local-tab.md): it goes alone, with its page site; with `here`
+    // (the team's own panel turn) it is dropped, and a malformed one never goes
+    const send = async (run: { id: string; title: string; here?: true; pageSite?: true; panelKey?: string }) => {
+      const p = relay.call({ userId: 'alice', windowId: `${CHROME_WINDOW_PREFIX}${linkId}`, turnId: crypto.randomUUID(), chatId: crypto.randomUUID(), tool: 'tabs_context', args: {}, run })
+      const before = e.calls().length
+      const got = await e.until(() => (e.calls().length > before ? e.calls().at(-1) : undefined))
+      e.send({ type: 'browser.result', result: { callId: got.callId, ok: true, content: [{ type: 'text', text: 'ok' }] } })
+      await p
+      return got.run
+    }
+    const key = 'a1'.repeat(16)
+    expect(await send({ id: 'r2', title: 't', panelKey: key, pageSite: true })).toEqual({ id: 'r2', title: 't', panelKey: key, pageSite: true })
+    expect(await send({ id: 'r3', title: 't', here: true, pageSite: true, panelKey: key })).toEqual({ id: 'r3', title: 't', here: true, pageSite: true })
+    expect(await send({ id: 'r4', title: 't', panelKey: 'nope' })).toEqual({ id: 'r4', title: 't' })
     // a Chrome call without a run is never sent
     const noRun = await relay.call({ userId: 'alice', windowId: `${CHROME_WINDOW_PREFIX}${linkId}`, turnId: crypto.randomUUID(), chatId: crypto.randomUUID(), tool: 'tabs_context', args: {} })
     expect(noRun.ok).toBe(false)
@@ -567,7 +581,7 @@ describe('QA 2026-11-28: profile names, Stop, language', () => {
     } finally { s1(); s2(); win.close(); ea.ws.close(); eb.ws.close() }
   })
 
-  test('the address card of a Chrome call names the profile, and its Always says it is kept for that profile (C)', async () => {
+  test('the address card of a Chrome call names the profile; its Always allow is the one question for every profile (C; 12-17)', async () => {
     unlinkAllOf('alice')
     const { token } = await link('alice', 'Work')
     const e = await ext(token)
@@ -583,7 +597,10 @@ describe('QA 2026-11-28: profile names, Stop, language', () => {
       const card = await win.next('turn.request', (f) => f.data.turnId === r.turnId, 15_000)
       const words = JSON.stringify(card.data.request)
       expect(words).toContain("It opens in your browser profile 'Work'.")
-      expect(words).toContain("saves it for your browser profile 'Work'")
+      // the one question (docs/decisions/20261217-chrome-ext-one-prompt.md): Open / Always allow / Don't open, and the line
+      // says what Always allow covers
+      expect((card.data.request as { options: { value: string }[] }).options.map((o) => o.value)).toEqual(['allow', 'profiles_all_sites', 'deny'])
+      expect(words).toContain("Always allow: Trina's AI and your connected AI apps (Claude Code, Codex) use every site and your browsing history in all profiles")
       expect(words).not.toContain('in all your chats from now on. Addresses')
       // "Allow all websites" never reaches a browser profile, so its card does not offer it
       expect(words).not.toContain('Allow all websites')

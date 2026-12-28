@@ -80,6 +80,7 @@ import { MenuButton } from '../components/rooms/MenuButton'
 import { ProjectRoomButton } from '../components/rooms/ProjectRoomButton'
 import { onWindowFocus } from '../lib/attention'
 import { ProjectForm } from '../components/ProjectForm'
+import { ProjectBrandRow } from '../components/brand/ProjectBrandRow'
 import { NewProjectDialog } from '../components/NewProjectDialog'
 import { MentionPill, NewProjectRow, ProjectsList, UnreadMessages, useLiveChat } from '../components/panels/ProjectsPanel'
 import { useMentions, type ChatMention } from '../store/chatMentions'
@@ -996,6 +997,8 @@ function ProjectPage() {
                     )}
                   </DisclosureRow>
                 )}
+                {/* the brand its artifacts are drawn with (pages/ProjectBrand.tsx; decision 20261214-artifacts-project-brand) */}
+                {!outside && !guestHere && !p.inTrash && <ProjectBrandRow projectId={p.id} />}
               </div>
               {/* no folder path line: people read 파일 (its 열기 opens the folder) and 멤버, not paths */}
             </aside>

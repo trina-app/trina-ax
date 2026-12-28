@@ -53,7 +53,7 @@ import { WIDENING_PAGE } from '../chat/widening'
 import { shareChat } from '../chat/share-chat'
 import { forkChat } from '../chat/fork'
 import { chatCounts, isConversationRow, levelOf, readChatNotices, setLevel, unreadOf } from '../chat/message-notices'
-import { chatWatchers, checkReply, commentSummaries, deletePeople, editPeople, listPeople, mentionPeople, readComments, sendPeople, validMentions, type PeopleFiles } from '../chat/people-messages'
+import { chatWatchers, checkReply, commentSummaries, deletePeople, editPeople, listPeople, mentionAllCount, mentionPeople, readComments, sendPeople, validMentions, type PeopleFiles } from '../chat/people-messages'
 import { isGuest } from '../auth/guests'
 import { chatAudienceView, chatWidening, checkWideningAdd, hideChat, leaveChat, peopleSharedChatsOf, previewChatAudience, putChatAudience, unhideOnOpen } from '../chat/people-share'
 import { resolveSubjects } from '../chat/chat-audience'
@@ -91,6 +91,7 @@ import { chatRootOf, writeChatFolderRules } from '../sync/chat-folder'
 import { syncOf } from '../sync/service'
 import { sentTyped, typedAfterEdit, typedRowOf } from '../chat/typed-text'
 import { isManager } from '../policy/access'
+import { dropProjectLogoFolder } from '../artifacts/project-brand'
 
 /** The sender's device time zone for the turn (TurnSpec.timeZone, QA TC-4549), by its canonical IANA name: a name this
  * server does not know, or an offset, is dropped (the team's zone is used), never a refusal (an older browser's list
@@ -903,7 +904,12 @@ export const chatsRoutes: RouteModule = {
     kit.handle(API.readComments, ({ c, params, body, auth }) => readComments(rt, auth.user.id, chatOf(rt, c, auth, params.id, 'view').row.id, body.answerId, c.get('locale')))
     kit.handle(API.editPeopleMessage, ({ c, params, body, auth }) => editPeople(rt, auth.user.id, chatOf(rt, c, auth, params.id, 'continue').row.id, params.messageId, body, c.get('locale')))
     kit.handle(API.deletePeopleMessage, ({ c, params, auth }) => deletePeople(ctx, rt, auth.user.id, chatOf(rt, c, auth, params.id, 'view').row.id, params.messageId, c.get('locale')))
-    kit.handle(API.chatMentionPeople, ({ c, params, auth }) => ({ people: mentionPeople(rt, chatOf(rt, c, auth, params.id, 'view').row, auth.user.id) }))
+    kit.handle(API.chatMentionPeople, ({ c, params, query, auth }) => {
+      const row = chatOf(rt, c, auth, params.id, 'view').row
+      const people = mentionPeople(rt, row, auth.user.id)
+      const everyone = mentionAllCount(rt, row, auth.user.id, people, query.answerId ?? null, c.get('locale'))
+      return { people, ...(everyone !== null ? { everyone } : {}) }
+    })
     // the work card's "who has it open now": a limit per person (counted before the gate: asking about chats one
     // cannot see is no free probe), the caller's gate (the 404 of a missing chat), then each person's own
     kit.handle(API.chatWatchers, ({ c, params, auth }) => {
@@ -1636,6 +1642,8 @@ export const chatsRoutes: RouteModule = {
           ctx.db.query('DELETE FROM projects WHERE id = ?').run(r.id)
           audit(ctx.db, { actor: auth.user.id, action: 'project.delete', target: r.id, detail: null })
         })()
+        // its own brand kit's row went by cascade: its logo folder goes too (artifacts/project-brand.ts)
+        dropProjectLogoFolder(ctx.config.dataDir, r.id)
         // its synced folders' rows went by cascade: their hidden repos and state caches go too
         sweepSyncOrphans(ctx)
         // and the other linked folders gone for good (folders rows removed elsewhere), under their projects' locks

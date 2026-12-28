@@ -380,13 +380,18 @@ test.describe('computer', () => {
     await guestIn(page, { kind: 'room', id: GROUP })
     await expect(page).toHaveURL(new RegExp(`/rooms/${GROUP}$`))
     await expect(page.getByTestId('room-header')).toBeVisible()
-    // the server turns the account off: session.ended with reason 'disabled' (server/src/services.ts)
+    // the server turns the account off: session.ended with reason 'disabled' (server/src/services.ts), and from then on
+    // /api/me answers 401 with who was removed (as guest-walkthrough.spec.ts S5). The closed live link reads /api/me
+    // (store/live.ts afterLinkSignedOut, 568584d3e2): with the mock's account still on it signed the guest back in
     await page.waitForTimeout(500)
+    await page.route('**/api/me', (r) => r.fulfill({ status: 401, json: { error: { code: 'unauthorized', message: 'Please sign in.', params: { reason: 'account_removed', guest: 'removed', team: 'Acme' } } } }))
     expect((await page.request.post('/__test/publish', { data: { event: { type: 'session.ended', data: { reason: 'disabled' } } } })).ok()).toBeTruthy()
     await expect(page.getByRole('heading', { level: 1 })).toHaveText(/^이제 .+에 없어요$/)
     await expect(page.getByTestId('login-removed')).toHaveText('잘못된 것 같다면 초대한 분께 물어봐 주세요. 다른 계정으로는 계속 로그인할 수 있어요.')
     await expect(page.getByText('비밀번호를 잊었다면', { exact: false })).toHaveCount(0)
-    // a later visit from this browser still says why (the account is off: no session), until someone signs in here
+    // a later visit from this browser still says why (the account is off: no session), until someone signs in here;
+    // the server's plain 401 now, so the words come from this browser's memory
+    await page.unroute('**/api/me')
     await page.request.post('/api/auth/logout', { headers: { 'x-mycel-csrf': '1' } }).catch(() => {})
     await page.reload()
     await expect(page.getByTestId('login-removed')).toBeVisible()

@@ -166,7 +166,7 @@ this needs to be disconnected and connected again to get the box.
 
 ## Conversations
 
-With **Read conversations** the app reads your conversations (channels, including the Everyone channel, and direct messages and group chats) exactly as you see them in the app: the conversations you are in now, from when you joined, threads whose first message you see, and your own private AI previews but nobody else's.
+With **Read conversations** the app reads your conversations (channels, including the Everyone channel, and direct messages and group chats) exactly as you see them in the app: the conversations you are in now, from when you joined (a thread that went on after you joined from its first message), and your own private AI previews but nobody else's.
 
 | Tool | What it does |
 |---|---|

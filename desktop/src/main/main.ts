@@ -83,7 +83,7 @@ import { DictationHost } from './dictation'
 import { WHISPER_HOST_LIMITS, whisperModelDir, whisperSpawn, whisperWorkerPath } from './whisper-dictation'
 import { keepFocus } from './focus-back'
 import { ChromeProfilesHost } from './chrome-profiles'
-import { ChromeLocalSetup } from './chrome-local'
+import { ChromeLocalSetup, setsUpChromeLocal } from './chrome-local'
 import { LocalEngines } from './local-engines'
 import { findTermHelper, pickedFolder, TerminalHost, type AutoFacts } from './terminal'
 
@@ -183,9 +183,10 @@ if (!primary && !unsandboxed && linkSocket) {
   })
 } else if (!primary && !unsandboxed) app.exit(0)
 // an update an earlier run left ready (./update-launch.ts): while ShipIt is still installing this app, this start steps
-// aside at once (ShipIt drops the update when the app is open again; a waiter opens the new version when it is done)
+// aside at once (ShipIt drops the update when the app is open again; a waiter opens the new version when it is done).
+// Not in a packaged copy with its own data folder: it never updates itself (../common/update.ts updateMode)
 let updateFailed: string | null = null
-if (primary && (app.isPackaged || process.env.MYCEL_DESKTOP_UPDATE_TEST) && !storeBuild(process)) {
+if (primary && (app.isPackaged ? !otherCopy : process.env.MYCEL_DESKTOP_UPDATE_TEST) && !storeBuild(process)) {
   const d = onLaunch({ userData: app.getPath('userData'), version: app.getVersion(), platform: process.platform, execPath: process.execPath })
   if (d.kind === 'wait') {
     primary = false
@@ -215,7 +216,8 @@ if (primary && process.platform === 'darwin' && !process.mas) {
 // team page (bridge:share-take). Not in the Mac App Store build (no extension there). A development run may point it at
 // a folder of its own (MYCEL_DESKTOP_TEST_SHARE_GROUP) to try it without the signed extension.
 // Only an app that carries the extension (the dmg) looks at the App Group: another build (the unsigned dmg, a
-// development run) would make macOS ask about another app's data.
+// development run) would make macOS ask about another app's data. Nor a copy with its own data folder: the App Group is
+// the installed app's, and the inbox clears old shares out of it at start.
 const testShareGroup = !app.isPackaged ? process.env.MYCEL_DESKTOP_TEST_SHARE_GROUP : undefined
 // Windows: Explorer's Send to › <app> (common/share-in.ts sendToPaths; docs/decisions/20261203-send-to-windows.md): the
 // app keeps a shortcut in the person's SendTo folder (sendToFolder) and takes the files a start after its marker names,
@@ -225,7 +227,7 @@ const sendToFolder = process.platform !== 'win32' || storeBuild(process) ? null
   : !app.isPackaged ? process.env.MYCEL_DESKTOP_TEST_SEND_TO_DIR || null
   : process.env.MYCEL_DESKTOP_USER_DATA ? null : join(app.getPath('appData'), 'Microsoft', 'Windows', 'SendTo')
 const sendToWanted = process.platform === 'win32' && !storeBuild(process) && (app.isPackaged || !!process.env.MYCEL_DESKTOP_TEST_SEND_TO_DIR)
-const shareInbox = primary && process.platform === 'darwin' && !process.mas && (testShareGroup || (app.isPackaged && existsSync(macShareExtensionPath(process.execPath))))
+const shareInbox = primary && process.platform === 'darwin' && !process.mas && (testShareGroup || (!otherCopy && existsSync(macShareExtensionPath(process.execPath))))
   ? new ShareInbox({ groupDir: testShareGroup || macShareGroupDir(homedir()), dataDir: join(app.getPath('userData'), 'share-in') })
   : primary && sendToWanted ? new ShareInbox({ groupDir: null, dataDir: join(app.getPath('userData'), 'share-in') })
   : null
@@ -410,11 +412,6 @@ const terminal = new TerminalHost({
   chip: (c) => win?.sendChip(c),
   // another chat's project and title, through the team page's own session (the folder that chat's run starts in)
   projectOf: async (chatId) => (win ? win.chatInfo(chatId) : { project: null, title: null, named: false }),
-  pickFolder: async (title, at) => {
-    if (!win) return null
-    const r = await dialog.showOpenDialog(win.win, { title, message: title, buttonLabel: t(locale(), 'term.pickButton'), defaultPath: at, properties: ['openDirectory', 'createDirectory'] })
-    return !r.canceled && r.filePaths[0] ? r.filePaths[0] : null
-  },
   // the folder sync's received deletes: the system trash (a test run keeps them in the app's own trash folder)
   trash: async (abs) => {
     if (dev && process.env.MYCEL_DESKTOP_TEST_NO_TRASH === '1') return false
@@ -423,7 +420,7 @@ const terminal = new TerminalHost({
   },
   syncWords: () => {
     const L = locale()
-    return { teamCopy: t(L, 'sync.teamCopy'), yourCopy: t(L, 'sync.yourCopy'), beforeLinking: (name: string) => t(L, 'sync.beforeLinking', { name }), newFolder: t(L, 'term.newFolderName') }
+    return { teamCopy: t(L, 'sync.teamCopy'), yourCopy: t(L, 'sync.yourCopy'), beforeLinking: (name: string) => t(L, 'sync.beforeLinking', { name }) }
   },
   ...(dev && process.env.MYCEL_DESKTOP_TEST_SYNC_STABLE_MS ? { syncStableMs: Number(process.env.MYCEL_DESKTOP_TEST_SYNC_STABLE_MS) } : {}),
   // GitHub mode's Connect GitHub (Settings › Connectors › GitHub of the team shown) and GitHub's own page to let the app
@@ -477,8 +474,8 @@ const chromeProfiles = (process.platform === 'darwin' || process.platform === 'w
   : null
 // <app> in Chrome for the person's own AI apps (Claude Code, Codex, the Claude app), set up by the app itself with the
 // local helper it downloads from the pinned chrome release (main/chrome-local.ts, docs/decisions/
-// 20261208-app-sets-up-chrome-local.md): not a store build
-const chromeLocal = (process.platform === 'darwin' || process.platform === 'win32' || process.platform === 'linux') && !storeBuild(process)
+// 20261208-app-sets-up-chrome-local.md): not a store build, and not a copy with its own data folder (setsUpChromeLocal)
+const chromeLocal = setsUpChromeLocal({ platform: process.platform, packaged: app.isPackaged, store: storeBuild(process), env: process.env })
   ? new ChromeLocalSetup({ userData: app.getPath('userData'), dev, appVersion: app.getVersion(), log: (msg, detail) => console.warn(`[desktop] ${msg}`, detail ?? '') })
   : null
 /** The app's window had focus before it opened a browser profile for the AI: the returned function gives it back (the
@@ -632,10 +629,10 @@ function registerIpc() {
   // plan's terms as the console sent them), the screen only names which
   ipcMain.on('ui:open-link', (e, kind: unknown) => {
     if (!fromShell(e) || !consoleSignIn) return
-    const links = createLinks({ macAppStore: storeScreens, console: consoleSignIn.origin })
+    const links = createLinks({ macAppStore: storeScreens, console: consoleSignIn.origin, locale: locale() })
     const v = createTeam?.view()
     const plan = v?.screen === 'name' ? v.plan : null
-    const url = kind === 'demo' ? links.demo : kind === 'pricing' ? links.pricing : kind === 'console' && !storeScreens ? links.console : kind === 'terms' ? plan?.termsUrl : kind === 'privacy' ? plan?.privacyUrl
+    const url = kind === 'demo' ? links.demo : kind === 'contact' ? links.contact : kind === 'console' && !storeScreens ? links.console : kind === 'terms' ? plan?.termsUrl : kind === 'privacy' ? plan?.privacyUrl
       // the sign-in screen's terms and privacy line: the console's own pages (also in the store build: no plans there)
       : kind === 'consoleTerms' ? links.console + APP_TERMS_PATH : kind === 'consolePrivacy' ? links.console + APP_PRIVACY_PATH : null
     if (url && (url.startsWith('https://') || url === links.console || url === links.console + APP_TERMS_PATH || url === links.console + APP_PRIVACY_PATH)) openExternal(url)
@@ -672,14 +669,6 @@ function registerIpc() {
   // the person's answer to the AI's run, on the run card only
   ipcMain.on('ui:term-answer', (e, id: unknown, yes: unknown, shown: unknown, always?: unknown) => fromTerm(e) && typeof id === 'string' && terminal.answer(id, yes === true, shown, always))
   ipcMain.on('ui:term-escape', (e, id: unknown, shown: unknown) => fromTerm(e) && typeof id === 'string' && terminal.dismiss(id, shown))
-  // the folder question: a folder it offered, the system's picker, or a new folder under ~/Trina
-  ipcMain.on('ui:term-folder-choice', (e, id: unknown, shown: unknown, choice: unknown) => fromTerm(e) && typeof id === 'string' && terminal.answerFolder(id, shown, choice))
-  ipcMain.on('ui:term-folder-pick', (e, id: unknown, shown: unknown) => {
-    if (!fromTerm(e) || typeof id !== 'string' || folderPicking) return
-    folderPicking = true
-    void terminal.pickForFolder(id, shown, t(locale(), 'term.pickAny')).finally(() => { folderPicking = false })
-  })
-  ipcMain.on('ui:term-folder-new', (e, id: unknown, shown: unknown) => fromTerm(e) && typeof id === 'string' && terminal.newForFolder(id, shown))
   // the run card's "자동 모드로 바꾸기" (매번 묻기): the app's own mode sheet in front of the card
   ipcMain.on('ui:term-auto-mode', (e, id: unknown, shown: unknown) => fromTerm(e) && typeof id === 'string' && void terminal.autoFromCard(id, shown))
   // the card's page asks for its height (its content); the panel closes (Escape, its ✕)

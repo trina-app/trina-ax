@@ -111,6 +111,21 @@ export interface KeptTimeline extends RoomTimeline { place: RoomPlace | null; le
  * what came in sight, as before); null: at the bottom. */
 export const keptPlace = (tl: KeptTimeline | null): RoomPlace | null => (tl?.place && newestSeq(tl.messages) === tl.leftSeq ? tl.place : null)
 
+/** My newest send in a room's timeline while it is on its way (not a reply in a thread, not one put back from an earlier
+ * page): the room page goes to the bottom with it, whether it was sent from the room's box or from outside (the share
+ * sheet: components/ShareInSheet.tsx; docs/decisions/20261215-share-in-open-chat.md). */
+export const freshSend = (pending: readonly PendingSend[]): PendingSend | null => {
+  const p = pending.at(-1)
+  return p && p.state === 'sending' && !p.threadRootId && !p.restored && !p.keptFailed ? p : null
+}
+
+/** Where a room opens: as keptPlace, but at the bottom when a send of mine started after it was left (the share sheet
+ * sends, then opens the room: the message just sent is in sight). */
+export const openingPlace = (tl: KeptTimeline | null, pending: readonly PendingSend[]): RoomPlace | null => {
+  const p = freshSend(pending)
+  return p && tl && Date.parse(p.createdAt) >= tl.leftAt ? null : keptPlace(tl)
+}
+
 /** how many rooms left lately keep their messages in this window's memory (never on the device), the last left first */
 export const KEPT_ROOMS = 10
 /** the newest messages each keeps (the older ones load again on scrolling up) */

@@ -50,8 +50,10 @@ export function parseAppProfile(key: string | null | undefined): { computer: str
   return { computer: m[1]!, browser: m[2] as 'chrome' | 'edge' | 'brave', dir: m[3]! }
 }
 /** why a closed profile was not opened: no desktop app of its computer open (or the link does not know its computer), the
- * app could not (too old, the browser did not start), opened too often lately, or it opened and did not connect in time */
-export type WakeOutcome = 'online' | 'no_app' | 'old_app' | 'failed' | 'limited' | 'timeout' | 'stopped'
+ * app could not (too old, the browser did not start), opened too often lately, or it opened and did not connect in time
+ * (`timeout`: within the full COMPUTER_LIMITS.wakeMs; `short`: the call had less time left than that, so nothing is
+ * known about the profile and its state does not change: docs/decisions/20261224-browser-opened-not-connected.md) */
+export type WakeOutcome = 'online' | 'no_app' | 'old_app' | 'failed' | 'limited' | 'timeout' | 'short' | 'stopped'
 
 /** a profile of the person's computer, and the desktop window that listed it */
 export interface ComputerProfile extends ChromeComputerProfile { windowId: string }
@@ -225,23 +227,46 @@ export class ChromeComputers {
    * a desktop app of that computer that can open it (DESKTOP_OPEN_VERSION or later, by the version its window said) is
    * open; else why not: no app of that computer open, only an older one, or the link does not know its computer. The one
    * rule for wake(), Settings › AI browser (`available`) and the AI's profile list. */
-  reach(userId: string, appProfile: string | null | undefined): 'opens' | ChromeNotConnected {
+  /** `linkId`: the link itself, whose last opening may have shown that opening it does not bring it back (`no_connect`,
+   * openFailed: docs/decisions/20261224-browser-opened-not-connected.md); every caller with a link passes it, so Settings,
+   * the AI's lists and wake() never disagree about one profile. */
+  reach(userId: string, appProfile: string | null | undefined, linkId?: string): 'opens' | ChromeNotConnected {
     const where = parseAppProfile(appProfile)
     if (!where) return 'unknown'
     const wins = this.windowsOfComputer(userId, where.computer)
     if (!wins.length) return 'no_app'
-    return wins.some((w) => versionAtLeast(this.hub.deviceOfWindow?.(userId, w)?.appVersion, DESKTOP_OPEN_VERSION)) ? 'opens' : 'old_app'
+    if (!wins.some((w) => versionAtLeast(this.hub.deviceOfWindow?.(userId, w)?.appVersion, DESKTOP_OPEN_VERSION))) return 'old_app'
+    return linkId && this.openFailed(userId, linkId) ? 'no_connect' : 'opens'
+  }
+
+  /**
+   * The app opened this link's profile for the AI and its extension did not connect in time (the newest `timeout` of
+   * wakeOnce, kept in the audit log), and the link has not connected since (a connect writes its last_seen_at, also a
+   * late one a moment after the wait, and a relink). One record of what happened, read where the state is shown: it
+   * outlives a server restart, and nothing else has to be cleared (the 12-24 report: Settings said Connected for days
+   * while every opening ended "not connected").
+   */
+  openFailed(userId: string, linkId: string): boolean {
+    try {
+      const l = this.db.query('SELECT COALESCE(last_seen_at, created_at) AS seen FROM chrome_links WHERE id = ? AND user_id = ?').get(linkId, userId) as { seen: string } | null
+      if (!l) return false
+      // the newest opening only: one step down the index audit_log_target_action (rows of one (target, action) are in
+      // rowid order), whatever the link's history. Once `timeout` holds, the profile is not opened again (reach is
+      // `no_connect`, not `opens`), so no later row of this link hides it until it connects
+      const r = this.db.query("SELECT at, json_extract(detail, '$.outcome') AS outcome, actor_id FROM audit_log WHERE target = ? AND action = 'chrome.profile_open' ORDER BY rowid DESC LIMIT 1").get(linkId) as { at: string; outcome: string | null; actor_id: string | null } | null
+      return !!r && r.actor_id === userId && r.outcome === 'timeout' && Date.parse(r.at) > Date.parse(l.seen)
+    } catch { return false }
   }
 
   /** A closed link's state for the AI's profile list (chrome/profiles.ts ChromeProfile): opens by itself, or why not */
-  closedState(userId: string, appProfile: string | null | undefined): { opens: true } | { notConnected: ChromeNotConnected } {
-    const r = this.reach(userId, appProfile)
+  closedState(userId: string, appProfile: string | null | undefined, linkId?: string): { opens: true } | { notConnected: ChromeNotConnected } {
+    const r = this.reach(userId, appProfile, linkId)
     return r === 'opens' ? { opens: true } : { notConnected: r }
   }
 
   /** A closed link that wake() can open now (reach() says `opens`). */
-  opens(userId: string, appProfile: string | null | undefined): boolean {
-    return this.reach(userId, appProfile) === 'opens'
+  opens(userId: string, appProfile: string | null | undefined, linkId?: string): boolean {
+    return this.reach(userId, appProfile, linkId) === 'opens'
   }
 
   /** the desktop windows of the computer `computer` (its app said that id) */
@@ -262,9 +287,12 @@ export class ChromeComputers {
     if (!this.allow(`wake\0${linkId}`, userId, COMPUTER_LIMITS.wakesPer10Min, 10 * 60_000)) { note('limited'); return 'limited' }
     const a = await this.ask(userId, win, { op: 'open', browser: where.browser, dir: where.dir, page: versionAtLeast(link.version, WAKE_PAGE_VERSION) }, COMPUTER_LIMITS.openMs)
     if (a?.outcome !== 'opened') { note(a?.outcome ?? 'no_answer'); return online() ? 'online' : a?.outcome === 'unsupported' ? 'old_app' : 'failed' }
-    const end = this.now() + (o.waitMs ?? COMPUTER_LIMITS.wakeMs)
+    const waitMs = o.waitMs ?? COMPUTER_LIMITS.wakeMs
+    const end = this.now() + waitMs
     while (!online() && this.now() < end) await sleep(COMPUTER_LIMITS.pollMs / 2)
-    const out: WakeOutcome = online() ? 'online' : 'timeout'
+    // only a full wait says the extension does not connect when opened (openFailed reads `timeout`); a wait the caller cut
+    // short (an MCP call with little time left, a slow cold start) is `short` and leaves the profile Connected
+    const out: WakeOutcome = online() ? 'online' : waitMs >= COMPUTER_LIMITS.wakeMs ? 'timeout' : 'short'
     note(out)
     return out
   }
@@ -301,24 +329,32 @@ export class ChromeComputers {
     if (!listed.profiles.length) return { ...none, text: `No Chrome, Edge or Brave profile was found on the user's computer. Tell the user to install Chrome (or Edge or Brave) and open it once, then call connect_browser_profile again.` }
     const links = linksOf(this.db, userId)
     const open = ChromeComputers.unlinked(listed.profiles, links)
+    // a linked profile whose extension did not connect when the app opened it (reach `no_connect`): connected again like
+    // a new one (the pair page renews that same link), never "already connected"
+    // (docs/decisions/20261224-browser-opened-not-connected.md)
+    const linkOfListed = (p: ComputerProfile) => linkOfProfile(p, matchable(links)) as LinkRow | undefined
+    const stuckLink = (p: ComputerProfile) => { const l = linkOfListed(p); return l && this.openFailed(userId, l.id) ? l : undefined }
+    const stuck = listed.profiles.filter((p) => !open.includes(p) && stuckLink(p))
     let todo: ComputerProfile[]
     if (o.target && o.target.trim()) {
       const t = o.target.trim().toLowerCase()
       const hit = (p: ComputerProfile) => profileId(p).toLowerCase() === t || p.name.toLowerCase() === t || profileName(p).toLowerCase() === t || (p.email ?? '').toLowerCase() === t
-      const matched = listed.profiles.filter(hit)
+      let matched = listed.profiles.filter(hit)
       if (!matched.length) {
         // a linked profile's own name or id (from list_browser_profiles)
         const linked = links.find((l) => l.id === o.target!.trim() || l.label.toLowerCase() === t || (l.email ?? '').toLowerCase() === t)
-        if (linked) return { ...none, connected: [linked.label], text: `The profile ${quote(linked.label)} is already connected. Pass profile ${quote(linked.label)} to the browser tools.` }
-        return { ...none, isError: true, text: `No browser profile ${quote(o.target.slice(0, 80))} on the user's computer. Profiles there: ${listed.profiles.map((p) => `${quote(profileName(p))} (id ${profileId(p)})`).join('; ')}. Call again with one of those, or without a profile to connect every one not connected yet.` }
+        const again = linked ? stuck.filter((p) => linkOfListed(p)?.id === linked.id) : []
+        if (linked && !again.length) return { ...none, connected: [linked.label], text: `The profile ${quote(linked.label)} is already connected. Pass profile ${quote(linked.label)} to the browser tools.` }
+        if (!linked) return { ...none, isError: true, text: `No browser profile ${quote(o.target.slice(0, 80))} on the user's computer. Profiles there: ${listed.profiles.map((p) => `${quote(profileName(p))} (id ${profileId(p)})`).join('; ')}. Call again with one of those, or without a profile to connect every one not connected yet.` }
+        matched = again
       }
-      const fresh = matched.filter((p) => open.includes(p))
-      if (!fresh.length) { const l = linkOfProfile(matched[0]!, matchable(links))!; return { ...none, connected: [l.label], text: `The profile ${quote(l.label)} is already connected. Pass profile ${quote(l.label)} to the browser tools.` } }
+      const fresh = matched.filter((p) => open.includes(p) || stuck.includes(p))
+      if (!fresh.length) { const l = linkOfListed(matched[0]!)!; return { ...none, connected: [l.label], text: `The profile ${quote(l.label)} is already connected. Pass profile ${quote(l.label)} to the browser tools.` } }
       if (fresh.length > 1) return { ...none, isError: true, text: `${fresh.length} profiles match ${quote(o.target.slice(0, 80))}: ${fresh.map((p) => `${quote(profileName(p))} (id ${profileId(p)})`).join('; ')}. Call again with the id of the one the user means.` }
       todo = fresh
     } else {
-      if (!open.length) return { ...none, connected: links.map((l) => l.label), text: `Every browser profile on the user's computer is already connected (${links.map((l) => quote(l.label)).join(', ')}). Pass one as \`profile\` to the browser tools.` }
-      todo = open
+      if (!open.length && !stuck.length) return { ...none, connected: links.map((l) => l.label), text: `Every browser profile on the user's computer is already connected (${links.map((l) => quote(l.label)).join(', ')}). Pass one as \`profile\` to the browser tools.` }
+      todo = [...open, ...stuck]
     }
     const more = todo.length > LIVE_CODES_MAX ? todo.length - LIVE_CODES_MAX : 0
     todo = todo.slice(0, LIVE_CODES_MAX)
@@ -329,7 +365,7 @@ export class ChromeComputers {
     // the ones with the extension first: they link with no click while the person adds it to the others
     for (const p of [...todo].sort((a, b) => Number(b.installed) - Number(a.installed))) {
       if (o.signal?.aborted) break
-      const r = await this.one(userId, p, end, o.via, o.origin, o.signal)
+      const r = await this.one(userId, p, end, o.via, o.origin, o.signal, stuck.includes(p) ? stuckLink(p) : undefined)
       lines.push(r.line)
       if (r.label) connected.push(r.label)
       if (r.install) waitingInstall = true
@@ -340,11 +376,16 @@ export class ChromeComputers {
     return { text: lines.join('\n'), connected, ...(connected.length || waitingInstall ? {} : { isError: true }) }
   }
 
-  /** one profile: open it (store or pair page), then wait for its link */
-  private async one(userId: string, p: ComputerProfile, end: number, via: Via, origin: string | null, signal?: AbortSignal): Promise<{ line: string; label?: string; install?: boolean }> {
+  /** one profile: open it (store or pair page), then wait for its link. `renew`: its link, which did not connect when
+   * opened: waited for until that link is renewed (its pair page spent a code: redeemCode writes its last_seen_at) */
+  private async one(userId: string, p: ComputerProfile, end: number, via: Via, origin: string | null, signal?: AbortSignal, renew?: LinkRow): Promise<{ line: string; label?: string; install?: boolean }> {
     const name = profileName(p)
     const key = `${userId}\0${profileId(p)}`
-    const linked = () => linkOfProfile(p, matchable(linksOf(this.db, userId)))
+    const linked = (): LinkRow | undefined => {
+      if (!renew) return linkOfProfile(p, matchable(linksOf(this.db, userId))) as LinkRow | undefined
+      const l = linkOf(this.db, userId, renew.id)
+      return l && !this.openFailed(userId, l.id) ? l : undefined
+    }
     const note = (outcome: ChromeComputerOutcome | 'no_answer' | 'linked' | 'waiting' | 'waiting_install') =>
       audit(this.db, { actor: userId, action: 'chrome.connect_request', target: userId, detail: { via: via.kind, ...(via.kind === 'mcp' ? { grant: via.grantId, client: via.client.slice(0, 60) } : { chat: via.chatId }), browser: p.browser, outcome } })
     const waitLink = async (ms: number): Promise<LinkRow | undefined> => {

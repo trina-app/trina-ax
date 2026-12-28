@@ -101,7 +101,7 @@ interface ChatsState {
   selectBranch: (chatId: string, messageId: string) => Promise<void>
   /** an ask_user answer says where its words came from (lib/provenance.ts): required, so no caller sends the app's text
    * as typed (the card's own buttons and text boxes: typed) */
-  answer: (requestId: string, body: { kind: 'ask_user'; answer: string | string[] | AskFormValue | null; provenance: Provenance } | { kind: 'browser_site' | 'dev_env_site'; decision: 'once' | 'always' | 'all' | 'all_profiles' | 'deny' }) => Promise<void>
+  answer: (requestId: string, body: { kind: 'ask_user'; answer: string | string[] | AskFormValue | null; provenance: Provenance } | { kind: 'browser_site' | 'dev_env_site'; decision: 'once' | 'always' | 'all' | 'all_profiles' | 'everything' | 'deny' }) => Promise<void>
   /** a connect_service card's button: the server's outcome (null: the card is no longer open here). A connected or
    * skipped card closes right away (the server also closes it with turn.request.closed). */
   connect: (requestId: string, body: ConnectAction) => Promise<TurnConnectResult | null>

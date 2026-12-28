@@ -263,3 +263,9 @@ describe('the Developer ID Mac build (dist:mac:release)', () => {
     }
   })
 })
+
+test('only the installed app opens the App Group: a copy with its own data folder leaves its shares alone', () => {
+  const main = readFileSync(join(import.meta.dir, '../../desktop/src/main/main.ts'), 'utf8')
+  expect(main).toContain('const otherCopy = !app.isPackaged || !!process.env.MYCEL_DESKTOP_USER_DATA')
+  expect(main).toContain("!process.mas && (testShareGroup || (!otherCopy && existsSync(macShareExtensionPath(process.execPath))))")
+})

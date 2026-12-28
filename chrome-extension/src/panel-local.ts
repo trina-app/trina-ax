@@ -10,6 +10,8 @@ import { fill, uiLanguage } from './i18n'
 import { LOCAL_MESSAGES, type LocalMessageKey } from './local-messages'
 import { LOCALES, type Locale } from './messages'
 import { loadLink, type LinkInfo } from './state'
+import { HeldQueue } from './panel-queue'
+import type { PanelQueue, PanelSend } from './panel-engine'
 
 // ---------------------------------------------------------------- the panel's engine shape (panel-engine.ts)
 export interface LocalStep { id: string; label: string; status: 'running' | 'ok' | 'error' }
@@ -31,12 +33,13 @@ export type LocalEvent =
   | { type: 'step'; chatId: string; messageId: string; step: LocalStep }
   | { type: 'done'; chatId: string; message: LocalMessage }
   | { type: 'chat'; chatId: string; chat: LocalChat | null }
+  | { type: 'queue'; chatId: string; queue: PanelQueue }
   | { type: 'state' }
 export type LocalEngineState = { ready: true } | { ready: false; title: string; body?: string; steps?: string[]; retry?: boolean }
 /** the line under the composer while browser tools are off: plain words, the Set up button (none while it runs), and
  * the last setup's result when it did not connect */
 export interface LocalNote { text: string; action?: string; running?: true; result?: string }
-export interface LocalSend { text: string; page?: { title: string; url: string; selection?: string; blocked?: true } | null; screenshot?: Blob | null; files?: File[]; beforeSend?: (chatId: string) => Promise<void> }
+export interface LocalSend { text: string; page?: { title: string; url: string; selection?: string; blocked?: true } | null; screenshot?: Blob | null; files?: File[]; beforeSend?: (chatId: string) => Promise<void>; windowId?: number | null }
 /** why it cannot answer yet, as the desktop app said (null: it can, or not asked yet) */
 export type LocalBlock = 'no_app' | 'old_app' | 'unsupported' | 'missing' | 'signed_out' | null
 
@@ -55,6 +58,9 @@ export interface LocalDeps {
   now?: () => number
   /** Chrome's name for this computer's system (chrome.runtime.getPlatformInfo: mac, win, linux, cros…) */
   platform?: () => Promise<string>
+  /** a one-time key for this send's tab in front (panel-targets.ts mintPanelKey), and its end */
+  panelKey?: (chatId: string, windowId: number) => Promise<string | null>
+  panelKeyEnd?: (key: string) => void
 }
 const chromeDeps = (): LocalDeps => ({
   sendNative: (m) => chrome.runtime.sendNativeMessage(CHROME_NATIVE_HOST, m),
@@ -62,6 +68,8 @@ const chromeDeps = (): LocalDeps => ({
   store: { get: (k) => chrome.storage.local.get(k), set: (o) => chrome.storage.local.set(o) },
   link: () => loadLink(),
   platform: () => chrome.runtime.getPlatformInfo().then((p) => p.os),
+  panelKey: (chatId, windowId) => chrome.runtime.sendMessage({ type: 'panel.key', chatId, windowId }).then((k: unknown) => (typeof k === 'string' ? k : null), () => null),
+  panelKeyEnd: (key) => { void chrome.runtime.sendMessage({ type: 'panel.keyEnd', key }).catch(() => {}) },
 })
 
 const NAMES: Record<LocalEngineId, string> = { 'claude-code': 'Claude Code', codex: 'Codex' }
@@ -96,7 +104,9 @@ export class LocalEngine {
   private st: LocalEngineState
   private mcp: LocalEngineMcp | null = null
   private listeners = new Set<(e: LocalEvent) => void>()
-  private runs = new Map<string, { port: NativePort; runId: string; message: LocalMessage; ended: boolean }>()
+  private runs = new Map<string, { port: NativePort; runId: string; message: LocalMessage; ended: boolean; key?: string }>()
+  /** the desktop app takes a panel key with engine.run (its status said so: docs/decisions/20261218-panel-local-tab.md) */
+  private keys = false
   private d: LocalDeps
   private origin: string | null = null
   private setupRunning = false
@@ -104,6 +114,8 @@ export class LocalEngine {
   private block: LocalBlock = null
   /** words only: no screenshot or file goes to the CLI from the panel */
   readonly takesFiles = false
+  /** messages sent while an answer runs: held here (no server) and sent as one when it ends (panel-queue.ts) */
+  private readonly held = new HeldQueue((chatId, m) => this.send(chatId, m as LocalSend), (chatId, queue) => this.emit({ type: 'queue', chatId, queue }))
 
   constructor(readonly id: LocalEngineId, deps?: Partial<LocalDeps>) {
     this.d = { ...chromeDeps(), ...deps } as LocalDeps
@@ -200,6 +212,7 @@ export class LocalEngine {
       return
     }
     this.mcp = s.data.mcp ?? null
+    this.keys = s.data.panelKey === true
     this.block = s.data.ready ? null : s.data.block === 'unsupported' ? 'unsupported' : s.data.block === 'signed_out' ? 'signed_out' : s.data.block === 'old_app' ? 'old_app' : 'missing'
     if (s.data.ready) return this.set({ ready: true })
     const cmd = COMMAND[this.id]
@@ -237,12 +250,13 @@ export class LocalEngine {
   }
 
   // ---------------------------------------------------------------- an answer
-  async send(chatId: string | null, m: LocalSend): Promise<{ chat: LocalChat; messages: LocalMessage[] }> {
+  async send(chatId: string | null, m: LocalSend): Promise<{ chat: LocalChat; messages: LocalMessage[]; queue?: PanelQueue }> {
     if (!this.st.ready || !this.origin) throw new Error('not_ready')
     const text = cut(m.text.trim(), LOCAL_ENGINE_LIMITS.text)
     if (!text) throw new Error(m.screenshot ? 'no_screenshot' : 'empty')
-    if (chatId && this.runs.has(chatId)) throw new Error('busy')
     const all = await this.chats()
+    // still answering: the message waits and goes when the answer ends (never "busy")
+    if (chatId && this.runs.has(chatId) && all.some((c) => c.id === chatId)) return { chat: this.view(all.find((c) => c.id === chatId)!), messages: [], queue: this.held.add(chatId, { ...m, text } as PanelSend) }
     const nowIso = new Date(this.now()).toISOString()
     const chat: StoredChat = (chatId && all.find((c) => c.id === chatId)) || { id: `local-${rand()}`, title: cut(text.replace(/\s+/g, ' '), 60), updatedAt: nowIso, messages: [] }
     await m.beforeSend?.(chat.id).catch(() => {})
@@ -254,9 +268,12 @@ export class LocalEngine {
     const link = await this.d.link().catch(() => null)
     const page: LocalEnginePage | undefined = m.page ? { title: cut(m.page.title, LOCAL_ENGINE_LIMITS.title), url: cut(m.page.url, LOCAL_ENGINE_LIMITS.url), ...(m.page.selection && !m.page.blocked ? { selection: cut(m.page.selection, LOCAL_ENGINE_LIMITS.selection) } : {}) } : undefined
     const runId = rand()
+    // the tab in front for its browser calls: only with the team's browser tools, to an app that takes the key
+    // (the worker notes the tab in front now and makes the key in one step: never a key for an earlier message's tab)
+    const key = this.keys && this.mcp?.state === 'ready' && typeof m.windowId === 'number' ? await this.d.panelKey?.(chat.id, m.windowId).catch(() => null) ?? null : null
     let port: NativePort
-    try { port = this.d.connectNative() } catch { return this.fail(chat, answer, lt('localAppGone')) }
-    const run = { port, runId, message: answer, ended: false }
+    try { port = this.d.connectNative() } catch { if (key) this.d.panelKeyEnd?.(key); return this.fail(chat, answer, lt('localAppGone')) }
+    const run = { port, runId, message: answer, ended: false, ...(key ? { key } : {}) }
     this.runs.set(chat.id, run)
     port.onMessage.addListener((raw) => this.onEvent(chat, run, raw))
     port.onDisconnect.addListener(() => { if (!run.ended) void this.finish(chat, run, 'error', { message: lt('localAppGone') }) })
@@ -265,6 +282,7 @@ export class LocalEngine {
       ...(page ? { page } : {}),
       ...(link?.label ? { profile: cut(link.label, LOCAL_ENGINE_LIMITS.profile) } : {}),
       ...(chat.sessionId ? { resume: chat.sessionId } : {}),
+      ...(key ? { panelKey: key } : {}),
       ...(link?.locale && /^[a-z]{2}$/.test(link.locale) ? { locale: link.locale } : {}),
     })
     this.emit({ type: 'chat', chatId: chat.id, chat: this.view(chat) })
@@ -318,9 +336,11 @@ export class LocalEngine {
     }
   }
 
-  private async finish(chat: StoredChat, run: { port: NativePort; runId: string; message: LocalMessage; ended: boolean }, status: LocalMessage['status'], error: { message: string } | null) {
+  private async finish(chat: StoredChat, run: { port: NativePort; runId: string; message: LocalMessage; ended: boolean; key?: string }, status: LocalMessage['status'], error: { message: string } | null) {
     if (run.ended) return
     run.ended = true
+    // the answer is over: its key gives no tab any more
+    if (run.key) this.d.panelKeyEnd?.(run.key)
     if (this.runs.get(chat.id) === run) this.runs.delete(chat.id)
     const msg = run.message
     msg.status = status
@@ -336,6 +356,23 @@ export class LocalEngine {
     await this.save(stored)
     this.emit({ type: 'done', chatId: chat.id, message: msg })
     this.emit({ type: 'chat', chatId: chat.id, chat: this.view(stored) })
+    // what waited for this answer goes now (an error pauses it: Send now)
+    this.held.ended(chat.id, status)
+  }
+
+  // ---------------------------------------------------------------- messages that wait for the answer
+  async queued(chatId: string): Promise<PanelQueue> { return this.held.view(chatId) }
+  async enqueue(chatId: string, m: LocalSend): Promise<PanelQueue> {
+    const text = cut(m.text.trim(), LOCAL_ENGINE_LIMITS.text)
+    if (!text) throw new Error('empty')
+    // no answer runs any more (it ended a moment ago): it goes now
+    if (!this.runs.has(chatId)) { await this.send(chatId, m); return this.held.view(chatId) }
+    return this.held.add(chatId, { ...m, text } as PanelSend)
+  }
+  async unqueue(chatId: string, itemId: string): Promise<PanelQueue> { return this.held.remove(chatId, itemId) }
+  async sendQueuedNow(chatId: string): Promise<PanelQueue> {
+    // an answer runs: they go when it ends
+    return this.runs.has(chatId) ? this.held.resume(chatId) : this.held.sendNow(chatId)
   }
 
   /** Stop: the app ends the CLI and answers `stopped`; no answer in a moment: the port closes (the app stops it too) */
@@ -356,7 +393,6 @@ export class LocalEngine {
   sendError(e: unknown): string | null {
     const m = String((e as Error)?.message ?? e)
     if (m === 'no_screenshot') return lt('localNoScreenshot', [NAMES[this.id]])
-    if (m === 'busy') return lt('localBusy')
     if (m === 'not_ready') return this.st.ready ? null : this.st.title
     return null
   }

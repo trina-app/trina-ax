@@ -46,7 +46,9 @@ const fitsPage = (page: Page) => page.evaluate(() => document.documentElement.sc
 /** No serious accessibility problem on the screen as it is (an open sheet included); `only`: within that part (the
  * drawer: Home's own blocks under it are other tests') */
 async function audit(page: Page, where: string, only?: string) {
-  await page.evaluate(() => Promise.all(document.getAnimations().filter((a) => a instanceof CSSTransition).map((a) => a.finished.catch(() => {}))))
+  // the popups' 150ms open (animate-pop-in, 86207a2035) is a CSS animation, not a transition: mid-fade its text reads
+  // as too faint; every animation that ends is waited for (not the endless ones: a spinner, a skeleton's pulse)
+  await page.evaluate(() => Promise.all(document.getAnimations().filter((a) => a instanceof CSSTransition || (a instanceof CSSAnimation && a.effect?.getComputedTiming().iterations !== Infinity)).map((a) => a.finished.catch(() => {}))))
   const axe = new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).exclude('iframe')
   const r = await (only ? axe.include(only) : axe).analyze()
   const serious = r.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical')

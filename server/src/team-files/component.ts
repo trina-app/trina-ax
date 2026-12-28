@@ -20,6 +20,7 @@ import { safeOpsEnabled } from '../safe-ops/runner'
 import { SPEECH_CONFIDENTIAL, SPEECH_NO_KEY, SPEECH_OFF, transcribeOpenRouter } from '../jobs/openrouter-stt'
 import { confidentialDictation } from '../safe-ops/confidential'
 import { HttpError } from '../http/errors'
+import { ToolError } from '../policy/errors'
 import { getTeamSettings, installId, teamDefaultLocale } from '../admin/settings'
 import { limitsActive } from '../system/limits'
 import { credentialsOf } from '../credentials/store'
@@ -96,7 +97,13 @@ export function componentC(ctx: AppContext): ComponentC {
         items: h.items.filter((v) => v.kind !== 'conflict_copy').map((v) => ({ id: v.id, version: v.version, size: v.size, by: named(v.savedBy), replacedBy: named(v.author), replacedAt: v.createdAt, viaAi: !!v.turnId })),
       }
     },
-    bytes(userId, versionId, max) { return readRegular(files.versionFile(userId, versionId).abs, max).bytes },
+    bytes(userId, versionId, max) {
+      // (a sheet dashboard's version waiting for its re-seal and not sealable now: the AI is told to try again)
+      try { return readRegular(files.versionFile(userId, versionId).abs, max).bytes } catch (e) {
+        if (e instanceof HttpError && e.extra.params?.reason === 'sealing') throw new ToolError('that version is being updated: try again in a moment', 'busy')
+        throw e
+      }
+    },
     places: (userId, versionId) => files.versionPlaces(userId, versionId),
   }
   const teamRefs = new TeamFileRefs(ctx, files)

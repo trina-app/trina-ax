@@ -14,7 +14,8 @@ import { PluginManager, pluginsOf } from '../../server/src/plugins/manager'
 import { PackageError, verifyPackage } from '../../server/src/plugins/package'
 import { listSkills } from '../../server/src/chat/skills'
 import { pinCatalog, formatCatalog } from '../../scripts/plugins/pin-catalog'
-import { PLUGIN_FEED_BASE, uploadPlan } from '../../scripts/plugins/release-hwp'
+import { PLUGIN_FEED_BASE, releaseBunMismatch, uploadPlan } from '../../scripts/plugins/release-hwp'
+import { HWP_PLUGIN_VERSION } from '../../scripts/plugins/build-hwp'
 import { RELEASE_CHANNEL } from '../../shared/src/release-channel'
 import { jsonBody, makeCApp, type CApp } from '../lib/c-app'
 import { catalogDir, manifestDigest, noKeyTrust, pinnedEntry, skillPack } from '../lib/plugins'
@@ -148,10 +149,15 @@ describe('installing from the official list by download', () => {
     expect(app.ctx.db.query('SELECT COUNT(*) AS n FROM plugin_installs').get()).toEqual({ n: 0 })
   })
 
+  test('the release script runs only with the pinned Bun (the package bytes depend on its zlib)', () => {
+    expect(releaseBunMismatch('1.3.12', '1.3.12')).toBeNull()
+    expect(releaseBunMismatch('1.4.4', '1.3.12')).toMatch(/Bun 1\.3\.12 \(versions\.json\), not 1\.4\.4/)
+  })
+
   test('the release script never replaces a file already on the feed with other bytes', async () => {
     const a = build(), b = build('1.0.1')
     const file = (n: string) => `dist/${n}.trinaplugin`
-    const base = `${RELEASE_FEED}/plugins/app.trina.hwp-preview/1.0.0/`
+    const base = `${RELEASE_FEED}/plugins/app.trina.hwp-preview/${HWP_PLUGIN_VERSION}/`
     const served: Record<string, Uint8Array> = { [`${base}same.trinaplugin`]: a, [`${base}other.trinaplugin`]: b }
     const f = (async (url: string) => {
       const hit = served[url.replace(/\?.*$/, '')]
@@ -159,15 +165,15 @@ describe('installing from the official list by download', () => {
     }) as unknown as typeof fetch
     const o = { holds: async () => false, wait: async () => {}, log: () => {} }
     expect(await uploadPlan([{ file: file('same'), bytes: a }, { file: file('new'), bytes: a }], f, o)).toEqual([
-      { file: file('same'), key: 'plugins/app.trina.hwp-preview/1.0.0/same.trinaplugin', skip: true },
-      { file: file('new'), key: 'plugins/app.trina.hwp-preview/1.0.0/new.trinaplugin', skip: false },
+      { file: file('same'), key: `plugins/app.trina.hwp-preview/${HWP_PLUGIN_VERSION}/same.trinaplugin`, skip: true },
+      { file: file('new'), key: `plugins/app.trina.hwp-preview/${HWP_PLUGIN_VERSION}/new.trinaplugin`, skip: false },
     ])
     await expect(uploadPlan([{ file: file('new'), bytes: a }, { file: file('other'), bytes: a }], f, o)).rejects.toThrow(/already published with other bytes/)
   })
 
   test('the release script reads the feed like the others: other bytes twice over, a 404 only with the bucket', async () => {
     const a = build(), b = build('1.0.1')
-    const key = 'plugins/app.trina.hwp-preview/1.0.0/same.trinaplugin'
+    const key = `plugins/app.trina.hwp-preview/${HWP_PLUGIN_VERSION}/same.trinaplugin`
     const file = 'dist/same.trinaplugin'
     const answers = [() => new Response('no', { status: 502 }), () => new Response(new Uint8Array(b)), () => new Response('Not found\n', { status: 404 }), () => new Response(new Uint8Array(a))]
     const urls: string[] = []

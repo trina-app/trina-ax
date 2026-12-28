@@ -11,7 +11,7 @@
 //      never the creator's): every picture is a Drive file they can read now; numbers and names must come from material
 //      they can read (`numbers`, a hook: see Grounding).
 import { ROLES, fitText, perLine } from './engine/text'
-import { ARTIFACT_MAX_BYTES, BASE_BLOCKS, LIMITS, SHAPE, layoutSchema, type ArtifactContent, type ArtifactTemplate, type DashboardContent, type DocumentContent, type ImageValue, type Layout, type SlidesContent, type Slot } from './model'
+import { ARTIFACT_MAX_BYTES, BASE_BLOCKS, LIMITS, SHAPE, boundSlotOf, layoutSchema, type ArtifactContent, type ArtifactTemplate, type DashboardContent, type DocumentContent, type ImageValue, type Layout, type SlidesContent, type Slot } from './model'
 
 export interface Problem { path: string; message: string }
 export type Stage = 'schema' | 'fit' | 'grounding'
@@ -84,6 +84,13 @@ export function checkSchema(t: ArtifactTemplate, raw: unknown): { content: Artif
     if (first && c.blocks[0]?.t !== first) problems.push({ path: 'blocks[0].t', message: `${t.id} starts with a "${first}" block` })
   } else if (t.kind === 'dashboard') {
     checkSlots((shape.data as DashboardContent).tiles, 'tiles')
+    // a tile bound to a sheet: the slot it fills is one of its layout's number, chart or table slots (model.ts)
+    ;(shape.data as DashboardContent).tiles.forEach((tile, i) => {
+      const l = tile.bind && Object.hasOwn(t.layouts, tile.layout) ? t.layouts[tile.layout]! : null
+      if (!l || !tile.bind) return
+      const b = boundSlotOf(l, tile.bind)
+      if (typeof b === 'string') problems.push({ path: `tiles[${i}].bind.slot`, message: b })
+    })
     // a dashboard table holds up to 2,000 rows (§3.3): a tile's table slot may say less, never more
     ;(shape.data as DashboardContent).tiles.forEach((tile, i) => {
       for (const [k, v] of Object.entries(tile.slots)) {

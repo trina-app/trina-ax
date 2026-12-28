@@ -112,7 +112,9 @@ test('an empty DM: the box\'s line fits on one line; the side chat has no "Open 
   await page.getByTestId('room-side-chat-button').click()
   const side = page.getByTestId('side-chat-panel')
   await side.getByRole('textbox').first().fill('hi')
-  await page.keyboard.press('Enter')
+  // the round button sends: a touch screen's Return makes a new line in every box on the composer shell (d0aa3a2d0c,
+  // components/composer/keys.ts, docs/decisions/20261126-composer-shell.md)
+  await side.getByTestId('side-chat-send').click()
   await expect(side.getByTestId('side-chat-new')).toBeEnabled({ timeout: 15_000 })
   await expect(page.getByTestId('side-chat-open-full')).toBeHidden()
   await shot(page, 'after-8-side-chat.png')

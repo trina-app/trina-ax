@@ -7,5 +7,7 @@
     "linux-arm64": {"asset":"linux-aarch64", "archive":"c4a70f5ed11b99586ee89d1ac9069145d58a0831d00e87858bb01626e2ebf313", "binary":"6427958afd8e39ef0f753e5440d04a527bc7d6f7f95fdbb4ade9c6df1e1d7c7a"},
     "linux-x64": {"asset":"linux-x86_64", "archive":"f1e541a25cfe76b6bc1daf18bf9c1f9a5ac5e03e2c01b188daaf54107214f631", "binary":"6d1ccdfb5522d13cb9f6134357aeb718f705454709cf52627ccc127e249c3277"}
   },
-  "fonts": [{"file":"NotoSansKR-Regular.ttf", "sha256":"6e06a7fe5d696ca719894a23f36bb2b1be8c816a5937cd4ad0f23ca67780dd74", "family":"Noto Sans KR", "postscript":"NotoSansKR-Regular", "weight":400, "license":"OFL-1.1"}]
+  "fonts": [
+    {"file":"NotoSansKR-Regular.ttf", "sha256":"6e06a7fe5d696ca719894a23f36bb2b1be8c816a5937cd4ad0f23ca67780dd74", "family":"Noto Sans KR", "postscript":"NotoSansKR-Regular", "weight":400, "license":"OFL-1.1"},
+    {"file":"NotoSansCJKkr-Regular.otf", "sha256":"6bcb2a0703aa137e874fc2dffa85f6c21ba9a67fa329e81b8c801663af7e992a", "family":"Noto Sans CJK KR", "postscript":"NotoSansCJKkr-Regular", "weight":400, "license":"OFL-1.1", "optional":true, "size":16433112, "url":"https://raw.githubusercontent.com/notofonts/noto-cjk/Sans2.004/Sans/OTF/Korean/NotoSansCJKkr-Regular.otf"}]
 }

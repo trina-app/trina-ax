@@ -155,7 +155,8 @@ test.describe('each page', () => {
       await tall(tile)
       // half the list's width or less: two a row
       expect((await box(tile)).width).toBeLessThanOrEqual((await box(page.getByTestId('connector-list-grid'))).width / 2)
-      expect(await tile.locator('.truncate').first().evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+      // the name whole: since 4b99917e29 it may take two lines (line-clamp-2) and the .truncate is the line under it
+      expect(await tile.locator('[data-tile-text] > span').first().evaluate((el) => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)).toBe(true)
       await expect(card.getByTestId('connector-add')).toHaveCount(0)
       await expect(card.getByTestId('connector-room-app')).toHaveCount(0)
     }
@@ -212,7 +213,12 @@ test.describe('each page', () => {
     await page.goto('/admin/audit')
     await expect(page.getByTestId('audit-list')).toBeVisible()
     await sameRow(page.getByTestId('activity-search'), page.getByTestId('activity-more-toggle'))
-    expect((await box(page.getByTestId('activity-header'))).height).toBeLessThanOrEqual(60)
+    // the header is the search row, plus (when this device's zone is not the team's) one quiet line naming the zone and
+    // the header's 8px gap above it (75cb7bf158, "the phone's activity log names the zone too")
+    const zone = page.getByTestId('audit-zone')
+    const zoneLine = (await zone.count()) > 0 ? (await box(zone)).height : 0
+    expect(zoneLine).toBeLessThanOrEqual(20)
+    expect((await box(page.getByTestId('activity-header'))).height - (zoneLine ? zoneLine + 8 : 0)).toBeLessThanOrEqual(60)
     await expect(page.getByTestId('activity-kinds')).toBeHidden()
     await page.getByTestId('activity-more-toggle').click()
     await page.getByTestId('activity-kinds').getByRole('button', { name: t['activity.chip.auth'], exact: true }).click()

@@ -43,7 +43,8 @@ test('Trina\'s shared Google app: one line before Google opens; a company\'s own
   await page.goto('/connectors/gmail')
   await shoot(page, 'TC-2957-gmail-ko')
   await lang(page, 'en')
-  await expect(gmail.getByTestId('google-unverified')).toHaveText('Google may say “Google hasn\'t verified this app”. Press Advanced, then “Go to Trina AX”.')
+  // Google's real link name, "Go to <app> (unsafe)", since f4289300b2
+  await expect(gmail.getByTestId('google-unverified')).toHaveText('Google may say “Google hasn\'t verified this app”. Press Advanced, then “Go to Trina AX (unsafe)”.')
   await shoot(page, 'TC-2957-gmail-en')
   // the company's own Google app signs in instead: no line
   await control(page, '/__test/google-own-app', { hosted: true, active: true })

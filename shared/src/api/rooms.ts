@@ -18,7 +18,8 @@
 // Threads, reactions, no read receipts (docs/DECISIONS.md "스레드와 반응"): any normal message of the room (not an event
 // line, not deleted, for the whole room) can get replies in a thread (SendRoomMessageBody.threadRootId). Replies live in
 // the thread, not in the room's timeline, unless sent to the room too (alsoInRoom); the root carries the thread's
-// summary (RoomMessage.thread). A thread follows its root: who cannot see the root (a later member) sees none of it.
+// summary (RoomMessage.thread). A thread is seen as a whole: a later member sees one that had a message after their
+// join (its root and every reply), and none of one that had not (docs/decisions/20261217-late-joiner-thread-visibility.md).
 // Reactions are any one emoji (RoomReactionEmoji), at most ROOM_REACTION_EMOJI_MAX different ones on a message; they
 // never notify or count. Nobody is told who has read what.
 //

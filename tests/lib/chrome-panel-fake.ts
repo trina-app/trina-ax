@@ -81,6 +81,8 @@ export function panelFakeScript(o: PanelFake) {
       })
     }
     if ((m = p.match(/^\/api\/chats\/([^/]+)\/requests$/))) return json({ items: o.cards?.[m[1]!] ?? [] })
+    // a card's answer, as the panel sends it (a test reads it in __sent)
+    if (method === 'POST' && (m = p.match(/^\/api\/turns\/([^/]+)\/answer$/))) { w.__sent.push({ turnId: m[1], answer: JSON.parse(init.body) }); return json(null, 204) }
     return json(null, 204)
   }
   // the team's realtime socket: says hello; a test pushes the AI's events with window.__push(type, data)

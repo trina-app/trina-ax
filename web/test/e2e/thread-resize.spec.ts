@@ -10,6 +10,7 @@ import { reset, signIn } from './helpers'
 import { navRight } from './nav'
 import { ROOM_ID, routeRoom } from './rooms-mock'
 import { DICTS } from '../../src/i18n'
+import { FLOAT_GUTTER } from '../../src/lib/panelWidth'
 
 test.use({ serviceWorkers: 'block' })
 
@@ -39,6 +40,13 @@ async function openThread(page: Page, reply?: string) {
 const width = async (page: Page, testId: string) => Math.round((await page.getByTestId(testId).boundingBox())!.width)
 const threadWidth = (page: Page) => width(page, 'room-thread')
 const roomWidth = (page: Page) => width(page, 'room')
+/** The thread floats (docs/decisions/20261211-right-panel-floating.md): 12 px in from the window's right edge, an 8 px
+ * gap on its left with the divider's grab in it. A drag to `edge - w` makes it `w` wide. */
+const INSET = 12
+const threadEdge = async (page: Page) => {
+  const b = (await page.getByTestId('room-thread').boundingBox())!
+  return Math.round(b.x + b.width)
+}
 
 async function dragTo(page: Page, x: number, divider = 'thread-divider', overlay = 'thread-drag-overlay') {
   const box = (await page.getByTestId(divider).boundingBox())!
@@ -61,7 +69,10 @@ test('drag, limits, remembered after reload, double-click reset, arrow keys', as
   await expect(divider).toHaveAttribute('aria-orientation', 'vertical')
   await expect(divider).toHaveAttribute('aria-label', DICTS.ko['rooms.threadResize'])
   const vw = page.viewportSize()!.width
-  // the room row is the window less the rail and its list; the thread starts at 440 px, the room keeps at least 420
+  const edge = await threadEdge(page)
+  expect(edge).toBe(vw - INSET)
+  // the room row is the window less the rail, its list and the thread's gutter; the thread starts at 440 px, the room
+  // keeps at least 420
   const row = (await threadWidth(page)) + (await roomWidth(page))
   const first = await threadWidth(page)
   expect(first).toBe(440)
@@ -70,7 +81,7 @@ test('drag, limits, remembered after reload, double-click reset, arrow keys', as
   await expect(divider).toHaveAttribute('aria-valuemax', String(row - 420))
 
   // drag left: wider, the room narrower by as much
-  await dragTo(page, vw - 600)
+  await dragTo(page, edge - 600)
   await expect.poll(() => threadWidth(page)).toBe(600)
   expect(await roomWidth(page)).toBe(row - 600)
   await expect(divider).toHaveAttribute('aria-valuenow', '600')
@@ -82,7 +93,7 @@ test('drag, limits, remembered after reload, double-click reset, arrow keys', as
   await expect.poll(() => threadWidth(page)).toBe(320)
 
   // remembered in this browser (the thread is open again after the reload, at the same width)
-  await dragTo(page, vw - 520)
+  await dragTo(page, edge - 520)
   await expect.poll(() => threadWidth(page)).toBe(520)
   expect(Number(await page.evaluate((k) => localStorage.getItem(k), KEY))).toBeCloseTo(520 / row, 3)
   await page.reload()
@@ -126,9 +137,8 @@ test('a smaller window keeps the room at 420 px; a click without a move saves no
   await page.setViewportSize({ width: 1100, height: 860 })
   await expect.poll(() => roomWidth(page)).toBe(420)
   expect(await threadWidth(page)).toBeGreaterThanOrEqual(320)
-  // nothing sideways: the thread ends at the window's edge
-  const t = (await page.getByTestId('room-thread').boundingBox())!
-  expect(Math.round(t.x + t.width)).toBe(1100)
+  // nothing sideways: the thread ends its inset in from the window's edge
+  expect(await threadEdge(page)).toBe(1100 - INSET)
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(1100)
   // back to the wide window: the same share again
   await page.setViewportSize({ width: 1360, height: 860 })
@@ -147,7 +157,7 @@ test('the preview panel still resizes, and the two panels keep their own widths'
   // wide enough for the preview to widen from its default (preview-resize.spec.ts)
   await page.setViewportSize({ width: 1600, height: 900 })
   await openThread(page)
-  await dragTo(page, page.viewportSize()!.width - 560)
+  await dragTo(page, (await threadEdge(page)) - 560)
   await expect.poll(() => threadWidth(page)).toBe(560)
   const thread = await page.evaluate((k) => localStorage.getItem(k), KEY)
 
@@ -159,7 +169,7 @@ test('the preview panel still resizes, and the two panels keep their own widths'
   await expect(answer).toHaveAttribute('data-status', 'done')
   const summary = answer.getByTestId('file-summary')
   await summary.getByRole('button').first().click()
-  await summary.getByRole('button', { name: 'marketing/report.md' }).click()
+  await summary.getByRole('button', { name: 'marketing › report.md' }).click() // the place in words (QA TC-8922), its path in the title
   await expect(page.getByTestId('file-panel')).toContainText('Report')
   await expect(page.getByTestId('panel-divider')).toHaveAttribute('aria-label', DICTS.ko['preview.resize'])
   const panel = await width(page, 'side-panel')
@@ -182,22 +192,29 @@ test('a file preview beside the thread leaves the room 420 px and the thread 320
   await expect(page.getByTestId('panel-divider')).toBeVisible()
   await expect(page.getByTestId('thread-divider')).toBeVisible()
   const side = page.getByTestId('side-panel')
-  // 1440 px: the page and the preview share what is right of the rail and its list; the preview leaves the page 420 + 320
+  // the page and the preview share what is right of the rail and its list; the preview leaves the page the room's 420,
+  // the thread's 320 and the thread's 20 px gutter (both panels float: lib/panelWidth.ts FLOAT_GUTTER)
   const fits = async () => {
     const t = (await page.getByTestId('room-thread').boundingBox())!
     const p = (await side.boundingBox())!
     expect(Math.round(t.x + t.width)).toBeLessThanOrEqual(Math.round(p.x) + 1)
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(1440)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(page.viewportSize()!.width)
     expect(await threadWidth(page)).toBeGreaterThanOrEqual(320)
   }
-  await expect.poll(() => roomWidth(page)).toBeGreaterThanOrEqual(419)
+  // 1440 px with the list is a row 20 px short of that with both gutters: the thread stays beside the room and the room
+  // gives the gutter up (400) rather than the thread turning into a sheet over it
+  await expect.poll(() => roomWidth(page)).toBeGreaterThanOrEqual(419 - FLOAT_GUTTER)
   await fits()
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/thread-1440-light-with-preview.png` })
+  // a wider window has the room for all of it: 420
+  await page.setViewportSize({ width: 1600, height: 900 })
+  await expect.poll(() => roomWidth(page)).toBeGreaterThanOrEqual(419)
+  await fits()
 
   // the preview dragged far left: still the room's 420 and the thread's 320 (the preview gets what is left of the area
-  // right of the rail and its list)
+  // right of the rail and its list, less the page's 420 + 320 + 20 and its own gutter)
   await dragTo(page, 5, 'panel-divider', 'panel-drag-overlay')
-  await expect.poll(() => width(page, 'side-panel')).toBe(1440 - (await navRight(page)) - 420 - 320)
+  await expect.poll(() => width(page, 'side-panel')).toBe(1600 - (await navRight(page)) - FLOAT_GUTTER - (420 + 320 + FLOAT_GUTTER))
   expect(await roomWidth(page)).toBeGreaterThanOrEqual(419)
   await fits()
   // the thread has no room to choose here: a drag of its divider remembers nothing

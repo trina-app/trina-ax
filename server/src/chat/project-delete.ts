@@ -19,6 +19,7 @@ import { dropLinksInTx } from '../rooms/project-link'
 import { archiveRoomsOf } from '../rooms/project-room'
 import { roomsOf } from '../rooms/service'
 import { dropDeadSyncRootsLocked, sweepSyncOrphans } from '../sync/cleanup'
+import { dropProjectLogoFolder } from '../artifacts/project-brand'
 
 const isPersonalPath = (folder: string) => folder === 'users' || folder.startsWith('users/')
 
@@ -72,6 +73,8 @@ export function deleteProjectForGood(ctx: AppContext, rt: ChatRuntime, r: Projec
     if (r.trashed_with === null && !trashFolder) dropProjectMarker(ctx.db, r.folder_path)
     audit(ctx.db, { actor: actorId, action: 'project.delete', target: r.id, detail: isPersonalPath(r.folder_path) ? null : { name: r.name, folderPath: r.folder_path, ...(trashFolder ? { folderTrashed: true } : {}), ...(shared.length ? { sharedChats: shared.length } : {}), ...(purged.length ? { sharedChatsPurged: purged.length } : {}) } })
   })()
+  // its own brand kit's row went by cascade: its logo folder goes too (artifacts/project-brand.ts)
+  dropProjectLogoFolder(ctx.config.dataDir, r.id)
   // its synced folders' rows went by cascade: their hidden repos and state caches go too
   sweepSyncOrphans(ctx)
   // and the other linked folders gone for good (folders rows removed elsewhere), under their projects' locks

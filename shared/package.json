@@ -24,6 +24,7 @@
     "./relay-protocol": "./src/relay-protocol/index.ts",
     "./install": "./src/install.ts",
     "./service-hosts": "./src/service-hosts.ts",
+    "./contact-page": "./src/contact-page.ts",
     "./text-encoding": "./src/text-encoding.ts",
     "./no-speech": "./src/no-speech.ts",
     "./cloud-protocol": "./src/cloud-protocol/index.ts",

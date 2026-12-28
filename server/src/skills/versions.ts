@@ -102,6 +102,8 @@ export function snapshot(ctx: AppContext, s: SkillRef): (VersionFile & { bytes: 
       const st = fs.lstatSync(abs(ctx, rel))
       if (!st.isFile() || st.nlink > 1) return
       if (st.size > VERSION_FILE_MAX) { out.push({ path: inside, sha256: `size:${st.size}:${st.mtimeMs}`, size: st.size, bytes: null }); return }
+      // a sheet dashboard's bytes are never kept in a skill's history (they may hold a sheet's values: artifacts/sheet-reseal.ts)
+      if (inside.toLowerCase().endsWith('.tboard')) { out.push({ path: inside, sha256: `size:${st.size}:${st.mtimeMs}`, size: st.size, bytes: null }); return }
       const bytes = readRegular(abs(ctx, rel), VERSION_FILE_MAX, st).bytes
       out.push({ path: inside, sha256: sha256(bytes), size: bytes.length, bytes })
     } catch { /* gone meanwhile, or not a plain file */ }

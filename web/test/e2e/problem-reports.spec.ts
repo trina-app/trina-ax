@@ -27,6 +27,9 @@ for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) 
       await reset(page)
       const errors = watchConsole(page)
       const sent = await reportsOn(page, 'self')
+      // Settings › About shows the apps to install above it since c3503b06ca (docs/decisions/20261210-remove-more-menu.md),
+      // which reads /downloads/index.json: the mock serves none (a 404 in the console), so a server with no installers
+      await page.route('**/downloads/index.json', (route) => route.fulfill({ json: { items: [] } }))
       await signIn(page, OWNER)
       await page.goto('/settings/about')
       await page.getByTestId('about-problem-report-open').click()

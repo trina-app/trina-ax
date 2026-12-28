@@ -131,15 +131,18 @@ describe('who finds a file', () => {
     expect(names(await search('alice', 'LEFT-FILE'))).toHaveLength(2)
   })
 
-  test('a later member of a group chat finds no file from before they joined, nor one in a later reply of an older thread', async () => {
+  test('a later member of a group chat finds no file from before they joined but those of a thread that went on after it', async () => {
     const chat = await groupChat('alice', ['erin', 'carol'])
     const before = await sendFiles('alice', chat, ['JOIN-FILE before bob.pdf'])
+    await sendFiles('alice', chat, ['JOIN-FILE quiet before bob.pdf'])
     await h.api('alice').call(API.inviteRoomMembers, { params: { id: chat }, body: { userIds: ['bob'] } })
     await sendFiles('alice', chat, ['JOIN-FILE after bob.pdf'])
     await sendFiles('erin', chat, ['JOIN-FILE old thread.pdf'], { threadRootId: before.message.id })
-    expect(names(await search('bob', 'JOIN-FILE'))).toEqual(['JOIN-FILE after bob.pdf'])
-    expect(await raw('bob', 'JOIN-FILE')).not.toMatch(/before bob|old thread/)
-    expect(names(await search('carol', 'JOIN-FILE'))).toHaveLength(3)
+    // the thread that went on after his join is his, its first message's file too (docs/decisions/
+    // 20261217-late-joiner-thread-visibility.md); a message from before his join with no thread after it is not
+    expect(names(await search('bob', 'JOIN-FILE')).sort()).toEqual(['JOIN-FILE after bob.pdf', 'JOIN-FILE before bob.pdf', 'JOIN-FILE old thread.pdf'])
+    expect(await raw('bob', 'JOIN-FILE')).not.toMatch(/quiet/)
+    expect(names(await search('carol', 'JOIN-FILE'))).toHaveLength(4)
   })
 
   test('a later member of a team room finds the files sent before them, a thread reply with its thread', async () => {

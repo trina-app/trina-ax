@@ -1,7 +1,8 @@
 // Threads, reactions and no read receipts in rooms (docs/DECISIONS.md "스레드와 반응"). A reply lives in its thread, not
 // in the timeline (unless sent to the room too); the root carries the thread's summary; followers (the root's author,
-// repliers, people mentioned) are notified and see a marker, nobody else. A thread follows its root: a member who
-// cannot see the root (joined later) sees nothing of the thread. Reactions: any one emoji, at most
+// repliers, people mentioned) are notified and see a marker, nobody else. A thread is seen as a whole: a member who
+// joined later sees one that had a message after their join, root and all, and nothing of one that had not
+// (docs/decisions/20261217-late-joiner-thread-visibility.md). Reactions: any one emoji, at most
 // ROOM_REACTION_EMOJI_MAX different ones on a message, members only, never a notice. Every route is members only (404
 // for anyone else, admins included).
 import { afterEach, expect, setDefaultTimeout, test } from 'bun:test'
@@ -145,13 +146,18 @@ test('what can hold a thread: a message of the timeline for the whole room; anyt
   expect((await thread(nora.client, team.id, root.id)).root.thread).toBeUndefined()
 })
 
-test('a thread follows its root: a member who joined after the root sees none of it, however late the replies', async () => {
+test('a thread is seen as a whole: a later member sees one that went on after their join, root and all; a quiet one stays hidden', async () => {
   const { mia, nora, otto, pia, hub, roomOf, send, reply, timeline, thread, notices } = await setup()
   const g = await mia.client.call('POST', '/api/rooms', { kind: 'group', userIds: [nora.id, otto.id] })
   const old = await send(mia.client, g.id, 'OLD-ROOT before pia')
   await reply(nora.client, g.id, old.id, 'OLD-REPLY before pia')
+  const quiet = await send(mia.client, g.id, 'QUIET-ROOT before pia')
+  const quietReply = await reply(nora.client, g.id, quiet.id, 'QUIET-REPLY before pia')
   await mia.client.call('POST', `/api/rooms/${g.id}/members`, { userIds: [pia.id] })
   const piaStart = await roomOf(pia.client, g.id)
+  // a thread with nothing after her join: none of it is hers, not even by its id
+  expect(JSON.stringify(await timeline(pia.client, g.id))).not.toContain('OLD-ROOT')
+  expect((await pia.client.try('GET', `/api/rooms/${g.id}/messages/${old.id}/thread`)).status).toBe(404)
   hub.clear()
   // after pia joined: a reply with a file, one also sent to the room, one mentioning her
   const form = new FormData()
@@ -159,41 +165,30 @@ test('a thread follows its root: a member who joined after the root sees none of
   const up = await (await h.fetch(`/api/rooms/${g.id}/files`, { method: 'POST', body: form, headers: { cookie: nora.client.cookie!, 'x-mycel-csrf': '1' } })).json()
   const withFile = await reply(nora.client, g.id, old.id, 'LATE-REPLY with a file', { fileIds: [up.id] })
   const loud = await reply(otto.client, g.id, old.id, 'LATE-REPLY to the room too', { alsoInRoom: true })
-  await reply(mia.client, g.id, old.id, 'LATE-REPLY @PIA look', { mentions: [pia.id] })
-  // the timeline from her join on: no root, no reply, not even the one sent to the room
-  const hers = JSON.stringify(await timeline(pia.client, g.id))
-  for (const s of ['OLD-ROOT', 'OLD-REPLY', 'LATE-REPLY']) expect(hers).not.toContain(s)
-  expect((await pia.client.try('GET', `/api/rooms/${g.id}/messages/${old.id}/thread`)).status).toBe(404)
-  // its files, sources, replies and reactions are not hers either
-  expect((await pia.client.try('GET', `/api/rooms/${g.id}/files/${up.id}`)).status).toBe(404)
-  expect((await pia.client.try('GET', `/api/rooms/${g.id}/messages/${withFile.id}/sources`)).status).toBe(404)
-  expect((await pia.client.try('PUT', `/api/rooms/${g.id}/messages/${loud.id}/reactions`, { emoji: '👍', on: true })).status).toBe(404)
-  expect((await pia.client.try('POST', `/api/rooms/${g.id}/messages/${old.id}/thread/read`, { seq: 99 })).status).toBe(404)
-  // replying there is refused as for a message that is not there
-  expect((await pia.client.try('POST', `/api/rooms/${g.id}/messages`, { body: 'me too', clientMessageId: cm(), threadRootId: old.id })).status).toBe(400)
-  // no event, notice or badge reached her: not the replies, not the thread's summary, not the mention
-  expect(hub.events.filter((e) => e.target === pia.id && JSON.stringify(e.data).includes(old.id))).toEqual([])
-  expect(hub.events.filter((e) => e.target === pia.id && JSON.stringify(e.data).includes('LATE-REPLY'))).toEqual([])
-  expect(notices(pia.id)).toEqual([])
-  // not even as a number: her room's position stays where it was (the room's own counter moved four times)
-  expect(await roomOf(pia.client, g.id)).toMatchObject({ unreadCount: 0, threadsUnread: 0, mentioned: false, lastSeq: piaStart.lastSeq })
-  expect((h.ctx.db.query('SELECT last_seq FROM rooms WHERE id = ?').get(g.id) as { last_seq: number }).last_seq).toBeGreaterThan(piaStart.lastSeq)
-  // nor as the answer to a read past the end: it stops at the newest position she can see, never the room's counter
-  const read = await pia.client.call('POST', `/api/rooms/${g.id}/read`, { seq: 1_000_000 })
-  expect(read.lastReadSeq).toBe(piaStart.lastSeq)
-  // a root after her join is hers like any message, with its thread
-  const fresh = await send(mia.client, g.id, 'NEW-ROOT')
-  await reply(nora.client, g.id, fresh.id, 'NEW-REPLY')
-  expect((await thread(pia.client, g.id, fresh.id)).items.map((m: any) => m.body)).toEqual(['NEW-REPLY'])
-  // she follows it (a reply of hers); replies in the old thread move the counter: her thread read stops at that
-  // thread's newest reply
-  const piaReply = await reply(pia.client, g.id, fresh.id, "PIA-REPLY")
-  await reply(nora.client, g.id, old.id, 'LATE-REPLY again')
-  await reply(nora.client, g.id, old.id, 'LATE-REPLY and again')
-  expect((await pia.client.call('POST', `/api/rooms/${g.id}/messages/${fresh.id}/thread/read`, { seq: 1_000_000 })).lastReadSeq).toBe(piaReply.seq)
-  expect((await pia.client.call('POST', `/api/rooms/${g.id}/read`, { seq: 1_000_000 })).lastReadSeq).toBe(fresh.seq)
+  const mention = await reply(mia.client, g.id, old.id, 'LATE-REPLY @PIA look', { mentions: [pia.id] })
+  // the thread is hers as a whole: its root in the timeline (where it sits, before her join line), the reply sent to
+  // the room, and in the thread every reply, from before her join too
+  const hers = await timeline(pia.client, g.id)
+  expect(hers.map((m) => m.body).filter(Boolean)).toEqual(['OLD-ROOT before pia', 'LATE-REPLY to the room too'])
+  expect(hers[0].seq).toBeLessThan(piaStart.lastSeq)
+  expect((await thread(pia.client, g.id, old.id)).items.map((m: any) => m.body)).toEqual(['OLD-REPLY before pia', 'LATE-REPLY with a file', 'LATE-REPLY to the room too', 'LATE-REPLY @PIA look'])
+  // its files and reactions are hers; so is replying
+  expect((await h.fetch(`/api/rooms/${g.id}/files/${up.id}`, { headers: { cookie: pia.client.cookie! } })).status).toBe(200)
+  expect((await pia.client.try('PUT', `/api/rooms/${g.id}/messages/${loud.id}/reactions`, { emoji: '👍', on: true })).status).toBe(200)
+  expect((await pia.client.try('POST', `/api/rooms/${g.id}/messages`, { body: 'me too', clientMessageId: cm(), threadRootId: old.id })).status).toBe(201)
+  // the mention reached her: a notice, the event, and she follows the thread from it on
+  expect(notices(pia.id).map((n) => n.source_id)).toContain(mention.id)
+  expect(hub.events.some((e) => e.target === pia.id && (e.data as any).type === 'room.message' && (e.data as any).data.message.id === mention.id)).toBe(true)
+  // the root came to her windows once, when the thread became hers (no unread for it: it is from before her join)
+  expect(hub.events.filter((e) => e.target === pia.id && (e.data as any).type === 'room.message' && (e.data as any).data.message.id === old.id)).toHaveLength(1)
+  // the quiet thread is still none of hers
+  expect(JSON.stringify(await timeline(pia.client, g.id))).not.toContain('QUIET')
+  expect((await pia.client.try('GET', `/api/rooms/${g.id}/messages/${quiet.id}/thread`)).status).toBe(404)
+  expect((await pia.client.try('PUT', `/api/rooms/${g.id}/messages/${quietReply.id}/reactions`, { emoji: '👍', on: true })).status).toBe(404)
+  expect((await pia.client.try('POST', `/api/rooms/${g.id}/messages`, { body: 'me too', clientMessageId: cm(), threadRootId: quiet.id })).status).toBe(400)
+  expect(hub.events.filter((e) => e.target === pia.id && JSON.stringify(e.data).includes('QUIET'))).toEqual([])
   // the old members still see everything
-  expect((await thread(nora.client, g.id, old.id)).items).toHaveLength(6)
+  expect((await thread(nora.client, g.id, old.id)).items).toHaveLength(5)
 })
 
 test('a thread under an AI answer: the person who asked it follows it like the author of a message', async () => {

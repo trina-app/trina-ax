@@ -8,7 +8,8 @@
 // project rooms only).
 // The shared text shows with what came, and is the message. One tap on a conversation sends (owner, 2026-12-14: no
 // note to add first, no Send button): the files go up as that conversation's files (ROOM_FILES_MAX a message: more go
-// as further messages) with the shared text, then a toast says where with Open. A failure keeps the sheet; a second
+// as further messages) with the shared text, then the app opens that conversation at the message just sent (owner,
+// 2026-12-15; docs/decisions/20261215-share-in-open-chat.md). A failure keeps the sheet with why; a second
 // tap there does not upload the files already up. A conversation that takes no files (a project's room for someone
 // who may only read it) is shown but cannot be tapped while files are shared. ✕ (and Back) puts the share away: the
 // app deletes its copies. With the app's team screen (change-team-v1, or the Mac app's team list) one quiet line names
@@ -94,7 +95,6 @@ function Sheet() {
 
   useEffect(() => { if (!loaded) void useRooms.getState().loadRooms() }, [loaded])
   const hits = useMemo(() => matchRooms(roomsOffered(rooms, roomsHidden), query, title, 50), [rooms, query, title, roomsHidden])
-  const label = (r: Room) => (r.kind === 'dm' ? t('composer.roomDm', { name: title(r) }) : title(r))
   const ai = aiName(t)
   // the app's own team screen: the phone's (change-team-v1) or the Mac app's team list; the share waits for the team
   const switchTeam = appChangesTeam() ? () => void changeTeamInApp().catch(() => {}) : desktopTakesShares() ? () => desktop()?.openTeams() : null
@@ -126,7 +126,11 @@ function Sheet() {
       // each goes like a message from the room's box (store/rooms.ts send: on screen at once, tried again on failure)
       shareBatches(up).forEach((batch, i) => useRooms.getState().send(to.id, { body: i === 0 ? body : '', mentions: [], files: batch }))
       finishShareIn()
-      toast({ level: 'success', text: up.length ? t('shareRoom.sentFiles', { room: label(to), n: up.length }) : t('shareRoom.sent', { room: label(to) }), action: { label: t('shareRoom.open'), run: () => navigateTo(`/rooms/${to.id}`) } })
+      // then that conversation, at the message just sent (owner, 2026-12-15: like Slack and KakaoTalk; no toast with
+      // Open): the room page goes to the bottom for a send of mine (pages/Room.tsx). The room already on screen behind
+      // the sheet: in place of its entry (Back does not step to the same room)
+      const path = `/rooms/${to.id}`
+      navigateTo(path, { replace: window.location.pathname === path })
     } catch (e) {
       toast({ level: 'error', text: errorText(e, locale, t('error.network')) })
       going.current = false

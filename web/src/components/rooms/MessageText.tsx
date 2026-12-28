@@ -10,7 +10,7 @@
 import clsx from 'clsx'
 import { useGuestFolderHref } from '../GuestView'
 import { PersonButton } from '../PersonCard'
-import { mentionClass, mentionParts } from '../../lib/rooms'
+import { ALL_MENTION_ID, mentionClass, mentionParts } from '../../lib/rooms'
 import { guestAppHref } from '../../lib/guests'
 import { Fragment, useContext, useMemo, useRef, type MouseEvent, type PointerEvent, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
@@ -38,11 +38,15 @@ const ownClick = (e: MouseEvent) => e.button !== 0 || e.metaKey || e.ctrlKey || 
  * rooms. mention look (lib/rooms.ts mentionClass; mine on the soft background) that open their card, and its
  * addresses as links. `mentioned`: the ids and the names to look for (the name now and as the list had it, so "@Ben"
  * still stands out after Ben renamed himself). */
-export function MentionedText({ text, mentioned, meId }: { text: string; mentioned: { id: string; name: string }[]; meId: string | null }) {
+/** `allStrong`: an "@전체" among `mentioned` (id ALL_MENTION_ID: a shared chat's comment, mentionsAll) is drawn on the
+ * soft background (someone else's message: it mentions me too) */
+export function MentionedText({ text, mentioned, meId, allStrong = false }: { text: string; mentioned: { id: string; name: string }[]; meId: string | null; allStrong?: boolean }) {
   const parts = useMemo(() => mentionParts(text, mentioned), [text, mentioned])
   return (
     <>
-      {parts.map((p, i) => (p.userId ? (
+      {parts.map((p, i) => (p.userId === ALL_MENTION_ID ? (
+        <span key={i} className={clsx(mentionClass(allStrong))} data-mention="all" data-testid="mention-all">{p.text}</span>
+      ) : p.userId ? (
         <PersonButton key={i} user={{ id: p.userId, name: '' }} look="mention" className={clsx(mentionClass(p.userId === meId))} testId="room-mention-person">{p.text}</PersonButton>
       ) : <LinkedText key={i} text={p.text} />))}
     </>

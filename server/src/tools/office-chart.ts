@@ -17,6 +17,7 @@ import * as XLSX from 'xlsx'
 import { MAKE_FILE_CHARTS_MAX } from '@mycel/shared'
 import { ToolError } from '../policy/errors'
 import { readZip, writeZip, type ZipEntry } from '../files/zip-write'
+import { cleanBook } from '../files/xlsx-formats'
 import { CHART_TYPES, chartXml, esc, type ChartColors, type ChartSheet, type ChartType } from './xlsx-chart'
 
 /** a chart block's language: ```chart */
@@ -121,7 +122,7 @@ function sheetOf(c: DocChart): ChartSheet {
 
 /** The chart's data workbook (Edit Data opens it). */
 export function chartWorkbook(c: DocChart): Uint8Array {
-  const wb = XLSX.utils.book_new()
+  const wb = cleanBook()
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(sheetOf(c).rows.map((r) => r.map((v) => (v === null ? undefined : v)))), 'Sheet1')
   return new Uint8Array(XLSX.write(wb, { type: 'array', bookType: 'xlsx', compression: true }) as ArrayBuffer)
 }
