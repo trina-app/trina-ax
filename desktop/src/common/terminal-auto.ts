@@ -28,7 +28,7 @@ export type TermAutoMode = 'ask' | 'auto'
 
 /** Why a run is asked even with a verdict */
 export type AutoFloor =
-  | 'no-folder' // the chat has no folder (the home folder or above): the folder question first
+  | 'no-folder' // the chat has no folder (it runs in the home folder, or above it): the run card asks
   | 'critical-remove' // removing the folder, a folder above it, home, a system folder, a disk, or all of the folder
 
 /** In 자동 the person's ` *` rules do not count (the review decides those lines); exact rules stay and resolve first. */

@@ -916,6 +916,8 @@ export const PeopleMessage = z.object({
   canDelete: z.boolean(),
   /** written as a reply in a notice's Slack DM thread ("from Slack"; migration 485); absent: written in Trina */
   via: z.literal('slack').optional(),
+  /** it mentions everyone who sees the chat ("@전체", migration 494): its text's "@<word>" is drawn as a mention */
+  mentionsAll: z.literal(true).optional(),
   /** the answer this comment is under (docs/decisions/20261211-comments-under-answers.md); null: a comment on the chat
    * itself. Absent: an older server */
   answerId: Uuid7.nullable().optional(),

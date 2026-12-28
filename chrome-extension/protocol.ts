@@ -37,7 +37,7 @@ export function protocolSnapshot(version: string): ProtocolSnapshot {
   return {
     version,
     protocol: CHROME_WS_PROTOCOL,
-    paths: { ws: CHROME_WS_PATH, connect: CHROME_CONNECT_PATH, connectDone: CHROME_CONNECT_DONE_PATH, redeem: API.chromeRedeem.path, upload: API.chromeUpload.path },
+    paths: { ws: CHROME_WS_PATH, connect: CHROME_CONNECT_PATH, connectDone: CHROME_CONNECT_DONE_PATH, redeem: API.chromeRedeem.path, upload: API.chromeUpload.path, frames: API.chromeFrame.path },
     reads: { serverFrame: json(ChromeServerFrame), redeemed: json(ChromeRedeemed) },
     sends: { clientFrame: json(ChromeClientFrame), redeem: json(ChromeRedeemBody) },
   }

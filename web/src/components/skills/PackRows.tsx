@@ -74,7 +74,7 @@ export function PackNotes({ outcome, onRetry }: { outcome: PackInstallOutcome | 
     <>
       {outcome.taken.length > 0 && <p className="text-label text-muted" role="status" data-testid="skill-pack-taken">{t('skillPack.taken', { n: outcome.taken.length })}</p>}
       {outcome.blocked.length > 0 && <p className="text-label text-muted" role="status" data-testid="skill-pack-blocked">{t('skillPack.blockedRules')}</p>}
-      {outcome.failed.length > 0 && <div data-testid="skill-pack-failed"><ErrorNote onRetry={onRetry}>{errorText(outcome.error, locale, t('error.network'))}</ErrorNote></div>}
+      {outcome.failed.length > 0 && <div data-testid="skill-pack-failed"><ErrorNote error={outcome.error} onRetry={onRetry}>{errorText(outcome.error, locale, t('error.network'))}</ErrorNote></div>}
     </>
   )
 }

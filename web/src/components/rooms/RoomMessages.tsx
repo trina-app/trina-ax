@@ -783,8 +783,9 @@ export function roomVideoFrame(f: Pick<RoomFile, 'name' | 'size' | 'kind' | 'sta
   return !f.state && previewKind(f.name) === 'video' && roomFileOpens(f, me)
 }
 
-/** A video under a message: its frame at 0.1 s, read by the browser itself (only the first parts of the file: the
- * server makes no poster), in a picture's box (thumbBox: 16:9 until its size is known) with a play mark; a click opens
+/** A video under a message: the server's poster (a frame it took with the play copy, rooms/files.ts queuePlayCopy), so
+ * nothing of the video is fetched until it plays; without one its frame at 0.1 s, read by the browser itself (only the
+ * first parts of the file), in a picture's box (thumbBox: 16:9 until its size is known) with a play mark; a click opens
  * the viewer's player, as a photo's thumbnail opens the photo. One this browser cannot decode becomes its file chip. */
 function RoomVideo({ roomId, f, siblings }: { roomId: string; f: RoomFile; siblings: readonly RoomFile[] }) {
   const t = useT()
@@ -802,7 +803,8 @@ function RoomVideo({ roomId, f, siblings }: { roomId: string; f: RoomFile; sibli
       <button type="button" ref={viewer.ref} onClick={(e) => !fileMenu.guard(e) && viewer.open()} {...fileMenu.bind} aria-label={label} className="relative block max-w-full overflow-hidden rounded-lg border border-line bg-black" style={box} data-testid="room-video" data-file-name={f.name} data-room-only={f.roomOnly ? '' : undefined}>
         <video
           src={`${roomFileUrl(roomId, f.id)}#t=0.1`}
-          preload="metadata"
+          poster={f.thumb ? roomFileUrl(roomId, f.id, { thumb: '1' }) : undefined}
+          preload={f.thumb ? 'none' : 'metadata'}
           muted
           playsInline
           tabIndex={-1}

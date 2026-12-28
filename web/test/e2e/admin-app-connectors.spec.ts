@@ -138,7 +138,9 @@ test('phone width: the card and the dialog fit without sideways scrolling', asyn
 
 for (const scheme of ['light', 'dark'] as const) {
   test(`Admin › Connectors' Drive page and the Set up dialog have no serious accessibility problems (${scheme})`, async ({ page }) => {
-    await page.emulateMedia({ colorScheme: scheme })
+    // reduced motion: the Set up dialog opens without its fade (index.css), so axe reads its colours as drawn, not a
+    // frame of the fade (the link read 2.62:1 at that frame)
+    await page.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' })
     await reset(page)
     await signIn(page)
     await openDrive(page)

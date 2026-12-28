@@ -103,15 +103,17 @@ describe('a room\'s Files list', () => {
     expect(JSON.stringify(r.body)).not.toContain('leavers')
   })
 
-  test('a member who joined later sees no file from before; a private preview and an answer hidden from me are left out', async () => {
+  test('a member who joined later sees no file from before but a thread\'s that went on after; a private preview and an answer hidden from me are left out', async () => {
     const chat = await groupChat(mia.client, [nora.id], 'Later')
     const before = await sendFile(mia, chat, 'before-otto.pdf')
+    await sendFile(mia, chat, 'quiet-before-otto.pdf')
     await mia.client.call('POST', `/api/rooms/${chat}/members`, { userIds: [otto.id] })
     await sendFile(mia, chat, 'after-otto.pdf')
-    // a reply in a thread from before otto joined: not his either
+    // a reply in a thread from before otto joined: the thread is his now, its first message's file too (docs/decisions/
+    // 20261217-late-joiner-thread-visibility.md); a file from before with no thread after his join is not
     await sendFile(nora, chat, 'old-thread.pdf', { threadRootId: before.message.id })
-    expect(names(await list(otto.client, chat))).toEqual(['after-otto.pdf'])
-    expect(names(await list(nora.client, chat))).toEqual(['old-thread.pdf', 'after-otto.pdf', 'before-otto.pdf'])
+    expect(names(await list(otto.client, chat))).toEqual(['old-thread.pdf', 'after-otto.pdf', 'before-otto.pdf'])
+    expect(names(await list(nora.client, chat))).toEqual(['old-thread.pdf', 'after-otto.pdf', 'quiet-before-otto.pdf', 'before-otto.pdf'])
     // nora's own private preview: hers alone
     await privatePreview(chat, nora, 'private-preview.pdf')
     expect(names(await list(mia.client, chat))).not.toContain('private-preview.pdf')

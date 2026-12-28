@@ -20,10 +20,11 @@ async function setup(page: Page) {
 }
 
 async function openMove(page: Page, name: string) {
+  // exact: the trash item reads "휴지통으로 옮기기" since 3781ea2cfb (one word per action)
   const r = row(page, name)
   await r.hover()
   await r.getByTestId('file-menu').click()
-  await page.getByRole('menuitem', { name: t['files.move'] }).click()
+  await page.getByRole('menuitem', { name: t['files.move'], exact: true }).click()
   const picker = page.getByRole('dialog', { name: t['files.moveTitle'].replace('{name}', name) })
   await expect(picker).toBeVisible()
   return picker
@@ -94,7 +95,8 @@ test.describe('phone', () => {
       await setup(page)
       const more = row(page, 'quotes-samsung.txt').getByTestId('file-menu')
       await more.click()
-      await page.getByRole('menuitem', { name: t['files.move'] }).click()
+      // exact: "휴지통으로 옮기기" holds "옮기기" too (3781ea2cfb)
+      await page.getByRole('menuitem', { name: t['files.move'], exact: true }).click()
       const picker = page.getByRole('dialog', { name: t['files.moveTitle'].replace('{name}', 'quotes-samsung.txt') })
       const hint = picker.getByTestId('move-suggested').getByTestId('move-hint')
       await expect(hint).toBeVisible()

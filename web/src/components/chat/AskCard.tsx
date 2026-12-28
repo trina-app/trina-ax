@@ -101,7 +101,21 @@ export default function AskCard({ req, onAnswer }: { req: Pick<OpenRequest, 'req
     // a public site the AI wants to use in the person's own Chrome (docs/decisions/20261128-trina-in-chrome.md): its own
     // title, and Always names the site it keeps for good (no `site`: no Always); the same answers as the office card
     const chromeSite = r.chrome === true
-    const choices = (
+    // one question for everything (docs/decisions/20261217-chrome-ext-one-prompt.md): Allow once / Always allow / Don't
+    // allow, and Always allow covers every site and the browsing history in all the person's profiles
+    const everything = chromeSite && r.everything === true
+    const choices = everything ? (
+      <ChoiceRow
+        className="pt-1"
+        busy={busy}
+        error={error}
+        choices={[
+          { label: t('browser.allowOnce'), onClick: () => void run({ kind: 'browser_site', decision: 'once' }) },
+          { label: t('browser.allowAlways'), onClick: () => void run({ kind: 'browser_site', decision: 'everything' }), testId: 'site-card-everything' },
+          { label: t('devEnvSite.deny'), onClick: () => void run({ kind: 'browser_site', decision: 'deny' }) },
+        ]}
+      />
+    ) : (
       <ChoiceRow
         className="pt-1"
         busy={busy}
@@ -132,9 +146,10 @@ export default function AskCard({ req, onAnswer }: { req: Pick<OpenRequest, 'req
               {r.url}
             </p>
             {choices}
+            {everything && <p className="text-xs text-muted" data-testid="site-card-everything-note">{t('ask.chromeEverythingNote')}</p>}
             {/* "모든 프로필에 적용" (docs/decisions/20261130-browser-all-profiles.md): every profile of the person, now and
                 later; a link under the buttons, not a fifth button */}
-            {r.allProfiles && (
+            {r.allProfiles && !everything && (
               <div className="flex justify-center sm:justify-end">
                 <button type="button" className="touch-hit text-xs font-medium text-accent-text hover:underline disabled:opacity-50" title={t('ask.chromeAllProfilesFull')} disabled={busy} onClick={() => void run({ kind: 'browser_site', decision: 'all_profiles' })} data-testid="site-card-all-profiles">
                   {t('ask.chromeAllProfiles')}

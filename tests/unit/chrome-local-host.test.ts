@@ -94,7 +94,7 @@ describe('the MCP server', () => {
     expect(names).not.toContain('preview_start')
     // this computer's files by path, never team files (docs/decisions/20261209-chrome-local-file-upload.md)
     const up = TOOLS.find((t) => t.name === 'file_upload')!.inputSchema as { properties: Record<string, unknown>; required: string[] }
-    expect(Object.keys(up.properties).sort()).toEqual(['coordinate', 'how', 'paths', 'profile', 'ref', 'tabId'])
+    expect(Object.keys(up.properties).sort()).toEqual(['coordinate', 'how', 'paths', 'profile', 'ref', 'tabId', 'task'])
     expect(up.required).toEqual(['paths'])
     for (const t of TOOLS) expect(t.description.startsWith('Trina AX in Chrome:')).toBe(true)
     expect((TOOLS.find((t) => t.name === 'navigate')!.inputSchema.properties as Record<string, unknown>).profile).toBeDefined()

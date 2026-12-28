@@ -6,7 +6,7 @@
 import { ToolError } from '../policy/errors'
 import { cleanText, hwpxParagraphLines, isImageChange, type HwpChange, type HwpEditNote, type HwpImageChange, type LineEdit, type PictureRef } from './hwpx-check'
 import {
-  HU_PER_PX, MM_PER_PX, labelX, layoutLabelCells, layoutTextHits, placePicture, sanitizeImage, spotNote, PICTURE_LIMITS, type CleanImage, type HwpLayout, type LHit, type LLine, type HwpPictureNote, type ImagePlace,
+  HU_PER_PX, MM_PER_PX, inCell, labelX, layoutLabelCells, layoutTextHits, placePicture, sanitizeImage, spotNote, PICTURE_LIMITS, type CleanImage, type HwpLayout, type LHit, type LLine, type HwpPictureNote, type ImagePlace,
   type PictureSpot,
 } from './hwp-picture'
 
@@ -118,9 +118,10 @@ export abstract class ChangeEditor<P extends CPara, C extends CCell, T extends C
   /** writes the rows; returns the index of the paragraph the new ones go before in reading order (or paras.length) and
    * how deep the table is nested (rows put in at one place read deepest first) */
   protected abstract rowsAt(plan: RowPlan<C, T>, i: number): { before: number; depth: number }
-  /** puts `image` at the end of body paragraph p (its anchor; p is on the page of `spot`), floating at `spot` on the
-   * paper, behind or in front of the text; returns the part that holds the picture's bytes (a zip part, a stream) */
-  protected abstract pictureAt(p: P, spot: PictureSpot, image: CleanImage, layer: 'behind' | 'front', i: number): string
+  /** puts `image` at the end of paragraph p (its anchor; p is on the page of `spot`), or right before table `before`
+   * that p holds, floating at `spot` (from the paper, or from p: PictureSpot), behind or in front of the text; returns
+   * the part that holds the picture's bytes (a zip part, a stream) */
+  protected abstract pictureAt(p: P, spot: PictureSpot, image: CleanImage, layer: 'behind' | 'front', i: number, before?: T): string
   /** the body paragraph `index` (0-based, among the paragraphs directly in the section) of section `section`, or null */
   protected abstract topParagraph(section: number, index: number): P | null
   /** whether p keeps Hangul's layout cache (line segments) */
@@ -326,19 +327,65 @@ export abstract class ChangeEditor<P extends CPara, C extends CCell, T extends C
       const line = after && !after.cell && t ? pg.lines.find((l) => l.cell < 0 && l.para.endsWith(`:${k + 1}`) && l.y >= t.y + t.h - 1) : undefined
       if (after && line && pg.starts.some((x) => x.para === k + 1)) { anchor = after; fromPara = line.y }
     } else if (cached && p && !p.cell && endsHere(top)) anchor = p
-    // otherwise a plain body paragraph that starts and ends on this page, never one that holds a table (a control added
-    // there pushed a page-filling form or the picture onto another page); a page that is one table: the cell itself
+    // otherwise a plain body paragraph that starts and ends on this page, never one that holds a table at its end (a
+    // control added after the table pushed a page-filling form or the picture onto another page)
+    let before: T | undefined
     if (!anchor) {
       const flat = (x: string) => x.replace(/\s+/g, '')
       anchor = pg.starts.map((x) => ({ x, q: this.topParagraph(pg.section, x.para) })).find(({ x, q }) => q && !q.cell && !x.table && !this.tables.some((t) => t.para === q) &&
-        endsHere(x.para) && (!flat(x.preview) || flat(q.text).startsWith(flat(x.preview).replace(/…$/, ''))))?.q ?? (inTable ? p : null)
+        endsHere(x.para) && (!flat(x.preview) || flat(q.text).startsWith(flat(x.preview).replace(/…$/, ''))))?.q ?? null
     }
+    // a page that is one table (a form): the body paragraph that holds the table, when the table starts on this page, with
+    // the picture's control right before the table's, so it floats on this page and nothing moves
+    if (!anchor && inTable) {
+      let t = p!.cell!.table as T
+      while (t.para?.cell) t = t.para.cell.table as T
+      const k = t.para ? this.topIndex(t.para as P) : -1
+      if (k >= 0 && pg.starts.some((x) => x.para === k && x.table)) { anchor = t.para as P; before = t }
+    }
+    // a table that goes on from the page before: a paragraph of the cell itself, one that starts on this page
+    let own: LLine | undefined
+    if (!anchor && inTable) ({ anchor, own } = this.cellAnchor(p!, lineKey, cellIdx, layout, page, where, i))
     if (!anchor) refuseChange(i, `page ${page + 1} has no paragraph that can hold a picture; give a text or a cell on it`)
     const spot = placePicture(pg, page, target, place, { width_mm: c.width_mm, height_mm: c.height_mm }, img.height / img.width)
     if (c.shift) { spot.box.x += Math.round((c.shift.x_mm / MM_PER_PX) * HU_PER_PX); spot.box.y += Math.round((c.shift.y_mm / MM_PER_PX) * HU_PER_PX) }
     if (fromPara !== undefined) spot.fromPara = spot.box.y - Math.round(fromPara * HU_PER_PX)
-    const part = this.pictureAt(anchor!, spot, img, c.layer ?? (inTable ? 'front' : 'behind'), i)
-    this.pictures.push({ ...spotNote(i, spot, where, part), ...(cached || fromPara !== undefined ? {} : { unverified: true }) })
+    if (anchor!.cell) {
+      // A picture anchored in a table cell (a table that goes on from the page before, with no body paragraph on this
+      // page to hold it). A place from the paper is not one there: the renderer reckons an object a cell holds from the
+      // cell and keeps it inside, and Hangul places it from the paragraph holding the table, on the table's first page,
+      // unless it is kept in the cell. So it is kept in the cell and placed from the top-left of its own paragraph,
+      // which reads the same in Hangul and in the renderer (inCell)
+      const grows = inCell(spot, pg.cells[cellIdx]!, own!)
+      where += grows
+        ? ', kept inside its table cell at its paragraph\'s top (a picture a cell holds stays in it); the row grows to hold it'
+        : ', kept inside its table cell (a picture a cell holds stays in it)'
+    }
+    const part = this.pictureAt(anchor!, spot, img, c.layer ?? (inTable ? 'front' : 'behind'), i, before)
+    this.pictures.push({ ...spotNote(i, spot, where, part), ...(cached || fromPara !== undefined || anchor!.cell ? {} : { unverified: true }) })
+  }
+
+  /**
+   * The paragraph of a table cell that holds a picture when the table goes on from the page before (inCell): the
+   * label's own paragraph when it starts on this page, else the first paragraph of the cell that does, and its first
+   * line here. A paragraph of a cell that splits across the page break starts on the page before: the cell of the same
+   * row and column of the last table there has lines of it (`pi` in the line's paragraph key is the paragraph's place
+   * in its cell).
+   */
+  private cellAnchor(p: P, lineKey: string, cellIdx: number, layout: HwpLayout, page: number, where: string, i: number): { anchor: P; own: LLine } {
+    const pg = layout.pages[page]!, box = pg.cells[cellIdx], cell = p.cell!
+    if (!box) refuseChange(i, `the cell of ${clip(where, 60)} is not on the pages as they are drawn; give a text or a cell on another page`)
+    const pi = (l: LLine) => Number(l.para.slice(l.para.lastIndexOf(':') + 1))
+    const prev = layout.pages[page - 1]
+    const last = prev && prev.section === pg.section && prev.cells.length ? Math.max(...prev.cells.map((x) => x.table)) : 0
+    const same = (k: number) => { const x = prev!.cells[k]; return !!x && x.table === last && x.row === box.row && x.col === box.col }
+    const before = new Set(last ? prev!.lines.filter((l) => l.cell >= 0 && same(l.cell)).map(pi) : [])
+    const lines = pg.lines.filter((l) => l.cell === cellIdx)
+    const label = lineKey ? lines.find((l) => l.para === lineKey) : undefined
+    if (label && !before.has(pi(label))) return { anchor: p, own: label }
+    const own = lines.find((l) => Number.isInteger(pi(l)) && pi(l) >= 0 && pi(l) < cell.paras.length && !before.has(pi(l)))
+    if (!own) refuseChange(i, `no paragraph of the cell of ${clip(where, 60)} starts on page ${page + 1} to hold the picture; give a text or a cell on another page`)
+    return { anchor: cell.paras[pi(own)] as P, own }
   }
 
   /** The drawn line of one found text: the drawn hits whose line reads as the text around it in its own paragraph; when

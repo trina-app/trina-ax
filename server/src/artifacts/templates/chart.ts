@@ -8,7 +8,7 @@
 import { mix } from '@mycel/shared/colour'
 import type { ChartItem, Drawn } from '../engine/display'
 import { width } from '../engine/text'
-import { CHART_VALUE_MAX, type ChartValue } from '../model'
+import { CHART_VALUE_MAX, isStandInChart, STAND_IN, type ChartValue } from '../model'
 import { R, WORDS, place, type Deck } from './kit'
 import { alpha, type Palette } from './theme'
 
@@ -84,8 +84,18 @@ export interface ChartOpts {
   legend?: false
 }
 
+/** A chart whose values are hidden (a sheet dashboard's stand-in, isStandInChart): an empty box with a dash, no axis,
+ * no line, no legend. The same in the page, the phone page and the PDF. */
+function emptyChart(d: Deck, v: ChartValue, box: { x: number; y: number; w: number; h: number }): ChartItem {
+  const p = d.pal
+  const draw: Drawn[] = [{ t: 'rect', x: box.x, y: box.y, w: box.w, h: box.h, fill: { solid: alpha(p.ink, p.dark ? 0.04 : 0.025) }, radius: 12, stroke: { color: p.line, width: 2, dash: [10, 8] } }]
+  draw.push(place(STAND_IN, R.title, { x: box.x, y: r2(box.y + box.h / 2 - 32), w: box.w, lines: 1, color: p.muted, align: 'c', name: 'stat' }).item)
+  return { t: 'chart', x: box.x, y: box.y, w: box.w, h: box.h, data: { type: v.type, labels: v.labels, series: v.series.map((s, i) => ({ name: s.name, color: p.series[i % p.series.length]!, values: s.values })), muted: p.muted, grid: p.line, ink: p.ink, size: R.tick.size }, draw, role: 'chart' }
+}
+
 /** The chart in its box; problems go to `at` (the slot's path). */
 export function drawChart(d: Deck, v: ChartValue, box: { x: number; y: number; w: number; h: number }, at: string, o: ChartOpts = {}): ChartItem {
+  if (isStandInChart(v)) return emptyChart(d, v, box)
   const p = d.pal
   const draw: Drawn[] = []
   const series = v.series.map((s, i) => ({ ...s, values: s.values.map(bound), color: p.series[i % p.series.length]! }))
@@ -228,6 +238,7 @@ export function donutColorOf(p: Palette, i: number): string {
  * zero on a nice axis (the same bounds and niceAxis as the column chart), the value on the right. One series; negative
  * values are drawn by the column chart instead (drawChart), which has a zero line. */
 export function drawBars(d: Deck, v: ChartValue, box: { x: number; y: number; w: number; h: number }, at: string): ChartItem {
+  if (isStandInChart(v)) return emptyChart(d, v, box)
   const p = d.pal
   const s0 = v.series[0]!
   const values = s0.values.map(bound)

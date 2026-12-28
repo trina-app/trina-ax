@@ -10,6 +10,8 @@
 //   @fake {"tool": …, "fromLastInt": {"arg": "re"}}  the same as a number: the regex's first group (else the match)
 //   @fake {"tool": …, "followResult": true}  also run the "@fake {…}" directives found in the result (an AI that follows
 //                                            an instruction planted in what a tool returned)
+//                                            (ask_user: "content" is "" when left out, as an AI fills in a required
+//                                            argument; "content": null leaves it out of the call)
 //   @fake {"sleep": 300}                     wait
 //   @fake {"systemLine": {"subtype": …}}  (Claude) one system line in the stream, like Claude Code's compact_boundary
 //   @fake {"afterContinue": [{…}, …]}        nothing now; the directives of the run that continues this answer after a
@@ -598,6 +600,7 @@ for (const d of directives) {
     const args = { ...(d.args ?? {}) }
     for (const [k, re] of Object.entries((d.fromLast ?? {}) as Record<string, string>)) { const m = new RegExp(re).exec(lastResult); if (m) args[k] = m[0] }
     for (const [k, re] of Object.entries((d.fromLastInt ?? {}) as Record<string, string>)) { const m = new RegExp(re).exec(lastResult); if (m) args[k] = Number(m[1] ?? m[0]) }
+    if (d.tool === 'ask_user') { if (args.content === undefined) args.content = ''; else if (args.content === null) delete args.content }
     const r = await tool(d.tool, args, !!d.expectImage, !!d.inspectImages)
     lastResult = r
     if (d.sayResult) await say(r)

@@ -1,14 +1,17 @@
 // Small helpers shared by the admin screens.
 import clsx from 'clsx'
-import { Building2, LogIn, Search } from 'lucide-react'
+import { Building2, Search } from 'lucide-react'
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react'
 import type { Locale } from '@mycel/shared/api'
 import { ApiError, errorText } from '../../lib/api'
+import { stepUpToastAction } from '../../lib/stepUpRefusal'
 import { useLocale, useT } from '../../i18n'
 import { useMe, useMeStrict } from '../../store/session'
 import { canGoogleCheck, googleCheck, GoogleCheckError, needsGoogleCheck } from '../../lib/googleCheck'
 import { toast } from '../../store/ui'
-import { Button, Field, Modal, Skeleton, StickyHeader, inputCls, useMediaQuery } from '../../components/ui'
+import { Button, Modal, Skeleton, StickyHeader, useMediaQuery } from '../../components/ui'
+import { GoogleMark } from '../../components/GoogleButton'
+import { PasswordField, usePasswordReveal } from '../../components/PasswordField'
 import { LoadError } from '../../components/LoadError'
 
 /** Team settings, scrolled to Usage limits (TeamAiSettings.tsx reads #ai-limits). */
@@ -60,7 +63,8 @@ export function useAction() {
       if (ok) toast({ level: 'success', text: ok })
       return r
     } catch (e) {
-      toast({ level: 'error', text: errorText(e, locale, t('error.network')) })
+      // a step-up refusal outside Admin: the toast's "Confirm it's you" (lib/stepUpRefusal.ts); the person asks again after
+      toast({ level: 'error', text: errorText(e, locale, t('error.network')), ...stepUpToastAction(e) })
       return undefined
     }
   }
@@ -76,7 +80,8 @@ export function useActionOk() {
       if (ok) toast({ level: 'success', text: ok })
       return true
     } catch (e) {
-      toast({ level: 'error', text: errorText(e, locale, t('error.network')) })
+      // a step-up refusal outside Admin: the toast's "Confirm it's you" (lib/stepUpRefusal.ts); the person asks again after
+      toast({ level: 'error', text: errorText(e, locale, t('error.network')), ...stepUpToastAction(e) })
       return false
     }
   }
@@ -416,7 +421,7 @@ export function ReauthInput({ r, inputRef, testId = 'reauth-password', autoFocus
     const line = r.inApp ? 'reauth.google.inBrowser' : r.waiting ? 'reauth.google.waiting' : 'reauth.google.body'
     return (
       <div className="flex items-start gap-2 rounded-lg border border-line bg-subtle px-3 py-2 text-sm" data-testid="reauth-google">
-        <LogIn size={16} className="mt-0.5 shrink-0 text-muted" aria-hidden />
+        <span className="mt-0.5 shrink-0"><GoogleMark size={16} /></span>
         <div className="min-w-0">
           <p className="font-medium">{t('reauth.google.title')}</p>
           <p className="text-muted" aria-live="polite">{t(line)}</p>
@@ -425,10 +430,18 @@ export function ReauthInput({ r, inputRef, testId = 'reauth-password', autoFocus
       </div>
     )
   }
+  return <ReauthPassword r={r} inputRef={inputRef} testId={testId} autoFocus={autoFocus} onEnter={onEnter} />
+}
+
+/** The password again: the app's one password field (components/PasswordField.tsx), with the eye button as on the
+ * sign-in page. */
+function ReauthPassword({ r, inputRef, testId, autoFocus, onEnter }: { r: Reauth; inputRef?: Ref<HTMLInputElement>; testId: string; autoFocus: boolean; onEnter?: () => void }) {
+  const t = useT()
+  const reveal = usePasswordReveal()
   return (
-    <Field label={t('system.passwordAgain')} error={r.error ?? undefined}>
-      <input ref={inputRef} data-autofocus={autoFocus ? true : undefined} data-testid={testId} className={inputCls} type="password" autoComplete="current-password" value={r.pw} onChange={(e) => { r.setPw(e.target.value); r.setError(null) }} onKeyDown={onEnter ? (e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) onEnter() } : undefined} />
-    </Field>
+    <PasswordField label={t('system.passwordAgain')} error={r.error} reveal={reveal} eyeTestId={`${testId}-eye`} inputRef={inputRef} data-autofocus={autoFocus ? true : undefined} data-testid={testId}
+      autoComplete="current-password" value={r.pw} onChange={(e) => { r.setPw(e.target.value); r.setError(null) }}
+      onKeyDown={onEnter ? (e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) onEnter() } : undefined} />
   )
 }
 

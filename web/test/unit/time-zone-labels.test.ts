@@ -96,3 +96,10 @@ describe('zoneLead: no label starts in another script', () => {
     expect(zoneLead('GMT-03:00', 'America/Punta_Arenas', 'es')).toBe('')
   })
 })
+
+test('every common zone has a city of its own in every app language: no zone name in front of it', () => {
+  // "Waktu Indonesia Barat · Jakarta (UTC+7)" in an Indonesian schedule line (the id table had only three cities)
+  expect(zoneLabel('Asia/Jakarta', 'id', at)).toBe('Jakarta (UTC+7)')
+  expect(zoneLabel('Asia/Jakarta', 'es', at)).toBe('Yakarta (UTC+7)')
+  for (const lang of ['en', 'ko', 'ja', 'zh', 'es', 'id']) for (const z of COMMON_ZONES) expect(zoneLabel(z, lang, at)).not.toContain(' · ')
+})

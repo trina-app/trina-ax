@@ -224,7 +224,7 @@ interface Row { link: string; rel: string | null; name: string; size: number; un
 /** Provenance for one choice of attached files, with what the key binds (`keys`); `hidden`: a member would see a room
  * it read but for old answers hidden from them (the record's "not all known"); `kept`: what it used, for the message (later members). */
 export interface Prov { missing: Set<string>; places: AnswerSharePlace[]; otherPlaces: boolean; unknown: boolean; keys: string[]; hidden: boolean; kept: AnswerScopeKept
-  /** the places that count, with who misses each and its files (chat/share-next-steps.ts: "Let them view" after a post) */
+  /** the places that count, with who misses each and its files (chat/explicit-send.ts: whether a post needs its card) */
   counted?: CountedSource[] }
 
 /** What a shared answer used, as kept with its message (room_messages.source_scope): the sources checked when it was

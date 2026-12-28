@@ -1,11 +1,11 @@
 // Linking this Chrome to a team, PKCE style (docs/decisions/20261128-trina-in-chrome.md "Rule, the link"): the
 // extension keeps a secret verifier and opens the team's /connect-chrome page with its sha256 (the challenge). The
 // signed-in team page asks the person and moves its tab to /connect-chrome/done#code=…; the extension reads that tab's
-// address (it has access to the team origin only), closes the tab and spends the code with the verifier. A copied
+// address (its host permissions, given at install), closes the tab and spends the code with the verifier. A copied
 // address or code is useless anywhere else. A pending pairing ends after 5 minutes, when its tab closes or when the
 // person chooses Cancel on that page (/connect-chrome/done#cancelled). Before the tab opens, the address is asked whether
 // it is a team at all (/api/health): a wrong or unknown address says so at once instead of waiting 5 minutes.
-import { CHROME_CONNECT_DONE_PATH, CHROME_CONNECT_PATH, ChromeLinkEmail, ChromeRedeemed } from '../../shared/src/api/chrome'
+import { CHROME_CONNECT_DONE_PATH, CHROME_CONNECT_PATH, ChromeRedeemed } from '../../shared/src/api/chrome'
 import { browserLabel, codeFromDoneUrl, pkcePair } from './ids'
 import { cutLabel } from '../../shared/src/chrome-native'
 import { loadLink, saveLink } from './state'
@@ -16,8 +16,6 @@ interface Pending {
   origin: string
   /** the name the person gave this browser profile (else its Google account, else "Chrome on Mac") */
   label: string
-  /** the Google account the profile is signed in to, when Chrome lets the extension read it */
-  email?: string
   verifier: string
   tabId: number
   startedAt: number
@@ -63,38 +61,6 @@ export function cleanLabel(raw: string): string {
   return cutLabel(v) || browserLabel(navigator.userAgent, navigator.userAgentData, Boolean(navigator.brave))
 }
 
-/** The optional permission that lets the extension read the profile's Google account (asked at Connect, never at install). */
-export const EMAIL_PERMISSION = 'identity.email'
-
-/**
- * The Google account this browser profile is signed in to, or null: without the optional identity.email permission, with
- * no account, or in a browser without chrome.identity (Edge, Brave may answer nothing). `ANY`: a profile signed in
- * without sync counts too.
- */
-export async function profileEmail(): Promise<string | null> {
-  try {
-    if (!chrome.identity?.getProfileUserInfo) return null
-    if (!(await chrome.permissions.contains({ permissions: [EMAIL_PERMISSION] }))) return null
-    const u = await chrome.identity.getProfileUserInfo({ accountStatus: 'ANY' })
-    const e = ChromeLinkEmail.safeParse(u?.email ?? '')
-    return e.success && e.data ? e.data : null
-  } catch {
-    return null
-  }
-}
-
-/** Connect should ask Chrome for the email permission: not held yet and never asked before (a "Deny" is final: the next
- * Connect asks only for the team address). */
-export async function shouldAskEmail(): Promise<boolean> {
-  try {
-    if (!chrome.identity?.getProfileUserInfo) return false
-    if (await chrome.permissions.contains({ permissions: [EMAIL_PERMISSION] })) return false
-    return !(await chrome.storage.local.get('emailAsked')).emailAsked
-  } catch {
-    return false
-  }
-}
-
 /** A host name as a team address can have: letters, digits, hyphens and dots (an international name arrives as xn--…),
  * or an IPv6 address in brackets. Chrome's URL parser keeps "not an address" as `not%20an%20address`: not a name. */
 export const plainHost = (host: string): boolean => /^([a-z0-9-]+\.)*[a-z0-9-]+$/i.test(host) || /^\[[0-9a-f:.]+\]$/i.test(host)
@@ -117,7 +83,7 @@ export const PROBE_TIMEOUT_MS = 8000
 
 /**
  * Is there a team at this address? Its public /api/health answers JSON with `ok` and `time` (shared/src/api/system.ts
- * Health), cross-origin to this extension too (so the popup can ask before Chrome allows the address). No cookies,
+ * Health), cross-origin to this extension too. No cookies,
  * nothing cached, no redirects followed. Only that answer is a team: a redirect, 401 or 403 is not (most websites
  * redirect an unknown path: naver.com, mail.google.com; counting it as "a team behind a sign-in gate" opened
  * `<site>/connect-chrome` on a 404, the owner's 0.9.3 report). 'unreachable': no answer (a name that does not exist,
@@ -139,27 +105,8 @@ export async function probeTeam(origin: string, ms = PROBE_TIMEOUT_MS): Promise<
   }
 }
 
-/** `https://team.example.com/*`: the host permission Connect asks for (every port of that name) */
-const hostPattern = (origin: string) => { const u = new URL(origin); return `${u.protocol}//${u.hostname}/*` }
-
-/** A Connect whose address answered as something other than a team: Chrome's permission for it goes again, when that
- * Connect is what asked for it (not allowed before it, review) and it is not the linked team's name. A team that did
- * not answer keeps it (down for a moment: the next try asks nothing). */
-async function giveBack(origin: string) {
-  try {
-    const pattern = hostPattern(origin)
-    const linked = await loadLink()
-    if (linked && hostPattern(linked.origin) === pattern) return
-    const before = (await chrome.storage.session.get('heldBefore')).heldBefore as { pattern: string; held: boolean } | undefined
-    if (!before || before.pattern !== pattern || before.held) return
-    await chrome.permissions.remove({ origins: [pattern] })
-  } catch {
-    // not held, or Chrome refused (a permission the manifest requires): nothing else to do
-  }
-}
-
-/** Starting and cancelling run one at a time: the grant (permissions.onAdded) and the popup's own message both start the
- * same Connect, and each awaits several things before it writes `pair`; run side by side, both opened a tab (QA run 2). */
+/** Starting and cancelling run one at a time: a second press of Connect while the first still awaits several things
+ * before it writes `pair` would open a second tab (QA run 2). */
 let queue: Promise<unknown> = Promise.resolve()
 function oneAtATime<T>(job: () => Promise<T>): Promise<T> {
   const run = queue.then(job, job)
@@ -169,12 +116,12 @@ function oneAtATime<T>(job: () => Promise<T>): Promise<T> {
 /** the last start: the second start of the same Connect (within 10 s) does nothing, also when the first one failed */
 let lastStart: { origin: string; at: number } | null = null
 
-/** Start pairing with a team (the popup already got the host permission for it). An empty `label`: the profile's Google
+/** Start pairing with a team. An empty `label`: the profile's Google
  * account, else "Chrome on Mac" (the team numbers a name the person already uses). */
 export function startPairing(origin: string, label: string): Promise<void> {
   return oneAtATime(async () => {
     const old = await pending()
-    // the same start twice (the grant and the popup's own message): one tab. A start after a failed check runs again
+    // the same start twice (a double press): one tab. A start after a failed check runs again
     // (the person fixed the address or the network and pressed Connect again: review)
     if (lastStart && lastStart.origin === origin && Date.now() - lastStart.at < 10_000 && old?.origin === origin) return
     lastStart = { origin, at: Date.now() }
@@ -182,13 +129,11 @@ export function startPairing(origin: string, label: string): Promise<void> {
     const probe = await probeTeam(origin)
     if (probe !== 'ok') {
       await chrome.storage.session.set({ pairFailed: probe satisfies PairFailed })
-      if (probe === 'notTeam') await giveBack(origin)
       return
     }
     const { verifier, challenge } = await pkcePair()
-    const email = await profileEmail()
     const tab = await chrome.tabs.create({ url: `${origin}${CHROME_CONNECT_PATH}?challenge=${encodeURIComponent(challenge)}`, active: true })
-    await chrome.storage.session.set({ pair: { origin, label: cleanLabel(label.trim() ? label : email ?? ''), ...(email ? { email } : {}), verifier, tabId: tab.id!, startedAt: Date.now() } satisfies Pending, pairFailed: false })
+    await chrome.storage.session.set({ pair: { origin, label: cleanLabel(label), verifier, tabId: tab.id!, startedAt: Date.now() } satisfies Pending, pairFailed: false })
   })
 }
 
@@ -225,7 +170,7 @@ async function onTabUrl(tabId: number, url: string, onLinked: () => Promise<void
   // used to close with no word: QA 11-29)
   const at = await chrome.tabs.get(tabId).catch(() => undefined)
   await chrome.tabs.remove(tabId).catch(() => {})
-  const r = code ? await redeem(p.origin, code, p.verifier, p.label, p.email ? { email: p.email } : {}) : true
+  const r = code ? await redeem(p.origin, code, p.verifier, p.label) : true
   await chrome.storage.session.set({ pairFailed: r === 'linked' ? false : r })
   await chrome.tabs.create({ url: chrome.runtime.getURL(`pair.html#${pairResultHash(r)}`), active: true, ...(at ? { index: at.index, windowId: at.windowId } : {}) }).catch(() => {})
   if (r === 'linked') await onLinked()
@@ -293,44 +238,7 @@ async function writeMark(): Promise<string | null> {
   }
 }
 
-/** The popup is about to ask Chrome for access to this team address (and, `askEmail`, for the profile's email: asked once). */
-export async function wantPairing(origin: string, label: string, askEmail = false): Promise<void> {
-  // whether the address was allowed before this Connect (sent before Chrome's prompt opens): only a permission this
-  // Connect asked for is given back when the address is not a team
-  const pattern = hostPattern(origin)
-  const held = await chrome.permissions.contains({ origins: [pattern] }).catch(() => true)
-  await chrome.storage.session.set({ want: { origin, label, at: Date.now() }, heldBefore: { pattern, held } })
-  if (askEmail) await chrome.storage.local.set({ emailAsked: true })
-}
-
-/** Chrome's prompt was answered No while the popup was closed (Chrome closes it when the prompt opens): the Connect a
- * moment ago left its wish unused and the address is still not allowed. Said once; the wish is dropped. */
-export async function deniedConnect(now = Date.now()): Promise<boolean> {
-  const want = (await chrome.storage.session.get('want')).want as { origin: string; at: number } | undefined
-  if (!want || now - want.at < 4000) return false
-  if ((await pending())) return false
-  const host = new URL(want.origin)
-  if (await chrome.permissions.contains({ origins: [`${host.protocol}//${host.hostname}/*`] })) return false
-  await chrome.storage.session.remove('want')
-  return true
-}
-
 export function installPairingListeners(onLinked: () => Promise<void>) {
-  // Chrome granted the team address (the popup may have closed while it asked): pairing starts here
-  chrome.permissions.onAdded.addListener((p) => {
-    void (async () => {
-      const want = (await chrome.storage.session.get('want')).want as { origin: string; label: string; at: number } | undefined
-      if (!want || Date.now() - want.at > 120_000) return
-      const host = new URL(want.origin)
-      const pattern = `${host.protocol}//${host.hostname}/*`
-      // the address itself, or (the address was granted before) the email permission asked with it
-      const ok = (p.origins ?? []).includes(pattern)
-        || ((p.permissions ?? []).includes(EMAIL_PERMISSION) && await chrome.permissions.contains({ origins: [pattern] }))
-      if (!ok) return
-      await chrome.storage.session.remove('want')
-      await startPairing(want.origin, want.label)
-    })()
-  })
   chrome.tabs.onUpdated.addListener((tabId, change) => {
     if (change.url) void onTabUrl(tabId, change.url, onLinked)
   })

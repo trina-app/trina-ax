@@ -71,7 +71,7 @@ import { findRecoveryAsync, newRecoverySalt, recoveryLineFull, normalRecoveryCod
 import { stepUpServerState } from './step-up-off'
 import { selfInstalledDefault } from '../integrations/google-drive/broker'
 import { deleteSms, rekeySms, smsAvailability, smsMethodOf, smsOffered } from './sms'
-import { deletePasskeys } from './passkeys'
+import { deletePasskeys, passkeyReachOf } from './passkeys'
 
 export const TOTP_STEP_SEC = 30
 export const TOTP_DIGITS = 6
@@ -261,6 +261,9 @@ export interface StepUpState {
   verified: boolean; totp: boolean; google: boolean; googleLinked: boolean; recoveryLeft: number; broken: boolean; lockedUntil: string | null
   /** the person has a passkey (auth/passkeys.ts; a suspect one included: it is refused at the check) */
   passkey: boolean
+  /** one live passkey is synced by a password manager / can travel (a security key, a phone): auth/passkeys.ts passkeyReachOf */
+  passkeySynced: boolean
+  passkeyRoaming: boolean
   /** the confirmed text-message number's last 4 digits and whether texts are paused (auth/sms.ts), or null */
   sms: { last4: string; paused: boolean; broken?: true } | null
   /** a number may be added here now (a hosted server whose hosting service checks numbers by text), and from which
@@ -273,8 +276,9 @@ export function stepUpState(ctx: AppContext, userId: string, sessionId: string, 
   const s = ctx.db.query('SELECT mfa_at, step_up_locked_until FROM sessions WHERE id = ?').get(sessionId) as { mfa_at: string | null; step_up_locked_until: string | null } | null
   const linked = !!ctx.db.query("SELECT 1 FROM login_identities WHERE user_id = ? AND provider = 'google'").get(userId)
   const a = smsAvailability(ctx, now)
+  const reach = m.passkey ? passkeyReachOf(ctx.db, userId) : { synced: false, roaming: false }
   return {
-    verified: !!s?.mfa_at, totp: m.totp, google: m.google, passkey: m.passkey, googleLinked: linked, recoveryLeft: recoveryLeft(ctx.db, userId), broken: mfaBroken(ctx, userId), lockedUntil: stepUpLockedUntil(ctx.db, userId, sessionId, now),
+    verified: !!s?.mfa_at, totp: m.totp, google: m.google, passkey: m.passkey, passkeySynced: reach.synced, passkeyRoaming: reach.roaming, googleLinked: linked, recoveryLeft: recoveryLeft(ctx.db, userId), broken: mfaBroken(ctx, userId), lockedUntil: stepUpLockedUntil(ctx.db, userId, sessionId, now),
     sms: smsMethodOf(ctx, userId, now), smsAvailable: smsOffered(a), smsCountries: smsOffered(a) ? a.countries : [],
   }
 }

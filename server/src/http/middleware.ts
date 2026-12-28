@@ -306,8 +306,9 @@ export function csrf(ctx: AppContext): MiddlewareHandler<AppEnv> {
   return async (c, next) => {
     // the linked Chrome's redeem (chrome/store.ts) comes from the extension's own origin and carries its own proof (a
     // one-time code and the secret only that extension holds): no cookie is read there, so there is nothing to forge.
-    // The same for the side panel's sign-in (chrome/panel.ts): its proof is the link token, never a cookie
-    if (!SAFE.has(c.req.method) && c.req.path.startsWith('/api/') && c.get('auth')?.via !== 'bearer' && c.req.path !== CHROME_REDEEM_PATH && c.req.path !== API.chromePanelSession.path) {
+    // The same for the side panel's sign-in (chrome/panel.ts) and the extension's frames over HTTPS (routes/chrome.ts):
+    // their proof is the link token, never a cookie
+    if (!SAFE.has(c.req.method) && c.req.path.startsWith('/api/') && c.get('auth')?.via !== 'bearer' && c.req.path !== CHROME_REDEEM_PATH && c.req.path !== API.chromePanelSession.path && c.req.path !== API.chromeFrame.path) {
       if (!c.req.header(CSRF_HEADER)) fail('csrf')
       if (c.req.header('sec-fetch-site') === 'cross-site') fail('csrf')
       const origin = c.req.header('origin')
@@ -343,6 +344,9 @@ const HEALTH_PATH = API.health.path
  * cross-origin there; the route keeps its own rules (the link token, the person's single-use ticket, 404 for every
  * failure). */
 const UPLOAD_PATH = new RegExp(`^${API.chromeUpload.path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/:[A-Za-z]+/g, '[^/]+')}$`)
+/** And one extension frame over HTTPS (docs/decisions/20261223-large-frames-over-http.md): POST /api/chrome/frames from
+ * the extension's own ids, with a bearer token (the link token) only, never with cookies; the route checks the token. */
+const FRAMES_PATH = API.chromeFrame.path
 export function chromeExtensionCors(): MiddlewareHandler<AppEnv> {
   return async (c, next) => {
     const origin = c.req.header('origin') ?? ''
@@ -357,12 +361,18 @@ export function chromeExtensionCors(): MiddlewareHandler<AppEnv> {
       && (preflight
         ? c.req.header('access-control-request-method') === 'GET' && /\bauthorization\b/i.test(c.req.header('access-control-request-headers') ?? '')
         : c.req.method === 'GET' && /^Bearer\s/i.test(c.req.header('authorization') ?? ''))
-    if (!redeem && !panel && !health && !upload) return next()
+    const frames = !redeem && !panel && !health && !upload && PANEL_ORIGINS.has(origin) && c.req.path === FRAMES_PATH
+      && (preflight
+        ? c.req.header('access-control-request-method') === 'POST' && /\bauthorization\b/i.test(c.req.header('access-control-request-headers') ?? '')
+        : c.req.method === 'POST' && /^Bearer\s/i.test(c.req.header('authorization') ?? ''))
+    if (!redeem && !panel && !health && !upload && !frames) return next()
     if (preflight) {
       return new Response(null, { status: 204, headers: redeem
         ? { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Methods': 'POST', 'Access-Control-Allow-Headers': 'content-type', 'Access-Control-Max-Age': '600', Vary: 'Origin' }
         : upload
         ? { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Methods': 'GET', 'Access-Control-Allow-Headers': 'authorization', 'Access-Control-Max-Age': '600', Vary: 'Origin' }
+        : frames
+        ? { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Methods': 'POST', 'Access-Control-Allow-Headers': 'authorization, content-type', 'Access-Control-Max-Age': '600', Vary: 'Origin' }
         : { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE', 'Access-Control-Allow-Headers': `authorization, content-type, ${WINDOW_HEADER.toLowerCase()}, ${LOCALE_HEADER.toLowerCase()}`, 'Access-Control-Max-Age': '600', Vary: 'Origin' } })
     }
     await next()

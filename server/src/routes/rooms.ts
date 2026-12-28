@@ -167,7 +167,9 @@ export const roomsRoutes: RouteModule = {
     kit.handle(API.roomFile, async ({ c, auth, params, query }) => {
       // a picture kept in the team folder (a project room's, a group channel's): its thumbnail is made from the team file
       // after the same read checks (rooms/files.ts openThumb, rooms/team-thumbs.ts)
-      const f = query.thumb ? await files.openThumb(auth.user.id, params.id, params.fileId) : files.open(auth.user.id, params.id, params.fileId, false)
+      // an inline read of a video plays its light copy when there is one (rooms/files.ts queuePlayCopy), after the same
+      // checks; a download (download=1) is always the original
+      const f = query.thumb ? await files.openThumb(auth.user.id, params.id, params.fileId) : files.open(auth.user.id, params.id, params.fileId, false, { play: !query.download })
       // a file on the safety check's download-only list (docs/SAFE-OPS-1A.md) goes only as a download (download=1): no
       // thumbnail and no inline read, which is what the preview panel reads, and never into a picture, a frame, a player
       // or a script of a page (Fetch Metadata's destination). Unlike a team file's download, a fetch (destination empty)

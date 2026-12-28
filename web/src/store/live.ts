@@ -1,6 +1,6 @@
 // Wires the WebSocket to the stores: one RealtimeClient per signed-in window.
 import { PRODUCT } from '@mycel/shared'
-import { WsClose, type CredentialLogin, type FileChange, type Memory, type ServerEvent, type ServerEventData } from '@mycel/shared/api'
+import { WsClose, type ClientFrame, type CredentialLogin, type FileChange, type Memory, type ServerEvent, type ServerEventData } from '@mycel/shared/api'
 import { api, API, renewWindowId, windowId } from '../lib/api'
 import { guestRemoval } from '../lib/signedOut'
 import { BrowserRelay } from '../lib/browserRelay'
@@ -420,6 +420,9 @@ export function startLive() {
     device: () => desktop()?.device,
     renewWindowId,
     createSocket: (url, protocols) => new WebSocket(url, protocols) as never,
+    // a large browser.result or local.result by POST: a relayed team refuses a socket message over 4 MB
+    // (docs/decisions/20261223-large-frames-over-http.md)
+    postFrame: (json) => api.call(API.wsFrame, { body: JSON.parse(json) as ClientFrame }).then(() => true, () => false),
     onEvent: dispatch,
     onReload: (reason) => {
       // the rooms left a moment ago may have missed events: read again when opened (also when no screen that reads the

@@ -54,6 +54,7 @@ const FIELDS: Record<string, string> = {
   'components/skills/SkillForm.tsx': "a skill form's free text",
   'components/SuggestSkillDialog.tsx': "a suggested skill's content",
   'pages/admin/DevEnvTeam.tsx': "the dev environment's sites",
+  'pages/admin/CompanyAgent.tsx': "the company agent's blocked words and policy (Admin › Company agent)",
   'pages/FileLink.tsx': 'the note of an access request',
   'pages/Skills.tsx': "a shared skill's content under review",
 }

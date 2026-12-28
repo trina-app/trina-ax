@@ -1,6 +1,6 @@
 // Native drivers core implements (docs/PLUGINS.md "네이티브 도구"). A native package only supplies bytes for a driver
 // core already knows; core keeps the adapter, argv, isolation profile, limits and pins. rhwp-v1 (HWP preview) accepts
-// exactly the rhwp executables and the font pinned in resources/hwp/manifest.json, so even a correctly signed package
+// exactly the rhwp executables and the fonts pinned in resources/hwp/manifest.json, so even a correctly signed package
 // cannot swap in another renderer build: that needs a reviewed core update.
 import type { PluginManifest } from '@mycel/shared/plugins'
 import hwpPins from '../../../resources/hwp/manifest.json'
@@ -13,6 +13,9 @@ export interface DriverSpec {
   /** file extensions it may preview */
   previewExtensions: readonly string[]
 }
+
+/** The fonts rhwp-v1 accepts (resources/hwp/manifest.json). `optional`: a package may leave it out. */
+export const HWP_FONT_PINS: readonly { file: string; sha256: string; family: string; postscript: string; weight: number; optional?: boolean }[] = hwpPins.fonts
 
 export const DRIVERS: Record<string, DriverSpec> = {
   'rhwp-v1': { tools: ['hwp_render'], previewExtensions: ['hwp', 'hwpx'] },
@@ -35,8 +38,12 @@ export function driverMismatch(m: PluginManifest, sha: (path: string) => string 
     const platform = m.platforms?.[0]
     const pin = platform ? (hwpPins.targets as Record<string, { binary: string } | undefined>)[`${platform.os}-${platform.arch}`] : undefined
     if (!pin || sha(m.runtime.executable) !== pin.binary) return 'driver'
+    // every required pinned font, an optional one (added in a later plugin version: packages published before it stay
+    // valid) or not, and no other font
     const fonts = m.runtime.fonts.map((f) => sha(f))
-    if (fonts.length !== hwpPins.fonts.length || hwpPins.fonts.some((f) => !fonts.includes(f.sha256))) return 'driver'
+    const pinned = HWP_FONT_PINS.map((f) => f.sha256)
+    if (new Set(fonts).size !== fonts.length || fonts.some((f) => !f || !pinned.includes(f))) return 'driver'
+    if (HWP_FONT_PINS.some((f) => !f.optional && !fonts.includes(f.sha256))) return 'driver'
     if (!m.components.some((c) => c.name === 'rhwp' && c.version === hwpPins.version)) return 'driver'
   }
   return null

@@ -292,6 +292,18 @@ body { background: var(--c-canvas); color: var(--c-ink); -webkit-font-smoothing:
 /* Selected text uses the browser's and system's own colour (the usual blue), on every surface: the app's tint was almost
    the page's own colour and the hovered row's (QA TC-4592). No ::selection background or colour here (a unit test keeps
    it so); the page declares color-scheme (index.html, lib/theme.ts) so a dark page gets the dark system selection. */
+/* A field the browser filled in (a saved user name or password): the field's own colours, not the browser's pale blue or
+   yellow, which in dark mode put light text on a light box (owner, 2026-12-15: "비번 치는 칸도 너무 이상"). The inset
+   shadow paints the field's surface over the browser's colour; with the focus it keeps the accent edge's 1px ring
+   (inputCls). Outside any layer, so Tailwind's ring utility does not take the shadow away on focus. */
+input:-webkit-autofill, input:-webkit-autofill:hover {
+  -webkit-text-fill-color: var(--c-ink);
+  caret-color: var(--c-ink);
+  box-shadow: 0 0 0 1000px var(--c-surface) inset;
+}
+input:-webkit-autofill:focus { -webkit-text-fill-color: var(--c-ink); box-shadow: 0 0 0 1000px var(--c-surface) inset, 0 0 0 1px var(--c-accent); }
+/* a filled-in field with an error (aria-invalid, Field) keeps the red ring of an error, not the accent one */
+input:-webkit-autofill:focus[aria-invalid="true"] { box-shadow: 0 0 0 1000px var(--c-surface) inset, 0 0 0 1px var(--c-danger); }
 /* components/TokenTextarea.tsx: while the box has text, its own letters are not drawn. The layer over it draws them,
    its tokens in colour, and the one under it only the tokens' backgrounds; the box's caret, selection (see-through, so a
    token's background shows under it), an IME's background, spell check and placeholder are in between. */

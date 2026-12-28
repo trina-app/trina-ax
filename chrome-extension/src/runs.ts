@@ -1,20 +1,23 @@
-// Runs: each chat (or scheduled task run) the AI works for gets its own background window in the person's Chrome, its
-// tabs in one tab group named "<app> · <run title>". A run sees and drives only the tabs of its own group (the tabs it
-// opened, tabs those open, and tabs the person drags in); another run's tab ids are "no such tab". Windows open
-// without focus and are never raised; the person's own windows and tabs are not touched. At most MAX_RUNS runs have a
-// window at once. A new run takes the window of a finished run (the server's run.end: an MCP session that ended, a
-// chat answer that finished) at once, else of the run idle longest past RUN_YIELD_MS (never one with a call running or
-// starting), else waits up to RUN_SLOT.waitMs (the 2026-11-29 benchmarks: finished sessions held the windows for a
-// minute and new ones waited). A run whose window went that way is told so, and opens a new one on its next navigate.
-// A run's window closes after RUN_IDLE_MS without a call, and at once when its MCP session ended; when the person
-// closes it themselves, the run stops (calls.ts). Sub-agents share their chat's run, so the tab a call acts on when it
-// names none is kept per turn.
+// Runs: each chat (or scheduled task run, or AI app session, or one task of such a session) the AI works for gets its own
+// background window in the person's Chrome, its tabs in one tab group named "<app> · <run title>". A run sees and
+// drives only the tabs of its own group (the tabs it opened, tabs those open, and tabs the person drags in); another
+// run's tab ids are "no such tab". Windows open without focus and are never raised; the person's own windows and tabs
+// are not touched. At most MAX_RUNS runs have a window at once. A new run takes the window of a finished run (the
+// server's or the AI app's run.end: an MCP session that ended or went quiet, a chat answer that finished), never one
+// whose work goes on, however long it thinks between two steps (owner report 2026-12-23: sessions on one profile took
+// each other's windows after 15 s; docs/decisions/20261223-chrome-runs-per-task.md); else it waits up to
+// RUN_SLOT.waitMs and hears the profile is busy. A run whose window went that way is told so, and opens a new one on
+// its next navigate. A run's window closes after RUN_IDLE_MS without a call, and at once when its MCP session ended;
+// when the person closes it themselves, the run stops (calls.ts). Calls of one run that need a window at once get one
+// window, never one each. Sub-agents of a chat share its run, so the tab a call acts on when it names none is kept per
+// turn.
 import { PRODUCT } from '../../shared/src/product'
 import { LOCAL_RUN_PREFIX, LOCAL_RUNS_MAX } from '../../shared/src/chrome-local'
 import { ToolError } from '../../desktop/src/common/input'
 import { aiTabId, parseAiTabId } from './ids'
-import { detach, LET_GO_MS, sweepDebugger, tabState } from './tabs'
+import { addNotice, detach, LET_GO_MS, sweepDebugger, tabState } from './tabs'
 import { markTab } from './title-mark'
+import { aiOpened } from './focus-guard'
 
 export interface Run {
   id: string
@@ -43,9 +46,6 @@ export const MAX_RUNS = 8
 export const RUN_IDLE_MS = 10 * 60_000
 /** a new run waits this long at most for a window when no run may give one up, then says busy */
 export const RUN_SLOT = { waitMs: 45_000 }
-/** an unfinished run gives its window up only after this long without a call (a session thinking between two steps
- * keeps it; a finished one, which Claude Code never says, gives it up after this): finished runs give it up at once */
-export const RUN_YIELD_MS = 15_000
 /** runs whose call is starting (between runFor and the call counting as running): never reclaimed */
 const starting = new Map<string, number>()
 const SLOT_POLL_MS = 500
@@ -112,6 +112,9 @@ export async function allRuns(): Promise<Run[]> {
   return [...runs.values()]
 }
 
+/** what the AI hears when its click made the page open a popup window (often a sign-in or a permission step) */
+export const POPUP_LEFT = 'The page opened a pop-up window (often a sign-in or a permission step). The AI cannot see or use pop-up windows; it is open in the user\'s Chrome for them. Ask the user to finish it there and tell you when it is done; do not click the button again.'
+
 /** windows a run is making now (between its slot and windows.create): they count, so two waiting runs never open a
  * fifth */
 let reserved = 0
@@ -135,6 +138,8 @@ async function windowAlive(r: Run): Promise<boolean> {
 }
 
 export const LOCAL_BUSY = `This browser profile already runs ${LOCAL_RUNS_MAX} tasks of AI apps on this computer (the most at once); finish or stop one, or try again in a minute.`
+/** a call stopped (cancelled, its deadline) while it waited for a window */
+export const WINDOW_WAIT_STOPPED = 'The call was stopped while it waited for a window in this browser profile; nothing was opened.'
 export const PROFILE_BUSY = `The browser profile is busy with ${MAX_RUNS} other tasks; try again in a minute.`
 
 /** Remember the tab a turn used (bounded: the newest turns only). */
@@ -161,14 +166,15 @@ export const RUN_ENDED = 'This task was stopped in the user\'s Chrome; nothing m
 /** The run is still kept (not ended by Stop, a closed window or Disconnect since the call took it). */
 const kept = (r: Run) => runs.get(r.id) === r
 
-/** The run whose window a new run may take: a finished one at once, else the one idle longest past RUN_YIELD_MS (never
- * one with a call running or starting, never `r`). A finished Claude Code session says nothing, and its window must not
- * keep a new task waiting for a minute; a session thinking between two steps keeps its page. */
+/** The run whose window a new run may take: a finished one (its server or AI app said its work ended: the local and the
+ * team MCP say so after a minute without a browser call), the one idle longest first; never one with a call running or
+ * starting, never `r`. A run whose work goes on keeps its window however long it thinks between two steps: taking it
+ * after 15 s made sessions on one profile take each other's tabs in turn (owner report 2026-12-23). */
 function reclaimable(r: Run, localOnly = false): Run | undefined {
-  const busy = busyRuns(), now = Date.now()
+  const busy = busyRuns()
   return [...runs.values()]
-    .filter((x) => x !== r && x.windowId !== null && (!localOnly || isLocal(x)) && !x.personal && !busy.has(x.id) && !starting.has(x.id) && (x.finished || now - x.lastCall >= RUN_YIELD_MS))
-    .sort((a, b) => Number(!!b.finished) - Number(!!a.finished) || a.lastCall - b.lastCall)[0]
+    .filter((x) => x !== r && x.windowId !== null && (!localOnly || isLocal(x)) && !x.personal && !busy.has(x.id) && !starting.has(x.id) && x.finished)
+    .sort((a, b) => a.lastCall - b.lastCall)[0]
 }
 
 /** runs whose window another run took (newest last, bounded): their next call is told why its tab is gone */
@@ -191,12 +197,18 @@ async function slotFor(r: Run, signal?: AbortSignal): Promise<void> {
       await closeRun(idle)
       continue
     }
-    if (Date.now() >= until || signal?.aborted) throw new ToolError(localFull ? LOCAL_BUSY : PROFILE_BUSY)
+    // a call stopped while it waited is not the profile being busy (its run's other calls waiting for this window try
+    // again themselves: createRunTab)
+    if (signal?.aborted) throw new ToolError(WINDOW_WAIT_STOPPED)
+    if (Date.now() >= until) throw new ToolError(localFull ? LOCAL_BUSY : PROFILE_BUSY)
     await new Promise((res) => setTimeout(res, SLOT_POLL_MS))
     if (!kept(r)) throw new ToolError(RUN_ENDED)
     for (const x of [...runs.values()]) if (x.windowId !== null) await windowAlive(x)
   }
 }
+
+/** runs whose window is being made now (createRunTab): their other calls wait for it */
+const opening = new Map<string, Promise<Error | null>>()
 
 /** A new tab for the run: in its window (a new background window for the run's first tab). A run that ended meanwhile
  * gets none: a call still going after Stop never opens a window of nobody's (released-app QA of 0.22.0). */
@@ -207,23 +219,22 @@ export async function createRunTab(r: Run, turnId: string, active: boolean, sign
   if (!kept(r) && yielded.get(r.id) === r && !runs.has(r.id) && !signal?.aborted) { r.windowId = null; r.groupId = null; runs.set(r.id, r) }
   if (!kept(r)) throw new ToolError(RUN_ENDED)
   if (!(await windowAlive(r))) {
-    await slotFor(r, signal)
-    let w: Awaited<ReturnType<typeof chrome.windows.create>>
-    try { w = await chrome.windows.create({ focused: false, state: 'normal', url: 'about:blank' }) } finally { reserved--; if (isLocal(r)) reservedLocal-- }
-    if (!kept(r)) {
-      // the run ended while Chrome made the window: it goes again
-      await chrome.windows.remove(w.id!).catch(() => {})
-      throw new ToolError(RUN_ENDED)
+    // one window per run: a call that needs a tab while another call of the run makes its window waits for that window,
+    // then opens its tab there (three calls at once made three windows, and the run kept only the last: the others'
+    // tabs were nobody's). Checked and set with no wait between.
+    // A window that could not be made because the profile stayed busy for RUN_SLOT.waitMs is the waiting calls' answer
+    // too: they do not each wait again in turn. Any other failure (that call cancelled, Chrome failing) is that call's
+    // own: a waiting call tries to open the window itself.
+    const other = opening.get(r.id)
+    if (other) {
+      const failed = await other
+      if (failed && (failed.message === PROFILE_BUSY || failed.message === LOCAL_BUSY)) throw failed
+      return createRunTab(r, turnId, active, signal)
     }
-    r.windowId = w.id!
-    yielded.delete(r.id)
-    const first = w.tabs?.[0]?.id ?? (await chrome.tabs.query({ windowId: r.windowId }))[0]?.id
-    if (first === undefined) throw new ToolError('Chrome did not open a window for this task. Ask the user to check Chrome.')
-    r.groupId = null
-    await ensureGroup(r, first)
-    useTab(r, turnId, first)
-    await save()
-    return first
+    const made = openRunWindow(r, turnId, signal)
+    const gate = made.then(() => null, (e: unknown) => (e instanceof Error ? e : new ToolError(String(e))))
+    opening.set(r.id, gate)
+    try { return await made } finally { if (opening.get(r.id) === gate) opening.delete(r.id) }
   }
   if ((await runTabs(r)).length >= MAX_TABS) throw new ToolError(`This task already has ${MAX_TABS} tabs open. Close some with tabs_close first.`)
   const t = await chrome.tabs.create({ windowId: r.windowId!, url: 'about:blank', active })
@@ -231,6 +242,29 @@ export async function createRunTab(r: Run, turnId: string, active: boolean, sign
   useTab(r, turnId, t.id!)
   await save()
   return t.id!
+}
+
+/** The run's background window (a slot first), with its first tab in the run's group. */
+async function openRunWindow(r: Run, turnId: string, signal?: AbortSignal): Promise<number> {
+  await slotFor(r, signal)
+  let w: Awaited<ReturnType<typeof chrome.windows.create>>
+  try { w = await chrome.windows.create({ focused: false, state: 'normal', url: 'about:blank' }) } finally { reserved--; if (isLocal(r)) reservedLocal-- }
+  // never focused: should Chrome raise it anyway, the person's window gets the focus back (focus-guard.ts)
+  aiOpened(w.id)
+  if (!kept(r)) {
+    // the run ended while Chrome made the window: it goes again
+    await chrome.windows.remove(w.id!).catch(() => {})
+    throw new ToolError(RUN_ENDED)
+  }
+  r.windowId = w.id!
+  yielded.delete(r.id)
+  const first = w.tabs?.[0]?.id ?? (await chrome.tabs.query({ windowId: r.windowId }))[0]?.id
+  if (first === undefined) throw new ToolError('Chrome did not open a window for this task. Ask the user to check Chrome.')
+  r.groupId = null
+  await ensureGroup(r, first)
+  useTab(r, turnId, first)
+  await save()
+  return first
 }
 
 /** The tabs of the run: its group's (the person may drag tabs in or out), and a panel run's adopted tabs. */
@@ -381,6 +415,18 @@ export async function finishRun(runId: string, close: boolean): Promise<void> {
   await save()
 }
 
+/** The transport of these runs went away (the helper's native port closed, the team link dropped: the team server
+ * restarts on every deploy): nobody can say they ended, so they count as finished, and a new run may take their windows
+ * at once instead of waiting RUN_IDLE_MS. Their windows stay (a link back in a moment goes on in them); a run with a
+ * call running is left as it is. */
+export async function finishRunsOf(match: (runId: string) => boolean): Promise<void> {
+  await load()
+  const busy = busyRuns()
+  let any = false
+  for (const r of runs.values()) if (match(r.id) && !r.personal && !busy.has(r.id) && !starting.has(r.id) && !r.finished) { r.finished = true; any = true }
+  if (any) await save()
+}
+
 /** Every debugger of this extension on a tab of no live run goes (tabs.ts sweepDebugger). */
 export async function sweepStray(): Promise<void> {
   await load()
@@ -437,6 +483,20 @@ export function installRunListeners() {
   // popup window cannot hold a tab group and stays the person's. Other new tabs never join a run.
   chrome.tabs.onCreated.addListener((tab) => {
     if (tab.openerTabId === undefined || tab.id === undefined) return
+    // opened by a background run's tab while a call of the run works (the AI's click on a link to a new tab, window.open,
+    // a popup): Chrome raised the window it opened in over the person's; the focus goes back (focus-guard.ts). Between
+    // calls it is the person's own click there. A panel run works in the person's own window, where they are watching:
+    // Chrome's way there.
+    void (async () => {
+      const r = await runOfTab(tab.openerTabId!)
+      if (!r || r.personal || !busyRuns().has(r.id)) return
+      const opener = await chrome.tabs.get(tab.openerTabId!).catch(() => null)
+      const popup = !!opener && tab.windowId !== opener.windowId
+      aiOpened(tab.windowId, { opener: opener?.windowId, popup })
+      // the AI cannot use a popup window (it holds no tab group): the person finishes it (a sign-in), the AI tells them
+      const st = tabState(tab.openerTabId!)
+      if (popup && st && !st.scripted) addNotice(st, POPUP_LEFT)
+    })().catch(() => {})
     void (async () => {
       if (tabState(tab.openerTabId!)?.scripted) return // closed instead (tabs.ts)
       const opener = await chrome.tabs.get(tab.openerTabId!).catch(() => null)

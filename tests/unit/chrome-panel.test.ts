@@ -8,6 +8,9 @@ import { CHROME_EXTENSION_IDS } from '@mycel/shared/chrome-native'
 import { startHarness, testSessions, type Harness } from '../lib/b-harness'
 import { AuthService } from '../../server/src/auth/service'
 import { PANEL_ENDPOINTS, panelMayRequest } from '../../server/src/auth/panel-endpoints'
+import { buildTurnPrompt, type PromptInput } from '../../server/src/chat/prompt'
+import { WEB_ACTION_CHECK_RULE } from '../../server/src/chat/web-action-rule'
+import { PANEL_ACT_RULE } from '@mycel/shared/local-engine'
 
 setDefaultTimeout(40_000)
 const cm = () => 'cm-' + crypto.randomUUID()
@@ -165,6 +168,41 @@ describe('the panel session', () => {
 })
 
 describe('a turn from the panel', () => {
+  test('a message sent from the panel while its answer runs waits on the server and goes when it ends (the web\'s queue)', async () => {
+    const { token } = await link('alice', 'Panel Q')
+    const p = await panel(token)
+    const win = 'panel-queue-0001'
+    const sock = await open(`${h.url.replace('http', 'ws')}${WS_PATH}?windowId=${win}`, [WS_PROTOCOL, `mycel.bearer.${p}`])
+    await sock.until(() => sock.frames.find((f) => f.type === 'hello'))
+    try {
+      const chat = ((await (await as(p, API.createChat.path, { method: 'POST', ...json({}) })).json()) as { id: string }).id
+      const slow = await as(p, API.sendMessage.path.replace(':id', chat), { method: 'POST', win, ...json({ content: 'slow\n' + fakeLines({ sleep: 2500 }, { say: 'first' }), clientMessageId: cm(), attachmentIds: [] }) })
+      expect(slow.status).toBe(202)
+      // a send now is refused (409: an answer runs); the panel queues it instead
+      const busy = await as(p, API.sendMessage.path.replace(':id', chat), { method: 'POST', win, ...json({ content: 'too soon', clientMessageId: cm(), attachmentIds: [] }) })
+      expect(busy.status).toBe(409)
+      const base = API.listQueued.path.replace(':id', chat)
+      const add = (content: string) => as(p, base, { method: 'POST', win, ...json({ id: crypto.randomUUID(), content, attachmentIds: [], provenance: { kind: 'typed' } }) })
+      const r1 = await add('one')
+      expect(r1.status).toBe(201)
+      const r2 = await add('drop me')
+      const dropId = ((await r2.json()) as { items: { id: string; content: string }[] }).items.find((i) => i.content === 'drop me')!.id
+      // the panel hears its own queue
+      await sock.until(() => sock.frames.find((f) => f.type === 'chat.queue' && f.data?.chatId === chat && f.data.queue.items.length === 2))
+      // "Don't send"
+      const del = await as(p, `${base}/${dropId}`, { method: 'DELETE', win })
+      expect(del.status).toBe(200)
+      expect(((await (await as(p, base)).json()) as { items: { content: string }[] }).items.map((i) => i.content)).toEqual(['one'])
+      // when the answer ends the server sends it as the person
+      const sent = await sock.until(() => sock.frames.find((f) => f.type === 'message.created' && f.data?.message?.chatId === chat && f.data.message.role === 'user' && f.data.message.content === 'one'), 25_000)
+      expect(sent).toBeTruthy()
+      // send-now and stop-sends are open to the panel too
+      expect(panelMayRequest('POST', API.sendQueuedNow.path.replace(':id', chat))).toBe(true)
+      expect(panelMayRequest('POST', API.queueStopSends.path.replace(':id', chat))).toBe(true)
+      expect(panelMayRequest('PATCH', `${base}/${dropId}`)).toBe(false)
+    } finally { sock.ws.close() }
+  })
+
   test('drives that profile first, on the person\'s tab (run.here); the AI is told it is in that profile\'s panel', async () => {
     h.ctx.db.query("DELETE FROM chrome_links WHERE user_id = 'alice'").run()
     const work = await link('alice', 'Work')
@@ -215,6 +253,40 @@ describe('a turn from the panel', () => {
     } finally { clearInterval(t1); clearInterval(t2); sock.ws.close(); eWork.ws.close(); eHome.ws.close() }
   })
 
+  test('the AI is told to do it on the page, not explain it (the owner, 2026-12-18); only in a panel turn', () => {
+    const input = (extra: Partial<PromptInput> = {}): PromptInput => ({
+      user: h.ctx.files.principal('alice'), groupNames: [], locale: 'en', timeZone: 'UTC', memories: [], project: null,
+      browser: true, browserVia: 'chrome', tools: [], history: null, browserProfiles: [{ name: 'Home', id: 'p1', online: true }], ...extra,
+    })
+    // general: a question about doing something here means doing it; explaining only when asked how; the ask-first list
+    expect(PANEL_ACT_RULE).toContain('"can I add X here?"')
+    expect(PANEL_ACT_RULE).toContain('do it on this page now with the browser tools')
+    expect(PANEL_ACT_RULE).toContain('Explain how instead only when they ask how it works')
+    // a question about doing it here asks for it: only the ask-first list waits before the final click (reconciled with
+    // the web action check, which keeps its read-back and stays as it is for every other turn)
+    expect(PANEL_ACT_RULE).toContain('counts as the person asking for it')
+    expect(PANEL_ACT_RULE).toContain('done after the read-back of its fields')
+    // the final step that goes out or cannot be undone waits for one OK whatever the wording (QA: "order it" clicked
+    // Submit order with no OK, "buy it" asked), and that one question also asks for the choices the person did not give
+    expect(PANEL_ACT_RULE).toContain('placing an order, buying or paying, sending a message, post or form as them, deleting for good) always waits for their OK before the click')
+    expect(PANEL_ACT_RULE).toContain('never by how they worded the request: the request itself is not that OK')
+    // one card settles it (QA 2026-12-20: the OK came as a numbered line of a free-text question; a typed answer that
+    // left it out led to a second question or no send): each missing choice its own question with options, and a yes/no
+    expect(PANEL_ACT_RULE).toContain('on one ask_user card when you have it, each required choice or field they did not give as its own question (the page\'s choices as options; never send one blank or guessed)')
+    expect(PANEL_ACT_RULE).toContain('last a yes/no question to go ahead with that step, so one answer settles all')
+    // the person's language, not the page's (QA 2026-12-20: a Korean chat on an English page got an English reply)
+    expect(PANEL_ACT_RULE).toContain('in the language of the person\'s message, not the page\'s')
+    expect(PANEL_ACT_RULE).not.toMatch(/pizza|httpbin|주문|submit order/i)
+    expect(PANEL_ACT_RULE).not.toMatch(/chatgpt|mcp/i)
+    const inPanel = buildTurnPrompt(h.ctx.files, input({ browserPanel: 'Home' }))
+    expect(inPanel).toContain('side panel in their browser profile "Home"')
+    expect(inPanel).toContain(PANEL_ACT_RULE)
+    expect(inPanel).toContain('a request to do something here counts as asking you to open what it needs (the site\'s settings, a menu, another page of it), in this tab or in a new tab of this task')
+    // the web action check itself is unchanged, in a panel turn and in any other
+    expect(inPanel).toContain(WEB_ACTION_CHECK_RULE)
+    expect(buildTurnPrompt(h.ctx.files, input())).toContain(WEB_ACTION_CHECK_RULE)
+    expect(buildTurnPrompt(h.ctx.files, input())).not.toContain(PANEL_ACT_RULE)
+  })
   test('the panel answers only its own cards (a question, a site), never another kind', async () => {
     const { token } = await link('alice', 'Panel E')
     const p = await panel(token)

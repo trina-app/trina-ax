@@ -145,7 +145,7 @@ tiene:
 - **App de autenticación**: **Añadir** o **Quitar**.
 - **Verificación en dos pasos de Google**: cuenta por sí sola cuando inicia sesión con Google y Google pide su propio
   segundo paso.
-- **Códigos de recuperación**: cuántos quedan, y **Crear códigos nuevos** (los anteriores dejan de funcionar).
+- **Códigos de recuperación**: cuántos quedan, y **Crear nuevos** (los anteriores dejan de funcionar).
 - **Dispositivos de confianza**: los dispositivos que ahora no preguntan, y **Olvidar todos**.
 
 Tenga más de una forma, para que perder el teléfono nunca le deje fuera de Administración. Añadir una forma le pide

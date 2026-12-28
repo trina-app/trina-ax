@@ -47,9 +47,9 @@ import { teamTimeZone } from '../admin/settings'
 import { welcomeTeamGroupId } from '../onboarding/welcome'
 import { alertSettings, ownLevel, setOwnLevel } from './alerts'
 import {
-  canSee, groupName, isHiddenFor, mayManageApps, LIST_SQL, seenSeq, seesFrom, hideable, isOwnerOrAdmin, managerOf, mayRename, roomAuditRef, memberRow, members, membersOut, messageRow, messagesOut, MSG_COLS, reactionsOf, roomOut, roomRow, rulesOnce, seeArgs, setRoomPathCheck, setRoomSharedFrom, sharedAnswerOf,
+  bumpThread, canSee, newReplyIn, groupName, isHiddenFor, mayManageApps, LIST_SQL, seenSeq, seesFrom, hideable, isOwnerOrAdmin, managerOf, mayRename, roomAuditRef, memberRow, members, membersOut, messageRow, messagesOut, MSG_COLS, reactionsOf, roomOut, roomRow, rulesOnce, seeArgs, setRoomPathCheck, setRoomSharedFrom, sharedAnswerOf,
   dmPeerGone, lastSeqFor, MENTIONS_SQL, refsOf, PIN_COUNTS_SQL, pinOf, threadable, threadSummary, threadsUnread, TIMELINE_SQL, unreadCount,
-  type EventData, type MemberRow, type MessageRow, type RoomRow,
+  type EventData, type MemberRow, type MessageRow, type RoomRow, type SeeMessage,
 } from './store'
 import { commentsLinkOf, sharedFromFor } from '../chat/answer-room-threads'
 import { chatVisibleTo } from '../chat/threads'
@@ -240,7 +240,7 @@ export class Rooms {
   /** The rooms I am in as list() returns them, read only: no sync, nothing opened (a phone push's badge,
    * notifications/push-badge.ts, reads them while it sends). */
   listed(userId: string): Room[] {
-    const rows = this.db.query(`SELECT r.*, m.user_id, m.joined_at, m.last_read_seq, m.visible_from_seq, m.history_from_seq, m.muted, m.notify_level, m.hidden_at,
+    const rows = this.db.query(`SELECT r.*, m.user_id, m.joined_at, m.last_read_seq, m.visible_from_seq, m.history_from_seq, m.threads_from_seq, m.muted, m.notify_level, m.hidden_at,
       EXISTS (SELECT 1 FROM room_hidden_answers h WHERE h.room_id = m.room_id AND h.user_id = m.user_id) has_hidden FROM rooms r JOIN room_members m ON m.room_id = r.id
       WHERE m.user_id = ? AND r.archived_at IS NULL AND ${NOT_HELD_SQL('r')}${teamChatOff(this.db) ? ` AND NOT ${GENERAL_ROOM_SQL('r')}` : ''}`).all(userId) as (RoomRow & MemberRow)[]
     const prefs = getPreferences(this.db, userId)
@@ -850,7 +850,9 @@ export class Rooms {
       if (commentsLinkOf(this.db, root!.id)) fail('conflict', tr('roomAnswerComments', o.locale ?? DEFAULT_LOCALE), { params: { reason: 'answer_comments' } })
     }
     if (answer && (b.replyToId || b.alsoInRoom || answer.at < 0 || answer.at > b.body.length)) fail('validation')
-    const mentions = mayMention ? this.validMentions(roomId, userId, b.mentions, aiPost) : []
+    // (a new message of the timeline is after everyone's join, so seen by all; a reply as its thread will be once it is
+    // in it: store.ts newReplyIn; a mention of someone who will not see it is dropped)
+    const mentions = mayMention ? this.validMentions(roomId, userId, b.mentions, root ? newReplyIn(this.db, root) : null, aiPost) : []
     const fileIds = [...new Set(b.fileIds)]
     if (fileIds.length) {
       const n = (this.db.query(`SELECT COUNT(*) n FROM room_files WHERE room_id = ? AND user_id = ? AND message_id IS NULL AND id IN (${fileIds.map(() => '?').join(',')})`).get(roomId, userId, ...fileIds) as { n: number }).n
@@ -867,7 +869,7 @@ export class Rooms {
     // "Show message" (the web app's send only): snapshots built now from the originals with my own access
     const snapshots = answer ? [] : snapshotsAtSend(this.db, b.body, o.showMessages, userId)
     // (a reply that also goes to the room is read by the whole room)
-    if (o.linkGate && !o.linkOnly && !answer) this.gateLinks(userId, roomId, b.body, root && !b.alsoInRoom ? root : null, new Set(snapshots.map((x) => x.messageId)), o.locale ?? DEFAULT_LOCALE)
+    if (o.linkGate && !o.linkOnly && !answer) this.gateLinks(userId, roomId, b.body, root && !b.alsoInRoom ? newReplyIn(this.db, root) : null, new Set(snapshots.map((x) => x.messageId)), o.locale ?? DEFAULT_LOCALE)
     const now = nowIso(), id = newId()
     // a reply that stays in its thread does not bring the room to the top of the list
     const inTimeline = !root || !!b.alsoInRoom
@@ -879,6 +881,9 @@ export class Rooms {
       this.db.query(`INSERT INTO room_messages (id, room_id, seq, author_kind, author_id, visibility, body, reply_to_id, mentions, client_id, created_at, thread_root_id, thread_root_seq, also_in_room, mentions_all, answer_at, answer_cut, source_scope, link_previews)
         VALUES (?, ?, ?, 'user', ?, 'room', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, roomId, seq, userId, b.body, b.replyToId ?? null, JSON.stringify(mentions), b.clientMessageId, now, root?.id ?? null, root?.seq ?? null, root && b.alsoInRoom ? 1 : 0,
         b.mentionsAll && mayMention ? 1 : 0, answer && !answer.plain ? answer.at : null, answer?.cut && !answer.plain ? 1 : 0, answer ? answer.scope : carried ?? null, writeStored({ snapshots }))
+      // a reply: the thread's newest seq on all its rows (who sees the thread goes by it: store.ts seenSeq), and on the
+      // root read above, so following and notices of this send go by it too
+      if (root && bumpThread(this.db, roomId, root, seq)) root.thread_last_seq = seq
       // where a shared answer came from, in the same step as the message (a reply in a thread starts none)
       if (answer?.from && !root) this.db.query('UPDATE room_messages SET shared_chat_id = ?, shared_message_id = ? WHERE id = ?').run(answer.from.chatId, answer.from.messageId, id)
       // an answer of my own AI chat: audited without its content or anyone's name; a DM's or group chat's id would let
@@ -904,7 +909,7 @@ export class Rooms {
     }
     const row = messageRow(this.db, roomId, id)!
     this.messageEvent('room.message', row, this.notify(row))
-    if (root) this.afterReply(root)
+    if (root) this.afterReply(root, row)
     return messagesOut(this.db, [row], memberRow(this.db, roomId, userId)!)[0]!
   }
 
@@ -940,8 +945,17 @@ export class Rooms {
 
   /** After a reply came or went: the root's summary to everyone who sees it, and to the followers their room as they see
    * it now (the threads with new replies count in its badge), the reply's author too: their other windows and devices
-   * follow their place in the thread. */
-  afterReply(root: MessageRow) {
+   * follow their place in the thread. `added`: the reply that came; a member who sees the thread only since it (they
+   * joined after its other messages: store.ts seenSeq) gets its root as a message of the timeline, where it sits by its
+   * seq (never unread: it is from before their join). */
+  afterReply(root: MessageRow, added?: MessageRow) {
+    // (only where a reply opens its thread: store.ts threadsOpenIn; elsewhere the root keeps no newest seq)
+    if (added && root.thread_last_seq != null) {
+      const before = (this.db.query('SELECT MAX(seq) n FROM room_messages WHERE room_id = ? AND thread_root_id = ? AND id <> ?').get(root.room_id, root.id, added.id) as { n: number | null }).n ?? root.seq
+      const links = prepareLinkPreviews(this.db, [root])
+      this.fanout(root.room_id, (m) => seesFrom(m) < Math.max(before, root.seq) || !canSee(this.db, root, m) ? null
+        : { type: 'room.message', data: { roomId: root.room_id, message: messagesOut(this.db, [root], m, links)[0]! } })
+    }
     this.threadEvent(root)
     const followers = new Set((this.db.query('SELECT user_id FROM room_thread_follows WHERE root_id = ?').all(root.id) as { user_id: string }[]).map((r) => r.user_id))
     if (followers.size) this.roomEvent(root.room_id, 'updated', followers)
@@ -962,7 +976,7 @@ export class Rooms {
         this.gateLinks(userId, roomId, b.body, root, new Set(), locale, { edit: true, only: added })
       }
     }
-    const mentions = this.validMentions(roomId, userId, b.mentions)
+    const mentions = this.validMentions(roomId, userId, b.mentions, m)
     // "@전체" may be kept or taken out; it is added only by a send, which notifies (an edit notifies nobody)
     if (b.mentionsAll && !m.mentions_all) fail('validation', undefined, { fields: { 'body.mentionsAll': 'only a new message can mention everyone' } })
     if (b.mentionsAll && !roomMentionAllIn(b.body)) fail('validation', undefined, { fields: { 'body.mentionsAll': 'no @everyone mention in the text' } })
@@ -1107,7 +1121,7 @@ export class Rooms {
       if (!root) return { items: [] }
     }
     const items: MessageLinkAudience['items'] = []
-    for (const { m, nth } of this.unseenLinks(userId, roomId, b.links.map((l) => ({ roomId: l.roomId, messageId: l.messageId, rootId: l.rootId ?? null })), root)) {
+    for (const { m, nth } of this.unseenLinks(userId, roomId, b.links.map((l) => ({ roomId: l.roomId, messageId: l.messageId, rootId: l.rootId ?? null })), root && newReplyIn(this.db, root))) {
       if (nth >= MESSAGE_LINK_PREVIEWS_MAX) { items.push({ messageId: m.id, someoneCannotSee: true, snapshotAllowed: false, why: 'many' }); continue }
       // what "Show message" would store, built as the send would (my own access now)
       const snap = snapshotAllowed(m) ? snapshotOf(this.db, { roomId: m.room_id, messageId: m.id, rootId: null }, userId) : undefined
@@ -1117,7 +1131,8 @@ export class Rooms {
   }
 
   /** The linked messages (of `links`, in order, each once: `nth` its place among them) that I can see and someone who
-   * would read my message cannot: the room's other members, or with `root` those who see that thread. A link I cannot
+   * would read my message cannot: the room's other members, or with `root` those who see that thread (for a new reply:
+   * the thread as it will be with it, store.ts newReplyIn; for an edit: as it is). A link I cannot
    * see and one that is not there are left out alike. */
   private unseenLinks(userId: string, roomId: string, links: readonly { roomId: string; messageId: string; rootId?: string | null }[], root: MessageRow | null): { m: MessageRow; nth: number }[] {
     let readers = members(this.db, roomId).filter((m) => m.user_id !== userId)
@@ -1244,12 +1259,16 @@ export class Rooms {
     if (!roomMentionAllIn(body)) fail('validation', undefined, { fields: { 'body.mentionsAll': 'no @everyone mention in the text' } })
   }
 
-  /** The people picked as mentions, kept only when they are in the room (never myself), in the order given. `active`:
-   * also only active accounts (the AI's post_to_room, whose card may have waited while someone's account was turned off). */
-  private validMentions(roomId: string, userId: string, ids: readonly string[], active = false): string[] {
-    const inRoom = new Set(members(this.db, roomId).map((m) => m.user_id))
+  /** The people picked as mentions, kept only when they are in the room (never myself) and see the message (`seen`: the
+   * message as it is once sent or edited, by the room's one rule, canSee), in the order given. A mention of someone who
+   * cannot see it is dropped, never stored: it would show as sent and reach nobody (no notice, no push; docs/decisions/
+   * 20261217-late-joiner-thread-visibility.md). `active`: also only active accounts (the AI's post_to_room, whose card
+   * may have waited while someone's account was turned off). */
+  private validMentions(roomId: string, userId: string, ids: readonly string[], seen: SeeMessage | null, active = false): string[] {
+    const inRoom = new Map(members(this.db, roomId).map((m) => [m.user_id, m]))
     const ok = (id: string) => !active || !!this.db.query("SELECT 1 FROM users WHERE id = ? AND status = 'active' AND deleted_at IS NULL").get(id)
-    return [...new Set(ids)].filter((id) => id !== userId && inRoom.has(id) && ok(id))
+    const sees = (id: string) => !seen || canSee(this.db, seen, inRoom.get(id)!)
+    return [...new Set(ids)].filter((id) => id !== userId && inRoom.has(id) && ok(id) && sees(id))
   }
 
   // ---------------- reading ----------------

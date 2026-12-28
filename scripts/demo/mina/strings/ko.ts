@@ -200,7 +200,7 @@ export const ko: Strings = {
       emails: '보낸 메일',
     },
     usually: '보통은 2일 정도',
-    signup: '요금제 보기',
+    signup: '도입 문의',
     explore: '둘러보기',
     tryLive: '이제 직접 써 보세요',
     liveBusy: '지금은 라이브 데모가 붐벼요',

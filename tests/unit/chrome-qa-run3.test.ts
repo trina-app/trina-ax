@@ -227,11 +227,11 @@ describe('history: the switch clears an MCP app\'s no; no profile named asks onl
     const slow = { ...chrome, searchHistory: async (_u: string, linkId: string, q: { ask: boolean }) => { calls.push({ linkId, ask: q.ask }); return linkId === a.body.linkId ? { outcome: 'ok', items: [] } as unknown as ChromeHistoryResult : null } }
     await runHistorySearch({ db: h.ctx.db, chrome: slow as never, userId: 'alice', profiles: ps, tz: 'Asia/Seoul', now: Date.now(), teamHosts: [], ask: true, timeoutMs: { ask: 1000, quiet: 500 } }, { query: 'pricing' })
     expect(calls).toEqual([{ linkId: a.body.linkId, ask: false }, { linkId: b.body.linkId, ask: false }])
-    // none allows it: the window asks (one at a time)
+    // none allows it: ONE window asks, never one per profile (the owner, 2026-12-15)
     calls.length = 0
     const none = { ...chrome, searchHistory: async (_u: string, linkId: string, q: { ask: boolean }) => { calls.push({ linkId, ask: q.ask }); return { outcome: q.ask ? 'denied' : 'needed' } as ChromeHistoryResult } }
     await runHistorySearch({ db: h.ctx.db, chrome: none as never, userId: 'alice', profiles: ps, tz: 'Asia/Seoul', now: Date.now(), teamHosts: [], ask: true, timeoutMs: { ask: 1000, quiet: 500 } }, { query: 'pricing' })
-    expect(calls.filter((c) => c.ask).length).toBe(2)
+    expect(calls.filter((c) => c.ask).length).toBe(1)
   })
 
   test('a profile that stays silent never holds the answer: once another answered, a moment more, then the answer goes (gap QA 2026-12-02)', async () => {
@@ -262,7 +262,7 @@ describe('history: the switch clears an MCP app\'s no; no profile named asks onl
     expect(calls).toHaveLength(2)
   })
 
-  test('none allows it yet: the window asks first in the profile the person is at (the side panel\'s)', async () => {
+  test('none allows it yet: one window, in the profile the person is at (the side panel\'s)', async () => {
     wipe('alice')
     const a = await link('alice', { label: 'Work' }), b = await link('alice', { label: 'Home' })
     const ps = [
@@ -278,6 +278,248 @@ describe('history: the switch clears an MCP app\'s no; no profile named asks onl
       },
     }
     await runHistorySearch({ db: h.ctx.db, chrome: chrome as never, userId: 'alice', profiles: ps, tz: 'Asia/Seoul', now: Date.now(), teamHosts: [], ask: true, timeoutMs: { ask: 1000, quiet: 500 } }, { query: 'pricing' })
-    expect(asks).toEqual([b.body.linkId, a.body.linkId])
+    expect(asks).toEqual([b.body.linkId])
+  })
+})
+
+// The owner's screenshot (2026-12-15): one search opened a window in every profile. Trina's own AI now asks ONCE for all
+// the person's profiles, always (docs/decisions/20261215-history-one-ask-all-profiles.md).
+describe('history: one yes for all the person\'s profiles (Trina\'s own AI)', () => {
+  type Q = { ask: boolean; all?: 'ask' | 'yes' }
+  /** profiles by label: Chrome's own permission there or not; `answer`: the one window's answer */
+  function browser(perm: Record<string, boolean>, answer: 'yes' | 'no') {
+    const calls: { linkId: string; ask: boolean; all?: string }[] = []
+    const byId = new Map<string, string>()
+    const chrome = {
+      online: () => true, historyReady: () => true,
+      searchHistory: async (_u: string, linkId: string, q: Q): Promise<ChromeHistoryResult> => {
+        calls.push({ linkId, ask: q.ask, ...(q.all ? { all: q.all } : {}) })
+        const label = byId.get(linkId)!
+        const page = { outcome: 'ok', items: [{ url: `https://${label.toLowerCase()}.example/`, title: label, lastVisitTime: Date.now() - 1000, visitCount: 1 }] }
+        if (q.all === 'yes' && perm[label]) return page as unknown as ChromeHistoryResult
+        if (!q.ask) return { outcome: 'needed', permission: perm[label] } as ChromeHistoryResult
+        if (answer === 'no') return { outcome: 'denied' } as ChromeHistoryResult
+        perm[label] = true
+        return { ...page, ...(q.all === 'ask' ? { allowedAll: true } : {}) } as unknown as ChromeHistoryResult
+      },
+    }
+    return { chrome, calls, byId }
+  }
+  async function three() {
+    wipe('alice')
+    h.ctx.db.query("DELETE FROM user_chrome_history_yes WHERE user_id = 'alice'").run()
+    const ls = [await link('alice', { label: 'Work' }), await link('alice', { label: 'Home' }), await link('alice', { label: 'Side' })]
+    const ps = ls.map((x, i) => ({ linkId: x.body.linkId, label: ['Work', 'Home', 'Side'][i], email: null, online: true, sites: [], onlyListed: false, ...(i === 1 ? { here: true } : {}) })) as ChromeProfile[]
+    return ps
+  }
+  const run = (ps: ChromeProfile[], chrome: unknown, denied = new Set<string>()) => runHistorySearch({ db: h.ctx.db, chrome: chrome as never, userId: 'alice', profiles: ps, tz: 'Asia/Seoul', now: Date.now(), teamHosts: [], ask: true, timeoutMs: { ask: 1000, quiet: 500 }, everyProfile: true, denied }, { query: 'x' })
+  const yes = () => !!h.ctx.db.query("SELECT 1 FROM user_chrome_history_yes WHERE user_id = 'alice'").get()
+
+  test('one window, where Chrome already allows it; its yes is kept and the others are searched without a window', async () => {
+    const ps = await three()
+    const b = browser({ Work: true, Home: false, Side: true }, 'yes')
+    for (const p of ps) b.byId.set(p.linkId, p.label)
+    const r = await run(ps, b.chrome)
+    // one window, in Work (Chrome's permission is there: the click is the only step), not in Home (here, but Chrome would ask)
+    expect(b.calls.filter((c) => c.ask)).toEqual([{ linkId: ps[0]!.linkId, ask: true, all: 'ask' }])
+    expect(yes()).toBe(true)
+    // Side (permission, no yes before) is searched again quietly with the yes; Home (no Chrome permission) is named
+    expect(r.hits.map((x) => x.title).sort()).toEqual(['Side', 'Work'])
+    expect(r.text).toContain('Not searched: "Home"')
+    expect(r.text).toContain('Chrome has not allowed history in that profile yet')
+    expect(r.text).toContain('Do not call search_browser_history again for it in this answer unless the user asks')
+    // the next search: no window anywhere
+    b.calls.length = 0
+    const again = await run(ps, b.chrome)
+    expect(b.calls.every((c) => !c.ask && c.all === 'yes')).toBe(true)
+    expect(again.hits).toHaveLength(2)
+  })
+
+  // the owner, 12-17: one question for sites and history (docs/decisions/20261217-chrome-ext-one-prompt.md)
+  test('the one window also asks for every site where the extension can say so; its Always allow gives both', async () => {
+    const ps = await three()
+    const b = browser({ Work: true, Home: true, Side: true }, 'yes')
+    for (const p of ps) b.byId.set(p.linkId, p.label)
+    const sent: { linkId: string; sites?: boolean }[] = []
+    const chrome = { ...b.chrome, historySites: (id: string) => id !== ps[2]!.linkId, searchHistory: async (u: string, id: string, q: Q & { sites?: true }) => { sent.push({ linkId: id, ...(q.sites ? { sites: true } : {}) }); return b.chrome.searchHistory(u, id, q) } }
+    let given = 0
+    const go = (offer: boolean) => runHistorySearch({ db: h.ctx.db, chrome: chrome as never, userId: 'alice', profiles: ps, tz: 'Asia/Seoul', now: Date.now(), teamHosts: [], ask: true, timeoutMs: { ask: 1000, quiet: 500 }, everyProfile: true, sites: { offer, give: () => { given++ } } }, { query: 'x' })
+    await go(true)
+    // `sites` only to an extension that shows those words (Side's is older), and only while the yes is not given
+    expect(sent.filter((x) => x.sites).map((x) => x.linkId).every((id) => id !== ps[2]!.linkId)).toBe(true)
+    expect(sent.some((x) => x.sites)).toBe(true)
+    expect(given).toBe(1)
+    expect(yes()).toBe(true)
+    // the yes kept: no window, no `sites`, nothing given again
+    sent.length = 0
+    await go(true)
+    expect(sent.some((x) => x.sites)).toBe(false)
+    expect(given).toBe(1)
+    // the team does not let people allow all sites: the window asks for history only
+    h.ctx.db.query("DELETE FROM user_chrome_history_yes WHERE user_id = 'alice'").run()
+    sent.length = 0
+    await go(false)
+    expect(sent.some((x) => x.sites)).toBe(false)
+    expect(given).toBe(1)
+    expect(yes()).toBe(true)
+  })
+
+  test('a no holds for every profile in that answer: one window, no second', async () => {
+    const ps = await three()
+    const b = browser({ Work: false, Home: false, Side: false }, 'no')
+    for (const p of ps) b.byId.set(p.linkId, p.label)
+    const denied = new Set<string>()
+    const r = await run(ps, b.chrome, denied)
+    // none holds Chrome's permission: the window opens where the person is (Home)
+    expect(b.calls.filter((c) => c.ask).map((c) => c.linkId)).toEqual([ps[1]!.linkId])
+    expect(r.text).toContain('The user did not allow history search.')
+    expect(yes()).toBe(false)
+    b.calls.length = 0
+    await run(ps, b.chrome, denied)
+    expect(b.calls.some((c) => c.ask)).toBe(false)
+  })
+
+  test('the yes kept but no profile holds Chrome\'s permission: one window, Chrome\'s only, where the person is', async () => {
+    const ps = await three()
+    h.ctx.db.query("INSERT INTO user_chrome_history_yes (user_id, created_at) VALUES ('alice', '2026-12-15')").run()
+    const b = browser({ Work: false, Home: false, Side: false }, 'yes')
+    for (const p of ps) b.byId.set(p.linkId, p.label)
+    const r = await run(ps, b.chrome)
+    expect(b.calls.filter((c) => c.ask)).toEqual([{ linkId: ps[1]!.linkId, ask: true, all: 'yes' }])
+    expect(r.hits.map((x) => x.title)).toEqual(['Home'])
+    expect(r.text).toContain('Not searched: "Work", "Side"')
+  })
+
+  test('turning history off for any profile in Settings forgets the yes', async () => {
+    const ps = await three()
+    h.ctx.db.query("INSERT INTO user_chrome_history_yes (user_id, created_at) VALUES ('alice', '2026-12-15')").run()
+    await h.api('alice').call(API.chromeUpdateLink, { params: { id: ps[2]!.linkId }, body: { history: false } })
+    expect(yes()).toBe(false)
+  })
+
+  test('the person\'s MCP apps (no everyProfile) never send `all`: each profile keeps its own yes', async () => {
+    const ps = await three()
+    h.ctx.db.query("INSERT INTO user_chrome_history_yes (user_id, created_at) VALUES ('alice', '2026-12-15')").run()
+    const b = browser({ Work: false, Home: false, Side: false }, 'no')
+    for (const p of ps) b.byId.set(p.linkId, p.label)
+    await runHistorySearch({ db: h.ctx.db, chrome: b.chrome as never, userId: 'alice', profiles: ps, tz: 'Asia/Seoul', now: Date.now(), teamHosts: [], ask: true, timeoutMs: { ask: 1000, quiet: 500 } }, { query: 'x' })
+    expect(b.calls.every((c) => c.all === undefined)).toBe(true)
+    expect(b.calls.filter((c) => c.ask)).toHaveLength(1)
+  })
+
+  test('history turned off in Settings while the window was open: a later Allow does not keep the yes', async () => {
+    const ps = await three()
+    const b = browser({ Work: true, Home: true, Side: true }, 'yes')
+    for (const p of ps) b.byId.set(p.linkId, p.label)
+    const inner = b.chrome.searchHistory
+    b.chrome.searchHistory = async (u: string, linkId: string, q: Q) => {
+      // the person turns history off for Side while the window is open, then presses Allow
+      if (q.ask) await h.api('alice').call(API.chromeUpdateLink, { params: { id: ps[2]!.linkId }, body: { history: false } })
+      return inner(u, linkId, q)
+    }
+    const r = await run(ps, b.chrome)
+    expect(yes()).toBe(false)
+    expect(r.hits).toHaveLength(0)
+    expect(r.text).toContain('turned history search off in Settings while the window was open')
+  })
+
+  test('the yes goes with the person\'s last linked profile', async () => {
+    const ps = await three()
+    h.ctx.db.query("INSERT INTO user_chrome_history_yes (user_id, created_at) VALUES ('alice', '2026-12-15')").run()
+    await h.api('alice').call(API.chromeUnlink, { params: { id: ps[0]!.linkId } })
+    await h.api('alice').call(API.chromeUnlink, { params: { id: ps[1]!.linkId } })
+    expect(yes()).toBe(true)
+    await h.api('alice').call(API.chromeUnlink, { params: { id: ps[2]!.linkId } })
+    expect(yes()).toBe(false)
+  })
+
+  test('a Chrome profile the desktop app linked (app_profile) is a real profile: the yes stays while it is linked', async () => {
+    // (the app's own browser next to the chat is never a chrome_links row: chat/turn.ts adds it as APP_PROFILE_ID)
+    const ps = await three()
+    const viaApp = await link('alice', { label: 'Mac Chrome', appProfile: chromeDefault })
+    expect(h.ctx.db.query('SELECT app_profile FROM chrome_links WHERE id = ?').get(viaApp.body.linkId)).toEqual({ app_profile: chromeDefault })
+    h.ctx.db.query("INSERT INTO user_chrome_history_yes (user_id, created_at) VALUES ('alice', '2026-12-15')").run()
+    for (const p of ps) await h.api('alice').call(API.chromeUnlink, { params: { id: p.linkId } })
+    expect(yes()).toBe(true)
+    await h.api('alice').call(API.chromeUnlink, { params: { id: viaApp.body.linkId } })
+    expect(yes()).toBe(false)
+  })
+
+  test('its window never opened (another app\'s window was open there): not "did not answer"', async () => {
+    const ps = await three()
+    const chrome = { online: () => true, historyReady: () => true, searchHistory: async (_u: string, _l: string, q: Q) => ({ outcome: 'needed', permission: true, ...(q.ask ? { waited: true } : {}) }) as ChromeHistoryResult }
+    const r = await run([ps[0]!], chrome)
+    expect(r.text).toContain('Another question was still open in the browser profile "Work"')
+    expect(r.text).not.toContain('did not answer the window')
+    expect(r.unanswered).toEqual([])
+  })
+
+  // QA after #1511 (3 profiles, none with Chrome's permission): the AI named each remaining profile in a new call and
+  // each opened Chrome's short window. At most one window per answer, across all its calls.
+  test('one window per answer: later calls in the same answer, even naming a profile, open none', async () => {
+    const ps = await three()
+    const perm: Record<string, boolean> = { Work: false, Home: false, Side: false }
+    const byId = new Map(ps.map((p) => [p.linkId, p.label]))
+    const asks: string[] = []
+    const chrome = {
+      online: () => true, historyReady: () => true,
+      searchHistory: async (_u: string, linkId: string, q: Q, o: { asking?: () => void }): Promise<ChromeHistoryResult> => {
+        const label = byId.get(linkId)!
+        const page = { outcome: 'ok', items: [{ url: `https://${label.toLowerCase()}.example/`, title: label, lastVisitTime: Date.now() - 1000, visitCount: 1 }] }
+        if (q.all === 'yes' && perm[label]) return page as unknown as ChromeHistoryResult
+        if (!q.ask) return { outcome: 'needed', permission: perm[label] } as ChromeHistoryResult
+        // a window opens there (the extension says history.asking), the person allows it, Chrome allows it there
+        asks.push(label)
+        o.asking?.()
+        perm[label] = true
+        return { ...page, ...(q.all === 'ask' ? { allowedAll: true } : {}) } as unknown as ChromeHistoryResult
+      },
+    }
+    const window = { shown: false }
+    const call = (args: Record<string, unknown>) => runHistorySearch({ db: h.ctx.db, chrome: chrome as never, userId: 'alice', profiles: ps, tz: 'Asia/Seoul', now: Date.now(), teamHosts: [], ask: true, timeoutMs: { ask: 1000, quiet: 500 }, everyProfile: true, denied: new Set(), window }, args)
+    const first = await call({ query: 'x' })
+    expect(asks).toEqual(['Home'])
+    expect(window.shown).toBe(true)
+    expect(first.text).toContain('Not searched: "Work", "Side": Chrome has not allowed history in those profiles yet')
+    expect(first.text).toContain('Do not call search_browser_history again for them in this answer unless the user asks')
+    // the AI names each remaining profile: no window, the same why
+    for (const profile of ['Work', 'Side']) {
+      const r = await call({ query: 'x', profile })
+      expect(r.text).toContain(`Not searched: "${profile}": Chrome has not allowed history in that profile yet, and only one question is shown per answer`)
+    }
+    expect(asks).toEqual(['Home'])
+    // the next answer (a new turn) may ask once again
+    const next = await runHistorySearch({ db: h.ctx.db, chrome: chrome as never, userId: 'alice', profiles: ps, tz: 'Asia/Seoul', now: Date.now(), teamHosts: [], ask: true, timeoutMs: { ask: 1000, quiet: 500 }, everyProfile: true, denied: new Set(), window: { shown: false } }, { query: 'x', profile: 'Work' })
+    expect(asks).toEqual(['Home', 'Work'])
+    expect(next.hits.map((x) => x.title)).toEqual(['Work'])
+  })
+
+  test('two calls of one answer at the same time: one window (the cap is taken when a profile is picked); a call that needed none gives it back', async () => {
+    const ps = await three()
+    const byId = new Map(ps.map((p) => [p.linkId, p.label]))
+    const asks: string[] = []
+    let ready = false
+    const chrome = {
+      online: () => true, historyReady: () => true,
+      searchHistory: async (_u: string, linkId: string, q: Q, o: { asking?: () => void }): Promise<ChromeHistoryResult> => {
+        const label = byId.get(linkId)!
+        if (!q.ask) return { outcome: 'needed', permission: false } as ChromeHistoryResult
+        // the profile turned out ready: searched, no window
+        if (ready) return { outcome: 'ok', items: [] } as unknown as ChromeHistoryResult
+        asks.push(label)
+        o.asking?.()
+        await Bun.sleep(50)
+        return { outcome: 'denied' } as ChromeHistoryResult
+      },
+    }
+    const window = { shown: false }
+    const call = (profile?: string) => runHistorySearch({ db: h.ctx.db, chrome: chrome as never, userId: 'alice', profiles: ps, tz: 'Asia/Seoul', now: Date.now(), teamHosts: [], ask: true, timeoutMs: { ask: 1000, quiet: 500 }, everyProfile: true, denied: new Set(), window }, profile ? { query: 'x', profile } : { query: 'x' })
+    await Promise.all([call('Work'), call('Side'), call()])
+    expect(asks).toHaveLength(1)
+    // a call that asked but needed no window gives the answer's window back
+    ready = true
+    const free = { shown: false }
+    await runHistorySearch({ db: h.ctx.db, chrome: chrome as never, userId: 'alice', profiles: ps, tz: 'Asia/Seoul', now: Date.now(), teamHosts: [], ask: true, timeoutMs: { ask: 1000, quiet: 500 }, everyProfile: true, denied: new Set(), window: free }, { query: 'x', profile: 'Work' })
+    expect(free.shown).toBe(false)
   })
 })

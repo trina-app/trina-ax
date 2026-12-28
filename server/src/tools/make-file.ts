@@ -59,7 +59,7 @@ import type { SlidesHtml } from '../files/pptx-html'
 import { encodeHwpxRequest, firstDifference, HWPX_MARKDOWN, hwpxMarkdown, HWPX_TEMPLATE_MAX, HWPX_WRITE_MODE, hwpxExpectedLines, hwpxReadLines } from '../files/hwpx-check'
 import { readForMakeFile, readThisAnswer, type ToolCtx } from '../files/service'
 import { replaceUnreadConsent } from './replace-unread'
-import { conflictCopyName, fileEvent, READ_REGULAR_MAX, readRegular, recordConflictCopy, saveVersion, sha256 } from '../files/store'
+import { conflictCopyName, fileEvent, isTboardPath, READ_REGULAR_MAX, readRegular, recordConflictCopy, saveVersion, sealForToolRead, sha256 } from '../files/store'
 import { sourceOf, widening } from '../chat/read-scope'
 import { authorize } from '../policy/authorize'
 import { openPinned } from '../policy/pinned'
@@ -383,8 +383,10 @@ export class MakeFile {
         base = placed.base
         sources.push(placed.place)
       } else {
-        const r = authorize(fx, rules, c.user, a.source, 'read')
+        let r = authorize(fx, rules, c.user, a.source, 'read')
         if (r.st!.isDirectory()) throw new ToolError(`'${r.rel}' is a folder`)
+        // a sheet dashboard waiting for its re-seal: sealed first (or "try again"), then looked at again
+        if (isTboardPath(r.rel)) { sealForToolRead(this.ctx.db, r.rel); r = authorize(fx, rules, c.user, a.source, 'read') }
         rel = r.rel
         bytes = readRegular(r.abs, MAX_SOURCE, r.st).bytes
         base = { kind: 'team', dir: r.segs.slice(0, -1) }

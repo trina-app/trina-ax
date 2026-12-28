@@ -291,7 +291,8 @@ export class LocalEngines {
     if (!r.success || r.data.type === 'engine.cancel') { send({ type: 'error', reason: 'refused' }); return void sock.end() }
     if (r.data.type === 'engine.status') {
       const q = r.data
-      void this.status(q.engine, q.origin, q.fresh === true).then((f) => { send(f.status); sock.end() }, () => { send({ type: 'error', reason: 'refused' }); sock.end() })
+      // this app takes a panel send's key (docs/decisions/20261218-panel-local-tab.md)
+      void this.status(q.engine, q.origin, q.fresh === true).then((f) => { send({ ...f.status, panelKey: true }); sock.end() }, () => { send({ type: 'error', reason: 'refused' }); sock.end() })
       return
     }
     if (r.data.type === 'engine.setup') {
@@ -471,7 +472,7 @@ export class LocalEngines {
       const resume = q.resume && this.knownSessions().has(q.resume) ? q.resume : undefined
       const server = mcpReady && f.status.mcp?.state === 'ready' ? f.status.mcp.name : null
       const { args, env } = engineArgs(q.engine, { ...(resume ? { resume } : {}), server, ...(f.others ? { others: f.others } : {}), explicit: explicit ? { ...explicit, ...(configFile ? { configFile } : {}) } : null })
-      const prompt = localEnginePrompt({ text: q.text, ...(q.page ? { page: q.page } : {}), ...(q.profile ? { profile: q.profile } : {}), mcp: mcpReady, resume: !!resume })
+      const prompt = localEnginePrompt({ text: q.text, ...(q.page ? { page: q.page } : {}), ...(q.profile ? { profile: q.profile } : {}), mcp: mcpReady, resume: !!resume, ...(q.panelKey ? { panelKey: q.panelKey } : {}) })
       let mcpOrigin: string | null = null
       try { mcpOrigin = f.mcpUrl ? new URL(f.mcpUrl).origin : null } catch { mcpOrigin = null }
       const reader = new EngineReader(q.engine, runId, mcpOrigin, server)

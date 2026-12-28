@@ -105,7 +105,8 @@ for (const vp of VIEWPORTS) {
       // a channel's name may be anything: no hint while it is off
       await expect(dialog(page).getByTestId('picker-name-taken')).toHaveCount(0)
       await dialog(page).getByTestId('picker-as-project-tick').check()
-      await expect(dialog(page).getByTestId('picker-name-taken')).toHaveText('A project called Launch already exists; this one will be Launch-\u20602 in Files.')
+      // the Files area is called Drive since 8e4c6c40d0
+      await expect(dialog(page).getByTestId('picker-name-taken')).toHaveText('A project called Launch already exists; this one will be Launch-\u20602 in Drive.')
       await tick(page, 'Bob')
       await expect(dialog(page).getByTestId('picker-go')).toBeEnabled()
       await tap(page, 'picker-go')
@@ -123,7 +124,8 @@ for (const vp of VIEWPORTS) {
       await openDialog(page)
       await dialog(page).getByTestId('picker-name').fill('Quote review')
       await tick(page, 'Rhea')
-      await expect(dialog(page).getByTestId('picker-count')).toHaveText('A guest can be in one private channel or group chat, and one project.')
+      // the picker names who, where and what to do since 4058a2b4ec (NEW-B-10, roomTakenText; Olga is an admin)
+      await expect(dialog(page).getByTestId('picker-count')).toHaveText("Rhea is a guest and is already in 'Quotes'. A guest can be in only one private channel or group chat. Leave them out here, or make them a team member.")
       await expect(dialog(page).getByTestId('picker-go')).toBeDisabled()
       await dialog(page).getByTestId('picker-as-project-tick').check()
       // a project: Rhea (a group chat only) can come; Gina (in another project) is greyed out, with no tick

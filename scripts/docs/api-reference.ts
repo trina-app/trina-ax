@@ -31,6 +31,7 @@ const GROUP_TITLES: Record<keyof typeof API_GROUPS, string> = {
   NOTIFICATIONS: 'Notifications',
   PUSH: 'Push notifications',
   REMOTE_MCP: 'MCP connector (app connections)',
+  COMPANY_AGENT: 'Company agent (AI apps asking the team AI)',
   SYSTEM: 'System',
   OFFICE_UPDATE: 'Office Mac updates',
   PLUGINS: 'Plugins',
@@ -64,11 +65,13 @@ const GROUP_TITLES: Record<keyof typeof API_GROUPS, string> = {
   LINK_NAMES: 'Names of links to things in this app (chips in messages)',
   PROBLEM_REPORTS: 'Problem reports to the Trina AX team (Settings › Apps and about, 👎 under an answer)',
   CHROME: 'The AI\'s browser in the person\'s own Chrome (the extension linked to the team)',
+  REALTIME: 'The realtime connection (/api/ws): a frame too large for a relayed socket',
   SYNC: 'Folder sync from the desktop app (a project folder kept in step with the team folder)',
   SYNC_HISTORY: 'A synced folder\'s whole-folder history and restore (Files › Version history)',
   SYNC_GITHUB: 'A project folder kept in step by a GitHub repository instead of folder sync (the desktop app\'s link choice)',
   TERMINAL_AUTO: 'Auto mode for the AI\'s commands: the desktop app checks a verdict the server gave a terminal call',
   BRAND: 'Brand kit: the team\'s logo, colours, font and footer for slides, documents and dashboards, and its tokens',
+  PROJECT_BRAND: 'A project\'s own brand kit (a client\'s colours for an agency): its artifacts and their downloads are drawn with it',
 }
 
 const WHO: Record<Endpoint['auth'], string> = {

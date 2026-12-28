@@ -2,6 +2,7 @@
 // docs/RELEASE-CI.md "Mac app"). scripts/release/mac-app.ts decodes Contents/embedded.provisionprofile with
 // `security cms -D -i` and hands the XML plist here. Pure, so the rules are unit-tested with a sample plist
 // (tests/unit/release-provision-profile.test.ts).
+import crypto from 'node:crypto'
 
 export type Plist = string | number | boolean | Date | Plist[] | { [k: string]: Plist }
 
@@ -58,9 +59,11 @@ const allows = (pattern: string, value: string) =>
 
 /**
  * What is wrong with the profile for this app (empty: fine): expired (or no ExpirationDate), another team, an
- * application-identifier other than `<team>.<appId>`, or keychain-access-groups that do not allow `group`.
+ * application-identifier other than `<team>.<appId>`, keychain-access-groups that do not allow `group`, or not made for
+ * the certificate that signs the app (`certSha1`: one of these must be in its DeveloperCertificates; macOS refuses to
+ * start the app otherwise).
  */
-export function profileProblems(xml: string, o: { teamId: string; appId: string; group: string; now: Date }): string[] {
+export function profileProblems(xml: string, o: { teamId: string; appId: string; group: string; certSha1: string[]; now: Date }): string[] {
   // `security cms -D` may write a warning line next to the plist (mac-app.ts reads stdout and stderr together)
   const start = xml.indexOf('<plist'), end = xml.lastIndexOf('</plist>')
   if (start < 0 || end < start) return ['the profile is not a readable plist (no <plist>)']
@@ -78,5 +81,8 @@ export function profileProblems(xml: string, o: { teamId: string; appId: string;
   if (appIdent !== `${o.teamId}.${o.appId}`) out.push(`the profile's application-identifier is ${String(appIdent)}, not ${o.teamId}.${o.appId}`)
   const groups = Array.isArray(ent['keychain-access-groups']) ? ent['keychain-access-groups'].filter((g): g is string => typeof g === 'string') : []
   if (!groups.some((g) => allows(g, o.group))) out.push(`the profile's keychain-access-groups (${groups.join(', ') || 'none'}) do not allow ${o.group}`)
+  const certs = (Array.isArray(p.DeveloperCertificates) ? p.DeveloperCertificates : []).filter((c): c is string => typeof c === 'string')
+    .map((c) => crypto.createHash('sha1').update(Buffer.from(c, 'base64')).digest('hex'))
+  if (!certs.some((c) => o.certSha1.includes(c))) out.push(`the profile is for another signing certificate (it lists ${certs.join(', ') || 'none'}; the app's is ${o.certSha1.join(', ') || 'not found'})`)
   return out
 }

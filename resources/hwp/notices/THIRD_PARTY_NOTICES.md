@@ -1,7 +1,7 @@
 # HWP Preview plugin: third-party notices
 
 This package (`app.trina.hwp-preview`) contains third-party software only, unchanged. This file covers exactly what the
-package ships: the pinned rhwp 0.8.7 command-line program for one of four targets, and one font. Parts of the rhwp
+package ships: the pinned rhwp 0.8.7 command-line program for one of four targets, and two fonts. Parts of the rhwp
 project that are not in that program (the WebAssembly build, rhwp-studio, browser and editor extensions, other fonts,
 test data) are not shipped and not listed.
 
@@ -17,6 +17,7 @@ This software is based in part on the work of the Independent JPEG Group.
 | --- | --- | --- | --- |
 | `bin/rhwp` | rhwp 0.8.7 command-line program, upstream release build, unchanged | MIT, plus the linked components below | `notices/rhwp-MIT.txt` and the files below |
 | `fonts/NotoSansKR-Regular.ttf` | Noto Sans KR Regular (weight 400), unchanged | OFL-1.1 | `notices/NotoSans-OFL.txt` |
+| `fonts/NotoSansCJKkr-Regular.otf` | Noto Sans CJK KR Regular 2.004 (weight 400), unchanged | OFL-1.1 | `notices/NotoSans-OFL.txt` |
 | `NOTICE`, `notices/*` | these notices | | |
 
 ## The rhwp executable
@@ -90,12 +91,19 @@ Linux: glibc (libc, libm, 2.39 or newer), libstdc++, libgcc_s, FreeType (`libfre
   from sample documents (the summary stream's metadata names the rhwp author as creator). The plugin only reads
   documents and renders pages.
 
-## Font
+## Fonts
 
 Noto Sans KR Regular, weight 400, SHA-256 `6e06a7fe5d696ca719894a23f36bb2b1be8c816a5937cd4ad0f23ca67780dd74`, from the
 rhwp commit above (`ttfs/opensource/NotoSansKR-Regular.ttf`), a static instance of Google Fonts
 `ofl/notosanskr/NotoSansKR[wght].ttf`. Copyright notice in the font: "(c) 2014-2021 Adobe (http://www.adobe.com/), with
 Reserved Font Name 'Source'." SIL Open Font License 1.1: `notices/NotoSans-OFL.txt`.
+
+Noto Sans CJK KR Regular, version 2.004, weight 400, SHA-256
+`6bcb2a0703aa137e874fc2dffa85f6c21ba9a67fa329e81b8c801663af7e992a`, 16,433,112 bytes, from
+https://github.com/notofonts/noto-cjk at tag `Sans2.004` (`Sans/OTF/Korean/NotoSansCJKkr-Regular.otf`), unchanged. The
+renderer takes from it the characters Noto Sans KR lacks, such as ㊞ ※ ☎ ㉿ ① 「」 ℃ ㎡. Copyright notice in the font:
+"© 2014-2021 Adobe (http://www.adobe.com/)." SIL Open Font License 1.1: `notices/NotoSans-OFL.txt` (the same text as
+that repository's `LICENSE` at the tag, SHA-256 `6a73f9541c2de74158c0e7cf6b0a58ef774f5a780bf191f2d7ec9cc53efe2bf2`).
 
 ## How this was produced
 

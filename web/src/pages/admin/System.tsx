@@ -8,6 +8,7 @@
 // connection mode, an update by its command) says "컴퓨터에서 설정해요" there (QA TC-270). A backup is a list row there: the
 // date and size, the kind under it, Restore on the right. Computers keep the one page.
 import { SERVICE_HOSTS } from '@mycel/shared/service-hosts'
+import { contactPageUrl } from '@mycel/shared/contact-page'
 import { CheckCircle2, CircleAlert, CircleDashed, CircleHelp, CircleX, Download, FolderSync, RefreshCw, RotateCcw, Trash2, Upload } from 'lucide-react'
 import clsx from 'clsx'
 import { settingDesc, settingName } from '../../components/settings/SettingRow'
@@ -649,12 +650,14 @@ export const FREE_PLAN_ID = 'free'
 
 /** The plan card's content. `store`: a store app (lib/desktop.ts noPurchaseLinks), which has no "Manage plan" link and
  * says a full plan as a fact, with no "change the plan"; the status and support links stay. The Free plan says that it
- * sleeps when idle, and only the owner gets "Choose a plan" (the console's checkout, where the console lets only the
- * owner upgrade too); an admin gets no plan link there. */
+ * sleeps when idle, and only the owner gets "Talk to us": the website's contact page in the owner's language, where paid
+ * plans start (owner decision 2026-12-22, docs/AGENTS/plan/20261222-0012-contact-led-upgrade.md; no console checkout);
+ * an admin gets no plan link there. */
 export function PlanDetails({ plan: p, store, owner = true }: { plan: NonNullable<PlanStatus['plan']>; store: boolean; owner?: boolean }) {
   const t = useT()
+  const locale = useLocale()
   const free = p.id === FREE_PLAN_ID
-  const manage = store || (free && !owner) ? null : safeHref(p.links?.account)
+  const manage = store || (free && !owner) || !p.links?.account ? null : free ? contactPageUrl(locale) : safeHref(p.links.account)
   const status = safeHref(p.links?.status)
   const support = p.links ? supportHref(p.links.support) : null
   return (
@@ -674,7 +677,7 @@ export function PlanDetails({ plan: p, store, owner = true }: { plan: NonNullabl
         {p.maxActiveMembers !== null && p.activeMembers >= p.maxActiveMembers && <p className="text-xs text-warn" role="status">{t(store ? 'plan.membersFullStore' : 'plan.membersFull')}</p>}
         {(manage || status || support) && (
           <p className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
-            {manage && <a className="font-medium text-accent-text underline" href={manage} target="_blank" rel="noreferrer" data-testid={free ? 'plan-choose' : 'plan-manage'}>{t(free ? 'plan.choose' : 'plan.manage')}</a>}
+            {manage && <a className="font-medium text-accent-text underline" href={manage} target="_blank" rel="noreferrer" data-testid={free ? 'plan-contact' : 'plan-manage'}>{t(free ? 'plan.talkToUs' : 'plan.manage')}</a>}
             {status && <a className="text-accent-text underline" href={status} target="_blank" rel="noreferrer">{t('plan.status')}</a>}
             {support && <a className="text-accent-text underline" href={support} target="_blank" rel="noreferrer">{t('plan.support')}</a>}
           </p>

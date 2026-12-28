@@ -42,6 +42,8 @@ const DATA_NOTE = 'These are parts of earlier chats (the user, other people in s
 export function pastChatsOff(exec: Pick<TurnExec, 'spec' | 'restricted' | 'templateRun'>): string | null {
   if (exec.restricted || exec.templateRun) return 'restricted'
   if (exec.spec.clientKind === 'slack') return 'slack'
+  // an outside AI app's question (connectors/remote-mcp/agent): the person's other chats stay in the app
+  if (exec.spec.clientKind === 'mcp') return 'mcp'
   // nobody watches a scheduled run, and a page it read could make it search and send on
   if (exec.spec.clientKind === 'schedule') return 'schedule'
   return null

@@ -206,7 +206,7 @@ export const zh: Strings = {
       emails: '已发邮件',
     },
     usually: '通常要 2 天左右',
-    signup: '查看套餐',
+    signup: '联系我们',
     explore: '随便看看',
     tryLive: '现在亲自试试',
     liveBusy: '在线演示现在比较忙',

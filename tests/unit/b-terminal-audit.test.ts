@@ -61,12 +61,12 @@ describe('one row per AI terminal action', () => {
     expect(r.detail).toEqual({ tool: 'terminal_read', chatId: CHAT, turnId: TURN, result: 'read', tab: 't1' })
     expect(JSON.stringify(r)).not.toContain('SECRET-OUTPUT')
   })
-  test('each result the desktop says is kept: declined, timeout, guard, refused, interrupted', async () => {
-    for (const outcome of ['declined', 'timeout', 'guard', 'refused', 'interrupted', 'closed', 'cancelled'] as const) {
-      const { db, exec } = setup({ ok: outcome === 'interrupted' || outcome === 'closed', terminal: { outcome } })
-      await terminalTool(exec as never, outcome === 'refused' || outcome === 'interrupted' || outcome === 'closed' ? 'terminal_stop' : 'terminal_run').call({ command: 'ls', tab: 't2' }, exec.files as never)
-      expect(rows(db)[0].detail.result).toBe(outcome)
-    }
+  // one test per result, each with its own database and its own 5 s limit (seven in one test, ~0.5 s of migrations
+  // each on CI, came near bun's 5 s limit and once went over it)
+  test.each(['declined', 'timeout', 'guard', 'refused', 'interrupted', 'closed', 'cancelled'] as const)('each result the desktop says is kept: %s', async (outcome) => {
+    const { db, exec } = setup({ ok: outcome === 'interrupted' || outcome === 'closed', terminal: { outcome } })
+    await terminalTool(exec as never, outcome === 'refused' || outcome === 'interrupted' || outcome === 'closed' ? 'terminal_stop' : 'terminal_run').call({ command: 'ls', tab: 't2' }, exec.files as never)
+    expect(rows(db).map((r) => r.detail.result)).toEqual([outcome])
   })
   test('an older app that says no outcome: error', async () => {
     const { db, exec } = setup({ ok: false, error: 'boom' })

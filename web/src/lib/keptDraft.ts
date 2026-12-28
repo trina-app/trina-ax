@@ -13,9 +13,13 @@ import { useMeStrict } from '../store/session'
 
 const kept = new Map<string, { who: string; saved: string | null; draft: unknown }>()
 
+/** The same value: a list or an object by what it holds (a fresh read of the saved settings is a new array, never
+ * the form's own copy), anything else as is. */
+const sameValue = (a: unknown, b: unknown) => a === b || (typeof a === 'object' && a !== null && typeof b === 'object' && b !== null && JSON.stringify(a) === JSON.stringify(b))
+
 /** The fields of `draft` that differ from `saved`. */
 export const changesOf = <T extends object>(draft: T, saved: T): Partial<T> =>
-  Object.fromEntries(Object.entries(draft).filter(([k, v]) => saved[k as keyof T] !== v)) as Partial<T>
+  Object.fromEntries(Object.entries(draft).filter(([k, v]) => !sameValue(saved[k as keyof T], v))) as Partial<T>
 
 /** Keep the changed fields of a form (nothing to keep: forget what was kept). */
 export function keepChanges<T extends object>(id: string, who: string, saved: T, draft: T) {

@@ -38,10 +38,10 @@ export const myFilesPath = (me: string): string => `/files?path=${encodeURICompo
  * phase. test/unit/rail.test.ts keeps this in step with App.tsx. */
 const PAGES: Record<RailItem, readonly string[]> = {
   // (예약 작업 and 팀 스킬: rows of the 트리나 list, docs/decisions/20261210-remove-more-menu.md)
-  ai: ['/', '/new', '/c/:chatId', '/c/:chatId/t/:messageId', '/c/:chatId/m/:target', '/c/:chatId/p/:people', '/scheduled', '/scheduled/:id', '/skills', '/skills/share/:id', '/trash', '/connectors/authorize', '/browser-ask/:id', '/welcome'],
+  ai: ['/', '/new', '/c/:chatId', '/c/:chatId/t/:messageId', '/c/:chatId/m/:target', '/c/:chatId/p/:people', '/scheduled', '/scheduled/:id', '/skills', '/skills/share/:id', '/trash', '/welcome'],
   // (…/m/<message>: a phone notification's tap at one message, which goes on to ?m=<message>)
   chats: ['/rooms', '/rooms/:roomId', '/rooms/:roomId/t/:messageId', '/rooms/:roomId/m/:target', '/rooms/:roomId/t/:messageId/m/:target'],
-  projects: ['/projects', '/projects/:projectId', '/projects/:projectId/files'],
+  projects: ['/projects', '/projects/:projectId', '/projects/:projectId/files', '/projects/:projectId/brand'],
   // a file's link page (/f/<id>, QA TC-3093) is the file's: Files is lit
   // ("Files you sent", /sent-files, is the person's own files: Files)
   files: ['/files', '/files/view', '/f/:id', '/f/batch/:id', '/sent-files'],

@@ -103,7 +103,10 @@ jobs:
       # production web build; hwp.spec renders with the pinned rhwp (prepare:hwp checks its sha256)
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
-          path: native/bin/hwp
+          # the pinned rhwp and the pinned font that is not in git (prepare:hwp checks both)
+          path: |
+            native/bin/hwp
+            resources/hwp/fonts/NotoSansCJKkr-Regular.otf
           key: rhwp-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('resources/hwp/manifest.json') }}
       - name: Web build and the pinned Hangul renderer
         run: |
@@ -430,7 +433,10 @@ jobs:
         run: for h in acme beta lan bad gone; do echo "127.0.0.1 $h.localhost" | sudo tee -a /etc/hosts > /dev/null; done
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
-          path: native/bin/hwp
+          # the pinned rhwp and the pinned font that is not in git (prepare:hwp checks both)
+          path: |
+            native/bin/hwp
+            resources/hwp/fonts/NotoSansCJKkr-Regular.otf
           key: rhwp-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('resources/hwp/manifest.json') }}
       - name: Web build and the pinned Hangul renderer
         run: |

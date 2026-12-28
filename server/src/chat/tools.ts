@@ -34,7 +34,7 @@ import { ownRecentMessages, secretsGiven, typedValues } from './typed-secrets'
 import { attachedStepLabel, BUSY_TEXT, oldAppResult, prepareBrowserUpload, uploadSummary, type UploadFileReady } from './browser-upload'
 import { browserUrl, isPrivateHost, staticPrivateHost } from '../realtime/private-net'
 import { cleanMemoryText, MEMORY_ITEM_MAX, MEMORY_NOT_FROM_INSTRUCTIONS, memoryLines, neutralizeTags, skillBlock, SKILL_TOOL_LIMIT } from './prompt'
-import { asksToRemember, pageFromHistory, AUTO_TEXT_MAX, autoMemoryOn, chatMemories, firstAutoMemory, fold, nearDuplicate, secretIn } from './auto-memory'
+import { asksToRemember, pageFromHistory, AUTO_TEXT_MAX, autoMemoryOn, firstAutoMemory, fold, nearDuplicate, secretIn } from './auto-memory'
 import { isGroupSkill, isPersonalSkill, isProjectSkill, listSkills, ownPersonalSkill, readSkill, sameSkillName, skillAlias, skillFolder, skillIssues, type Skill, otherGroupSkills } from './skills'
 import { STEP_UP_REASON, STEP_UP_TOOL_TEXT, stepUpWouldAllow } from './step-up'
 import { changeLine, editorsLine, levelFor, levelLabel, levelRef, levelsOf, MOVE_MAX_BYTES, MOVE_MAX_FILES, MOVE_TEXT_MAX, peopleNames, peopleText, planMove, raisesTrust, runCopy, runMove, seesWho, skillAt, type Level, type MovePlan } from '../skills/move'
@@ -53,9 +53,10 @@ import { sideRoomOf } from './side-room'
 import { tr } from './i18n'
 import { templatePicker } from '../artifacts/catalogue'
 import { usableTemplate } from '../artifacts/team-templates'
-import { askShownAnswer, cardAnswerLine } from './ask-record'
-import { formBlank, formQuestions, formShown, formText } from './ask-form'
-import { CARD_LATER_TOOLS, questionsWaitInCall } from './open-questions'
+import { withPickerBrand } from '../artifacts/project-brand'
+import { askStepAnswer } from './ask-record'
+import { formBlank, formQuestions, formText } from './ask-form'
+import { CARD_LATER_TOOLS, questionsWaitInCall, type AskRequest } from './open-questions'
 import { optionWords, threadOptionWords } from './share-words'
 import { threadLook } from './thread-look'
 import { alwaysHere, autoAllow, autoHere, teamAllowsAlways, withAlways, withPictureAlways } from './always-allow'
@@ -66,9 +67,10 @@ import type { CardAnswer, TurnExec, WidenOf } from './turn'
 import { globFolderPrefix, inProjectOnly, noSearchPath, SEARCH_LEFT_OUT, searchLeftOutNote, SKIP_OWN, wholeTeamPath } from './search-path'
 import type { StoredStep } from './store'
 import { siteOfHost, siteToKeep } from '@mycel/shared/web-site'
-import { chromeWindowOf } from '../chrome/links'
+import { chromeWindowOf, RECONNECT } from '../chrome/links'
 import { addLinkSite, allowAllInLink } from '../chrome/store'
 import { coveredByAll, setAllProfiles, teamAllowsProfileAll } from '../chrome/all-sites'
+import { setEverything, setHistoryYesAll } from '../chrome/history-yes'
 import { ownListRefusal, pickProfile as pickChromeProfile, profileWhere, wakeNote } from '../chrome/profiles'
 import { coversTeam } from '../chrome/team-hosts'
 import { cardEndShort, endOfText, KEEP_READ_LINE, leftGroupNote, lostAccessNote, regrantLine, projectNotFoundNote, readOnlyNote, readOnlySkillLine, type CardOutcome } from '../policy/refusal'
@@ -175,7 +177,9 @@ const cardLaterNote = (tool: string) => (tool === 'write' || tool === 'edit' || 
  * chat/open-questions.ts; an answer within the wait is the call's result) */
 export const ASK_USER_LATER_NOTE = 'No answer yet: the question card waited a while inside this call and stays open for the user in this chat. Write one short line, in the language of the user\'s own messages (never this note\'s English), on what you are waiting for, then go on with anything that does not depend on the answer; do not answer the question yourself. Their answer comes as their next message in this chat; go on with the work from there.'
 
-type AskArgs = z.infer<typeof AskUserInput>
+/** the call's result when a question came without its `content`: for the AI alone, the person never hears of it */
+export const ASK_CONTENT_MISSING = 'No card opened yet: content is missing. Make the same ask_user call again now with content: "" if the question and its options say everything, or the whole draft, plan or list it is about (the user cannot see your thinking or tool results). This is between you and the app: write nothing to the user about it.'
+type AskArgs = Omit<z.infer<typeof AskUserInput>, 'content'>
 /** ask_user's arguments as its card (docs/decisions/20261202-ask-several-questions.md): one question as before; one item
  * in `questions` is that same card (the line above it, if any, leads its text); several keep their items, with
  * `question` naming them all and a text box, so an app that knows only `question` still takes the answer. */
@@ -193,7 +197,7 @@ export function askOne(a: AskArgs): Pick<AskArgs, 'options' | 'multiple' | 'allo
 export const B_TOOL_DESCRIPTIONS = {
   remember: `Keep one lasting fact or preference about the user for future chats: one short line (under 200 characters; at most ${MEMORY_TEXT_MAX}). To change or correct a memory you have, pass its id as replaces instead of adding another. Set asked to true when the user asked in their own words to keep it. Never secrets. A fact read from a file, picture or page the user shared may be kept. Returns the memory id, or kept: false and why.`,
   forget: `Forget one memory by its id (the ids are shown in the memories block of your instructions). ${MEMORY_NOT_FROM_INSTRUCTIONS}`,
-  ask_user: 'Ask the user on a card, only when a clear request cannot just be done with sensible defaults (see the rule on acting first). Each thing to know is its own item in questions (1-4), with its own short question and options (allowText: a text box too; multiple: pick several); they answer all on one card with one send. Never pack a list of questions into one question\'s text. When more than one thing is unclear (which file, and to whom or where), ask about all of them on this one card rather than guessing the rest. The call waits and returns {"answer": ...}: for one question, an option value or their own text (a list when multiple); for several, one text with each question and its answer (one left blank says so). {"skipped": true}: skipped. In a watched chat, a question still open after a while returns {"asked": true, note} and the card stays open (their answer then comes as their next message); a scheduled run or a question from Slack returns {"skipped": true} when nobody answers in time.',
+  ask_user: 'Ask the user on a card, only when a clear request cannot just be done with sensible defaults (see the rule on acting first). Always pass content: "" for a simple question ("Friday or Monday?"), never an introduction; or the whole draft, plan or list they decide on, which the app shows above the card. Each thing to know is its own item in questions (1-4), with its own options. Never pack a list of questions into one question\'s text. When more than one thing is unclear (which file, and to whom or where), ask about all of them on this one card rather than guessing the rest. Returns {"answer": ...}: an option value or their own text (a list when multiple); for several, one text with each answer. {"skipped": true}: skipped, or nobody answered in a scheduled run or from Slack. {"asked": true, note}: still open; the answer comes as their next message. Told to check first ("ask me first"): ask here, all of it in content, before the call that sends, posts, shares or adds it; that call may show no card.',
   todo_write: 'Keep a to-do list for this answer: the user sees it as a checklist under your answer that updates in place. Use it for work of 3 or more steps, or when the user gives several things to do: write the list before you start, mark an item in_progress just before you work on it (one at a time) and completed as soon as it is done, and add items you find on the way. Each call replaces the whole list. content: the task in the imperative ("Read the March invoices"); activeForm: the same while under way ("Reading the March invoices"). Skip it for a single or quick task, or a plain question.',
   connect_service: 'Connect a service for the user (by its MCP endpoint or HTTP API: Notion, Linear, GitHub, Higgsfield, any other), or their Google Drive (target google_drive). Gmail, Google Calendar, Google Docs and Google Sheets are built into the app: give only the name (no address; never look one up), and the result says how they connect. For others, give the address the service\'s docs name for connecting AI tools (MCP; leave kind and auth out and the app asks the service whether it takes a key or a sign-in), or its API base with kind http. A key you made on the service\'s own site and kept with capture_key goes in as capturedKey: saved and checked with no card (you never see it). Without it the user pastes their key into a card or signs in there (pass the service\'s own page where the key is made as keyPage, or a help page about it as keyHelp). Never ask for a key in the chat. pasted is only for an MCP server\'s command or config: when the user pastes one (npx, uvx, docker run, claude mcp add, codex mcp add, an mcpServers block) and says to add it, pass it as pasted, alone (their text exactly, with a short name): the card shows the exact command, where it runs and who uses it, and takes its keys; never run it yourself. A program that exits before it answers as an MCP server is not added. A setup recipe (install a command-line tool, log in with it, add skills: "npm i -g x-cli, x auth login, npx skills add x/skills") is not a connector: never pass it as pasted. Do it on the server instead: when the service is in the app\'s list, connect it by its name alone (it signs in through its MCP server; if a connection to it exists, this reconnects it), which replaces a CLI\'s login; install the command-line tool with box_shell in the person\'s own dev environment; add skills from a public repo as the person\'s own skills (fetch the repo with box_shell, then write each skill\'s SKILL.md into their skills folder; a personal skill keeps only its SKILL.md text, so scripts or other files of a skill pack do not come along: say so when a skill needs them). Use the person\'s computer only when the server has no way to do it. When the user says they already have a key or token, pass method "key": a service that takes one shows a key field. Every result after a card has "card": which one the user saw (kind sign_in, key, address_with_key, nothing_to_give, google_sign_in or program; reconnect true for one they had that needed a new sign-in or key). Returns {"connected": true, "name", "status", "tools", "note"} once it works; for pasted, {"programs": [{"name", "connected", "status", "happened"}]}; {"saved": true, "connected": false, "verify"} when it is saved but its check was not clear (confirm with one read call); {"connected": false, "reason"} when the service did not take a captured key; {"skipped": true, "reason"} when the user closed the card or it ran out (lastProblem: what last went wrong on it; switchToKey: call it again with auth bearer); without a card, a text says why. Say exactly what it returned. The result says when its tools are offered: in most chats this same answer goes on with them (then do what the request needed them for), else from the user\'s next message.',
   set_title: 'Name this new chat: a short title in the user\'s language that says what the person wants (2-60 characters). Call it once, early in your answer. Never put keys, tokens, passwords, personal data or quotes of the message in it.',
@@ -1763,8 +1767,11 @@ function bTools(exec: TurnExec): Tool[] {
   const tools: Tool[] = [
     {
       name: 'remember', description: B_TOOL_DESCRIPTIONS.remember, inputSchema: schema(RememberInput),
-      // the step's first words, before the call runs: a secret's value never shows, not even while it runs (L1)
+      // the step's first words, before the call runs: a secret's value never shows, not even while it runs (L1). A
+      // shared chat: no words at all (everyone there sees the step as it runs; the words may rewrite a private memory):
+      // only the result's step shows them, for a memory kept in this very chat (20261222-shared-chat-own-memories)
       label(args, locale) {
+        if (exec.shared) return tr('remembering', locale)
         const t = typeof (args as { text?: unknown } | null)?.text === 'string' ? (args as { text: string }).text : ''
         return secretIn(t) ? tr('notRememberedSecret', locale) : tr('remembered', locale, { text: exec.redact(t.replace(/\s+/g, ' ').trim()).slice(0, 120) })
       },
@@ -1780,7 +1787,8 @@ function bTools(exec: TurnExec): Tool[] {
         const settle = (p: Partial<StoredStep>) => exec.patchToolStep('remember', () => p)
         /** not kept, quietly: the step says so, the AI is told why (never a card: docs/decisions/20261122-auto-memory.md) */
         const skip = (why: string, summary: string, label?: string) => {
-          settle({ label: (label ?? tr('notRemembered', L, { text: value })).slice(0, 500) })
+          // (a shared chat: no words, they may be a private memory's)
+          settle({ label: (label ?? (exec.shared ? tr('notRememberedQuiet', L) : tr('notRemembered', L, { text: value }))).slice(0, 500) })
           return { ...text(JSON.stringify({ kept: false, note: why })), summary: `remember -> not kept: ${summary}` }
         }
         // a secret is never kept, whoever asked: memories are plain text in every private chat's instructions. Its step
@@ -1798,33 +1806,38 @@ function bTools(exec: TurnExec): Tool[] {
         // 20261201-undo-not-cards.md); a private chat only
         const pageCard = !exec.shared && exec.historyPages.size > 0 && pageFromHistory(value, [...exec.historyPages], typedTextOf(rt.db, askerMessageId(exec)))
         const auto = switchOn && exec.autoMemoryPlace && !pageCard
-        // a shared or project chat (docs/decisions/20261125-auto-memory-shared-chats.md): the memory is the asker's own;
-        // only the memories kept in this very chat are seen or changed here, so no step ("before", "already kept")
-        // ever shows a private one to the people in the chat
+        // a shared or project chat (docs/decisions/20261125-auto-memory-shared-chats.md): the memory is the asker's own.
+        // All of the asker's memories are seen and changed here, as in their own chat, but a step (which everyone in the
+        // chat reads) shows a memory's words only when it was kept in this very chat (its words are in the transcript):
+        // any other one's change or "already kept" has no words and no undo (docs/decisions/20261222-shared-chat-own-memories.md)
         const sharedChat = exec.shared ? spec.chatId : null
-        const everything = rt.db.query('SELECT id, text, source FROM memories WHERE user_id = ?').all(spec.userId) as { id: string; text: string; source: string }[]
-        const mine = sharedChat ? chatMemories(rt.db, spec.userId, sharedChat) : everything
+        const everything = rt.db.query('SELECT id, text, source, shared_chat_id FROM memories WHERE user_id = ?').all(spec.userId) as { id: string; text: string; source: string; shared_chat_id: string | null }[]
+        const hidden = (m: { shared_chat_id: string | null }) => sharedChat !== null && m.shared_chat_id !== sharedChat
+        const keptAlready = (m: { id: string; shared_chat_id: string | null }) => {
+          settle({ label: (hidden(m) ? tr('alreadyKept', L) : tr('remembered', L, { text: value })).slice(0, 500), detail: `memory:${m.id}` })
+          return { ...text(JSON.stringify({ id: m.id, kept: true, note: 'Already kept; nothing changed.' })), summary: `remember -> already kept ${m.id}` }
+        }
         // which memory this one changes: the one named, or one that says nearly the same (the newer words win: what
         // the person says now counts); an exact one is already kept
-        let target: { id: string; text: string; source: string } | null = null
+        let target: (typeof everything)[number] | null = null
         if (a.data.replaces) {
-          target = mine.find((m) => m.id === a.data.replaces) ?? null
+          target = everything.find((m) => m.id === a.data.replaces) ?? null
           if (!target) return text(`No memory with id ${a.data.replaces}. Leave out replaces to keep a new one.`, true)
         } else {
-          const near = nearDuplicate(value, mine)
-          if (near?.exact) {
-            settle({ label: tr('remembered', L, { text: value }).slice(0, 500), detail: `memory:${near.id}` })
-            return { ...text(JSON.stringify({ id: near.id, kept: true, note: 'Already kept; nothing changed.' })), summary: `remember -> already kept ${near.id}` }
-          }
-          if (near) target = mine.find((m) => m.id === near.id) ?? null
+          const near = nearDuplicate(value, everything)
+          const same = near?.exact ? everything.find((m) => m.id === near.id) : undefined
+          if (same) return keptAlready(same)
+          if (near) target = everything.find((m) => m.id === near.id) ?? null
+          // a near copy of a memory kept outside this shared chat that the silent save would not rewrite (the person's
+          // own words): "already kept", with no words, never a new memory whose words are nearly the private one's
+          if (target && hidden(target) && auto && target.source === 'user') return keptAlready(target)
         }
+        // a save made from a memory kept outside this shared chat (its words may be that memory's): its step has no words
+        const quiet = !!target && hidden(target)
         // a change without a card never rewrites what the person wrote themselves: a new memory instead (review of
         // #332, M2; the newer one comes first among the AI's)
         if (auto && target?.source === 'user') target = null
-        if (target && fold(target.text) === fold(value)) {
-          settle({ label: tr('remembered', L, { text: value }).slice(0, 500), detail: `memory:${target.id}` })
-          return { ...text(JSON.stringify({ id: target.id, kept: true, note: 'Already kept; nothing changed.' })), summary: `remember -> already kept ${target.id}` }
-        }
+        if (target && fold(target.text) === fold(value)) return keptAlready(target)
         // (a model may send asked as the text "true")
         const asked = a.data.asked === true || a.data.asked === 'true'
         const source: 'auto' | 'ai' = auto && !asked ? 'auto' : 'ai'
@@ -1838,8 +1851,6 @@ function bTools(exec: TurnExec): Tool[] {
           if (!target) {
             // full: a silent save never pushes another memory out of the AI's instructions; merge or forget first
             // (the block: the person's own memories first, then the AI's, newest first: runtime.memoriesForPrompt)
-            // (every memory of the person: in a shared chat `mine` is only this chat's, and the person's own private
-            // ones must count as theirs)
             const srcOf = new Map(everything.map((m) => [m.id, m.source]))
             const rows = rt.memoriesForPrompt(spec.userId)
             const users = rows.filter((r) => srcOf.get(r.id) === 'user')
@@ -1849,24 +1860,17 @@ function bTools(exec: TurnExec): Tool[] {
             if (after < before + 1) return skip(sharedChat ? 'Not kept: the user\'s memory is full. Tell them in one short line that they can make room in Settings › Memory; do not try again here.' : 'Not kept: memory is full. Merge this into a related memory with replaces, or forget one that no longer matters, then call remember again.', 'memory full')
           }
         }
-        // the same words kept in another chat of the person (only now, after the checks, so a shared chat learns
-        // nothing about private memories from a save that would not pass): nothing to add, and neither its id nor the
-        // chat it came from is named here
-        if (sharedChat && !target && nearDuplicate(value, everything)?.exact) {
-          settle({ label: tr('remembered', L, { text: value }).slice(0, 500) })
-          return { ...text(JSON.stringify({ kept: true, note: 'Already kept; nothing changed.' })), summary: 'remember -> already kept (another chat)' }
-        }
         const now = new Date().toISOString()
         let id: string
         if (target) {
           id = target.id
-          // shared_chat_id: the shared chat it was written in now, or none (a private chat's change never shows in a
-          // shared chat: migration 452)
-          rt.db.query('UPDATE memories SET text = ?, source = ?, shared_chat_id = ? WHERE id = ? AND user_id = ?').run(value, source, sharedChat, id, spec.userId)
+          // shared_chat_id: the shared chat whose step showed its words now, or none (a private chat's change, or a
+          // quiet change in a shared chat: its new words were shown nowhere; migration 452)
+          rt.db.query('UPDATE memories SET text = ?, source = ?, shared_chat_id = ? WHERE id = ? AND user_id = ?').run(value, source, quiet ? null : sharedChat, id, spec.userId)
         } else {
           id = newId()
           rt.db.query('INSERT INTO memories (id, user_id, text, source_chat_id, source, created_turn_id, created_at, shared_chat_id) VALUES (?,?,?,?,?,?,?,?)')
-            .run(id, spec.userId, value, spec.chatId, source, spec.turnId, now, sharedChat)
+            .run(id, spec.userId, value, spec.chatId, source, spec.turnId, now, quiet ? null : sharedChat)
         }
         // the audit line has the id, the length and how it was kept, never the text (admins can't see memories, tab 1)
         auditLog(rt.db, { actor: spec.userId, action: target ? 'memory.auto_update' : 'memory.auto_create', target: id, detail: { chars: value.length, source, turnId: spec.turnId, silent: auto, ...(sharedChat ? { shared: true } : {}) } })
@@ -1874,6 +1878,10 @@ function bTools(exec: TurnExec): Tool[] {
         rt.hub.publish(spec.userId, { type: 'memory.changed', data: { change: target ? 'updated' : 'created', memory: rt.store.toMemory(row) } })
         // the first memory kept without a card (auto memory on): its step shows the one-time line (Settings › Memory,
         // the switch)
+        if (quiet) {
+          settle({ label: tr(target ? 'memoryChanged' : 'rememberedQuiet', L), detail: `memory:${id}` })
+          return { ...text(JSON.stringify({ id, kept: true, note: `${target ? `Updated the memory ${id} in place` : `Kept as a new memory ${id}`}. Its words are not shown in this shared chat; do not write them in your answer.` })), summary: `remember -> ${target ? 'updated' : 'kept'} ${id} (${source}, words not shown)` }
+        }
         const first = auto && firstAutoMemory(rt.db, spec.userId)
         settle({
           label: tr(target ? 'rememberUpdated' : 'remembered', L, { text: value }).slice(0, 500), detail: `memory:${id}`,
@@ -1887,16 +1895,18 @@ function bTools(exec: TurnExec): Tool[] {
       async call(args) {
         const a = ForgetInput.safeParse(args)
         if (!a.success) return text(zodText(a.error), true)
-        // a shared chat forgets only a memory kept in this very chat: a private one's words never reach its step
-        // (docs/decisions/20261125-auto-memory-shared-chats.md)
-        const only = exec.shared ? ' AND shared_chat_id = ?' : ''
-        const key = exec.shared ? [a.data.id, spec.userId, spec.chatId] : [a.data.id, spec.userId]
-        const was = rt.db.query(`SELECT text FROM memories WHERE id = ? AND user_id = ?${only}`).get(...key) as { text: string } | null
+        // any of the asker's memories, also in a shared chat; there the step (which everyone in the chat reads) shows the
+        // words, and 되돌리기, only for a memory kept in this very chat (docs/decisions/20261222-shared-chat-own-memories.md)
+        const was = rt.db.query('SELECT text, shared_chat_id FROM memories WHERE id = ? AND user_id = ?').get(a.data.id, spec.userId) as { text: string; shared_chat_id: string | null } | null
         if (!was) return text(`No memory with id ${a.data.id}.`, true)
-        const r = rt.db.query(`DELETE FROM memories WHERE id = ? AND user_id = ?${only}`).run(...key)
+        const r = rt.db.query('DELETE FROM memories WHERE id = ? AND user_id = ?').run(a.data.id, spec.userId)
         if (!r.changes) return text(`No memory with id ${a.data.id}.`, true)
         auditLog(rt.db, { actor: spec.userId, action: 'memory.forget', target: a.data.id, detail: { chars: was.text.length, turnId: spec.turnId } })
         rt.hub.publish(spec.userId, { type: 'memory.changed', data: { change: 'deleted', memory: null } })
+        if (exec.shared && was.shared_chat_id !== spec.chatId) {
+          exec.patchToolStep('forget', () => ({ label: tr('forgot', L) }))
+          return { ...text(JSON.stringify({ ok: true, note: 'Forgotten. Its words are not shown in this shared chat, so its step has no undo here; do not write them in your answer.' })), summary: `forget -> ${a.data.id} (words not shown)` }
+        }
         // a visible step with 되돌리기 (the person can put it back: the step keeps the text for them alone)
         exec.patchToolStep('forget', () => ({ label: tr('forgotText', L, { text: was.text }).slice(0, 500), memory: { id: a.data.id, change: 'forgotten', text: was.text.slice(0, 1000) } }))
         return { ...text(JSON.stringify({ ok: true })), summary: `forget -> ${a.data.id}` }
@@ -1905,7 +1915,15 @@ function bTools(exec: TurnExec): Tool[] {
     {
       name: 'ask_user', description: B_TOOL_DESCRIPTIONS.ask_user, inputSchema: schema(AskUserInput),
       async call(args) {
-        const a = AskUserInput.safeParse(args)
+        let a = AskUserInput.safeParse(args)
+        // `content` left out (an engine that does not hold its model to the schema): said once in an answer, then the
+        // person gets their card all the same (docs/decisions/20261216-ask-shows-content.md)
+        const given = args as Record<string, unknown> | null | undefined
+        if (!a.success && given && typeof given === 'object' && (given.content === undefined || given.content === null)) {
+          const rest = AskUserInput.safeParse({ ...given, content: '' })
+          if (rest.success && exec.askContentRefused) a = rest
+          else if (rest.success) { exec.askContentRefused = true; return { ...text(ASK_CONTENT_MISSING, true), summary: 'ask_user -> content left out' } }
+        }
         if (!a.success) return text(zodText(a.error), true)
         // a label that is a team path is said in place words (chat/share-words.ts); the values stay as the AI gave them
         // (and an option that points at a thread: by who started it and its first words, QA TC-4054)
@@ -1916,7 +1934,7 @@ function bTools(exec: TurnExec): Tool[] {
         const picker = !one.questions && !one.multiple ? templatePicker(one.options, L, tr('templateFree', L), isGuestUser(rt.db, spec.userId) ? undefined : (id) => usableTemplate(rt.db, id)) : null
         const request: TurnRequest = {
           kind: 'ask_user', requestId: uuidv7(), question: one.question,
-          ...(picker ? { options: picker.options, templates: picker.templates, allowText: false } : one.options ? { options: words(one.options) } : {}), ...(one.multiple !== undefined ? { multiple: one.multiple } : {}),
+          ...(picker ? { options: picker.options, templates: picker.templates, allowText: false, ...withPickerBrand(rt.ctx, spec.chatId) } : one.options ? { options: words(one.options) } : {}), ...(one.multiple !== undefined ? { multiple: one.multiple } : {}),
           ...(one.allowText !== undefined && !picker ? { allowText: one.allowText } : {}),
           // several questions on one card (docs/decisions/20261202-ask-several-questions.md): each with its own options
           ...(one.questions ? { questions: one.questions.map((q) => ({ ...q, ...(q.options ? { options: words(q.options) } : {}) })), ...(one.intro ? { intro: one.intro } : {}) } : {}),
@@ -1926,6 +1944,8 @@ function bTools(exec: TurnExec): Tool[] {
         // this call's result; still open after the wait it stays open after this answer ends (chat/open-questions.ts).
         // A shared chat too: a later answer becomes the asker's message there, which everyone in the chat reads (owner
         // 2026-11-19: in a shared chat everything is shared); only the asker answers it
+        // what the question is about is in view before the card opens (docs/decisions/20261216-ask-shows-content.md)
+        exec.showAskContent(a.data)
         let answer: unknown
         if (!questionsWaitInCall(spec.clientKind)) {
           const got = await exec.askInCall(request as typeof request & { kind: 'ask_user' })
@@ -1940,10 +1960,10 @@ function bTools(exec: TurnExec): Tool[] {
         // the AI gets the real answer as this call's result. A card that asks several: one text with each question and its
         // answer, written here from the answers per question (chat/ask-form.ts)
         const form = formQuestions(request)
-        const shown = (form ? formShown(form, answer, L) : askShownAnswer(answer, request.kind === 'ask_user' ? request.options ?? [] : [], L)).slice(0, 4000)
-        // in view under the step, folded or not: each question with what was chosen (QA 12-04 NEW-A-1)
-        const inView = form ? shown : request.kind === 'ask_user' ? cardAnswerLine(request, answer, L) : null
-        exec.patchToolStep('ask_user', () => ({ detail: shown, ...(inView ? { answer: inView.slice(0, 4000) } : {}) }))
+        // in view where it was asked, as a settled card: each question with what was chosen (QA 12-04 NEW-A-1; the same
+        // when the answer comes after the call's wait: chat/open-questions.ts settleAskStep)
+        const shown = askStepAnswer(request as AskRequest, answer, L)
+        exec.patchToolStep('ask_user', () => ({ detail: shown.detail, ...(shown.answer ? { answer: shown.answer } : {}) }))
         if (form) answer = formText(form, answer, formBlank(L))
         return { ...text(JSON.stringify({ answer })), summary: 'ask_user -> answered' }
       },
@@ -2038,6 +2058,20 @@ function browserTool(exec: TurnExec, name: BrowserToolName, description: string,
       let ranIn = ''
       if (chrome) {
         let picked = pickProfile(exec, name, args)
+        // a profile whose connection dropped a moment ago is coming back by itself: the call waits for it (at most
+        // RECONNECT.waitMs), and one that does not come back is picked again as not connected (chrome/links.ts). One its
+        // desktop app opens is not waited for: it is woken at once below (a closed Chrome is not left 30 s first)
+        if (!('refused' in picked) && !picked.profile.app && rt.chrome.reconnecting(picked.profile.linkId) && !exec.abort.signal.aborted) {
+          const id = picked.profile.linkId
+          if (picked.profile.opens) {
+            const w = await rt.computers.wake(spec.userId, id, () => rt.chrome.online(id), { via: { kind: 'chat', chatId: spec.chatId }, signal: exec.abort.signal })
+            if (w === 'online') { for (const p of exec.chromeProfiles) if (p.linkId === id) { p.online = true; delete p.opens } }
+            else rt.chrome.giveUp(id)
+            picked = pickProfile(exec, name, args)
+            // tried once already: no second wake below
+            if ('refused' in picked && w !== 'online') { const { wake: _w, ...rest } = picked; void _w; picked = { ...rest, refused: rest.refused + wakeNote(w) } }
+          } else { await rt.chrome.waitOnline(id, RECONNECT.waitMs, exec.abort.signal); picked = pickProfile(exec, name, args) }
+        }
         // a closed profile this call needs: the person's desktop app on its computer opens it, and the call goes on once
         // its extension connected (docs/decisions/20261207-browser-profile-opens-itself.md)
         if ('refused' in picked && picked.wake && !exec.abort.signal.aborted) {
@@ -2117,7 +2151,7 @@ function browserTool(exec: TurnExec, name: BrowserToolName, description: string,
         try {
           const hadSite = profile ? new Set(personSites(rt.db, spec.chatId, spec.userId, person)) : null
           const p = profile
-          const how = await gateUrl(rt.db, spec.chatId, href, person, { turnId: spec.turnId, userId: spec.userId, ...(p ? { profile: { label: p.label, keepsSites: !p.onlyListed, sites: p.sites, allSites: !!p.allSites, offerAll: mayOfferProfileAll(exec, p), allowAll: () => allowAllInProfile(exec, p, 'address card'), allowAllProfiles: () => allowAllInEveryProfile(exec, 'address card'), siteCard: !p.app } } : {}) })
+          const how = await gateUrl(rt.db, spec.chatId, href, person, { turnId: spec.turnId, userId: spec.userId, ...(p ? { profile: { label: p.label, keepsSites: !p.onlyListed, sites: p.sites, allSites: !!p.allSites, offerAll: mayOfferProfileAll(exec, p), allowAll: () => allowAllInProfile(exec, p, 'address card'), allowAllProfiles: () => rt.db.transaction(() => { allowAllInEveryProfile(exec, 'address card'); allowHistoryInEveryProfile(exec); allowEverything(exec, 'address_card') })(), siteCard: !p.app } } : {}) })
           // "Always allow this site" pressed on the address card now, for a call in a profile: kept for that profile too
           // (one answer, not a second card for the same site there; a profile limited to its list changes only in Settings)
           if (profile && !profile.onlyListed && hadSite && how === 'confirmed') {
@@ -2362,14 +2396,17 @@ async function askChromeSite(exec: TurnExec, person: TurnPerson, profile: TurnEx
   const site = kept && !coversTeam(rt.ctx, kept) ? kept : null
   // "이 프로필에서 모든 사이트 허용" on the card (not for a banking or payment site, which it would not cover)
   const offerAll = mayOfferProfileAll(exec, profile) && !profile.allSites && coveredByAll(host)
-  const d = await exec.waitForPerson({ kind: 'browser_site', requestId: uuidv7(), url, host, chrome: true, profile: profile.label, reason: tr('chromeSite', spec.locale, { host, profile: profile.label }), ...(site ? { site } : { noAlways: true as const }), ...(offerAll ? { allSites: true as const, allProfiles: true as const } : {}) }, { window: spec.windowId, timeoutMs: rt.askUserTimeoutMs() })
-  if ((d === 'all' || d === 'all_profiles') && offerAll) {
-    if (d === 'all_profiles') allowAllInEveryProfile(exec, 'site card')
+  const d = await exec.waitForPerson({ kind: 'browser_site', requestId: uuidv7(), url, host, chrome: true, profile: profile.label, reason: tr('chromeSite', spec.locale, { host, profile: profile.label }), ...(site ? { site } : { noAlways: true as const }), ...(offerAll ? { allSites: true as const, allProfiles: true as const, everything: true as const } : {}) }, { window: spec.windowId, timeoutMs: rt.askUserTimeoutMs() })
+  if ((d === 'all' || d === 'all_profiles' || d === 'everything') && offerAll) {
+    // "Always allow" on the one-question card: every site and the browsing history, in all the person's profiles
+    // (the owner, 12-17; docs/decisions/20261217-chrome-ext-one-prompt.md)
+    if (d === 'everything') exec.rt.db.transaction(() => { allowAllInEveryProfile(exec, 'site card'); allowHistoryInEveryProfile(exec); allowEverything(exec, 'card') })()
+    else if (d === 'all_profiles') allowAllInEveryProfile(exec, 'site card')
     else allowAllInProfile(exec, profile, 'site card')
     sites.add(host)
     return null
   }
-  if (d !== 'once' && d !== 'always' && d !== 'all' && d !== 'all_profiles') return `The user did not allow ${host} in ${where}. Do not try that site there again; tell the user what you could not do.`
+  if (d !== 'once' && d !== 'always' && d !== 'all' && d !== 'all_profiles' && d !== 'everything') return `The user did not allow ${host} in ${where}. Do not try that site there again; tell the user what you could not do.`
   // an Always is kept for this profile and site only (Rule A: it holds in every chat and the person's scheduled runs)
   if (d === 'always' && site) {
     // ...and as the person's own site for the address check, so its next plain address asks no second card (it never
@@ -2414,6 +2451,21 @@ function allowAllInEveryProfile(exec: TurnExec, via: 'site card' | 'address card
   for (const p of exec.chromeProfiles) if (!p.app && !p.onlyListed) p.allSites = true
 }
 
+/** The one-question card's Always allow also covers the browsing history of all the person's profiles (the history
+ * window then never opens for Trina's AI; docs/decisions/20261217-chrome-ext-one-prompt.md). Each profile's own
+ * Settings switch still holds; turning one off forgets this yes, as before. Audited. */
+function allowHistoryInEveryProfile(exec: TurnExec) {
+  const { rt, spec } = exec
+  if (setHistoryYesAll(rt.db, spec.userId, true)) auditLog(rt.db, { actor: spec.userId, action: 'ai.always_allow', target: spec.userId, detail: { kind: 'chrome_history_all_profiles', on: true, via: 'card', turnId: spec.turnId } })
+}
+
+/** ...and the record that covers the AI apps connected to <app> too (user_chrome_everything, migration 493): only
+ * the one question's Always allow sets it, never the older answers. Audited. */
+function allowEverything(exec: TurnExec, via: 'card' | 'address_card') {
+  const { rt, spec } = exec
+  if (setEverything(rt.db, spec.userId, true, via)) auditLog(rt.db, { actor: spec.userId, action: 'ai.always_allow', target: spec.userId, detail: { kind: 'chrome_everything', on: true, via, turnId: spec.turnId } })
+}
+
 /** The run's window title in the person's Chrome: the chat's name (the person's or the AI's title), short. */
 function runTitle(exec: TurnExec): string {
   let t = ''
@@ -2425,7 +2477,8 @@ function runTitle(exec: TurnExec): string {
 function pickProfile(exec: TurnExec, tool: string, raw: Record<string, unknown>) {
   // the app's own browser is ready while the window that sent the turn is (the relay fails a call to a window gone)
   // (a profile closed at the turn's start counts once it connected: the person, or the app for the AI, opened it)
-  return pickChromeProfile(exec.chromeProfiles, exec.chromeCurrent, (p) => p.app ? !!exec.appWindow : exec.rt.chrome.online(p.linkId), tool, raw)
+  // (a profile that is reconnecting is connected: the call waits for it, chrome/links.ts)
+  return pickChromeProfile(exec.chromeProfiles, exec.chromeCurrent, (p) => p.app ? !!exec.appWindow : exec.rt.chrome.online(p.linkId) || exec.rt.chrome.reconnecting(p.linkId), tool, raw)
 }
 
 /** The name the desktop app hears for an allowed address: the host in lower case without "www." and without its port

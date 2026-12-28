@@ -22,6 +22,7 @@ import { stageHwp, type HwpTarget } from '../../scripts/hwp-bundle'
 import { bundleManifest } from '../../scripts/build-office'
 import { linuxBundleFiles } from '../../scripts/build-bundle'
 import hwpPins from '../../resources/hwp/manifest.json'
+import { HWP_PLUGIN_VERSION } from '../../scripts/plugins/build-hwp'
 import { catalogDir, newKey, packEntry, prodTrust, skillManifest, skillPack, sha256 } from '../lib/plugins'
 
 const key = newKey()
@@ -228,6 +229,17 @@ describe('platform, product and driver', () => {
     expect(driverMismatch({ ...m, contributes: { ...m.contributes, tools: [{ id: 'render-page', name: 'read', driver: 'rhwp-v1' }] } }, sha(hwpPins.targets[target].binary))).toBe('driver')
     // the HWP id belongs to the rhwp-v1 package only: a (correctly signed) skill pack under it would switch HWP on
     expect(driverMismatch(skillPack({ id: 'app.trina.hwp-preview', keyPem: key.pem }).manifest, () => undefined)).toBe('driver')
+    // fonts: every required pinned font, an optional one or not (1.0.0 has one font, 1.0.1 two), no other font, none twice
+    const [kr, cjk] = hwpPins.fonts as { file: string; sha256: string; optional?: boolean }[]
+    expect(kr!.optional).toBeUndefined()
+    expect(cjk!.optional).toBe(true)
+    const exe = hwpPins.targets[target].binary
+    const withFonts = (fonts: [string, string][]) => [{ ...m, runtime: { ...m.runtime!, fonts: fonts.map(([p]) => p) } }, (p: string) => p === 'bin/rhwp' ? exe : fonts.find(([q]) => q === p)?.[1]] as const
+    expect(driverMismatch(...withFonts([[`fonts/${kr!.file}`, kr!.sha256], [`fonts/${cjk!.file}`, cjk!.sha256]]))).toBeNull()
+    expect(driverMismatch(...withFonts([[`fonts/${cjk!.file}`, cjk!.sha256]]))).toBe('driver')
+    expect(driverMismatch(...withFonts([[`fonts/${kr!.file}`, kr!.sha256], ['fonts/Other.ttf', 'e'.repeat(64)]]))).toBe('driver')
+    expect(driverMismatch(...withFonts([[`fonts/${kr!.file}`, kr!.sha256], ['fonts/copy.ttf', kr!.sha256]]))).toBe('driver')
+    expect(driverMismatch(...withFonts([[`fonts/${kr!.file}`, kr!.sha256], ['fonts/missing.otf', '']]))).toBe('driver')
   })
 })
 
@@ -254,7 +266,7 @@ describe('trust root and release contents', () => {
     expect(hwp).toMatchObject({ availability: 'available', recommendedFor: { locales: ['ko'] } })
     // one pin per listed platform, each downloadable from the release feed
     expect(hwp.pins!.map((p) => `${p.platform!.os}-${p.platform!.arch}`).sort()).toEqual(['darwin-arm64', 'darwin-x64', 'linux-arm64', 'linux-x64'])
-    for (const p of hwp.pins!) expect(p.download!.url.startsWith('https://updates.trina.app/plugins/app.trina.hwp-preview/1.0.0/')).toBe(true)
+    for (const p of hwp.pins!) expect(p.download!.url.startsWith(`https://updates.trina.app/plugins/app.trina.hwp-preview/${HWP_PLUGIN_VERSION}/`)).toBe(true)
     expect(fs.readdirSync(path.join(repo, 'resources/plugins')).sort()).toEqual(['catalog.json'])
     expect(CatalogEntry.safeParse({ ...cat.entries[0], default: true }).success).toBe(false)
   })
@@ -279,8 +291,9 @@ describe('trust root and release contents', () => {
       // an archive that cannot be listed fails the check instead of passing it
       fs.writeFileSync(path.join(stage, 'broken.tar'), 'not a tar')
       expect(() => findPluginPayload(path.join(stage, 'broken.tar'))).toThrow(/cannot list/)
-      for (const p of ['app/native/bin/hwp/rhwp-darwin-arm64', 'licenses/hwp/rhwp-MIT.txt', 'resources/hwp/fonts/NotoSansKR-Regular.ttf', 'x/NotoSansKR-Regular.ttf', 'a.trinaplugin']) expect(forbiddenPluginPath(p)).toBe(true)
-      for (const p of ['resources/plugins/catalog.json', 'resources/plugins/catalog.sig', 'server/src/hwp-preflight.js', 'licenses/LICENSE']) expect(forbiddenPluginPath(p)).toBe(false)
+      for (const p of ['app/native/bin/hwp/rhwp-darwin-arm64', 'licenses/hwp/rhwp-MIT.txt', 'resources/hwp/fonts/NotoSansKR-Regular.ttf', 'x/NotoSansKR-Regular.ttf', 'x/NotoSansCJKkr-Regular.otf', 'a.trinaplugin']) expect(forbiddenPluginPath(p)).toBe(true)
+      // the Linux bundle's own Noto CJK collections (PDFs the AI makes) are not the plugin's font
+      for (const p of ['resources/plugins/catalog.json', 'resources/plugins/catalog.sig', 'server/src/hwp-preflight.js', 'licenses/LICENSE', 'fonts/NotoSansCJK-Regular.ttc']) expect(forbiddenPluginPath(p)).toBe(false)
     } finally {
       fs.rmSync(stage, { recursive: true, force: true })
       if (prior === undefined) delete process.env.MYCEL_HWP_PREVIEW; else process.env.MYCEL_HWP_PREVIEW = prior

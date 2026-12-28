@@ -71,6 +71,7 @@ export const FEATURE_SCOPE: Record<string, Scope> = {
   'projects.list': { reach: 'acts', tools: ['create_project'] },
   'projects.home': { reach: 'acts', tools: ['list', 'read', 'grep'] },
   'projects.members': { reach: 'acts', tools: ['change_project_members'] },
+  'projects.brand': { reach: 'explains' },
   'projects.update-notice': { reach: 'none', why: 'a one-time update notice' },
   'projects.dev-env': { reach: 'acts', tools: ['box_shell'] },
   'projects.folder-sync': { reach: 'none', why: 'the server part only: no app links a folder yet (the desktop app turns it on in a later version)' },
@@ -139,6 +140,7 @@ export const FEATURE_SCOPE: Record<string, Scope> = {
   'connectors.google-own-app': { reach: 'explains' },
   'connectors.slack': { reach: 'acts', tools: ['slack_read_channel', 'slack_read_thread'] },
   'connectors.ai-apps': { reach: 'explains' },
+  'connectors.company-agent': { reach: 'none', why: 'it is the outside AI app that asks the team\'s AI; the team\'s own chat has nothing to do here (an admin switches it on in Admin)' },
   'providers.mine': { reach: 'explains' },
   'providers.team': { reach: 'explains' },
   // Onboarding and home

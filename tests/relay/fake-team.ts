@@ -119,7 +119,10 @@ const client = new RelayClient({
   deadMs: env.DEAD_MS ? Number(env.DEAD_MS) : undefined,
   backoffBaseMs: env.BACKOFF_BASE_MS ? Number(env.BACKOFF_BASE_MS) : undefined,
   fetch: app,
-  attachWs,
+  routeWs: async (req) => {
+    const offered = (req.headers.get('sec-websocket-protocol') ?? '').split(',').map((p) => p.trim()).filter(Boolean)
+    return { protocol: offered[0] ?? '', attach: (ws) => { if (!attachWs(ws, req)) ws.close(1013, 'realtime not available') } }
+  },
   log: {
     debug: (m, f) => log(m, f ?? {}), info: (m, f) => log(m, f ?? {}), warn: (m, f) => log(m, f ?? {}), error: (m, f) => log(m, f ?? {}),
   },

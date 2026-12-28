@@ -499,7 +499,7 @@ describe('artifact_doc creates D1 and B1 and reads them back', () => {
     expect(b2.text).toContain('"layout": "breakdown"')
     // the viewer (#1312) draws both from their print renderer: one scrolling page, static (no script), with the font
     for (const [id, want] of [[docId, '표 1.'], [boardId, '11월 영업 KPI']] as const) {
-      const pages = artifactDocPages(A.ctx, 'alice', id, undefined, 'ko')
+      const pages = await artifactDocPages(A.ctx, 'alice', id, undefined, 'ko')
       expect(pages.layout).toBe('scroll')
       expect(pages.pages.length).toBe(1)
       expect(pages.pages[0]!.html).toContain(want)

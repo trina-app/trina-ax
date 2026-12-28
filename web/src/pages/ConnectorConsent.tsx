@@ -6,6 +6,7 @@ import { useLocale, useT } from '../i18n'
 import { Button, ErrorNote, Skeleton } from '../components/ui'
 import { isGuestMe } from '../lib/guests'
 import { useMe } from '../store/session'
+import { FocusFrame, HomeLink } from '../components/FocusFrame'
 
 /** The connector scopes the person chooses here (server policy.ts OPTIONAL_SCOPES), whatever the app asked for. Group
  * management (mcp:admin) is no choice: an owner's or admin's connection gets it (`request.admin`). Reading the
@@ -14,6 +15,8 @@ const WRITE_SCOPE = 'mcp:write', ROOMS_SCOPE = 'mcp:rooms', ROOMS_WRITE_SCOPE = 
 /** the person's linked browser profiles (Chrome, Edge, Brave): the strongest box, unticked at first; tickable without a
  * linked profile too (the line then says to link one first) */
 const BROWSER_SCOPE = 'mcp:browser'
+/** ask the team's AI (tools ask / ask_result): offered only while the team's switch is on, unticked at first */
+const AGENT_SCOPE = 'mcp:agent'
 /** where a decision may send the browser: Claude's and ChatGPT's own callbacks (server policy.ts HOSTED), or an app on
  * this computer */
 const HOSTED_CALLBACKS = ['https://claude.ai/api/mcp/auth_callback', 'https://chatgpt.com/connector_platform_oauth_redirect']
@@ -38,10 +41,10 @@ export default function ConnectorConsent() {
 
 function GuestNotice() {
   const t = useT()
-  return <section className="mx-auto w-full max-w-2xl space-y-3 p-6" data-testid="connector-guest-notice">
+  return <FocusFrame footer={<HomeLink testId="connector-home" />}><section className="space-y-3" data-testid="connector-guest-notice">
     <h1 className="text-title font-semibold">{t('connectors.guestTitle')}</h1>
     <p className="text-sm text-muted">{t('connectors.guestBody')}</p>
-  </section>
+  </section></FocusFrame>
 }
 
 function ConnectorConsentForm() {
@@ -49,11 +52,11 @@ function ConnectorConsentForm() {
   const [request, setRequest] = useState<RemoteConsentInfo | null>(null), [error, setError] = useState<string | null>(null), [busy, setBusy] = useState(false)
   // Reading files is always granted. Writing starts ticked only when the app asked for it; reading conversations
   // starts ticked, writing in them unticked
-  const [write, setWrite] = useState(false), [rooms, setRooms] = useState(true), [roomsWrite, setRoomsWrite] = useState(false), [browser, setBrowser] = useState(false)
+  const [write, setWrite] = useState(false), [rooms, setRooms] = useState(true), [roomsWrite, setRoomsWrite] = useState(false), [browser, setBrowser] = useState(false), [agent, setAgent] = useState(false)
   const life = useRef(0), writing = useRef(false)
   useEffect(() => {
     const generation = ++life.current
-    setRequest(null); setError(null); setBusy(false); setWrite(false); setRooms(true); setRoomsWrite(false); setBrowser(false); writing.current = false
+    setRequest(null); setError(null); setBusy(false); setWrite(false); setRooms(true); setRoomsWrite(false); setBrowser(false); setAgent(false); writing.current = false
     if (!/^[A-Za-z0-9_-]{43}$/.test(id)) { setError(t('connectors.expired')); return () => { life.current++ } }
     void api.call(REMOTE_MCP.getRemoteConnectorConsent, { params: { id } }).then(value => {
       if (generation === life.current) { setRequest(value); setWrite(value.scopes.includes(WRITE_SCOPE)) }
@@ -72,7 +75,9 @@ function ConnectorConsentForm() {
       const talk = offers(ROOMS_SCOPE) ? { rooms, roomsWrite: rooms && offers(ROOMS_WRITE_SCOPE) && roomsWrite } : {}
       // the browser box likewise only when offered
       const drive = offers(BROWSER_SCOPE) ? { browser } : {}
-      const body = allow ? { allow, write: offers(WRITE_SCOPE) && write, ...talk, ...drive } : { allow }
+      // and the team's AI only while the team's switch is on
+      const ask = offers(AGENT_SCOPE) ? { agent } : {}
+      const body = allow ? { allow, write: offers(WRITE_SCOPE) && write, ...talk, ...drive, ...ask } : { allow }
       const result = await api.call(REMOTE_MCP.decideRemoteConnectorConsent, { params: { id }, body })
       if (generation !== life.current) return
       const target = new URL(result.redirectUrl)
@@ -95,19 +100,21 @@ function ConnectorConsentForm() {
     {offers(WRITE_SCOPE) && <Choice testId="connector-write" checked={write} disabled={busy} onChange={setWrite} title={t('connectors.writeOptIn')} hint={t('connectors.write')} />}
     {offers(ROOMS_SCOPE) && <Choice testId="connector-rooms" checked={rooms} disabled={busy} onChange={(v) => { setRooms(v); if (!v) setRoomsWrite(false) }} title={t('connectors.roomsOptIn')} hint={t('connectors.rooms')} />}
     {offers(ROOMS_SCOPE) && offers(ROOMS_WRITE_SCOPE) && <Choice testId="connector-rooms-write" checked={rooms && roomsWrite} disabled={busy || !rooms} onChange={setRoomsWrite} title={t('connectors.roomsWriteOptIn')} hint={t('connectors.roomsWrite')} />}
+    {offers(AGENT_SCOPE) && <Choice testId="connector-agent" checked={agent} disabled={busy} onChange={setAgent} title={t('connectors.agentOptIn')} hint={t('connectors.agent')} />}
     {!browserFirst && browserBox}
   </fieldset> : null
-  // its own scroll inside the app shell (which does not scroll), with Allow / Deny kept in view at the bottom: the page
-  // is longer than a 1280x720 window or a phone (QA TC-168)
-  return <div className="flex h-full flex-col overflow-y-auto [scroll-padding-bottom:6rem]" data-testid="connector-consent-scroll">
-  <section className="mx-auto w-full max-w-2xl space-y-5 p-6 pb-0" data-testid="connector-consent">
+  // a page of its own (components/FocusFrame.tsx: no sidebar, App.tsx outside <Layout />) that scrolls in its own area,
+  // with Allow / Deny kept in view at the bottom: the page is longer than a 1280x720 window or a phone (QA TC-168)
+  // expired, decided elsewhere or failed to load: nothing left to decide here, so the way into the app
+  return <FocusFrame testId="connector-consent-scroll" footer={!request && error ? <HomeLink testId="connector-home" /> : undefined}>
+  <section className="space-y-5" data-testid="connector-consent">
     <div><h1 className="text-title font-semibold">{t('connectors.consentTitle')}</h1><p className="mt-2 text-sm text-muted">{t('connectors.consentDescription')}</p></div>
     {error && <ErrorNote>{error}</ErrorNote>}
     {!request && !error && <Skeleton lines={4} />}
     {request && <>
       <dl className="space-y-3 rounded-xl border border-line p-4 text-sm">
         <div><dt className="text-muted">{t('connectors.client')}</dt><dd className="break-words font-medium">{request.clientName}</dd></div>
-        <div><dt className="text-muted">{t('connectors.callback')}</dt><dd className="break-all">{request.redirectOrigin}</dd></div>
+        <div><dt className="text-muted">{t('connectors.callback')}</dt><dd className="break-all" data-testid="connector-callback">{request.redirectUri ?? request.redirectOrigin}</dd></div>
         <div><dt className="text-muted">{t('connectors.address')}</dt><dd className="break-all">{request.resource}</dd></div>
       </dl>
       {browserFirst && choices}
@@ -121,9 +128,8 @@ function ConnectorConsentForm() {
       {!browserFirst && choices}
       {request.admin && <p className="text-sm" data-testid="connector-admin">{t('connectors.adminIncluded')}</p>}
       <p className="text-sm text-muted">{t('connectors.sessionBound')}</p><p className="text-sm text-muted">{t('connectors.scopeLimit')}</p>
-      <div className="sticky bottom-0 z-20 -mx-6 flex gap-3 border-t border-line bg-[var(--sticky-bg)] px-6 py-4" data-testid="connector-actions"><Button variant="primary" busy={busy} disabled={busy} onClick={() => void decide(true)} data-testid="connector-allow">{t('connectors.allow')}</Button><Button disabled={busy} onClick={() => void decide(false)} data-testid="connector-deny">{t('connectors.deny')}</Button></div>
+      <div className="sticky bottom-0 z-20 -mx-6 -mb-6 flex gap-3 rounded-b-2xl border-t border-line bg-surface px-6 py-4 max-sm:-mx-4 max-sm:-mb-10 max-sm:rounded-none max-sm:bg-canvas max-sm:px-4 max-sm:pb-[calc(1rem+var(--safe-bottom,0px))]" data-testid="connector-actions"><Button variant="primary" busy={busy} disabled={busy} onClick={() => void decide(true)} data-testid="connector-allow">{t('connectors.allow')}</Button><Button disabled={busy} onClick={() => void decide(false)} data-testid="connector-deny">{t('connectors.deny')}</Button></div>
     </>}
-    {!request && <div className="pb-6" />}
   </section>
-  </div>
+  </FocusFrame>
 }

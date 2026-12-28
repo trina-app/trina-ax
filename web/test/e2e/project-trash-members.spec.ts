@@ -4,7 +4,7 @@
 //   the list's Trash has it, without Restore; its page says who moved it there and that an admin or Olga can restore it,
 //   with no buttons, contents or Trina history; a link to its shared chat says the same;
 // - Bob's own "Bob Notes": the card's "Move to trash", then Restore on its page and in Files › Trash ("Bob Notes ·
-//   Projects", the project icon);
+//   Project folders", the project icon);
 // - Dana, an admin who is not a member: no card of it on Projects; Files › Trash has it with Restore and Delete for good,
 //   whose confirm says where its shared chats go.
 // SHOTS_DIR set: each of those screens in light and dark.
@@ -131,7 +131,8 @@ for (const vp of VPS) {
     await bob.goto('/files?view=trash')
     const notesRow = bob.locator('[data-testid="trash-item"][data-kind="project"]').filter({ hasText: 'Bob Notes' })
     await expect(notesRow.getByTestId('trash-name')).toHaveText('Bob Notes')
-    await expect(notesRow.getByTestId('trash-where')).toHaveText(t['projects.title'])
+    // projects/ is "Project folders" everywhere Files names it (docs/decisions/20261203-qa-files-sharing-1203.md #29, bbbfeb7197)
+    await expect(notesRow.getByTestId('trash-where')).toHaveText(t['filesPanel.projects'])
     await expect(notesRow.getByTestId('trash-project-delete')).toHaveCount(0)
     // Spring Launch is not Bob's to restore: not in his trash
     await expect(bob.locator('[data-testid="trash-item"]').filter({ hasText: 'Spring Launch' })).toHaveCount(0)
@@ -150,7 +151,7 @@ for (const vp of VPS) {
     await expect(dana.getByText('Spring Launch')).toHaveCount(0)
     await dana.goto('/files?view=trash')
     const springRow = dana.locator('[data-testid="trash-item"][data-kind="project"]').filter({ hasText: 'Spring Launch' })
-    await expect(springRow.getByTestId('trash-where')).toHaveText(t['projects.title'])
+    await expect(springRow.getByTestId('trash-where')).toHaveText(t['filesPanel.projects'])
     await expect(springRow.getByTestId('trash-restore')).toBeVisible()
     await audit(dana, 'admin files trash')
     await shoot(dana, 'admin-files-trash', vp.name)

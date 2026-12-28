@@ -3,8 +3,8 @@
 // when Admin is opened (pages/admin/AdminLayout.tsx), with "Back to the app", and never blocks anything else. Settings ›
 // Two-step verification shows it in a dialog before a method is added, removed or new codes are made (`embedded`).
 //
-// - It opens on the method used last on this device (lib/stepUp.ts), else a passkey where this browser can use one
-//   (Passkey.tsx), else Google when linked: "Confirm with Google" (useGoogleStepUp.ts), a code from the authenticator
+// - It opens on the method used last on this device (lib/stepUp.ts), else a passkey where this browser can use one and
+//   one of the person's passkeys can be here (Passkey.tsx; lib/passkey.ts passkeyHereFor), else Google when linked: "Confirm with Google" (useGoogleStepUp.ts), a code from the authenticator
 //   app, or one recovery code ("Use a recovery code").
 // - Wrong codes lock the step-up for 15 minutes (Me.session.stepUp.lockedUntil): the screen says until when, and that
 //   the rest of the app works as usual.
@@ -15,13 +15,13 @@
 //   the desktop and phone apps, which can't open Google's check), and text messages greyed with the reason where they
 //   can't be used ("not on this team yet" on a hosted server whose hosting service doesn't send texts yet, "only on
 //   hosted teams" on a self-installed one). A number that can't be texted brings the card back with the app first. A
-//   picked way shows its steps (StepFlow.tsx) and "Choose another way"; the lead line shows only over the card. "Use a
+//   picked way shows its steps and "Choose another way"; the lead line shows only over the card. "Use a
 //   passkey" makes one in that press (Passkey.tsx usePasskeyAdd: the password first when it is the first method).
 // - A text-message code (Sms.tsx SmsStepUp): sent only when asked; "Didn't get it?" after 30 s.
 // - The recovery codes: shown once at the setup (kept in RecoveryCodes.tsx useShownRecoveryCodes, so the next read of
 //   the account cannot take them off screen), and made right after any step-up that left the person with none (the
 //   first one through Google): "I saved them" before Continue.
-import { ArrowLeft, ChevronRight, Fingerprint, KeyRound, LifeBuoy, MessageSquare, ShieldCheck, Smartphone } from 'lucide-react'
+import { ArrowLeft, ChevronRight, Fingerprint, KeyRound, LifeBuoy, MessageSquare, Smartphone } from 'lucide-react'
 import clsx from 'clsx'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
@@ -29,12 +29,13 @@ import { PRODUCT } from '@mycel/shared'
 import { api, API, errorText } from '../../lib/api'
 import { canGoogleCheck } from '../../lib/googleCheck'
 import { formatTime } from '../../lib/format'
-import { firstStepUpView, firstWays, lastStepUpMethod, needsRecoveryCodes, rememberStepUpMethod, stepUpMethods, type FirstWay, type StepUpMethod, type StepUpState } from '../../lib/stepUp'
+import { firstStepUpView, firstWays, lastStepUpMethod, needsRecoveryCodes, passkeyOnlyWay, rememberStepUpMethod, stepUpMethods, type FirstWay, type StepUpMethod, type StepUpState } from '../../lib/stepUp'
 import { useLocale, useT } from '../../i18n'
 import { readMeForStepUp, useMe, useSession } from '../../store/session'
 import { RecoveryCodes, useShownRecoveryCodes } from '../RecoveryCodes'
 import { MfaCodeForm } from '../MfaCodeForm'
 import { Button, Spinner } from '../ui'
+import { GoogleButton, GoogleMark } from '../GoogleButton'
 import { ListIcon, pageRowBox } from '../list/List'
 import { settingDesc, settingName } from '../settings/SettingRow'
 import { AuthenticatorSetup } from './AuthenticatorSetup'
@@ -42,7 +43,9 @@ import { masked, SmsSetup, SmsStepUp } from './Sms'
 import { SharedComputer } from './SharedComputer'
 import { FlowLink } from './FlowLink'
 import { useGoogleStepUp } from './useGoogleStepUp'
-import { PasskeyStepUp, usePasskeyAdd, usePasskeySupport } from './Passkey'
+import { FlowActions } from './FlowActions'
+import { PasskeyNoteLine, PasskeyStepUp, usePasskeyAdd, usePasskeySupport } from './Passkey'
+import { passkeyHereFor } from '../../lib/passkey'
 
 type View = StepUpMethod | 'setup'
 /** the way picked in the first-time setup */
@@ -107,12 +110,13 @@ export function StepUp({ embedded = false, onDone, lead }: {
   else if (!s || (verified && !owe)) body = <Spinner />
   else if (owe) body = <MakeCodes session={me.session.id} userId={me.user.id} />
   else if (hasNoMethod(s)) body = <Setup s={s} userId={me.user.id} hosted={me.server.deployment === 'hosted'} pick={pick} onPick={setPick} />
-  else body = <Confirm s={s} userId={me.user.id} />
+  else body = <Confirm s={s} userId={me.user.id} bare={embedded && !lead} />
+  // in a dialog the person just pressed what needs it: the title and the method's own line say enough; a page says why
 
   const setup = !codes && !owe && (!s || hasNoMethod(s))
   return (
     <Frame embedded={embedded} title={codes || owe ? t('mfa.recoveryTitle') : setup ? t('stepUp.card.title') : t('stepUp.title')}
-      sub={codes || owe ? t(codes ? 'mfa.recoverySub' : 'stepUp.newCodesSub') : setup ? lead ?? (pick ? undefined : t('stepUp.card.lead')) : lead ?? t('stepUp.why')}>
+      sub={codes || owe ? t(codes ? 'mfa.recoverySub' : 'stepUp.newCodesSub') : setup ? lead ?? (pick ? undefined : t('stepUp.card.lead')) : lead ?? (embedded ? undefined : t('stepUp.why'))}>
       {body}
     </Frame>
   )
@@ -162,14 +166,15 @@ function Frame({ embedded, title, sub, children }: { embedded: boolean; title: s
   )
 }
 
-/** Confirm with Google: the button and what happens, or, in the desktop and phone apps, that it needs the browser. */
+/** Confirm with Google: Google's own button (GoogleButton.tsx, as on the sign-in page) with one of Google's own texts
+ * ("Continue with Google"; the words under it say what it confirms), what happens, or, in the desktop and phone apps, that it needs the browser. */
 function GoogleCheck({ google, testId }: { google: ReturnType<typeof useGoogleStepUp>; testId: string }) {
   const t = useT()
   return (
     <div className="space-y-2" data-testid={testId}>
       {canGoogleCheck() ? (
         <>
-          <Button variant="primary" className="w-full" busy={google.state === 'waiting'} onClick={google.start} data-testid="step-up-google">{t('stepUp.google')}</Button>
+          <GoogleButton busy={google.state === 'waiting'} onClick={google.start} data-testid="step-up-google">{t('stepUp.google')}</GoogleButton>
           <p className="text-xs text-muted">{t(google.state === 'waiting' ? 'stepUp.googleWaiting' : 'stepUp.googleHint')}</p>
           {google.state === 'not-counted' && <p className="rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn" role="alert" data-testid="step-up-google-not-counted">{t('stepUp.googleNotCounted')}</p>}
           {google.error && <p className="text-sm text-danger" role="alert" data-testid="step-up-google-error">{google.error}</p>}
@@ -218,35 +223,30 @@ function Setup({ s, userId, hosted, pick, onPick }: { s: StepUpState; userId: st
   // the passkey is made in the press of "Use a passkey" itself (the OS sheet opens in that tap)
   const add = usePasskeyAdd({ shared, onCodes: (c) => savedOrDone(c, userId, refreshMe, 'passkey') })
   // a refused number brings the card back: focus moves to its first way (the alert says why)
-  const card = useRef<HTMLDivElement>(null)
-  useEffect(() => { if (refused && !pick) card.current?.querySelector<HTMLButtonElement>('button[data-testid^="step-up-card-"]')?.focus() }, [refused, pick])
-  const back = (
-    <div className="border-t border-line pt-3">
-      <FlowLink icon={<ArrowLeft size={15} aria-hidden />} label={t('stepUp.setup.otherWay')} onClick={() => { google.cancel(); onPick(null) }} testId="step-up-setup-back" />
-    </div>
-  )
+  // (by its ref: in a dialog a single way is in the footer, outside the card)
+  const firstWay = useRef<HTMLButtonElement>(null)
+  useEffect(() => { if (refused && !pick) firstWay.current?.focus() }, [refused, pick])
+  const back = { label: t('stepUp.setup.otherWay'), onClick: () => { google.cancel(); onPick(null) }, testId: 'step-up-setup-back' }
   if (pick === 'google' && s.googleLinked) {
     return (
       <div className="space-y-5" data-testid="step-up-setup" data-pick="google">
         <p className="text-sm text-muted">{t('stepUp.setup.googleDesc')}</p>
         <GoogleCheck google={google} testId="step-up-setup-google" />
-        {back}
+        <FlowActions back={back} />
       </div>
     )
   }
   if (pick === 'app') {
     return (
-      <div className="space-y-5" data-pick="app">
-        <AuthenticatorSetup testId="step-up-setup-app" onCodes={(c) => savedOrDone(c, userId, refreshMe)} />
-        {back}
+      <div data-pick="app">
+        <AuthenticatorSetup testId="step-up-setup-app" back={back} onCodes={(c) => savedOrDone(c, userId, refreshMe)} />
       </div>
     )
   }
   if (pick === 'sms' && s.smsAvailable) {
     return (
-      <div className="space-y-5" data-pick="sms">
-        <SmsSetup testId="step-up-setup-sms" onCodes={(c) => savedOrDone(c, userId, refreshMe, 'sms')} onRefused={() => { setRefused(true); setMore(false); onPick(null) }} />
-        {back}
+      <div data-pick="sms">
+        <SmsSetup testId="step-up-setup-sms" back={back} onCodes={(c) => savedOrDone(c, userId, refreshMe, 'sms')} onRefused={() => { setRefused(true); setMore(false); onPick(null) }} />
       </div>
     )
   }
@@ -256,19 +256,20 @@ function Setup({ s, userId, hosted, pick, onPick }: { s: StepUpState; userId: st
   const label: Record<FirstWay, string> = { passkey: t('stepUp.card.passkey'), sms: t('stepUp.card.sms'), app: t('stepUp.card.app') }
   const icon: Record<FirstWay, ReactNode> = { passkey: <Fingerprint size={18} aria-hidden />, sms: <MessageSquare size={18} aria-hidden />, app: <Smartphone size={18} aria-hidden /> }
   const go = (w: FirstWay) => { if (w === 'passkey') void add.run(); else onPick(w) }
+  const wayButton = (w: FirstWay, variant: 'primary' | 'secondary', className: string) => (
+    <Button key={w} ref={w === buttons[0] ? firstWay : undefined} variant={variant} className={className} busy={w === 'passkey' && add.busy} onClick={() => go(w)} data-testid={`step-up-card-${w}`}>
+      {icon[w]}{label[w]}
+    </Button>
+  )
   const rows = other.includes('app') || s.googleLinked || other.includes('sms')
   return (
-    <div ref={card} className="space-y-4" data-testid="step-up-card" data-buttons={buttons.join(' ')}>
+    <div className="flex flex-col gap-4" data-testid="step-up-card" data-buttons={buttons.join(' ')}>
       {refused && <p role="alert" className="rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn" data-testid="step-up-card-cant-text">{t('stepUp.card.cantText')}</p>}
-      <div className={clsx('grid gap-2', buttons.length > 1 && 'sm:grid-cols-2')}>
-        {buttons.map((w) => (
-          <Button key={w} variant={buttons.length === 1 ? 'primary' : 'secondary'} className="min-h-12 w-full gap-2" busy={w === 'passkey' && add.busy} onClick={() => go(w)} data-testid={`step-up-card-${w}`}>
-            {icon[w]}{label[w]}
-          </Button>
-        ))}
-      </div>
-      {add.error && <p role="alert" className="text-sm text-danger" data-testid="step-up-card-passkey-error">{add.error}</p>}
+      {/* two ways to pick from stand side by side; a single one is the screen's main button (FlowActions.tsx) */}
+      {buttons.length > 1 && <div className="grid gap-2 sm:grid-cols-2">{buttons.map((w) => wayButton(w, 'secondary', 'min-h-12 w-full gap-2'))}</div>}
+      <PasskeyNoteLine note={add.note} className="text-sm" testId="step-up-card-passkey-error" />
       {buttons.includes('passkey') && <SharedComputer checked={shared} onChange={setShared} />}
+      {buttons.length === 1 && <FlowActions>{wayButton(buttons[0]!, 'primary', 'gap-2')}</FlowActions>}
       {add.dialog}
       {rows && <div>
         <button type="button" aria-expanded={more} aria-controls="step-up-other-ways" onClick={() => setMore((x) => !x)} className="inline-flex min-h-10 items-center gap-1 rounded-lg px-1 text-sm text-muted underline-offset-2 transition hover:text-ink hover:underline focus-visible:outline-2 focus-visible:outline-accent max-md:min-h-11" data-testid="step-up-card-other-ways">
@@ -278,7 +279,7 @@ function Setup({ s, userId, hosted, pick, onPick }: { s: StepUpState; userId: st
           <ul id="step-up-other-ways" className="mt-2 divide-y divide-line overflow-hidden rounded-2xl border border-line bg-surface" data-testid="step-up-setup-methods">
             {other.includes('app') && <MethodRow icon={<Smartphone aria-hidden />} name={t('settings.twoStep.app')} desc={t('stepUp.setup.appDesc')} onClick={() => onPick('app')} testId="step-up-setup-use-app" />}
             {s.googleLinked && (
-              <MethodRow icon={<ShieldCheck aria-hidden />} name={t('settings.twoStep.google')} disabled={!inBrowser}
+              <MethodRow icon={<GoogleMark />} name={t('settings.twoStep.google')} disabled={!inBrowser}
                 desc={inBrowser ? t('stepUp.setup.googleDesc') : t('stepUp.setup.googleInApp')} onClick={() => onPick('google')} testId="step-up-setup-use-google" />
             )}
             {other.includes('sms') && (
@@ -294,11 +295,19 @@ function Setup({ s, userId, hosted, pick, onPick }: { s: StepUpState; userId: st
 }
 
 /** Confirm it's you: the method this person opens on, "Try another way", the lock, and the setup when there is none. */
-function Confirm({ s, userId }: { s: StepUpState; userId: string }) {
+function Confirm({ s, userId, bare }: {
+  s: StepUpState; userId: string
+  /** no line above says why it is asked: a text message, which has no line of its own, says it */
+  bare: boolean
+}) {
   const t = useT()
   const locale = useLocale()
   const passkey = usePasskeySupport()
-  const [view, setView] = useState<View>(() => firstStepUpView(s, lastStepUpMethod(userId)))
+  // whether one of the person's passkeys can be in this browser or app at all (lib/passkey.ts passkeyHereFor): a Touch ID
+  // passkey the desktop app made is not in Chrome on the same Mac, so the screen opens on the next way there, the passkey
+  // staying under "Other ways" with one line on why (docs/AGENTS/plan/20261215-1303-desktop-passkey-stepup.md)
+  const [reach] = useState(() => ({ synced: !!s.methods.passkeySynced, roaming: !!s.methods.passkeyRoaming, lastWasPasskey: lastStepUpMethod(userId) === 'passkey' }))
+  const [view, setView] = useState<View>(() => firstStepUpView(s, lastStepUpMethod(userId), true, passkeyHereFor({ userId, ...reach })))
   // this browser can't use a passkey after all: open on the next way the person has (the passkey stays in the list,
   // saying why)
   useEffect(() => {
@@ -319,26 +328,28 @@ function Confirm({ s, userId }: { s: StepUpState; userId: string }) {
 
   const others = methods.filter((m) => m !== view)
   const otherLabel = (m: StepUpMethod) => m === 'sms' ? t('stepUp.useSms', { number: masked(s.sms?.last4 ?? '') }) : t(m === 'passkey' ? 'stepUp.card.passkey' : m === 'google' ? 'stepUp.google' : m === 'totp' ? 'stepUp.useApp' : 'stepUp.useRecovery')
-  const otherIcon = (m: StepUpMethod) => m === 'passkey' ? <Fingerprint size={15} aria-hidden /> : m === 'google' ? <ShieldCheck size={15} aria-hidden /> : m === 'totp' ? <KeyRound size={15} aria-hidden /> : m === 'sms' ? <MessageSquare size={15} aria-hidden /> : <LifeBuoy size={15} aria-hidden />
+  const otherIcon = (m: StepUpMethod) => m === 'passkey' ? <Fingerprint size={15} aria-hidden /> : m === 'google' ? <GoogleMark size={15} /> : m === 'totp' ? <KeyRound size={15} aria-hidden /> : m === 'sms' ? <MessageSquare size={15} aria-hidden /> : <LifeBuoy size={15} aria-hidden />
   const otherButtons = others.map((m) => <FlowLink key={m} icon={otherIcon(m)} label={otherLabel(m)} onClick={() => { google.cancel(); setView(m) }} testId={`step-up-use-${m}`} />)
   return (
     <div className="space-y-4" data-testid="step-up-confirm" data-method={view}>
       {s.broken && <p className="rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn" role="note" data-testid="step-up-broken">{t('stepUp.broken')}</p>}
-      {view === 'passkey' && <PasskeyStepUp supported={passkey} onDone={done('passkey')} />}
+      {view === 'passkey' && <PasskeyStepUp supported={passkey} userId={userId} reach={reach} only={passkeyOnlyWay(s)} onDone={done('passkey')} />}
       {view === 'google' && <GoogleCheck google={google} testId="step-up-method-google" />}
       {view === 'totp' && locked && (
         <div className="space-y-3" data-testid="step-up-locked">
           <p className="rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn" role="alert">{t(others.length ? 'stepUp.lockedOther' : 'stepUp.locked', { time: formatTime(locked, locale) })}</p>
-          <Button className="w-full" onClick={() => void refreshMe()} data-testid="step-up-locked-retry">{t('stepUp.checkAgain')}</Button>
+          <FlowActions><Button onClick={() => void refreshMe()} data-testid="step-up-locked-retry">{t('stepUp.checkAgain')}</Button></FlowActions>
         </div>
       )}
       {view === 'totp' && !locked && (
         <div className="space-y-3" data-testid="step-up-method-totp">
           <p className="text-sm text-muted">{t('stepUp.codeHint', { app: PRODUCT.displayName })}</p>
-          <MfaCodeForm mode="verify" shared={shared} testId="step-up-code" onDone={done('totp')} />
-          <SharedComputer checked={shared} onChange={setShared} />
+          <MfaCodeForm mode="verify" shared={shared} testId="step-up-code" onDone={done('totp')}>
+            <SharedComputer checked={shared} onChange={setShared} />
+          </MfaCodeForm>
         </div>
       )}
+      {view === 'sms' && bare && <p className="text-sm text-muted">{t('stepUp.why')}</p>}
       {view === 'sms' && s.sms && <SmsStepUp sms={s.sms} onDone={done('sms')} />}
       {view === 'recovery' && (
         <div className="space-y-3" data-testid="step-up-method-recovery">
@@ -396,7 +407,7 @@ function MakeCodes({ session, userId }: { session: string; userId: string }) {
   return (
     <div className="space-y-3">
       <p className="text-sm text-danger" role="alert" data-testid="step-up-codes-error">{error}</p>
-      <Button className="w-full" onClick={() => setAttempt((n) => n + 1)} data-testid="step-up-codes-retry">{t('common.retry')}</Button>
+      <FlowActions><Button onClick={() => setAttempt((n) => n + 1)} data-testid="step-up-codes-retry">{t('common.retry')}</Button></FlowActions>
     </div>
   )
 }

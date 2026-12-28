@@ -10,7 +10,7 @@ import {
 } from '@mycel/shared/relay-protocol'
 import type { RelayClient } from '../../server/src/relay-client/client.ts'
 import type { VirtualWebSocket } from '../../server/src/services.ts'
-import { client, registerTeam, startRelay, teamUrl, until, type InProcessRelay } from '../lib/f-relay'
+import { acceptWs, client, registerTeam, startRelay, teamUrl, until, type InProcessRelay } from '../lib/f-relay'
 
 const PORT = 19163
 let R: InProcessRelay
@@ -74,7 +74,7 @@ function attachWs(ws: VirtualWebSocket, req: Request): boolean {
 beforeAll(async () => {
   R = await startRelay(PORT, { RELAY_RESPONSE_TIMEOUT_MS: '700', RELAY_HOLD_MS: '1500' })
   acme = await registerTeam(R.base, 'acme-co')
-  acmeClient = client({ url: R.ws, teamId: acme.teamId, kp: acme.kp, fetch: app, attachWs })
+  acmeClient = client({ url: R.ws, teamId: acme.teamId, kp: acme.kp, fetch: app, routeWs: acceptWs(attachWs) })
   await until(() => acmeClient.state.state === 'connected' && acmeClient.state.conns === 2, 5000, 'acme connected')
 })
 afterAll(async () => {

@@ -3,7 +3,7 @@
 // WebSocket CHROME_WS_PATH (off contract, like /api/ws). Logic: chrome/store.ts (codes, links), chrome/links.ts (live
 // connections), realtime/browser-relay.ts (calls).
 import type { ServerWebSocket } from 'bun'
-import { API, BrowserUploadTicket, CHROME_WS_PATH, CHROME_WS_PROTOCOL, type ChromeLink } from '@mycel/shared/api'
+import { API, BrowserUploadTicket, CHROME_WS_PATH, CHROME_WS_PROTOCOL, ChromeClientFrame, type ChromeLink } from '@mycel/shared/api'
 import type { RouteModule } from './module'
 import { fail } from '../http/errors'
 import type { AppContextC } from '../http/env'
@@ -21,6 +21,7 @@ import { coversTeam, teamHosts } from '../chrome/team-hosts'
 import { keepAsk, remoteBrowserOf } from '../connectors/remote-mcp/browser'
 import { teamAllowsAlways } from '../chat/always-allow'
 import { allProfilesOn, setAllProfiles, teamAllowsProfileAll } from '../chrome/all-sites'
+import { everythingOn, historyYesAll, setEverything, setHistoryYesAll } from '../chrome/history-yes'
 import { mintPanelSession } from '../chrome/panel'
 
 interface WsData {
@@ -46,22 +47,38 @@ export const chromeRoutes: RouteModule = {
       const online = rt.chrome.online(l.id)
       // the person's two states (docs/decisions/20261207-browser-two-states.md): a closed profile whose computer's
       // desktop app opens it by itself is Connected, by the same rule wake() uses (chrome/computer.ts reach)
-      const reach = online ? 'opens' : rt.computers.reach(l.user_id, l.app_profile)
+      const reach = online ? 'opens' : rt.computers.reach(l.user_id, l.app_profile, l.id)
       return {
         id: l.id, label: l.label, email: l.email, browser: l.browser, appProfile: l.app_profile, createdAt: l.created_at, lastSeenAt: l.last_seen_at, online, version: l.version,
         sites: linkSites(ctx.db, l.id), onlyListed: l.only_listed === 1, allSites: l.all_sites === 1 && l.only_listed !== 1, allSitesOffered: teamAllowsProfileAll(ctx.db),
         history: l.history_off !== 1, available: reach === 'opens', ...(reach === 'opens' ? {} : { notConnected: reach }),
       }
     }
-    const allProfiles = (userId: string) => ({ on: allProfilesOn(ctx.db, userId), offered: teamAllowsProfileAll(ctx.db) })
+    // `on`: the switch reads on only while all it says holds (sites, the history yes and the AI apps' record; review of
+    // #1531: a profile's history off clears the last two); `sites`: the all-sites row alone, which the profiles follow
+    const allProfiles = (userId: string) => {
+      const sites = allProfilesOn(ctx.db, userId)
+      return { on: sites && historyYesAll(ctx.db, userId) && everythingOn(ctx.db, userId), sites, offered: teamAllowsProfileAll(ctx.db) }
+    }
     kit.handle(API.chromeLinks, ({ auth }) => ({ links: linksOf(ctx.db, auth.user.id).map(view), allProfiles: allProfiles(auth.user.id) }))
 
-    // "Don't ask for sites in any profile" (docs/decisions/20261130-browser-all-profiles.md): the person's own choice for
-    // every profile of theirs, now and later; on only while the team allows it (turning it off is always possible)
+    // "Allow all sites and history in every profile" (docs/decisions/20261130-browser-all-profiles.md,
+    // 20261218-settings-switch-equals-always-allow.md): exactly the one question's Always allow, on and off. On: every
+    // site in all the person's profiles, now and later, the history yes for all of them and the record that covers the
+    // AI apps connected to <app> (user_chrome_everything); off: all three go. A profile limited to its list, or with its
+    // history off, keeps that (linkAllowsAll, history_off). On only while the team allows it (off is always possible).
     kit.handle(API.chromeSetAllProfiles, ({ auth, body }) => {
       if (body.on && !teamAllowsProfileAll(ctx.db)) fail('forbidden')
-      if (setAllProfiles(ctx.db, auth.user.id, body.on, 'settings')) audit(ctx.db, { actor: auth.user.id, action: 'ai.always_allow', target: auth.user.id, detail: { kind: 'chrome_all_profiles', on: body.on, via: 'settings' } })
-      return allProfiles(auth.user.id)
+      const who = auth.user.id
+      // the three together or none (review of #1531)
+      ctx.db.transaction(() => {
+        if (setAllProfiles(ctx.db, who, body.on, 'settings')) audit(ctx.db, { actor: who, action: 'ai.always_allow', target: who, detail: { kind: 'chrome_all_profiles', on: body.on, via: 'settings' } })
+        if (setHistoryYesAll(ctx.db, who, body.on)) audit(ctx.db, { actor: who, action: 'ai.always_allow', target: who, detail: { kind: 'chrome_history_all_profiles', on: body.on, via: 'settings' } })
+        if (setEverything(ctx.db, who, body.on, 'settings')) audit(ctx.db, { actor: who, action: 'ai.always_allow', target: who, detail: { kind: 'chrome_everything', on: body.on, via: 'settings' } })
+      })()
+      // the helper's AI apps on the person's computers hear it now
+      rt.chrome.consentChanged(who)
+      return allProfiles(who)
     })
 
     // a profile's name and site rules: only the person's own profile; every change is audited
@@ -86,7 +103,13 @@ export const chromeRoutes: RouteModule = {
       if (body.history !== undefined) rt.chrome.tellHistory(params.id, body.history)
       // ...and on again: an MCP app's earlier no or unanswered window in that profile is forgotten (a chat's grant does the same)
       if (body.history === true) remoteBrowserOf(ctx).historyAllowed(auth.user.id, params.id)
-      audit(ctx.db, { actor: auth.user.id, action: 'chrome.link_update', target: params.id, detail: { ...(body.label !== undefined ? { label: true } : {}), ...(body.onlyListed !== undefined ? { onlyListed: body.onlyListed } : {}), ...(body.allSites !== undefined ? { allSites: body.allSites } : {}), ...(body.history !== undefined ? { history: body.history } : {}), ...(body.addSite ? { addSite: body.addSite } : {}), ...(body.removeSite ? { removeSite: body.removeSite } : {}), ...(body.appProfile ? { appProfile: true } : {}) } })
+      // off in any profile forgets the person's one yes for all their profiles: the next search asks once again
+      // (docs/decisions/20261215-history-one-ask-all-profiles.md)
+      const forgotYes = body.history === false && setHistoryYesAll(ctx.db, auth.user.id, false)
+      // ...and the one question's Always allow (it named the history too)
+      const forgotEverything = body.history === false && setEverything(ctx.db, auth.user.id, false)
+      if (forgotEverything) rt.chrome.consentChanged(auth.user.id)
+      audit(ctx.db, { actor: auth.user.id, action: 'chrome.link_update', target: params.id, detail: { ...(body.label !== undefined ? { label: true } : {}), ...(body.onlyListed !== undefined ? { onlyListed: body.onlyListed } : {}), ...(body.allSites !== undefined ? { allSites: body.allSites } : {}), ...(body.history !== undefined ? { history: body.history } : {}), ...(forgotYes ? { historyYesAll: false } : {}), ...(forgotEverything ? { everything: false } : {}), ...(body.addSite ? { addSite: body.addSite } : {}), ...(body.removeSite ? { removeSite: body.removeSite } : {}), ...(body.appProfile ? { appProfile: true } : {}) } })
       return view(linkOf(ctx.db, auth.user.id, params.id)!)
     })
 
@@ -159,6 +182,26 @@ export const chromeRoutes: RouteModule = {
         status: 200,
         headers: { 'content-type': 'application/octet-stream', 'content-length': String(got.bytes.length), 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'content-disposition': 'attachment' },
       })
+    })
+
+    // one extension frame over HTTPS instead of its socket (docs/decisions/20261223-large-frames-over-http.md): a large
+    // browser.result that a relayed team's socket would refuse (the relay takes at most 4 MB per message). The link token
+    // is checked before the body is read; a bad one counts against the address as a wrong redeem does
+    kit.handle(API.chromeFrame, async ({ c, body }) => {
+      const guard = tokenGuard(ctx, c.get('info').ip)
+      const m = /^Bearer\s+([A-Za-z0-9_-]{43})\s*$/.exec(c.req.header('authorization') ?? '')
+      if (!m || !linkByToken(ctx.db, m[1]!)) { guard.fail(); return fail('unauthorized') }
+      const parts: Uint8Array[] = []
+      for await (const ch of body) parts.push(ch)
+      let frame: ChromeClientFrame
+      try {
+        const r = ChromeClientFrame.safeParse(JSON.parse(new TextDecoder().decode(Buffer.concat(parts))))
+        if (!r.success) return fail('bad_request')
+        frame = r.data
+      } catch { return fail('bad_request') }
+      const got = rt.chrome.postFrame(m[1]!, frame)
+      if (got === 'unknown') { guard.fail(); return fail('unauthorized') }
+      if (got === 'offline') return fail('not_found')
     })
 
     // the side panel of a linked profile signs in with its link (chrome/panel.ts): its link token, a member's live link;

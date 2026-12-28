@@ -35,6 +35,7 @@ import { t, type UiLocale } from '../common/i18n'
 import { partitionFor } from '../common/teams'
 import { CHECK_EVERY_MS, compareVersions, FIRST_CHECK_MS, feedUrlFor, genericFeed, macNotice, selfUpdatingMac, storeBuild, updateMode, type UpdateMode } from '../common/update'
 import { linuxNotice, manifestSources, verificationRequired, verifyInstaller } from '../common/update-verify'
+import { ownDataFolder } from '../common/link-handler'
 import { idleRestartAllowed, readOnlyRefusal, stagedPending, type Resume } from '../common/update-guard'
 import { debug } from './debug'
 import { readPending, writePending, writeResume } from './update-launch'
@@ -95,7 +96,7 @@ export class DesktopUpdater {
     this.linux = platform === 'linux'
     let pkg: unknown = null
     if (this.mac && app.isPackaged) { try { pkg = JSON.parse(readFileSync(join(app.getAppPath(), 'package.json'), 'utf8')) } catch {} }
-    this.mode = updateMode(platform, app.isPackaged, process.env.MYCEL_DESKTOP_UPDATE_TEST, storeBuild(process), selfUpdatingMac(pkg), process.env.APPIMAGE)
+    this.mode = updateMode(platform, app.isPackaged, process.env.MYCEL_DESKTOP_UPDATE_TEST, storeBuild(process), selfUpdatingMac(pkg), process.env.APPIMAGE, ownDataFolder({ packaged: app.isPackaged, env: process.env }))
   }
 
   start() {

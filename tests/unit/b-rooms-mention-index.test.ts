@@ -2,7 +2,7 @@
 // where I am mentioned (room_message_mentions, kept by triggers; "@everyone" through the partial index
 // room_messages_mention_all; migration 416) and gives the same answer as reading every unread message did: a picked
 // mention or "@everyone" by someone else counts; another person's mention, my own "@everyone", a deleted message, a reply
-// that stays in its thread, a message from before I see the room, a hidden old answer, an app's quiet line and a private
+// that stays in its thread, a message from before I see the room (a thread that went on after it is mine), a hidden old answer, an app's quiet line and a private
 // preview do not; an edit that adds or takes out a mention is followed. Query plan guards: both looks are index lookups,
 // never a walk of the room's messages (no timing asserts).
 import { afterEach, expect, setDefaultTimeout, test } from 'bun:test'
@@ -132,10 +132,15 @@ test('a mention past the first 1000 unread: exactly what reading every unread me
   db.query('DELETE FROM room_hidden_answers WHERE message_id = ?').run(m.id)
   drop(m.id)
 
-  // where she sees the room from: a reply sent to the room whose root is from before then is not hers to see
-  db.query('UPDATE room_members SET visible_from_seq = ? WHERE room_id = ? AND user_id = ?').run(oldRoot.seq, room.id, nora.id)
-  m = at({ mentions: [nora.id], root: oldRoot, alsoInRoom: true })
+  // where she sees the room from: a message from before then is not hers to see; a reply after it, sent to the room, in
+  // a thread whose root is from before then, is (a thread that went on after her join is hers as a whole: docs/decisions/
+  // 20261217-late-joiner-thread-visibility.md)
+  m = msg({ mentions: [nora.id] })
+  db.query('UPDATE room_members SET visible_from_seq = ? WHERE room_id = ? AND user_id = ?').run(m.seq, room.id, nora.id)
+  bulk(1200)
   expect(mentioned()).toBe(false)
+  m = at({ mentions: [nora.id], root: oldRoot, alsoInRoom: true })
+  expect(mentioned()).toBe(true)
   drop(m.id)
   m = at({ mentions: [nora.id] })
   expect(mentioned()).toBe(true)

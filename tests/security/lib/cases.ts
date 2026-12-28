@@ -14,6 +14,7 @@ import { TEAM_ICON_SPECS } from './team-icon-cases'
 import { BRAND_SPECS } from './brand-cases'
 import { PEOPLE_SPECS } from './people-cases'
 import { REMOTE_MCP_SPECS } from './remote-mcp-cases'
+import { COMPANY_AGENT_SPECS } from './company-agent-cases'
 import { CHROME_SPECS } from './chrome-cases'
 import { PLUGIN_SPECS } from './plugin-cases'
 import { ROOM_SPECS } from './rooms-cases'
@@ -54,6 +55,7 @@ type Scope =
   | 'falcon-read'     // projects/falcon: alice(write) + bob(finance read); the owner and admins only as members (none here)
   | 'alice-project'   // who manages the participants of alice's team project: alice (its creator) + owner + admin (they manage it without being members)
   | 'alice-project-people' // who is in alice's team project: its members alice and erin, and the owner and admins who manage it
+  | 'alice-project-members' // alice's team project's contents: its members alice and erin only (the owner and admins outside it: 404)
   | 'shared'          // shared/: every signed-in person
   | 'suggestion-alice' // a skill alice suggested into skills/: alice + the managers of skills/ (owner, admin)
   | 'skills-manager'  // acting on a suggestion for skills/: only its managers (owner, admin), not even alice
@@ -108,6 +110,7 @@ function scopeAllows(scope: Scope, who: Who): boolean {
     case 'falcon-read': return who === 'memberIn' || who === 'memberOut'
     case 'suggestion-alice': case 'alice-project': return who === 'memberIn' || who === 'owner' || who === 'admin'
     case 'alice-project-people': return who === 'memberIn' || who === 'other' || who === 'owner' || who === 'admin'
+    case 'alice-project-members': return who === 'memberIn' || who === 'other'
     case 'skills-manager': case 'admins': return who === 'owner' || who === 'admin'
     case 'own-owner': return who === 'owner'
     case 'members': return who === 'memberIn' || who === 'memberOut' || who === 'other'
@@ -146,6 +149,7 @@ export const SPECS: Record<string, Spec> = {
   ...BRAND_SPECS,
   ...PEOPLE_SPECS,
   ...REMOTE_MCP_SPECS,
+  ...COMPANY_AGENT_SPECS,
   ...CHROME_SPECS,
   ...PLUGIN_SPECS,
   ...ROOM_SPECS,
@@ -808,6 +812,9 @@ export const SPECS: Record<string, Spec> = {
   terminalVerdict: { build: (c) => c.get('/api/terminal/verdicts/no-such-call'), scope: 'nobody' },
   postResult: { build: (c) => c.post('/api/browser/results', { callId: 'nope', ok: false, error: 'x' }), scope: 'self',
     check: (r) => { /* unknown call -> 404; never another window's */ } },
+  // a client frame over HTTPS (docs/decisions/20261223-large-frames-over-http.md): only for a window whose socket of this
+  // very sign-in is open; here none is, so the same 404 for every signed-in caller (an open one: tests/unit/i-relay.test.ts)
+  wsFrame: { build: (c) => c.post('/api/ws/frames', { type: 'ping', t: 1 }), scope: 'nobody' },
   // ---- local relay: apps on the person's computer (own session/window) ----
   pollLocalCalls: { build: (c) => c.get('/api/local-apps/calls?windowId=win-xxxxxxxx&waitMs=1'), scope: 'self' },
   postLocalResult: { build: (c) => c.post('/api/local-apps/results', { callId: 'nope', ok: false, error: 'x' }), scope: 'self',

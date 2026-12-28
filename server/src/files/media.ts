@@ -229,7 +229,7 @@ export const MEDIA_DECODERS: readonly string[] = [...VIDEO_DECODERS, ...AUDIO_DE
 const VIDEO_CODECS = new Set(['h264', 'hevc', 'vp8', 'vp9', 'av1', 'mpeg4', 'mpeg1video', 'mpeg2video', 'mjpeg', 'prores', 'h263', 'png'])
 const AUDIO_CODECS = new Set(['aac', 'mp3', 'mp2', 'ac3', 'eac3', 'opus', 'vorbis', 'flac', 'alac', 'amr_nb', 'amr_wb', 'wmav1', 'wmav2', ...PCM])
 /** before every -i: the file protocol only, the demuxers and decoders above */
-const INPUT_GUARD = ['-protocol_whitelist', 'file', '-format_whitelist', FORMATS.join(','), '-codec_whitelist', MEDIA_DECODERS.join(',')]
+export const INPUT_GUARD = ['-protocol_whitelist', 'file', '-format_whitelist', FORMATS.join(','), '-codec_whitelist', MEDIA_DECODERS.join(',')]
 /** what a probe, scan or frame run may leave in the work folder besides the input (they write nothing there; a
  * converter taken over by a hostile file must not fill the disk until its time limit) */
 const WORK_SLACK = 64 * 1024 ** 2

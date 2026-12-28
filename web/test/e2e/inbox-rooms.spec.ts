@@ -76,10 +76,11 @@ test('a thread row says who and where with the newest line and the count; a clic
   await expect(first).toHaveAttribute('data-unread', '')
   // the others: the timeline's mentions (two people), a DM's mention, "@전체" and the AI's answer, each place its row
   await expect(rows.nth(1).getByTestId('notification-room-who')).toHaveText('민준 외 1명')
-  await expect(rows.nth(1).getByTestId('notification-room-line')).toHaveText('@멘션: @Olga 내일 오전 회의 자료를 올려 주실 수 있을까요? 표지만 바꾸면 될 것 같아요')
+  // no orange "@" before a mention line (this row and "@전체"), the mark only read out (5f9b8076f2)
+  await expect(rows.nth(1).getByTestId('notification-room-line')).toHaveText('멘션: @Olga 내일 오전 회의 자료를 올려 주실 수 있을까요? 표지만 바꾸면 될 것 같아요')
   await expect(rows.nth(2).getByTestId('notification-room-where')).toContainText('1:1')
   await expect(rows.nth(2).getByTestId('notification-room-count')).toHaveCount(0)
-  await expect(rows.nth(3).getByTestId('notification-room-line')).toHaveText('@@전체: @전체 다음 주 화요일은 사무실이 쉬어요')
+  await expect(rows.nth(3).getByTestId('notification-room-line')).toHaveText('@전체: @전체 다음 주 화요일은 사무실이 쉬어요')
   await expect(rows.nth(4).getByTestId('notification-room-who')).toHaveText('트리나')
   await expect(rows.nth(4).getByTestId('notification-room-line')).toHaveText('요약: 이번 주 안에 시안 두 개를 정리하면 돼요')
   // the app's own notice is listed with them (the one Activity)

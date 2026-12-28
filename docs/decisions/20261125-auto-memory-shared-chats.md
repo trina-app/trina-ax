@@ -1,7 +1,7 @@
 # Trina keeps a correction in the asker's own memory, also in a shared or project chat, from the asker's own words only
 
 - Date: 2026-11-25
-- Status: accepted (reading other people's words as tool output is superseded by [20261207-memory-no-provenance-gate](20261207-memory-no-provenance-gate.md); the privacy marks stay)
+- Status: accepted (reading other people's words as tool output is superseded by [20261207-memory-no-provenance-gate](20261207-memory-no-provenance-gate.md); "What the chat sees" is superseded by [20261222-shared-chat-own-memories](20261222-shared-chat-own-memories.md): a member's turn gets all of their own memories, and the mark decides only whether a step shows a memory's words)
 - Supersedes: for members, "No auto-save in shared chats" and "a turn that read rooms" in
   [20261122-auto-memory.md](20261122-auto-memory.md), and "Shared chats lose personal tools (memories, …)" for memories
   in docs/DECISIONS.md "Shared project chats". Guests, side chats, scheduled runs, Slack, templates and confidential

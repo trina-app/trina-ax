@@ -16,6 +16,13 @@ export const PANEL_ENDPOINTS: ReadonlySet<Endpoint> = new Set<Endpoint>([
   API.listMessages,
   API.sendMessage,
   API.stop,
+  // my messages sent while an answer runs: they wait on the server and go when it ends, as the web's
+  // (docs/decisions/20261207-server-send-queue.md); only ever the caller's own
+  API.listQueued,
+  API.addQueued,
+  API.removeQueued,
+  API.sendQueuedNow,
+  API.queueStopSends,
   // the AI's cards of a running answer (ask_user, the browser site card); a connect card opens the app instead
   API.listTurnRequests,
   API.answerTurn,

@@ -23,8 +23,9 @@ import { BROWSER_NOTICE, browserWarnSeen, keepBrowserWarnSeen, type NoticeKey, t
 import { isConfidentialChat } from '../safe-ops/confidential'
 import { approvalsFor, approved, clearApprovals, noteApproval } from './card-approvals'
 import { stampOutputOf } from '../tools/stamp-pdf'
+import { alreadyShown, askContentText } from './ask-content'
 import type { AutoKind, CardAlwaysKind } from '@mycel/shared/api'
-import { finalAnswerLead, includesPiece, languageSwitchNote, leadScript, NarrationHold, narrationScript, quoteLanguageNote, type AnswerScript } from './narration'
+import { finalAnswerLead, includesPiece, languageSwitchNote, leadScript, NarrationHold, narrationScript, onlyNotes, quoteLanguageNote, type AnswerScript } from './narration'
 import { safeOpsEnabled } from "../safe-ops/runner"
 // One chat turn, end to end (tab 3 "실행 관리", tab 4 "메시지 하나의 처리 순서"):
 // engine choice, session resume or a fresh session with the branch history, system prompt, tools of this turn,
@@ -39,6 +40,7 @@ import { recordSent, webEcho } from '../tools/connection-urls'
 import { normUrl, rememberUrls } from '../tools/url-gate'
 import { FILE_SUMMARY_LIST_MAX } from '@mycel/shared/api'
 import type { ApiErrorBody, Attachment, ConfirmDetail as ConfirmDetailT, Effort, EngineId, FileChange, FileChangeSummary, Locale, MessageStatus, OpenTurnRequest, Step, TurnRequest, TurnStopReason } from '@mycel/shared/api'
+import { Locale as Locales } from '@mycel/shared/api'
 import { writeEngineModelUsage } from './turn-models'
 import { buildClaudeLaunch, CLAUDE_EFFORT, claudeToolSearch, SUBSCRIPTION_DEFAULT_MODEL, type ClaudeConf } from '../engine/claude'
 import { buildCodexLaunch, CODEX_VERSION, prepareCodexTurn, type CodexConf } from '../engine/codex'
@@ -76,7 +78,7 @@ import { BROWSER_BRIDGE_VERSION, STEP_TEXT } from '@mycel/shared'
 import { saveAudienceNote } from './save-audience'
 import { roomCopiesOf, roomCopyNote } from './room-copies'
 import { quotesAppOnBranch, readRooms, ROOM_NAMES_ONLY, withoutQuoteLines } from './read-rooms'
-import { autoMemoryOn, chatMemories } from './auto-memory'
+import { autoMemoryOn } from './auto-memory'
 import { formatsSafely } from './share-words'
 import { grantOnly, othersSource, sameRoomOnly, seenWhy } from './grant-reads'
 import { componentC } from '../team-files/component'
@@ -101,7 +103,7 @@ import { tellHeldJobs } from '../devenv/jobs'
 import { noteChatAnswer } from '../notifications/chat-answers'
 import { noteSharedAnswer, type Ring } from './message-notices'
 import { cardWhat, earlierCardsBlock, keepEarlierCards, takeEarlierCards, type CardClose, type EarlierCard } from './earlier-cards'
-import { CARD_LATER_ARGS_MAX, takeAnsweredCalls, answeredNote, closedQuestionNote, closedCardNote, movedOnNote, othersCardNote, othersSince, CHANGED_MARK, declined, questionsWaitInCall, sameCard, saveQuestion, hasOpenQuestion, waitingCardsNote, waitingTwin, type AskedIn, type PriorAnswer, type WaitingCall } from './open-questions'
+import { CARD_LATER_ARGS_MAX, takeAnsweredCalls, answeredNote, closedQuestionNote, closedCardNote, movedOnNote, othersCardNote, othersSince, CHANGED_MARK, declined, questionsWaitInCall, sameCard, saveQuestion, hasOpenQuestion, waitingCardsNote, waitingTwin, type AskedIn, type ClosedQuestion, type PriorAnswer, type WaitingCall } from './open-questions'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type { TurnToolSet } from '../turns'
 import { isLookUpTool, scheduleRunOutcome } from './schedule-outcome'
@@ -178,7 +180,7 @@ import { dummyAuthJson } from '../credentials/codex-home'
 import { afterUsage } from '../admin/budget-watch'
 import type { QueueTiming } from './fair-queue'
 import { nothingToHide, RedactingText, redactorFor, type Redactor } from '../integrations/connections/redact'
-import { askRecordOutput, cardAnswerLine } from './ask-record'
+import { askRecordOutput, askStepAnswer, cardAnswerLine } from './ask-record'
 import { givenSecrets, ownRecentMessages, redactorWithTyped, secretsGiven, typedValues } from './typed-secrets'
 import { pastedSecretValues } from './connect-paste'
 import { DraftPages, draftScopeOf, draftSystemPrompt, inWebScope, type DraftTurn } from '../onboarding/draft'
@@ -548,6 +550,44 @@ export function settleWaitingStep(rt: ChatRuntime, userId: string, messageId: st
   } catch (e) { rt.log.warn('settling a waiting step failed', { err: e, messageId }) }
 }
 
+/** A question saved before it kept its step (no `askStep`): the answer's one waiting ask_user step, or the waiting one
+ * whose label is this question's (in any app language); two or more that could be it: none, never a guess (another
+ * question's step would show this answer). */
+function askStepFallback(steps: StoredStep[], card: NonNullable<ClosedQuestion['ask']>['card']): StoredStep | undefined {
+  const waiting = steps.filter((x) => x.tool === 'ask_user' && x.waiting && !x.parentId)
+  if (waiting.length === 1) return waiting[0]
+  const input = { question: card.question, ...(card.questions ? { questions: card.questions } : {}) }
+  const labels = new Set(Locales.options.map((l) => stepLabel('ask_user', input, l, BROWSER_TOOL_NAMES)))
+  const named = waiting.filter((x) => labels.has(x.label))
+  return named.length === 1 ? named[0] : undefined
+}
+
+/** The AI's question that waited after its call (chat/open-questions.ts) closed: its step under the asking answer
+ * stops waiting and holds what the person chose, as an answer inside the call leaves it (chat/ask-record.ts
+ * askStepAnswer: the web draws it as the settled card where the question was asked); a question nobody answered (the
+ * person wrote a new message instead, or a skip) says it was not answered. The step by the id the question kept
+ * (saveQuestion `askStep`), else the newest waiting ask_user step of that answer. */
+export function settleAskStep(rt: ChatRuntime, userId: string, ask: NonNullable<ClosedQuestion['ask']>, L: Locale): void {
+  try {
+    const row = rt.db.query('SELECT chat_id, steps FROM messages WHERE id = ?').get(ask.messageId) as { chat_id: string; steps: string | null } | null
+    if (!row?.steps) return
+    const steps = JSON.parse(row.steps) as StoredStep[]
+    const st = ask.stepId ? steps.find((x) => x.id === ask.stepId && x.tool === 'ask_user') : askStepFallback(steps, ask.card)
+    if (!st || st.answer) return
+    delete st.waiting
+    if (ask.answer === null || ask.answer === undefined) st.detail = tr('notAnswered', L)
+    else {
+      const shown = askStepAnswer(ask.card, ask.answer, L)
+      st.detail = shown.detail
+      if (shown.answer) st.answer = shown.answer
+    }
+    rt.db.query('UPDATE messages SET steps = ? WHERE id = ?').run(JSON.stringify(steps), ask.messageId)
+    const step: Step = st.sv ? { ...publicStep(st), label: st.sv.label } : { ...st }
+    rt.hub.publish(userId, { type: 'message.step', data: { chatId: row.chat_id, messageId: ask.messageId, step } })
+    stepToOthers(rt, row.chat_id, ask.messageId, userId, st)
+  } catch (e) { rt.log.warn('settling a question step failed', { err: e, messageId: ask.messageId }) }
+}
+
 /** A settled step of a shared chat's finished answer for everyone else with an open window who sees that answer, as
  * each sees it (LiveAnswer.step): its waiting row goes for them too (docs/decisions/20261130-shared-chat-waiting-card.md). */
 export function stepToOthers(rt: ChatRuntime, chatId: string, messageId: string, asker: string, st: StoredStep): void {
@@ -647,6 +687,8 @@ export class TurnExec {
   /** search_browser_history in this answer (chat/browser-history.ts): the profiles where the person said no (not asked
    * again in this answer), and the addresses it found (a "remember this page" for one of them goes to the memory card) */
   readonly historyDenied = new Set<string>()
+  /** a window that asks about history search opened in this answer: no other one (chrome/history.ts `window`) */
+  readonly historyWindow = { shown: false }
   readonly historyPages = new Set<string>()
   /** the person stopped this answer in their Chrome (the popup's Stop, the task's window or the debugging bar closed):
    * every further tool call of the answer is refused and the AI asks what to do next (chat/tools.ts CHROME_STOPPED) */
@@ -727,7 +769,7 @@ export class TurnExec {
   /** a shared chat (chat/shared.ts): a shared project chat (chats.shared_at; everyone who sees its project) or a chat
    * shared with chosen people and groups (chats.people_shared_at, chat/chat-audience.ts). Everyone who sees it sees the
    * transcript, so what some of them cannot read enters it only after this person's yes on a card
-   * (confirmSharedRead). Every gate of a shared chat (SHARED_TOOLS, no browser, no dev environment, no memories, the read
+   * (confirmSharedRead). Every gate of a shared chat (SHARED_TOOLS, the read
    * gate, the instructions' allowlist) is on this being set, whatever its kind; null elsewhere */
   shared: { kind: 'project'; project: ProjectRow } | { kind: 'people'; chat: ChatRow } | null = null
   /** a shared chat: the others who see it get this answer's text and steps as they are written, as they see the
@@ -1025,6 +1067,8 @@ export class TurnExec {
   private lead: { script: AnswerScript | null; said: string } = { script: null, said: '' }
   /** when the turn left the queue: how long its answer ran (ChatRuntime.longAnswerMs) */
   private readonly startedAt = performance.now()
+  /** this answer's one refusal of a question without `content` was given (chat/tools.ts): the next one opens its card */
+  askContentRefused = false
   /** finish() runs: the cards it closes send nothing on their own (the turn's end sends the chat once) */
   private finishing = false
 
@@ -1355,8 +1399,12 @@ export class TurnExec {
         && !rt.hub.isMobileWindow(spec.userId, spec.windowId)))
     const links = chromeWanted ? linksOf(rt.db, spec.userId) : []
     this.onPhone = !chromeWanted && !this.restricted && !isGuestUser(rt.db, spec.userId) && phoneTurn(spec.clientKind, () => !!spec.windowId && rt.hub.isMobileWindow(spec.userId, spec.windowId!))
-    const online = links.length ? rt.chrome.onlineLinks(spec.userId) : []
+    // (a profile whose connection dropped a moment ago counts: it comes back by itself and a call waits for it,
+    // chrome/links.ts reconnecting)
+    const live = links.length ? rt.chrome.onlineLinks(spec.userId) : []
+    const online = [...live, ...links.filter((l) => !live.some((o) => o.linkId === l.id) && rt.chrome.reconnecting(l.id)).map((l) => ({ linkId: l.id, windowId: chromeWindowOf(l.id) }))]
     const up = new Set(online.map((o) => o.linkId))
+    const liveIds = new Set(live.map((o) => o.linkId))
     // a shared chat: a name that is an email address shows only its part before the @ (its members see the cards)
     // the device this message came from (realtime/hub.ts; display facts, docs/decisions/20261201-device-facts-phase0.md):
     // which computer each profile is on, so a call without `profile` stays on this computer (chrome/profiles.ts
@@ -1370,7 +1418,8 @@ export class TurnExec {
       here: spec.panelLink && l.id === spec.panelLink ? true : profileOnComputer({ appProfile: l.app_profile, browser: l.browser }, here, devicesOnline.map((d) => d.device)), device: computerName(l),
       // closed: the desktop app of its computer opens it when a call needs it (chrome/computer.ts wake), else why not
       // (docs/decisions/20261207-browser-two-states.md)
-      ...(up.has(l.id) ? {} : rt.computers.closedState(spec.userId, l.app_profile)) }))
+      // (from the live set: a reconnecting profile its desktop app can open keeps `opens`, so it is woken at once)
+      ...(liveIds.has(l.id) ? {} : rt.computers.closedState(spec.userId, l.app_profile, l.id)) }))
     // profiles are offered when one is open now, one opens by itself, or in the desktop app (its own browser is open; a
     // profile that cannot open is listed as not connected, with what the user does about it)
     const opens = this.chromeProfiles.filter((p) => p.opens)
@@ -1797,9 +1846,10 @@ export class TurnExec {
     }
     const promptInput = (fresh: boolean): PromptInput => ({
       user: this.principal!, groupNames: rt.groupNames(this.principal!), locale: spec.locale, timeZone: rt.timeZone, personTimeZone: spec.timeZone,
-      // a shared chat: only the asker's memories kept in this very chat (their words are in its transcript), never their
-      // private ones; a guest's none (docs/decisions/20261125-auto-memory-shared-chats.md; prompt.ts promptMemories)
-      memories: this.shared ? (guestTurn ? [] : chatMemories(rt.db, spec.userId, spec.chatId).map((m) => ({ id: m.id, text: m.text, sharedChat: spec.chatId }))) : rt.memoriesForPrompt(spec.userId), autoMemory: this.autoMemoryPlace && autoMemoryOn(rt.db, spec.userId), promptTokens, project, browser: this.browser, ...(this.browserVia === 'chrome' ? { browserVia: 'chrome' as const, ...(this.appWindow ? { browserApp: true } : {}), ...(this.chromePanel ? { browserPanel: this.chromeProfiles.find((p) => p.linkId === this.chromePanel)?.label ?? 'Chrome' } : {}) } : {}), ...(this.chromeProfiles.some((p) => !p.app) && (this.browserVia === 'chrome' || spec.clientKind !== 'schedule') ? { browserProfiles: this.chromeProfiles.filter((p) => !p.app).map((p) => ({ name: p.label, id: p.linkId, online: p.online, ...(p.opens ? { opens: true } : {}), ...(p.notConnected ? { notConnected: p.notConnected } : {}), ...(p.device ? { device: p.device } : {}), ...(p.here !== undefined ? { here: p.here } : {}), ...(this.shared ? {} : { sites: p.sites, ...(p.email ? { email: p.email } : {}) }) })) } : {}), browserUpload: this.browserUpload, tools: extraTools,
+      // the asker's own memories, all of them, also a member's turn in a shared chat (each person keeps their own session
+      // there, so they never reach another person's turn); a guest's none (docs/decisions/20261222-shared-chat-own-memories.md;
+      // prompt.ts promptMemories)
+      memories: this.shared && guestTurn ? [] : rt.memoriesForPrompt(spec.userId), autoMemory: this.autoMemoryPlace && autoMemoryOn(rt.db, spec.userId), promptTokens, project, browser: this.browser, ...(this.browserVia === 'chrome' ? { browserVia: 'chrome' as const, ...(this.appWindow ? { browserApp: true } : {}), ...(this.chromePanel ? { browserPanel: this.chromeProfiles.find((p) => p.linkId === this.chromePanel)?.label ?? 'Chrome' } : {}) } : {}), ...(this.chromeProfiles.some((p) => !p.app) && (this.browserVia === 'chrome' || spec.clientKind !== 'schedule') ? { browserProfiles: this.chromeProfiles.filter((p) => !p.app).map((p) => ({ name: p.label, id: p.linkId, online: p.online, ...(p.opens ? { opens: true } : {}), ...(p.notConnected ? { notConnected: p.notConnected } : {}), ...(p.device ? { device: p.device } : {}), ...(p.here !== undefined ? { here: p.here } : {}), ...(this.shared ? {} : { sites: p.sites, ...(p.email ? { email: p.email } : {}) }) })) } : {}), browserUpload: this.browserUpload, tools: extraTools,
       // the web or a phone: the AI says the desktop app has the browser (prompt.ts NO_BROWSER_RULE)
       browserInDesktopApp: !this.browser && !this.restricted && (spec.clientKind === 'web' || spec.clientKind === 'mobile'),
       device: this.devicePrompt,
@@ -3006,8 +3056,7 @@ export class TurnExec {
         // a status line in another script before the call is dropped here (chat/narration.ts); the main AI's calls only
         // a sub-agent's call leaves the main AI's piece undecided (only the redactor's end goes out)
         if (e.parentId) this.emitText(this.answerText.flush())
-        // (a piece copied into the call's arguments is content: a message it posts, a file it writes)
-        else if (!this.endPiece(e.name, e.input)) { this.emitText(this.answerText.push(this.fileLinks.push(this.narration.toolStart(deliveredArgs(e.name, e.input, this.narration.held))))); this.flushText() }
+        else this.decidePiece(e.name, e.input)
         this.attemptHadOutput = true
         this.attemptCalledTool = true
         this.producedOutput = true
@@ -3263,20 +3312,72 @@ export class TurnExec {
     // after interim pieces left, the reply's leading separator has nothing above it
     // the server's line for a card (cardOpens) stands in for the AI's words until they come: they take its place
     if (this.leadEnd !== null) {
-      if (this.writtenText.length !== this.leadEnd) this.leadEnd = null
-      else if (!t.trim()) return
-      else {
-        this.leadEnd = null
-        this.discardTextFrom(this.leadStart)
-        if (this.lastCard && this.lastCard.at > this.leadStart) this.lastCard.at = this.leadStart
-        // (a connect noted where the AI's words after its card begin: they begin where the line was)
-        if (this.connectAt && this.connectAt.text > this.leadStart) this.connectAt.text = this.leadStart
+      if (this.writtenText.length === this.leadEnd && !t.trim()) return
+      if (this.takeLead()) {
         if (this.content.trim() && !this.content.endsWith('\n') && /^\S/.test(t)) t = '\n\n' + t
       }
+    }
+    // the AI's first words after what a question was about (showAskContent) are a paragraph of their own
+    if (this.contentEnd !== null && this.contentEnd === this.writtenText.length) {
+      if (!t.trim()) return
+      t = '\n\n' + t.replace(/^\s+/, '')
     }
     if (this.interimDropped && !this.writtenText) { t = t.replace(/^\s+/, ''); if (!t) return }
     if (this.pieceStart === null && t) this.pieceStart = this.writtenText.length
     this.emitText(this.answerText.push(this.fileLinks.push(this.narration.push(t))))
+  }
+  /** The server's line for a card leaves the answer when nothing was written after it; false: there is none to take. */
+  private takeLead(): boolean {
+    const last = this.leadEnd !== null && this.writtenText.length === this.leadEnd
+    this.leadEnd = null
+    if (!last) return false
+    this.discardTextFrom(this.leadStart)
+    if (this.lastCard && this.lastCard.at > this.leadStart) this.lastCard.at = this.leadStart
+    // (a connect noted where the AI's words after its card begin: they begin where the line was)
+    if (this.connectAt && this.connectAt.text > this.leadStart) this.connectAt.text = this.leadStart
+    return true
+  }
+  /** where the text a question is about ends in the answer (showAskContent) */
+  private contentEnd: number | null = null
+  /** the last question's `content` and what was in view then (the step or the answer's length): nothing new since means
+   * the next question's text is compared with it whole */
+  private lastAsk: { view: string; content: string } | null = null
+  /** What the AI's question is about (ask_user `content`) goes into the answer before its card opens, unless it is
+   * already the last thing in view (chat/ask-content.ts alreadyShown: an earlier version further up does not count). It is
+   * content, never a piece a later call folds away (endPiece) or narration to hold. In a scheduled run too: no card opens
+   * there, and the result then holds the draft. docs/decisions/20261216-ask-shows-content.md */
+  showAskContent(input: { content: string }) {
+    if (this.stopReason) return
+    // the words before this call are decided here and now, as the engine's own event of the call does: the call can reach
+    // the server before that event does, and then finds nothing left to decide
+    this.decidePiece('ask_user', input)
+    if (!input.content.trim()) return
+    this.flushText()
+    const led = this.leadEnd !== null && this.leadEnd === this.content.length
+    const text = led ? this.content.slice(0, this.leadStart) : this.content
+    const step = this.steps.findLast((st) => st.interim && !st.parentId)
+    const inStep = !!step && !text.slice(step.textAt ?? 0).trim()
+    const view = `${inStep ? step.id : ''}:${text.trimEnd().length}`
+    const asked = this.lastAsk?.view === view ? this.lastAsk.content : null
+    if (alreadyShown(inStep ? step.detail ?? '' : text, input.content, asked)) {
+      this.lastAsk = { view, content: input.content }
+      if (!inStep && !led) this.contentEnd = this.content.length
+      return
+    }
+    this.takeLead()
+    const sep = !this.content.trim() || this.content.endsWith('\n\n') ? '' : this.content.endsWith('\n') ? '\n' : '\n\n'
+    this.emitText(this.answerText.push(this.fileLinks.push(sep + askContentText(input.content))))
+    this.flushText()
+    this.contentEnd = this.content.length
+    this.lastAsk = { view: `:${this.content.trimEnd().length}`, content: input.content }
+  }
+  /** The main AI calls a tool: what it wrote right before is an interim piece (endPiece), a status line that goes, or
+   * text of the answer that goes out now. */
+  private decidePiece(name: string, input: unknown) {
+    // (a piece copied into the call's arguments is content: a message it posts, a file it writes)
+    if (this.endPiece(name, input)) return
+    this.emitText(this.answerText.push(this.fileLinks.push(this.narration.toolStart(deliveredArgs(name, input, this.narration.held)))))
+    this.flushText()
   }
   /** A call of the main AI ends the current text piece: it is interim narration, taken out of the answer (streamed and
    * saved: the apps get a reset) and kept as a step's detail under the thinking label; the last one is the fallback
@@ -3302,7 +3403,9 @@ export class TurnExec {
     this.interimDropped++
     // in the person's script it is text to them: the chat shows it at its place among the steps, as Claude Code does;
     // a working note in other letters stays folded under the thinking label (docs/decisions/20261125-interim-text-inline.md)
-    const step = this.addStep({ kind: 'thinking', label: tr('thinking', this.spec.locale), status: 'ok', detail: piece.trim(), ...(!statusLine && this.narration.inOwnScript(piece) ? { interim: true as const } : {}) })
+    // (right before a question, only a note folds: a text in another language, an English mail in a Korean chat, may be
+    // what it asks about, docs/decisions/20261216-ask-shows-content.md)
+    const step = this.addStep({ kind: 'thinking', label: tr('thinking', this.spec.locale), status: 'ok', detail: piece.trim(), ...(!statusLine && (this.narration.inOwnScript(piece) || (tool === 'ask_user' && !onlyNotes(piece))) ? { interim: true as const } : {}) })
     // a status line ("Let me check …") is never the fallback answer
     if (!statusLine) { this.lastInterim = piece.trim(); this.lastInterimStep = step.id }
     return true
@@ -3387,6 +3490,8 @@ export class TurnExec {
   /** Discard the answer text from `at` on (streamed and saved), the part still held back included. */
   private discardTextFrom(at: number) {
     if (this.pieceStart !== null && this.pieceStart >= at) this.pieceStart = null
+    if (this.contentEnd !== null && this.contentEnd > at) this.contentEnd = null
+    if (this.lastAsk && this.lastAsk.view.startsWith(':') && Number(this.lastAsk.view.slice(1)) > at) this.lastAsk = null
     // a card placed in the cut text sits where the text now ends (review)
     for (const st of this.steps) if (st.textAt !== undefined && st.textAt > at) st.textAt = at
     this.answerText.clear()
@@ -6420,7 +6525,8 @@ export class TurnExec {
       if (r.st!.isDirectory() || (!produced && !(tool === 'write' ? mayReplace(files, r.rel) : files.readHashes.has(r.rel)))) return null
       try {
         const cur = readRegular(r.abs, undefined, r.st).bytes
-        before = cur.subarray(0, 8000).includes(0) ? null : cur.toString('utf8')
+        // (a sheet dashboard's bytes are never shown on a card: they may hold a sheet's values, artifacts/sheet-reseal.ts)
+        before = cur.subarray(0, 8000).includes(0) || r.rel.toLowerCase().endsWith('.tboard') ? null : cur.toString('utf8')
       } catch { return null }
     }
     if (tool === 'write') {
@@ -6752,7 +6858,9 @@ export class TurnExec {
     const { expiresAt: _no, ...open } = request
     let kept = false
     const later = () => {
-      saveQuestion(this.rt.db, { request: open, chatId: this.spec.chatId, messageId: this.spec.assistantId, turnId: this.id, userId: this.spec.userId })
+      // (the call's step: settled with the answer, or as not answered, when the question closes: settleAskStep)
+      const askStep = this.requests.get(open.requestId)?.stepId ?? this.runningStepId('ask_user')
+      saveQuestion(this.rt.db, { request: open, chatId: this.spec.chatId, messageId: this.spec.assistantId, turnId: this.id, userId: this.spec.userId, askStep })
       this.questionsLeft++
       kept = true
       if (this.lastCard?.id === open.requestId) this.lastCard.waiting = true

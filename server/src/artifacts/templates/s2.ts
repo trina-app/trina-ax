@@ -8,7 +8,7 @@
 // PDF); what does not fit is a problem with its exact path.
 import type { Item, Page, Rendered } from '../engine/display'
 import type { LayoutOptions, Template } from '../engine/template'
-import { width as textW, type Role } from '../engine/text'
+import { measuredIn, width as textW, type Role } from '../engine/text'
 import type { ArtifactTemplate, ChartValue, Layout, NumberValue, SlidesContent, TableValue } from '../model'
 import { bound, drawChart, fmt } from './chart'
 import { BOTTOM, CW, Deck, R, TOP, WORDS, X0, X1, footer, head, langOf, logoItem, page, place } from './kit'
@@ -228,10 +228,14 @@ export interface S2Out extends Rendered { issues: { path: string; reason: string
 export const S2_ENGINE: Template<SlidesContent, S2Out> = {
   id: 'S2', version: 1, kind: 'slides',
   layout(c: SlidesContent, o?: LayoutOptions): S2Out {
-    const d = new Deck(paletteOf(o?.tokens), langOf(c), c.slides.length)
-    const kicker = str((c.slides.find((s) => s.layout === 'cover')?.slots as S | undefined)?.eyebrow)
-    const slides = c.slides.map((sl, i) => slide(d, sl, i, kicker))
-    return { slides, font: d.pal.font, issues: d.issues }
+    const pal = paletteOf(o?.tokens)
+    // measured for the deck's face (text.ts measuredIn): a wider brand font steps down or wraps, never out of its box
+    return measuredIn(pal.font, () => {
+      const d = new Deck(pal, langOf(c), c.slides.length)
+      const kicker = str((c.slides.find((s) => s.layout === 'cover')?.slots as S | undefined)?.eyebrow)
+      const slides = c.slides.map((sl, i) => slide(d, sl, i, kicker))
+      return { slides, font: d.pal.font, issues: d.issues }
+    })
   },
   problems: (out) => out.issues,
 }

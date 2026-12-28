@@ -106,10 +106,11 @@ test('a person mentioned in the root who left the room, or who cannot see the ro
   // otto is mentioned, then leaves before the first reply
   const root = await send(mia.client, g.id, '@OTTO @NORA please look', { mentions: [otto.id, nora.id] })
   expect((await otto.client.try('POST', `/api/rooms/${g.id}/leave`)).status).toBe(204)
-  // pia joins after the root (she cannot see it); an edit mentions her in it
+  // pia joins after the root (she cannot see it); an edit that mentions her in it drops her mention (a mention of
+  // someone who cannot see the message: docs/decisions/20261217-late-joiner-thread-visibility.md)
   await mia.client.call('POST', `/api/rooms/${g.id}/members`, { userIds: [pia.id] })
   const edited = await mia.client.call('PATCH', `/api/rooms/${g.id}/messages/${root.id}`, { body: '@OTTO @NORA @PIA please look', mentions: [nora.id, pia.id] })
-  expect(edited.mentions).toEqual([nora.id, pia.id])
+  expect(edited.mentions).toEqual([nora.id])
   const r1 = await reply(mia.client, g.id, root.id, 'first reply')
   expect(followers(root.id).map((f) => f.user_id).sort()).toEqual([mia.id, nora.id].sort())
   expect(threadNotices(g.id, nora.id).map((n) => n.source_id)).toEqual([r1.id])

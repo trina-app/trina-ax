@@ -6,7 +6,7 @@
 // TC-382); only the search row stays at the top. A computer keeps every button and the filter in the row.
 import { expect, test, type Page } from '@playwright/test'
 import { CSRF_HEADER } from '@mycel/shared/api'
-import { reset, signIn } from './helpers'
+import { OWNER, reset, signIn } from './helpers'
 import { DICTS, translate } from '../../src/i18n'
 
 test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, locale: 'en-US' })
@@ -81,8 +81,9 @@ test('rows: one line with the role on the right in words; a second line only for
   await expect(carol).toContainText('Carol Kim')
   await expect(carol).toContainText('carol')
   expect((await carol.boundingBox())!.height).toBeGreaterThan(56)
-  // a search that matches the email only: the email shows on the second line
-  expect((await page.request.patch('/api/me', { headers: { [CSRF_HEADER]: '1' }, data: { email: 'boss@acme.example' } })).ok()).toBeTruthy()
+  // a search that matches the email only: the email shows on the second line (a changed e-mail needs the password
+  // again since b346b22682, CASA 2.4.1)
+  expect((await page.request.patch('/api/me', { headers: { [CSRF_HEADER]: '1' }, data: { email: 'boss@acme.example', password: OWNER.password } })).ok()).toBeTruthy()
   await page.reload()
   await page.getByTestId('member-search').fill('boss@')
   await expect(page.getByTestId('member-email-olga')).toHaveText('boss@acme.example')

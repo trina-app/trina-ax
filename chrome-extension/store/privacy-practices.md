@@ -2,7 +2,8 @@
 
 Answers for the developer console's "Privacy practices" tab. Keep them true to the code (`chrome-extension/src/`,
 `chrome-extension/local/`); change them in the same PR as a change of permissions or of what is sent.
-Written for 0.10.x: the extension works in two ways, with the user's Trina AX team, or alone with an AI app on the
+Permission lines updated for 0.18.0 (host access required with no new install line, identity removed, history still
+optional; docs/decisions/20261217-chrome-ext-one-prompt.md). Written for 0.10.x: the extension works in two ways, with the user's Trina AX team, or alone with an AI app on the
 same computer (Claude Code, Codex, Claude). Re-check every line against the 0.10 code before pasting.
 
 ## Single purpose
@@ -42,15 +43,14 @@ visited, it looks it up in this profile's history.
   running on the same computer (Claude Code or Codex through the desktop app), which sends the panel's question and the
   answer between the extension and the app. Nothing else goes over native messaging. Chrome starts these programs only
   for this extension's id.
-- **identity, identity.email (optional):** Only to name this browser profile after the Google account it is signed in
-  to, so the user and their AI can tell several profiles apart. `identity` alone gives nothing;
-  `identity.email` is asked at the user's Connect click, in the same prompt as the team address and only once, and only
-  when the user left the name empty. The email (`chrome.identity.getProfileUserInfo`) is sent to the user's own team
-  server once, at linking. No sign-in, no tokens: the extension never uses `getAuthToken` or any Google API.
-- **history, sessions (optional, from 0.6.0):** Only when the user asks their AI in their own chat to find a page they
-  visited before ("the page I saw last week"). Neither is asked at install. The first such request opens a small window
-  of the extension that says what it is for; its Allow button asks Chrome (Chrome's prompt: "Read and change your
-  browsing history on all your signed-in devices"; `sessions` adds no line). The extension only reads: it calls
+- **identity, identity.email:** removed in 0.18.0. The extension never reads the profile's Google account; the user
+  names the profile at Connect (else "Chrome on Mac"). Linked through the desktop app, the app reads the profile's name
+  and account from the browser's own profile list (Local State).
+- **history, sessions (optional):** Only when the user asks their AI to find a page they visited before ("the page I saw
+  last week"). Neither is asked at install. The user's first such request opens a small window of the extension that
+  says what it is for (or the user answers the same question in the team chat); its Always allow asks Chrome in the
+  same click (Chrome's prompt: "Read and change your browsing history on all your signed-in devices"; `sessions` adds
+  no line), once per browser profile. The extension only reads: it calls
   `chrome.history.search` / `getVisits` with the user's words and time range and `chrome.sessions.getRecentlyClosed`
   for tabs closed recently; it never adds, changes or deletes history and never reads other devices' tabs. It sends
   the matching pages' title, address, last visit time and visit count to the user's own team server, as the answer to
@@ -58,7 +58,7 @@ visited, it looks it up in this profile's history.
   addresses are left out, and secret-looking parts of addresses (tokens, codes, session ids) are removed first.
   In standalone use the same list goes to the user's AI app on the same computer instead of a team server, under the
   same filters. Incognito windows are never in the history. The user can turn it off per profile in their team's Settings ›
-  Browser, which also drops the permission.
+  AI browser, which also drops the permission.
 - **sidePanel:** The extension's chat opens in Chrome's side panel when the user clicks the
   extension's icon or presses its shortcut (0.6.0). It signs in with this profile's existing link to the team (no new
   sign-in) and talks only to the team server, or, when the user picks a local AI in the panel (Mac, desktop app), to
@@ -66,12 +66,14 @@ visited, it looks it up in this profile's history.
   (team AI only) and folds its steps once an answer ends. Only when the user leaves "This page" on (or presses Screenshot), the tab
   in front's title, address (without its query) and selected text (or a screenshot of it) are attached to that message
   for the user's team.
-- **Host permissions (optional, one origin):** Asked at Connect for the user's own team address only, and not at all
-  when the extension is used alone with an AI app on the computer (the
-  `optional_host_permissions` patterns let the user grant that one https address, or localhost for developers). Used
-  to read the team's connect page address (for the one-time code), to talk to the team server (link, WebSocket, file
-  downloads for file_upload), and nothing else. No other site's data is read through host permissions; pages the AI
-  works on are reached through the debugger on the AI's own task tabs.
+- **Host permissions (`https://*/*`, `http://localhost/*`, `http://127.0.0.1/*`; required from 0.18.0):** A Trina AX
+  team can live at any https address (hosted or the organization's own server), so the extension cannot name it in
+  advance. Used to read the team's connect page address in the tab Connect opened (for the
+  one-time code) and to talk to the team server (link, WebSocket, file downloads for file_upload), and nothing else.
+  Chrome's install dialog adds no line for them: the `debugger` permission already shows "Read and change all your
+  data on all websites". No content scripts; no other site's data is read through host permissions; pages the AI works
+  on are reached through the debugger on the AI's own task tabs. Before 0.18.0 the same patterns were optional and
+  Chrome asked for the team's address at Connect in every profile.
 - **Remote code:** No. All code ships in the package. The extension evaluates JavaScript in a web page only when the
   user's AI calls its `javascript_tool` on a site the user allowed; that code is data the AI sends for that one page,
   it never runs in the extension's own context, and the user sees each call in the chat (team) or in their AI app
@@ -104,8 +106,7 @@ Check these types in the form (the same answers for both ways of use; only where
 - **Personally identifiable information:** Yes, limited: the name and the Google account email address of this
   browser profile are sent to the user's own team server once, at linking, so the user and their AI can tell the
   profiles apart. Linked through the desktop app, the app reads them from the browser's own profile list; linked in
-  the profile, the extension reads the email only if the user allowed the optional "Know your email address" permission
-  at Connect.
+  the profile (from 0.18.0), no email: the name the user typed, else "Chrome on Mac".
 - **Health, financial and payment information, location:** Not collected by the extension. (Banking, payment and
   crypto sites need the user's explicit permission per site.)
 

@@ -28,7 +28,6 @@ desktop/
     security.ts            webPreferences, navigation / frame guards, permissions, WebRTC, RTCPeerConnection removal
     find-bar.ts            the find bar's own view over the searched view (findInPage, found-in-page)
     terminal.ts            the AI's runs per chat (one mycel-term helper each), the run card's questions, chat folders
-    folder-suggest.ts      folders named like a chat's project, for the folder question (names only, usual places)
     direct.ts              /api/connect-info, pinned LAN probe, certificate pinning, session cookie mirroring
     pane/pane.ts           BrowserPane: tabs (WebContentsView), CDP tools, prompts, typed password and card values kept out of results, cancel
     pane/net-guard.ts      office-network guard on the pane session (prompts, blocks, DNS rebinding stop)

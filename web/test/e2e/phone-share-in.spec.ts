@@ -1,7 +1,8 @@
 // Sharing into the phone app from another app's share sheet (share-in-v1, docs/decisions/20261130-share-into-trina.md):
 // the app keeps what came and the signed-in page shows the share sheet (components/ShareInSheet.tsx): "Ask Trina" puts
 // the files and the text in the new-chat box (nothing is sent by itself); one tap on a conversation sends it the files
-// and the shared text (no note to add first), then a toast with Open. Playwright cannot drive the phone's share sheet, so a fake app answers the bridge
+// and the shared text (no note to add first), then the app opens that conversation at the message just sent (no toast;
+// docs/decisions/20261215-share-in-open-chat.md). Playwright cannot drive the phone's share sheet, so a fake app answers the bridge
 // the way mobile/src/share-in.ts does. The app's own half is in tests/unit/mobile-share-in.test.ts.
 import fs from 'node:fs'
 import path from 'node:path'
@@ -91,7 +92,7 @@ test('Ask Trina: the shared photo and file land in the new-chat box with the tex
   await expect(page.getByRole('dialog', { name: translate('ko', 'shareIn.title') })).toHaveCount(0)
 })
 
-test('to a conversation: one tap uploads the file as the room file and posts it with the shared text; the toast offers Open', async ({ page }) => {
+test('to a conversation: one tap uploads the file as the room file, posts it with the shared text and opens that conversation at it', async ({ page }) => {
   await reset(page)
   await app(page, { files: [{ name: 'IMG_0001.png', mime: 'image/png', bytes: PNG }], text: '이거 보세요' })
   await rooms(page)
@@ -100,11 +101,16 @@ test('to a conversation: one tap uploads the file as the room file and posts it 
     uploads.push(r.request().postDataBuffer()?.toString('latin1') ?? '')
     return r.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify({ id: '019a5f00-0000-7000-8000-000000000701', name: 'IMG_0001.png', size: PNG.length, mime: 'image/png', kind: 'image', thumb: false }) })
   })
-  await page.route(`**/api/rooms/${DESIGN}/messages`, (r) => {
+  // the room's messages, with the one sent once it is (the room opens right after the send: its read may come after)
+  const made: Record<string, unknown>[] = []
+  await page.route(`**/api/rooms/${DESIGN}/messages*`, (r) => {
+    if (r.request().method() === 'GET') return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ items: [{ id: '019a5f00-0000-7000-8000-000000000800', roomId: DESIGN, seq: 3, authorKind: 'user', author: { id: 'ben', name: '벤' }, askedBy: null, visibility: 'room', body: '시안 올렸어요', replyTo: null, mentions: [], files: [], createdAt: '2026-11-07T08:55:00.000Z', editedAt: null, deletedAt: null }, ...made], nextCursor: null }) })
     if (r.request().method() !== 'POST') return r.fallback()
     const b = r.request().postDataJSON() as { body: string; fileIds: string[]; clientMessageId: string }
     posted.push(b)
-    return r.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify({ id: '019a5f00-0000-7000-8000-000000000801', roomId: DESIGN, seq: 4, authorKind: 'user', author: { id: 'olga', name: 'Olga' }, askedBy: null, visibility: 'room', body: b.body, replyTo: null, mentions: [], files: [], createdAt: new Date().toISOString(), editedAt: null, deletedAt: null, clientMessageId: b.clientMessageId }) })
+    const m = { id: '019a5f00-0000-7000-8000-000000000801', roomId: DESIGN, seq: 4, authorKind: 'user', author: { id: 'olga', name: 'Olga' }, askedBy: null, visibility: 'room', body: b.body, replyTo: null, mentions: [], files: [], createdAt: new Date().toISOString(), editedAt: null, deletedAt: null, clientMessageId: b.clientMessageId }
+    made.push(m)
+    return r.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify(m) })
   })
   await signIn(page)
   const sheet = page.getByRole('dialog', { name: translate('ko', 'shareIn.title') })
@@ -118,10 +124,10 @@ test('to a conversation: one tap uploads the file as the room file and posts it 
   await expect(sheet.getByTestId('share-in-note')).toHaveCount(0)
   await sheet.locator(`[data-room-id="${DESIGN}"]`).click()
   await expect(sheet).toHaveCount(0)
-  const toast = page.getByTestId('toast').filter({ hasText: translate('ko', 'shareRoom.sentFiles', { room: '디자인 리뷰', n: 1 }) })
-  await expect(toast).toBeVisible()
-  await toast.getByTestId('toast-link').click()
+  // straight to that conversation, with the message just sent in sight; no toast with Open (owner, 2026-12-15)
   await expect(page).toHaveURL(new RegExp(`/rooms/${DESIGN}$`))
+  await expect(page.getByTestId('room-scroller').getByText('이거 보세요')).toBeInViewport()
+  await expect(page.getByTestId('toast')).toHaveCount(0)
   await expect.poll(() => posted.length).toBe(1)
   expect(posted[0]!.body).toBe('이거 보세요')
   expect(posted[0]!.fileIds).toEqual(['019a5f00-0000-7000-8000-000000000701'])
@@ -166,6 +172,41 @@ test('many conversations and several pictures: what came stays in sight on a pho
   expect(posted[0]!.body).toBe('')
   expect(posted[0]!.fileIds).toHaveLength(3)
   expect(n).toBe(3)
+})
+
+test('the conversation already on screen behind the sheet, read part way up: the send lands at its bottom, in place of its entry', async ({ page }) => {
+  await reset(page)
+  await app(page, null)
+  await rooms(page)
+  // a long conversation: the reader is part way up it when the share comes
+  const at = (i: number) => new Date(Date.parse('2026-11-07T08:00:00.000Z') + i * 60_000).toISOString()
+  const older = Array.from({ length: 40 }, (_, i) => ({ id: `019a5f00-0000-7000-8000-${String(1000 + i).padStart(12, '0')}`, roomId: DESIGN, seq: i + 1, authorKind: 'user', author: { id: 'ben', name: '벤' }, askedBy: null, visibility: 'room', body: `메시지 ${i + 1}`, replyTo: null, mentions: [], files: [], createdAt: at(i), editedAt: null, deletedAt: null }))
+  const posted: { body: string }[] = []
+  await page.route(`**/api/rooms/${DESIGN}/messages*`, (r) => {
+    if (r.request().method() === 'GET') return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ items: older, nextCursor: null }) })
+    const b = r.request().postDataJSON() as { body: string; clientMessageId: string }
+    posted.push(b)
+    return r.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify({ id: '019a5f00-0000-7000-8000-000000000803', roomId: DESIGN, seq: 41, authorKind: 'user', author: { id: 'olga', name: 'Olga' }, askedBy: null, visibility: 'room', body: b.body, replyTo: null, mentions: [], files: [], createdAt: new Date().toISOString(), editedAt: null, deletedAt: null, clientMessageId: b.clientMessageId }) })
+  })
+  await signIn(page)
+  await page.goto(`/rooms/${DESIGN}`)
+  const scroller = page.getByTestId('room-scroller')
+  await expect(scroller.getByText('메시지 40', { exact: true })).toBeVisible()
+  await scroller.evaluate((el) => { el.scrollTop = 0; el.dispatchEvent(new Event('scroll')) })
+  await expect(scroller.getByText('메시지 40', { exact: true })).not.toBeInViewport()
+  // the app takes a share while the room is on screen
+  await page.evaluate(() => { const w = window as unknown as Win; w.share = { files: [], text: '여기 링크요 https://example.com/a', tooBig: [], id: 'share-7-test' }; sessionStorage.setItem('fake-share', JSON.stringify(w.share)); window.dispatchEvent(new Event('mycel:mobile-share')) })
+  const sheet = page.getByRole('dialog', { name: translate('ko', 'shareIn.title') })
+  await expect(sheet).toBeVisible()
+  await sheet.locator(`[data-room-id="${DESIGN}"]`).click()
+  await expect(sheet).toHaveCount(0)
+  await expect(page).toHaveURL(new RegExp(`/rooms/${DESIGN}$`))
+  await expect(scroller.getByText('여기 링크요', { exact: false })).toBeInViewport()
+  await expect(page.getByTestId('toast')).toHaveCount(0)
+  expect(posted.map((p) => p.body)).toEqual(['여기 링크요 https://example.com/a'])
+  // the same room was not put on the history a second time: Back leaves it
+  await page.goBack()
+  await expect(page).not.toHaveURL(new RegExp(`/rooms/${DESIGN}$`))
 })
 
 test('signed out: the sign-in page shows nothing; after signing in the share is there', async ({ page }) => {

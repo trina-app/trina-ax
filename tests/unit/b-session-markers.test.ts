@@ -335,13 +335,15 @@ describe('every engine alike', () => {
 
   test('the API engine: its ask_user card, its end, and a failure', async () => {
     const chat = await newChat('api')
-    script.push(sse([{ id: 'c1', name: 'ask_user', args: { question: 'API asks' } }]), sse([], 'API done.'))
+    script.push(sse([{ id: 'c1', name: 'ask_user', args: { question: 'API asks', content: 'The text it asks about.' } }]), sse([], 'API done.'))
     const from = other.frames.length
     const s = await sendTo(chat.id, 'please ask me', { engine: 'api' })
     const card = await openCard(main, s.turnId)
     expect((await until(other, chat.id, (f) => f.data.notify === 'card', from)).data.chat?.waiting).toBe(true)
     const d = await main.next('message.done', (f) => f.data.messageId === s.assistantMessage.id, 20_000)
     expect(d.data.status).toBe('done')
+    // (what the question is about is in the answer here too: docs/decisions/20261216-ask-shows-content.md)
+    expect(d.data.message.content).toContain('The text it asks about.')
     // its answer ended on the question: the card still waits
     expect(await listed(chat.id)).toMatchObject({ engine: 'api', waiting: true })
     script.push(sse([], 'API answered.'))

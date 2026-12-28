@@ -18,6 +18,7 @@ import { Database } from 'bun:sqlite'
 import fs from 'node:fs'
 import path from 'node:path'
 import * as XLSX from 'xlsx'
+import { cleanBook } from './xlsx-formats'
 import { ToolError } from '../policy/errors'
 import { boundRange, SHEET_ROWS_MAX } from './office-parse'
 import { checkZip, isZip } from './zip-guard'
@@ -584,7 +585,7 @@ class OutputSet {
         const widths = this.columns.map((c, i) => Math.min(60, Math.max(8, ...o.grid!.slice(0, 1000).map((r) => String(r[i] ?? '').length + 2), c.length + 2)))
         ws['!cols'] = widths.map((wch) => ({ wch }))
         if (o.grid.length > 1 && this.columns.length) ws['!autofilter'] = { ref: XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: o.grid.length - 1, c: this.columns.length - 1 } }) }
-        const wb = XLSX.utils.book_new()
+        const wb = cleanBook()
         const sheet = (o.value ?? 'Result').replace(/[\\/?*[\]:]/g, ' ').trim().slice(0, 31) || 'Result'
         XLSX.utils.book_append_sheet(wb, ws, sheet)
         fs.writeFileSync(path.join(this.dir, o.file), XLSX.write(wb, { type: 'buffer', bookType: 'xlsx', compression: true }), { flag: 'wx' })

@@ -4,11 +4,12 @@
 // asking the server (re-QA 12-03 NEW-C-1: the server's request check said it in English). Too many wrong codes pause
 // them (429 step_up_wait, or step_up_locked for 15 minutes): the line says the real wait in minutes, and /api/me is read
 // again after a lock so the screen says until when and offers the other ways.
-import { useState, type FormEvent } from 'react'
+import { useId, useState, type FormEvent, type ReactNode } from 'react'
 import { api, API, ApiError, errorText, isApiError, waitMinutes } from '../lib/api'
 import { useLocale, useT } from '../i18n'
 import { readMeForStepUp } from '../store/session'
 import { Button, Field, inputCls } from './ui'
+import { FlowActions, type FlowBack } from './stepup/FlowActions'
 
 /** the code as sent: spaces left out (a code read off the app in two groups); a recovery code keeps its dash */
 export const typedCode = (raw: string): string => raw.replace(/\s+/g, '')
@@ -22,7 +23,7 @@ export function codeProblem(raw: string, recoveryToo: boolean): 'mfa.codeSix' | 
   return recoveryToo ? 'mfa.codeSixOrRecovery' : 'mfa.codeSix'
 }
 
-export function MfaCodeForm({ mode, shared, onDone, label, testId = 'mfa-code-form' }: {
+export function MfaCodeForm({ mode, shared, onDone, label, submitLabel, back, children, testId = 'mfa-code-form' }: {
   /** verify: a code from the app (or a recovery code) steps this sign-in up; recovery: a recovery code; enrol: the first
    * code from an app just added confirms it (its recovery codes come back). A texted code is never typed here: Google
    * checks it in the phone check (stepup/Sms.tsx) */
@@ -32,9 +33,16 @@ export function MfaCodeForm({ mode, shared, onDone, label, testId = 'mfa-code-fo
   /** enrol: the new recovery codes (empty: the person keeps theirs); verify and recovery: null */
   onDone: (recoveryCodes: string[] | null) => void | Promise<void>
   label?: string
+  /** the button's words (Continue) */
+  submitLabel?: string
+  /** the way back beside the button (FlowActions.tsx) */
+  back?: FlowBack
+  /** under the code, above the button ("Remember this device") */
+  children?: ReactNode
   testId?: string
 }) {
   const t = useT()
+  const formId = useId()
   const locale = useLocale()
   const [code, setCode] = useState('')
   const [busy, setBusy] = useState(false)
@@ -72,15 +80,16 @@ export function MfaCodeForm({ mode, shared, onDone, label, testId = 'mfa-code-fo
   }
 
   return (
-    <form onSubmit={(e) => void submit(e)} noValidate className="space-y-3" data-testid={testId}>
+    <form id={formId} onSubmit={(e) => void submit(e)} noValidate className="space-y-3" data-testid={testId}>
       <Field label={label ?? t(recoveryToo ? 'stepUp.recoveryLabel' : 'mfa.code')}>
         <input className={inputCls} name="code" inputMode={recoveryToo ? 'text' : 'numeric'} autoComplete="one-time-code" autoCapitalize="none" spellCheck={false}
           value={code} onChange={(e) => setCode(e.target.value)} required maxLength={20} data-testid="mfa-code" />
       </Field>
       {error && <p role="alert" className="text-sm text-danger" data-testid="mfa-error">{error}</p>}
-      <Button type="submit" variant="primary" className="w-full" busy={busy} data-testid="mfa-submit">
-        {t('mfa.continue')}
-      </Button>
+      {children}
+      <FlowActions back={back}>
+        <Button type="submit" form={formId} variant="primary" busy={busy} data-testid="mfa-submit">{submitLabel ?? t('mfa.continue')}</Button>
+      </FlowActions>
     </form>
   )
 }

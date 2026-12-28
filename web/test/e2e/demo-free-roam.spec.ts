@@ -388,7 +388,9 @@ for (const width of [1440, 390] as const) {
         await expect(page.getByTestId('composer-input')).toBeVisible()
         await expect(page.getByTestId('composer-input')).toHaveValue('')
         expect(new URL(page.url()).search).toBe('')
-        const left = await page.evaluate(() => [...Object.keys(localStorage), ...Object.keys(sessionStorage)].filter((k) => /^mycel\.(draft|queue|chips|demo)/.test(k)))
+        // mycel.demo.person is this tab's own mark of who it shows (store/demo.ts personInTab, 117e221076): written for the
+        // new visitor after the clean-up, not left from the previous one
+        const left = await page.evaluate(() => [...Object.keys(localStorage), ...Object.keys(sessionStorage)].filter((k) => /^mycel\.(draft|queue|chips|demo)/.test(k) && k !== 'mycel.demo.person'))
         expect(left).toEqual([])
       })
     })

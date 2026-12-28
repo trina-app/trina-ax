@@ -41,13 +41,14 @@ import { ext, extractText, looksScanned } from '../files/extract'
 import { deckPdf, deckPdfUnavailable, pagesOnlyText, SLIDE_IMAGE_EXT, slidesFailedText, slidesHead, slidesNotes, slidesUnavailableText, type DrawnDeck } from '../files/deck-pdf'
 import { appendText, isVisionImage, layerText, pageList, pagesToRead, pdfLayer, PDF_PAGES_PER_READ, PDF_PAGES_WITHOUT_RANGE, textTokens, visionBlock, WHOLE_PDF_RULE } from '../files/vision'
 import { mediaKind } from '@mycel/shared'
-import { copyRegular, readRegular } from '../files/store'
+import { copyRegular, isTboardPath, readRegular, sealedView, sealForToolRead } from '../files/store'
+import { teamPathOf } from '../policy/pinned'
 import { assertStorageRoomForAI } from '../system/storage'
 import { readMaxBytes } from '../system/limits'
 import { roomFilesOf } from '../rooms/files'
 import { roomsOf } from '../rooms/service'
 import { audienceView, findRoom, findRoomFile, isRoomSearch, listRooms, localTime, readRoom, roomKindLine, searchRooms, type AudienceView, type ReadResult, type RoomKeep } from '../rooms/reader'
-import { isRoomMember, type FileRow, type MessageRow, type RoomRow } from '../rooms/store'
+import { isRoomMember, seenSeq, type FileRow, type MessageRow, type RoomRow } from '../rooms/store'
 import { goneFile, roomFileRefsOf } from '../rooms/file-refs'
 import { isHeld, isProjectRoom, roomOfProject } from '../rooms/project-room'
 import type { RoomFile } from '@mycel/shared/api'
@@ -467,7 +468,7 @@ export async function readRoomFileFor(r: RoomFileReader, a: RoomFileArgs, named:
   if (view?.state) return { ...text(`No file "${a.file.replace(/[\r\n"]+/g, ' ').slice(0, 120)}" in that room that the user can see.`), summary: 'room_file -> not found' }
   const file = view ? { ...found.file, name: view.name, size: view.size } : found.file
   // who sees the message it came with sees the file
-  r.seen({ type: 'room', id: room.id, fromSeq: message.thread_root_seq ?? message.seq })
+  r.seen({ type: 'room', id: room.id, fromSeq: seenSeq(message) })
   named(file.name)
   const where = `the ${neutralizeTags(roomKindLine(room.kind, title.replace(/[\r\n"<>]+/g, ' ').slice(0, 120)))}`
   const head = `The file "${neutralizeTags(file.name.replace(/[\r\n"]+/g, ' ').slice(0, 200))}" (${file.mime.split(';')[0]}, ${file.size} bytes, file_id=${file.id}), sent by ${author ? neutralizeTags(author.replace(/[\r\n"<>]+/g, ' ').slice(0, 80)) : 'someone no longer here'} on ${localTime(message.created_at, timeZone)} (${timeZone}) in ${where}. ${FILE_NOTE}`
@@ -487,9 +488,28 @@ export async function readRoomFileFor(r: RoomFileReader, a: RoomFileArgs, named:
   // a file on the team's quarantine list (safe operations) is not given, like a chat attachment held there
   if (files.quarantine.hasHash(file.sha256)) return { ...text(`${head}\nThis file is held by the team's safety check, so it cannot be read here.`, true), summary: 'room_file -> held' }
   let abs: string
-  try { abs = roomFilesOf(ctx).open(userId, room.id, file.id, false).abs } catch { return { ...text(`No file "${a.file.replace(/[\r\n"]+/g, ' ').slice(0, 120)}" in that room that the user can see.`), summary: 'room_file -> not found' } }
+  let teamRel: string | null = null
+  /** what is read: the file, or a sheet dashboard's sealed copy (`abs` stays the file: the checks below compare it) */
+  let readAbs: string | null = null
+  try {
+    const op = roomFilesOf(ctx).open(userId, room.id, file.id, false)
+    abs = op.abs
+    // a project room's team file that is a sheet dashboard: sealed first (or "try again"), and bytes written outside
+    // artifact_doc as their sealed copy (artifacts/sheet-reseal.ts)
+    // (by the team file's name now: a referenced file renamed to .tboard after it was posted is one too)
+    if (op.teamFile) {
+      const tp = teamPathOf(op.abs)
+      const rel = tp ? tp.segs.join('/') : null
+      if (rel ? isTboardPath(rel) : isTboardPath(file.name)) teamRel = rel
+    }
+  } catch { return { ...text(`No file "${a.file.replace(/[\r\n"]+/g, ' ').slice(0, 120)}" in that room that the user can see.`), summary: 'room_file -> not found' } }
+  if (teamRel) {
+    try { sealForToolRead(ctx.db, teamRel) } catch (e) { return { ...text(`${head}\n${e instanceof Error ? e.message : 'try again in a moment'}.`, true), summary: 'room_file -> being prepared' } }
+    const v = sealedView(ctx.db, teamRel)
+    if (v) readAbs = v.abs
+  }
   let bytes: Buffer
-  try { bytes = readRegular(abs, ROOM_FILE_BYTES()).bytes } catch (e) {
+  try { bytes = readRegular(readAbs ?? abs, ROOM_FILE_BYTES()).bytes } catch (e) {
     const big = e instanceof Error && /too large/.test(e.message)
     return { ...text(`${head}\n${big ? `The file is larger than ${Math.round(ROOM_FILE_BYTES() / 1024 / 1024)} MB, the most a file is read here. Tell the user plainly; they can open it from the room themselves.` : 'The file could not be read.'}`, true), summary: `room_file -> ${big ? 'too large' : 'unreadable'}` }
   }
@@ -747,11 +767,11 @@ function plannedTargets() {
 type SaveRefusal = { text: string; summary: string; place?: true }
 const saveRefusal = (exec: TurnExec, a: SaveArgs): SaveRefusal | null => { const t = saveTarget(exec, a); return 'text' in t ? t : null }
 
-/** Where a save's bytes come from, as read-scope sources: the room from the file's message on (a reply by its root's
- * seq), and when that message is the person's own private preview, the person alone (as room_read records one). */
+/** Where a save's bytes come from, as read-scope sources: the room from the file's message on (a thread's message by its newest
+ * message's seq), and when that message is the person's own private preview, the person alone (as room_read records one). */
 function saveSources(exec: TurnExec, f: Pick<SaveFound, 'room' | 'message'>): ReadSource[] {
   return [
-    { type: 'room', id: f.room.id, fromSeq: f.message.thread_root_seq ?? f.message.seq },
+    { type: 'room', id: f.room.id, fromSeq: seenSeq(f.message) },
     ...(f.message.visibility !== 'room' ? [{ type: 'user' as const, id: exec.spec.userId }] : []),
   ]
 }

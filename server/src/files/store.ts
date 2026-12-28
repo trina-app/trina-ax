@@ -9,6 +9,7 @@ import type { Database } from 'bun:sqlite'
 import { PRODUCT } from '@mycel/shared'
 import { DEFAULT_LOCALE, type Locale } from '@mycel/shared/api'
 import { Denied, ToolError } from '../policy/errors'
+import { HttpError } from '../http/errors'
 import { CHANGED, lstatIn, openPinned, unlinkIn, withDir, writeAt } from '../policy/pinned'
 import { newId } from '../db'
 import { zonedParts } from '../system/time-zone'
@@ -231,6 +232,60 @@ const hooks = new WeakMap<Database, FileEventHook[]>()
 export function onFileEvent(db: Database, fn: FileEventHook): void {
   hooks.set(db, [...(hooks.get(db) ?? []), fn])
 }
+
+/** Run before the app serves a file's raw bytes to a person (a Files download, a history version's download):
+ * artifacts/sheet-reseal.ts seals a sheet dashboard still waiting for a run first. `rel`: the file's team path. */
+type RawRead = (rel: string, o: { fvId?: string }) => void
+const rawReadHooks = new WeakMap<Database, RawRead[]>()
+export function onBeforeRawRead(db: Database, fn: RawRead): void { rawReadHooks.set(db, [...(rawReadHooks.get(db) ?? []), fn]) }
+/** `fvId`: one kept version of `rel` is read (its history blob), not the file itself */
+export function beforeRawRead(db: Database, rel: string, o: { fvId?: string } = {}): void { for (const fn of rawReadHooks.get(db) ?? []) fn(rel, o) }
+/** Before the files at or under `rel` are read in bulk (the AI's grep, a zip of a folder): artifacts/sheet-reseal.ts
+ * seals the sheet dashboards there still waiting (or refuses). */
+type RawReadUnder = (rel: string, o: { visible?: (rel: string) => boolean }) => string[]
+const rawReadUnderHooks = new WeakMap<Database, RawReadUnder[]>()
+export function onBeforeRawReadUnder(db: Database, fn: RawReadUnder): void { rawReadUnderHooks.set(db, [...(rawReadUnderHooks.get(db) ?? []), fn]) }
+/** the files to leave out of this bulk read (sheet dashboards still being prepared, or whose bytes are not their own);
+ * `visible`: only the files the reader may see are sealed or counted */
+export function beforeRawReadUnder(db: Database, rel: string, o: { visible?: (rel: string) => boolean } = {}): string[] { return (rawReadUnderHooks.get(db) ?? []).flatMap((fn) => fn(rel, o)) }
+/** A read of a file whose bytes must not go out as they are (a sheet dashboard changed outside artifact_doc): the
+ * copy to serve instead (artifacts/sheet-reseal.ts sealedViewOf); null: the file itself. */
+type SealedView = (rel: string) => { abs: string; st: fs.Stats } | null
+const sealedViewHooks = new WeakMap<Database, SealedView[]>()
+export function onSealedView(db: Database, fn: SealedView): void { sealedViewHooks.set(db, [...(sealedViewHooks.get(db) ?? []), fn]) }
+export function sealedView(db: Database, rel: string): { abs: string; st: fs.Stats } | null {
+  for (const fn of sealedViewHooks.get(db) ?? []) { const v = fn(rel); if (v) return v }
+  return null
+}
+/** What a bulk read's answer says of the dashboards it left out. */
+export const preparingNote = (n: number) => `${n} sheet dashboard${n === 1 ? ' was' : 's were'} left out while ${n === 1 ? 'it is' : 'they are'} being prepared; try again in a moment to include ${n === 1 ? 'it' : 'them'}`
+/** a sheet dashboard's file by its name, in any letter case */
+export const isTboardPath = (p: string) => p.toLowerCase().endsWith('.tboard')
+/** An AI tool's read of team bytes: a refusal of the re-seal (503 sealing) becomes the tool's "try again". */
+function asToolBusy(e: unknown, what: string): never {
+  if (e instanceof HttpError && e.extra.params?.reason === 'sealing') throw new ToolError(`'${what}' is being updated: try again in a moment`, 'busy')
+  throw e
+}
+export function sealForToolRead(db: Database, rel: string): void { try { beforeRawRead(db, rel) } catch (e) { asToolBusy(e, rel.split('/').pop() ?? rel) } }
+/** A bulk read (grep, a zip): the dashboards there that cannot be sealed now, to leave out (never a refusal of all). */
+export function sealForToolReadUnder(db: Database, rel: string, visible?: (rel: string) => boolean): string[] { return beforeRawReadUnder(db, rel, visible ? { visible } : {}) }
+
+/** Bytes of a team file copied out of the team folder (a room's copy): artifacts/sheet-reseal.ts gives a sheet
+ * dashboard's sealed bytes instead (null: keep the bytes). */
+type CopyOut = (rel: string, raw: Buffer) => Buffer | null
+const copyOutHooks = new WeakMap<Database, CopyOut[]>()
+export function onCopyOut(db: Database, fn: CopyOut): void { copyOutHooks.set(db, [...(copyOutHooks.get(db) ?? []), fn]) }
+export function copyOut(db: Database, rel: string, raw: Buffer): Buffer | null {
+  let out: Buffer | null = null
+  for (const fn of copyOutHooks.get(db) ?? []) { const b = fn(rel, out ?? raw); if (b) out = b }
+  return out
+}
+/** Run before any stream of a file's bytes starts (team-files/download.ts streamFile, stream-checked.ts streamChecked),
+ * with the absolute path: artifacts/sheet-reseal.ts seals a waiting sheet dashboard first (or refuses: 503). */
+const streamHooks: ((abs: string) => string | null)[] = []
+export function onBeforeStream(fn: (abs: string) => string | null): void { if (!streamHooks.includes(fn)) streamHooks.push(fn) }
+/** the file to stream instead of `abs` (a sealed copy), or null */
+export function beforeStream(abs: string): string | null { for (const fn of streamHooks) { const alt = fn(abs); if (alt) return alt } return null }
 
 export function fileEvent(db: Database, e: FileEventInput) {
   db.query('INSERT INTO file_events (turn_id, user_id, path, action, size, sha256, detail) VALUES (?,?,?,?,?,?,?)')

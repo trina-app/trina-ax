@@ -46,17 +46,26 @@ export function stepUpMethods(s: StepUpState): StepUpMethod[] {
 }
 
 /** What the step-up screen opens on: the first-time setup when the person has no method yet; else the method used last
- * on this device (never a recovery code: those are a fallback), else a passkey (where this device can use one), else
- * Google when linked, else the authenticator. `passkeyHere`: this browser can use a passkey (lib/passkey.ts). */
-export function firstStepUpView(s: StepUpState, last: string | null, passkeyHere = true): StepUpMethod | 'setup' {
+ * on this device (never a recovery code: those are a fallback), else a passkey (where this device can use one and one
+ * of the person's passkeys may be here), else Google when linked, else the authenticator. `passkeyUsable`: this browser
+ * or app can use a passkey at all (lib/passkey.ts passkeySupported); `passkeyHere`: one of the person's passkeys may be
+ * here (lib/passkey.ts passkeyHereFor). A passkey that is the only way besides recovery codes still opens where the
+ * browser can use passkeys, even if none is known here (its "anyway" form): a recovery code is never where a person
+ * with a passkey is pushed (review of #1516). */
+export function firstStepUpView(s: StepUpState, last: string | null, passkeyUsable = true, passkeyHere = true): StepUpMethod | 'setup' {
   const methods = stepUpMethods(s)
   // none, or none usable here (Google vouched once but is no longer linked, no app, no codes): the setup
   if (!hasStepUpMethod(s) || !methods.length) return 'setup'
   // a paused text message is never where the screen opens (it would only say "paused")
-  const usable = (m: StepUpMethod) => m !== 'recovery' && (m !== 'sms' || smsUsable(s)) && (m !== 'passkey' || passkeyHere)
+  const usable = (m: StepUpMethod) => m !== 'recovery' && (m !== 'sms' || smsUsable(s)) && (m !== 'passkey' || (passkeyUsable && passkeyHere))
   if (last && methods.includes(last as StepUpMethod) && usable(last as StepUpMethod)) return last as StepUpMethod
-  return methods.find(usable) ?? 'recovery'
+  return methods.find(usable) ?? (passkeyUsable && methods.includes('passkey') ? 'passkey' : 'recovery')
 }
+
+/** The passkey is the person's only way to confirm besides recovery codes (no Google, no authenticator, no text number
+ * that can be texted now). */
+export const passkeyOnlyWay = (s: StepUpState): boolean =>
+  !!s.methods.passkey && !stepUpMethods(s).some((m) => m !== 'passkey' && m !== 'recovery' && (m !== 'sms' || smsUsable(s)))
 
 /** After a step-up that left no recovery codes (the first one through Google, say): the person makes them now. */
 export const needsRecoveryCodes = (s: StepUpState | undefined): boolean => !!s && s.verified && s.recoveryLeft === 0

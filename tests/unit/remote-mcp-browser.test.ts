@@ -7,7 +7,7 @@ import type { BrowserCall } from '@mycel/shared/api'
 import { startHarness, type Harness } from '../lib/b-harness'
 import { remoteOAuthOf, type RemoteOAuth } from '../../server/src/connectors/remote-mcp/oauth'
 import { remoteToolsOf } from '../../server/src/connectors/remote-mcp/tools'
-import { BROWSER_WAIT, MCP_RUN_IDLE, remoteBrowserOf, runIdOf, RUNS_PER_CONNECTION, SESSIONS_PER_GRANT } from '../../server/src/connectors/remote-mcp/browser'
+import { BROWSER_WAIT, MCP_CALL_BUDGET, MCP_RUN_IDLE, remoteBrowserOf, runIdOf, RUNS_PER_CONNECTION, SESSIONS_PER_GRANT } from '../../server/src/connectors/remote-mcp/browser'
 import { scopeKey } from '../../server/src/connectors/remote-mcp/scope'
 import { BrowserAsks, cleanClientName, ASKS_HOUR_MAX, ASKS_OPEN_MAX } from '../../server/src/chrome/asks'
 import { plainBrowserAddress } from '../../server/src/tools/url-gate'
@@ -149,9 +149,81 @@ describe('search_browser_history (docs/decisions/20261129-browser-history-search
       const sent = [...ew.frames, ...eh.frames].filter((f) => f.type === 'history.search') as { ask: boolean }[]
       // both already allow it: searched quietly, no window asks (QA run 3: a window only when no profile allows it)
       expect(sent.map((f) => f.ask)).toEqual([false, false])
+      // the person's one Always allow covers the AI apps connected to Trina AX too (12-17): the search says it is kept
+      // (`all: 'yes'`), so no window asks for this app's own yes; without it, no `all` (each profile's own yes)
+      expect(sent.every((f) => !(f as { all?: string }).all)).toBe(true)
+      // the one question's own record (migration 493), set with the history yes by its Always allow
+      h.ctx.db.query('INSERT OR IGNORE INTO user_chrome_history_yes (user_id, created_at) VALUES (?, ?)').run('alice', new Date().toISOString())
+      h.ctx.db.query("INSERT OR IGNORE INTO user_chrome_everything (user_id, via, created_at) VALUES ('alice', 'card', ?)").run(new Date().toISOString())
+      try {
+        const seen = new Set([...ew.frames, ...eh.frames].filter((f) => f.type === 'history.search').map((f) => (f as { id: string }).id))
+        await call(on.token, 'search_browser_history', { query: '', when: 'today' })
+        const kept = [...ew.frames, ...eh.frames].filter((f) => f.type === 'history.search' && !seen.has((f as { id: string }).id)) as { all?: string }[]
+        expect(kept.length).toBeGreaterThan(0)
+        expect(kept.map((f) => f.all)).toEqual(kept.map(() => "yes"))
+      } finally { h.ctx.db.query("DELETE FROM user_chrome_history_yes WHERE user_id = 'alice'").run(); h.ctx.db.query("DELETE FROM user_chrome_everything WHERE user_id = 'alice'").run() }
       // bob's token never reaches alice's profiles
       expect(textOf(await call(connect('bob', true).token, 'search_browser_history', { profile: work.linkId }))).toContain('No browser profile is connected')
     } finally { clearInterval(tw); clearInterval(th); ew.ws.close(); eh.ws.close() }
+  })
+
+  // the owner, 2026-12-18 (docs/decisions/20261218-settings-switch-equals-always-allow.md): the Settings switch is the
+  // card's Always allow, so an MCP app's history search is covered after it as after the card
+  test('the Settings all-profiles switch covers an MCP app\'s history search; a profile with history off is not searched; off takes it back', async () => {
+    wipe('alice')
+    const clear = () => { for (const t of ['user_chrome_all_profiles', 'user_chrome_history_yes', 'user_chrome_everything']) h.ctx.db.query(`DELETE FROM ${t} WHERE user_id = 'alice'`).run() }
+    clear()
+    const on = connect('alice', true)
+    const work = await link('alice', 'Work'), quiet = await link('alice', 'Quiet')
+    h.ctx.db.query('UPDATE chrome_links SET history_off = 1 WHERE id = ?').run(quiet.linkId)
+    const ew = await ext(work.token, ['history']), eq = await ext(quiet.token, ['history'])
+    const answer = (e: InstanceType<typeof Ext>) => setInterval(() => {
+      for (const f of e.frames) if (f.type === 'history.search' && !(f as { answered?: boolean }).answered) {
+        (f as { answered?: boolean }).answered = true
+        e.send({ type: 'history.result', id: f.id, outcome: 'ok', items: [{ title: 'Alpha', url: 'https://alpha.example.com/', lastVisitTime: Date.now() - 60_000, visitCount: 1 }] })
+      }
+    }, 20)
+    const tw = answer(ew), tq = answer(eq)
+    const put = (v: boolean) => h.req('alice', '/api/chrome/all-profiles', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ on: v }) })
+    const searches = (e: InstanceType<typeof Ext>) => e.frames.filter((f) => f.type === 'history.search') as { id: string; all?: string }[]
+    try {
+      expect((await put(true)).status).toBe(200)
+      const said = textOf(await call(on.token, 'search_browser_history', { query: '', when: 'today' }))
+      expect(said).toContain('https://alpha.example.com/')
+      // covered by the switch: the search goes with the kept yes, no window asks for this app's own
+      expect(searches(ew).length).toBe(1)
+      expect(searches(ew).map((f) => f.all)).toEqual(['yes'])
+      // the profile with its history off is never searched
+      expect(searches(eq).length).toBe(0)
+      // off: the app's searches no longer carry the yes
+      expect((await put(false)).status).toBe(200)
+      await call(on.token, 'search_browser_history', { query: '', when: 'today' })
+      expect(searches(eq).length).toBe(0)
+      expect(searches(ew).slice(1).every((f) => !f.all)).toBe(true)
+    } finally { clearInterval(tw); clearInterval(tq); ew.ws.close(); eq.ws.close(); clear() }
+  })
+
+  // review of #1530 (b8a2a540): a history yes given before this PR on the 12-15 window ("The {app} AI looks for pages
+  // ... uses what it finds only for this request") named only Trina's AI; it must not now let an MCP app search
+  test('review: an earlier history yes (12-15 window, Trina\'s AI only) does not cover an MCP app', async () => {
+    wipe('alice')
+    const on = connect('alice', true)
+    const work = await link('alice', 'Work')
+    const ew = await ext(work.token, ['history'])
+    const tw = setInterval(() => {
+      for (const f of ew.frames) if (f.type === 'history.search' && !(f as { answered?: boolean }).answered) {
+        (f as { answered?: boolean }).answered = true
+        ew.send({ type: 'history.result', id: f.id, outcome: 'needed', permission: true })
+      }
+    }, 20)
+    // the row the 12-15 window left (chrome/history.ts setHistoryYesAll, before this PR's card existed)
+    h.ctx.db.query('INSERT OR IGNORE INTO user_chrome_history_yes (user_id, created_at) VALUES (?, ?)').run('alice', '2026-12-15T09:00:00.000Z')
+    try {
+      await call(on.token, 'search_browser_history', { query: '', when: 'today' })
+      const sent = ew.frames.filter((f) => f.type === 'history.search') as { all?: string }[]
+      expect(sent.length).toBeGreaterThan(0)
+      expect(sent.some((f) => f.all === 'yes')).toBe(false)
+    } finally { clearInterval(tw); ew.ws.close(); h.ctx.db.query("DELETE FROM user_chrome_history_yes WHERE user_id = 'alice'").run() }
   })
 })
 
@@ -208,6 +280,50 @@ describe('search_browser_history: a no that lifts (Chrome QA A-62)', () => {
       await call(c.token, 'search_browser_history', { query: 'x' })
       expect(asks).toEqual([true, false])
     } finally { clearInterval(t); e.ws.close() }
+  })
+})
+
+describe('a side panel\'s local engine: its key (docs/decisions/20261218-panel-local-tab.md)', () => {
+  test('`panel` never reaches the tool; it goes as run.panelKey (with the page site) only to an extension that takes it', async () => {
+    wipe('alice')
+    const w = await link('alice', 'Keyed')
+    const e = await ext(w.token, ['panel-key'])
+    const stop = serve(e)
+    const o = await link('alice', 'Older')
+    const eo = await ext(o.token)
+    const stopO = serve(eo)
+    const key = 'e'.repeat(32)
+    try {
+      const c = connect('alice', true)
+      // the schema offers it to every app, described as only for a key it was given
+      const nav = tools().list(oauth.authenticate(c.token)).find((t) => t.name === 'navigate') as { inputSchema: { properties: Record<string, { description?: string }> } }
+      expect(nav.inputSchema.properties.panel?.description).toContain('Only when your instructions give you a panel key')
+      expect((await call(c.token, 'tabs_context', { profile: 'Keyed', panel: key })).isError).toBeFalsy()
+      const got = e.calls().at(-1)!
+      expect(got.args).not.toHaveProperty('panel')
+      expect(got.run).toEqual({ id: expect.any(String), title: expect.any(String), panelKey: key, pageSite: true })
+      // a profile limited to its own sites: the key, no page site
+      h.ctx.db.query('UPDATE chrome_links SET only_listed = 1 WHERE id = ?').run(w.linkId)
+      await call(c.token, 'tabs_context', { profile: 'Keyed', panel: key })
+      expect(e.calls().at(-1)!.run).toEqual({ id: expect.any(String), title: expect.any(String), panelKey: key })
+      h.ctx.db.query('UPDATE chrome_links SET only_listed = 0 WHERE id = ?').run(w.linkId)
+      // a malformed key, or none: an ordinary run
+      await call(c.token, 'tabs_context', { profile: 'Keyed', panel: 'x'.repeat(32) })
+      expect(e.calls().at(-1)!.run).toEqual({ id: expect.any(String), title: expect.any(String) })
+      // an older extension (no `panel-key`): no key, and the argument still never reaches it
+      expect((await call(c.token, 'tabs_context', { profile: 'Older', panel: key })).isError).toBeFalsy()
+      const old = eo.calls().at(-1)!
+      expect(old.args).not.toHaveProperty('panel')
+      expect(old.run).toEqual({ id: expect.any(String), title: expect.any(String) })
+      // `panel` inside a batch's steps is not a key and never reaches a step
+      await call(c.token, 'browser_batch', { profile: 'Keyed', actions: [{ name: 'tabs_context', input: { panel: key } }] })
+      const batch = e.calls().at(-1)!
+      expect(batch.tool).toBe('browser_batch')
+      expect(batch.run).toEqual({ id: expect.any(String), title: expect.any(String) })
+      expect((batch.args as { actions: { input: Record<string, unknown> }[] }).actions[0]!.input).toEqual({})
+      // the server says it takes keys (the extension makes none for a server that does not)
+      expect(e.frames.find((f) => f.type === 'hello')).toMatchObject({ panelKeys: true })
+    } finally { stop(); stopO(); e.ws.close(); eo.ws.close() }
   })
 })
 
@@ -400,6 +516,9 @@ describe('asks', () => {
 
   test('B-46c: without URL elicitation the call answers at once with the link; a once given after it counts for the retry', async () => {
     expect(BROWSER_WAIT.noticeMs).toBe(0)
+    expect(BROWSER_WAIT.againMs).toBe(40_000)
+    const beforeAgain = BROWSER_WAIT.againMs
+    BROWSER_WAIT.againMs = 300
     wipe('alice')
     const w = await link('alice', 'Later')
     const e = await ext(w.token)
@@ -413,12 +532,15 @@ describe('asks', () => {
       const first = await call(c.token, 'navigate', { url: 'https://later.example/' })
       expect(Date.now() - t0).toBeLessThan(2000)
       expect(first.isError).toBe(true)
-      expect(textOf(first)).toMatch(/site_needed: .*Give the user this link .*https:\/\/team\.example\/browser-ask\/[0-9a-f]{32} \. When they say they approved it, call this tool again\./)
+      expect(textOf(first)).toMatch(/site_needed: .*Give the user this link .*https:\/\/team\.example\/browser-ask\/[0-9a-f]{32} \. Then call this tool again right away, in this same turn, without waiting for their reply: that call waits up to \d+ seconds for their decision and goes on by itself once they decide\./)
       const id = /browser-ask\/([0-9a-f]{32})/.exec(textOf(first))![1]!
       // the notice in the person's open windows: the app's name only (the web says the sentence) and the page
       expect(sent.find((x) => x.data.code === 'browser_ask')).toEqual({ user: 'alice', data: { level: 'info', code: 'browser_ask', message: 'Claude Code', link: `/browser-ask/${id}` } })
-      // a retry before the answer: the same open question, no second one
-      expect(/browser-ask\/([0-9a-f]{32})/.exec(textOf(await call(c.token, 'navigate', { url: 'https://later.example/' })))![1]).toBe(id)
+      // a retry before the answer: the same open question, no second one; it waited for the decision (againMs), and with
+      // none it says the user has not decided yet, with the same link
+      const again = await call(c.token, 'navigate', { url: 'https://later.example/' })
+      expect(textOf(again)).toContain('the user has not decided yet')
+      expect(/browser-ask\/([0-9a-f]{32})/.exec(textOf(again))![1]).toBe(id)
       // ...and no second notice for it (an app that retries does not ring the person's windows each time)
       expect(sent.filter((x) => x.data.code === 'browser_ask').length).toBe(1)
       // the person answers on the page after the call ended: the retry goes through, nothing kept for good
@@ -426,7 +548,105 @@ describe('asks', () => {
       expect(ok.status).toBe(204)
       expect((await call(c.token, 'navigate', { url: 'https://later.example/' })).isError).toBeFalsy()
       expect(h.ctx.db.query('SELECT COUNT(*) AS n FROM chrome_link_sites WHERE link_id = ?').get(w.linkId)).toEqual({ n: 0 })
-    } finally { rt.publish = publish; stop(); e.ws.close() }
+    } finally { BROWSER_WAIT.againMs = beforeAgain; rt.publish = publish; stop(); e.ws.close() }
+  })
+
+  test('the ask opens as a tab in the profile the app uses (ask-tab), once per ask; no link in the text then; an older extension keeps the link (the owner, 2026-12-18)', async () => {
+    wipe('alice')
+    const w = await link('alice', 'Tabbed')
+    const e = await ext(w.token, ['ask-tab'])
+    const hostOf = (c: BrowserCall) => String((c.args as { url?: string }).url ?? '').replace(/^https:\/\/|\/.*$/g, '')
+    const stop = serve(e, (c) => ((c.sites ?? []).includes(hostOf(c)) ? {} : { ok: false, needSite: { host: hostOf(c) } }))
+    const beforeAgain = BROWSER_WAIT.againMs
+    BROWSER_WAIT.againMs = 300
+    const o = await link('alice', 'Older')
+    const eo = await ext(o.token)
+    const stopO = serve(eo, (c) => ((c.sites ?? []).includes('tab.example') ? {} : { ok: false, needSite: { host: 'tab.example' } }))
+    try {
+      const c = connect('alice', true)
+      const first = await call(c.token, 'navigate', { url: 'https://tab.example/', profile: 'Tabbed' })
+      expect(first.isError).toBe(true)
+      expect(textOf(first)).toContain('A tab asking the user to allow it opened in that browser profile')
+      expect(textOf(first)).not.toContain('/browser-ask/')
+      for (let i = 0; i < 100 && !e.frames.some((f) => f.type === 'ask.open'); i++) await Bun.sleep(20)
+      const asks = e.frames.filter((f) => f.type === 'ask.open') as { type: 'ask.open'; id: string }[]
+      expect(asks.length).toBe(1)
+      const open = (remoteBrowserOf(h.ctx).asks as unknown as { asks: Map<string, { linkId: string; host: string }> }).asks.get(asks[0]!.id)
+      expect(open).toMatchObject({ linkId: w.linkId, host: 'tab.example' })
+      // the app's next call waits; no second tab; still undecided: it names the tab again, no link
+      const again = await call(c.token, 'navigate', { url: 'https://tab.example/', profile: 'Tabbed' })
+      expect(textOf(again)).toContain('was opened in a tab of that browser profile')
+      // a tab the person closed (or one that never showed) still leaves a way to decide: the link, in the second answer
+      expect(/browser-ask\/([0-9a-f]{32})/.exec(textOf(again))![1]).toBe(asks[0]!.id)
+      expect(e.frames.filter((f) => f.type === 'ask.open').length).toBe(1)
+      // the person allows in that tab: the call goes on
+      const pending = call(c.token, 'navigate', { url: 'https://tab.example/', profile: 'Tabbed' })
+      await Bun.sleep(50)
+      BROWSER_WAIT.againMs = 5000
+      remoteBrowserOf(h.ctx).asks.decide(asks[0]!.id, 'alice', 'once', () => {})
+      expect((await pending).isError).toBeFalsy()
+      // an extension that cannot open it: the link, as before
+      const older = await call(c.token, 'navigate', { url: 'https://tab.example/', profile: 'Older' }, 'sess-older')
+      expect(textOf(older)).toMatch(/Give the user this link .*\/browser-ask\/[0-9a-f]{32}/)
+      expect(eo.frames.some((f) => f.type === 'ask.open')).toBe(false)
+      // (its open question goes with the connection: the next tests count open asks)
+      remoteBrowserOf(h.ctx).asks.dropGrant(c.grantId)
+      // an app that says it shows the page itself (URL elicitation; Codex says so and shows nothing): the tab opens too,
+      // and its wait stays inside the call's budget (Codex's 60 s tool timeout), then the "not decided yet" answer with
+      // the link (QA walk of 0.18.2)
+      const before = e.frames.filter((f) => f.type === 'ask.open').length
+      const shown: string[] = []
+      const saved = { elicit: BROWSER_WAIT.elicitMs, budget: MCP_CALL_BUDGET.ms }
+      BROWSER_WAIT.elicitMs = 3 * 60_000
+      MCP_CALL_BUDGET.ms = 800
+      try {
+        const t0 = Date.now()
+        const el = await tools().browser(c.token, 'navigate', { url: 'https://tab2.example/', profile: 'Tabbed' }, undefined, 'sess-el', (url: string) => { shown.push(url); return { complete() {} } })
+        expect(Date.now() - t0).toBeLessThan(3000)
+        expect(el.isError).toBe(true)
+        expect(shown.length).toBe(1)
+        // its first call timed out: the AI calls again right away (that call waits), no "go on" from the person
+        expect(textOf(el)).toContain('A tab asking the user to allow it opened in that browser profile')
+        expect(textOf(el)).toContain('call this tool again right away')
+        expect(textOf(el)).not.toContain('call this tool again when they reply')
+        // the app's second call: it waited too, then the "not decided yet" answer with the link
+        const el2 = await tools().browser(c.token, 'navigate', { url: 'https://tab2.example/', profile: 'Tabbed' }, undefined, 'sess-el', (url: string) => { shown.push(url); return { complete() {} } })
+        expect(textOf(el2)).toContain('the user has not decided yet')
+        expect(textOf(el2)).toContain('was opened in a tab of that browser profile')
+        expect(textOf(el2)).toMatch(/\/browser-ask\/[0-9a-f]{32}/)
+        // no time left in the budget: no prompt the app would show only to have it cut off
+        MCP_CALL_BUDGET.ms = 0
+        const n = shown.length
+        await tools().browser(c.token, 'navigate', { url: 'https://tab3.example/', profile: 'Tabbed' }, undefined, 'sess-el0', (url: string) => { shown.push(url); return { complete() {} } })
+        expect(shown.length).toBe(n)
+      } finally { BROWSER_WAIT.elicitMs = saved.elicit; MCP_CALL_BUDGET.ms = saved.budget }
+      for (let i = 0; i < 100 && e.frames.filter((f) => f.type === 'ask.open').length === before; i++) await Bun.sleep(20)
+      expect(e.frames.filter((f) => f.type === 'ask.open').length).toBe(before + 1)
+      remoteBrowserOf(h.ctx).asks.dropGrant(c.grantId)
+    } finally { BROWSER_WAIT.againMs = beforeAgain; stop(); stopO(); e.ws.close(); eo.ws.close() }
+  })
+
+  test('without URL elicitation, the app\'s call right after the link waits for the decision and goes on by itself (2026-12-18: no "go on" from the person)', async () => {
+    wipe('alice')
+    const w = await link('alice', 'Again')
+    const e = await ext(w.token)
+    const stop = serve(e, (c) => ((c.sites ?? []).includes('billing.example') ? {} : { ok: false, needSite: { host: 'billing.example' } }))
+    try {
+      const c = connect('alice', true)
+      const first = await call(c.token, 'navigate', { url: 'https://billing.example/' })
+      expect(first.isError).toBe(true)
+      const id = /browser-ask\/([0-9a-f]{32})/.exec(textOf(first))![1]!
+      // the app gave the link and called again at once: that call waits
+      const t0 = Date.now()
+      const pending = call(c.token, 'navigate', { url: 'https://billing.example/' })
+      await Bun.sleep(200)
+      const ok = await h.req('alice', `/api/chrome/asks/${id}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ decision: 'once' }) })
+      expect(ok.status).toBe(204)
+      const r = await pending
+      expect(r.isError).toBeFalsy()
+      expect(textOf(r)).not.toContain('site_needed')
+      expect(Date.now() - t0).toBeLessThan(5000)
+    } finally { stop(); e.ws.close() }
   })
 
   test('B-55b: an address that is not plain, on a site the profile does not allow, asks with the full address, and a once covers only that address; on a site it allows it opens', async () => {

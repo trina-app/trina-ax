@@ -21,6 +21,10 @@
   - reaches only the panel's endpoints (`server/src/auth/panel-endpoints.ts`: chats, messages, Stop, the cards of a
     running answer, attachments) and the realtime socket. The session lookup itself refuses it anywhere else (deny by
     default, raw routes included), only by its bearer token (never a cookie), never for a guest;
+  - since 2026-12-21 also reaches the person's own send queue of a chat (`GET/POST /api/chats/:id/queued`,
+    `DELETE …/queued/:itemId`, `POST …/queued/send-now`, `POST …/queued/stop-sends`; not edit or the editing hold) and
+    hears its `chat.queue` event, so a message sent during an answer waits as on the web
+    ([plan](../AGENTS/plan/20261221-0214-chrome-panel-send-queue.md));
   - answers only the cards the panel shows (`ask_user`, `browser_site`), never makes a room's side chat;
   - hears only its chats' events on the socket (no rooms, files, people, notifications or presence) and only listens
     there (its frames other than ping do nothing: no typing, looking or presence of its own);
