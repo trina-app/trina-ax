@@ -99,6 +99,11 @@ describe('in a turn', () => {
     expect(read('only-mark')).toBe(before)
     expect(skillStep(r)?.skill).toBeUndefined()
     expect(db().query("SELECT COUNT(*) n FROM audit_log WHERE action = 'skill.team_offer' AND target = ?").get(rel('only-mark'))).toEqual({ n: 0 })
+    // an edit whose old_string is there twice: refused by the tool as before, nothing changed
+    const twice = await ask(h, alice, 'alice', await newChat(), fake({ tool: 'read', args: { file_path: rel('only-mark') } },
+      { tool: 'edit', args: { file_path: rel('only-mark'), old_string: 'the', new_string: 'the\n  team: suggest' }, sayResult: true }))
+    expect(read('only-mark')).toBe(before)
+    expect(skillStep(twice)?.skill?.teamOffer).toBeUndefined()
     await ask(h, alice, 'alice', await newChat(), fake(write('marked-now')))
     expect(db().query("SELECT COUNT(*) n FROM audit_log WHERE action = 'skill.team_offer' AND target = ?").get(rel('marked-now'))).toEqual({ n: 1 })
   })

@@ -152,7 +152,9 @@ export async function beforeSkillWrite(exec: Exec, tool: string, args: unknown, 
     // the mark added by this edit (in the header only): the edit runs as the whole text without it, so the line leaves
     // nothing behind (review of #1583: a stripped new_string left a blank header line, or matched old_string)
     const marked = takeTeamMark(after)
-    if (marked.team && !takeTeamMark(before).team) {
+    // (an edit whose old_string is not there exactly once, without replace_all, stays as it is: the tool refuses it as before)
+    const once = a.replace_all === true || before.split(a.old_string).length === 2
+    if (marked.team && once && !takeTeamMark(before).team) {
       if (marked.text === before) return 'Nothing was changed: the "team: suggest" line goes only with a real change to the skill, or when you write it. Leave it out here; do not try again for it.'
       team = true
       after = marked.text
@@ -213,7 +215,7 @@ export function afterSkillWrite(exec: Exec, tool: string, args: unknown, isError
   audit(rt.db, { actor: spec.userId, action: 'skill.auto_save', target: plan.rel, detail: { change: plan.change, auto: plan.auto, turnId: spec.turnId } })
   const first = plan.auto && firstAutoSkill(exec)
   // "Suggest to team" under the step: the AI's mark on a save it made on its own, and the server's gate (once per skill)
-  const offer = plan.team && plan.auto && teamOfferFor(rt.ctx, spec.userId, { rel: plan.rel, name: plan.name, text: plan.text })
+  const offer = plan.team && plan.auto && !call?.agent.helper && teamOfferFor(rt.ctx, spec.userId, { rel: plan.rel, name: plan.name, text: plan.text })
   const skill: NonNullable<Step['skill']> = { name: plan.title, path: plan.rel, change: plan.change, ...(version ? { versionId: version } : {}), ...(first ? { first: true as const } : {}), ...(offer ? { teamOffer: 'open' as const } : {}) }
   const patch = { label: tr(plan.change === 'saved' ? 'skillSaved' : 'skillFixed', spec.locale, { name: plan.title }), skill } as Partial<StoredStep>
   if (call?.agent.helper && exec.patchStepOf) exec.patchStepOf({ id: call.id, tool, agent: call.agent }, patch)
