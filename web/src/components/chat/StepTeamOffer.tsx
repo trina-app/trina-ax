@@ -3,29 +3,32 @@
 // "Suggest as skill" dialog with the skill's text, so the person reads what goes before a reviewer does (a taken name
 // goes as an edit to that skill there). Sent or closed: the step records it and the line goes, also after a reload.
 import { X } from 'lucide-react'
-import { useContext, useState } from 'react'
+import { createContext, useContext, useState } from 'react'
 import type { Step } from '@mycel/shared/api'
 import { api, API } from '../../lib/api'
 import { useT } from '../../i18n'
 import SuggestSkillDialog from '../SuggestSkillDialog'
 import { Tooltip } from '../Tooltip'
-import { AnswerUndoContext } from './stepUndo'
 
 /** Is the offer line shown under this step? Only an open offer on a skill that is still there. */
 export const teamOfferOpen = (step: Step): boolean => step.skill?.teamOffer === 'open' && step.skill.change !== 'deleted' && !step.undone
 
+/** The answer a step row is in: the person's own answer, once it ended (Messages.tsx). Absent while it streams (the
+ * turn's last save of its steps would write the offer back as open: review of #1583), on someone else's answer and in a
+ * step list on its own: no offer line there. */
+export const StepAnswerScope = createContext<{ chatId: string; messageId: string } | null>(null)
+
 export function StepTeamOffer({ step }: { step: Step }) {
   const t = useT()
-  // where the step is: its answer (absent in a step list on its own: nothing is recorded)
-  const scope = useContext(AnswerUndoContext)
+  const scope = useContext(StepAnswerScope)
   const [done, setDone] = useState(false)
   const [open, setOpen] = useState(false)
-  if (done || !teamOfferOpen(step)) return null
+  if (done || !scope || !teamOfferOpen(step)) return null
   const skill = step.skill!
   const record = (outcome: 'sent' | 'dismissed') => {
     setDone(true)
     // (the line is gone in this window either way; a failed record only brings it back after a reload)
-    if (scope) void api.call(API.setStepTeamOffer, { params: { id: scope.chatId, messageId: scope.messageId }, body: { stepId: step.id, outcome } }).catch(() => undefined)
+    void api.call(API.setStepTeamOffer, { params: { id: scope.chatId, messageId: scope.messageId }, body: { stepId: step.id, outcome } }).catch(() => undefined)
   }
   // the skill's folder name: the dialog reads its header for the name people see
   const folder = skill.path.replace(/\/SKILL\.md$/, '').split('/').pop() ?? ''

@@ -20,8 +20,8 @@ import { authorize } from '../policy/authorize'
 import { checkSkill } from './skills'
 import { audit } from '../admin/audit'
 import { editedText, inPersonalSkills } from '../skills/guard'
-import { originAuto, personalSkillName, personalSkillProblem, PERSONAL_SKILL_FILES_REFUSAL, takeTeamMark, takeTeamMarkLines, withOrigin } from '../skills/personal-guard'
-import { teamOfferFor } from './team-skill-offer'
+import { originAuto, personalSkillName, personalSkillProblem, PERSONAL_SKILL_FILES_REFUSAL, takeTeamMark, withOrigin } from '../skills/personal-guard'
+import { recordTeamOffer, teamOfferFor } from './team-skill-offer'
 export { originAuto, withOrigin }
 import { autoMemoryOn, stripInvisible } from './auto-memory'
 import { askerMessageId } from './asked-in'
@@ -148,10 +148,18 @@ export async function beforeSkillWrite(exec: Exec, tool: string, args: unknown, 
     a.content = after
   } else {
     if (before === null || typeof a.old_string !== 'string' || typeof a.new_string !== 'string') return null
-    let next = a.new_string
-    const marked = takeTeamMarkLines(next)
-    if (marked.team && !takeTeamMarkLines(a.old_string).team) { team = true; next = marked.text; a.new_string = next }
-    after = editedText(before, a.old_string, next, a.replace_all === true)
+    after = editedText(before, a.old_string, a.new_string, a.replace_all === true)
+    // the mark added by this edit (in the header only): the edit runs as the whole text without it, so the line leaves
+    // nothing behind (review of #1583: a stripped new_string left a blank header line, or matched old_string)
+    const marked = takeTeamMark(after)
+    if (marked.team && !takeTeamMark(before).team) {
+      if (marked.text === before) return 'Nothing was changed: the "team: suggest" line goes only with a real change to the skill, or when you write it. Leave it out here; do not try again for it.'
+      team = true
+      after = marked.text
+      a.old_string = before
+      a.new_string = after
+      a.replace_all = false
+    }
     if (originAuto(after) !== originAuto(before) || withOrigin(after, originAuto(after)) !== after) return 'Nothing was changed: leave the skill\'s "origin" line to the server; do not add, move or remove it.'
   }
   // (a stored connection key never reaches here: write and edit arguments have it hidden first, tools.ts hideKeys)
@@ -205,11 +213,12 @@ export function afterSkillWrite(exec: Exec, tool: string, args: unknown, isError
   audit(rt.db, { actor: spec.userId, action: 'skill.auto_save', target: plan.rel, detail: { change: plan.change, auto: plan.auto, turnId: spec.turnId } })
   const first = plan.auto && firstAutoSkill(exec)
   // "Suggest to team" under the step: the AI's mark on a save it made on its own, and the server's gate (once per skill)
-  const offer = plan.team && plan.auto && teamOfferFor(rt.ctx, spec.userId, { rel: plan.rel, name: plan.name, text: plan.text, turnId: spec.turnId })
+  const offer = plan.team && plan.auto && teamOfferFor(rt.ctx, spec.userId, { rel: plan.rel, name: plan.name, text: plan.text })
   const skill: NonNullable<Step['skill']> = { name: plan.title, path: plan.rel, change: plan.change, ...(version ? { versionId: version } : {}), ...(first ? { first: true as const } : {}), ...(offer ? { teamOffer: 'open' as const } : {}) }
   const patch = { label: tr(plan.change === 'saved' ? 'skillSaved' : 'skillFixed', spec.locale, { name: plan.title }), skill } as Partial<StoredStep>
   if (call?.agent.helper && exec.patchStepOf) exec.patchStepOf({ id: call.id, tool, agent: call.agent }, patch)
-  else exec.patchToolStep(tool, () => patch)
+  // the offer counts as made once it is on the step (review of #1583: recorded before, a step never patched used it up)
+  else exec.patchToolStep(tool, () => { if (offer) recordTeamOffer(rt.ctx, spec.userId, plan.rel, spec.turnId); return patch })
 }
 
 /** delete_files of the person's own skills (each folder holds only its SKILL.md), to the trash with no card. One step "스킬 지움:

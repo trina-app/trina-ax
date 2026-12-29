@@ -20,10 +20,9 @@ import { stepToOthers } from './turn'
 const sameSteps = (a: string, b: string) => a.replace(/\s+/g, ' ').trim() === b.replace(/\s+/g, ' ').trim()
 const nameKey = (n: string) => skillNameNFC(n).trim().toLowerCase()
 
-/** Does the step of this save offer "Suggest to team"? Records the offer (audit `skill.team_offer`) when it does, so the
- * same skill is never offered again (a later fix included, whatever the person did with the first offer). `s.text` is
- * the skill as saved. */
-export function teamOfferFor(ctx: AppContext, userId: string, s: { rel: string; name: string; text: string; turnId: string }): boolean {
+/** Does the step of this save offer "Suggest to team"? `s.text` is the skill as saved. Reads only: recordTeamOffer
+ * marks it made once it is on the step. */
+export function teamOfferFor(ctx: AppContext, userId: string, s: { rel: string; name: string; text: string }): boolean {
   try {
     const p = loadPrincipal(ctx.db, userId)
     if (!p || p.role === 'guest' || isGuestUser(ctx.db, userId)) return false
@@ -40,13 +39,18 @@ export function teamOfferFor(ctx: AppContext, userId: string, s: { rel: string; 
     const body = c.ok ? c.body : s.text
     const shared = [...listTeamSkills(ctx.files, p), ...listSkills(ctx.files, p).filter((x) => x.group)]
     if (shared.some((x) => nameKey(x.name) === nameKey(s.name) && sameSteps(x.body, body))) return false
-    audit(db, { actor: userId, action: 'skill.team_offer', target: s.rel, detail: { turnId: s.turnId } })
     return true
   } catch (err) {
     // the offer is extra: the save itself already happened
     ctx.log.warn('team skill offer check failed', { err: err instanceof Error ? err.message : String(err) })
     return false
   }
+}
+
+/** The offer is on the step: the same skill is never offered to this person again (a later fix included, whatever they
+ * did with this one). Keyed on the skill's path: one saved again under another folder name is another skill. */
+export function recordTeamOffer(ctx: AppContext, userId: string, rel: string, turnId: string): void {
+  audit(ctx.db, { actor: userId, action: 'skill.team_offer', target: rel, detail: { turnId } })
 }
 
 /** The person sent the offered skill (`sent`) or closed the line (`dismissed`): recorded on step `stepId` of answer

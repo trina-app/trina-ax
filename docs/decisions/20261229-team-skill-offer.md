@@ -15,7 +15,9 @@
   (prompt `TEAM_SKILL_MARK`: a general way of working teammates would repeat; never one about the person's own
   accounts, private preferences, one customer or person, or with personal data). The server takes the line out before
   the file is written (`skills/personal-guard.ts takeTeamMark`; in an edit, from `new_string`), so it never stays in the
-  file and never travels into a suggestion. Why a header line and not a tool argument: every engine writes the skill
+  file and never travels into a suggestion. An edit that adds the line runs as the whole new text without it (no blank
+  header line left behind); an edit that would only add the line is refused with nothing changed (the mark goes with a
+  real change, or when the skill is written). Why a header line and not a tool argument: every engine writes the skill
   with its own write or edit tool, and the header is the one part all of them carry; the save's own arguments are
   already where the server writes `origin: auto`. Why not the AI's words: the server, not prose, decides whether the
   button shows.
@@ -23,7 +25,8 @@
   the save is one the AI made on its own (the person did not ask for it, so the switch "자동으로 기억하기" is on); the
   place allows a save on its own at all (no guest, side, scheduled, Slack, template or confidential chat: the save
   itself is refused there); the person is not a guest; this skill was never offered to this person before (an audit row
-  `skill.team_offer` per skill path; a later fix does not offer again, whatever they did with the first offer); they
+  `skill.team_offer` per skill path, written when the offer lands on the step; a later fix does not offer again,
+  whatever they did with the first offer; a skill saved again under another folder name is another skill); they
   have no waiting or registered suggestion from this skill file; their waiting suggestions are under
   `CONTRIBUTE_LIMITS.open`; they can see at least one team or group skills folder; and no team or group skill of the
   same name already has the same steps (same name, other steps: offered, see the next rule).
@@ -40,7 +43,8 @@
 - **Rule (after):** the dialog sent (a suggestion or an edit) or the line closed (×): the web records it on the step
   (`POST /api/chats/:id/messages/:messageId/team-offer`, `teamOffer` → `sent` / `dismissed`, the answer's asker only),
   so the line does not come back after a reload or in their other windows. Cancel in the dialog keeps the offer. The
-  line is not shown on a deleted or undone skill, or to anyone but the asker (`Step.skill` is the asker's only).
+  line shows only on the asker's own answer once it ended (while it streams, the turn's last save of its steps would
+  write the offer back as open), and not on a deleted or undone skill (`Step.skill` is the asker's only).
 - **Copy:** en "Your teammates could use this too." · "Suggest to team"; ko "팀원들도 쓰면 좋을 방법이에요." · "팀에 제안".
   No path, file name or "/" command. The answer itself says nothing about it (the prompt forbids it).
 - **Left out:** an offer for skills the person asked for, a digest, sending without the dialog, an MCP path.

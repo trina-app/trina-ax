@@ -536,7 +536,7 @@ export const SKILL_SAVED_REPLY = 'After a skill is saved, changed or deleted, sa
 
 /** When a personal skill the AI keeps on its own is worth the whole team: the header mark the server reads and takes out
  * (skills/personal-guard.ts takeTeamMark, chat/team-skill-offer.ts). */
-export const TEAM_SKILL_MARK = 'When a skill you save or fix on your own is a general way of working that teammates would repeat too (a work procedure, a fix for a tricky problem in a shared tool or document), add the line "  team: suggest" under "metadata:" in its header. Never for a skill about the user\'s own accounts, logins, private preferences or personal life, about one customer or one person, or holding names, contact details, numbers or other personal data. The server takes the line out and may show the user a button to suggest the skill to the team, at most once per skill; never mention it or ask about it in your answer.'
+export const TEAM_SKILL_MARK = 'When a skill you save or fix on your own is a general way of working that teammates would repeat too (a work procedure, a fix for a tricky problem in a shared tool or document), add the line "  team: suggest" under "metadata:" in its header (when you write it, or in the same edit as a real change to it). Never for a skill about the user\'s own accounts, logins, private preferences or personal life, about one customer or one person, or holding names, contact details, numbers or other personal data. The server takes the line out and may show the user a button to suggest the skill to the team, at most once per skill; never mention it or ask about it in your answer.'
 
 export const autoSkillRule = (dir: string) => [
   'Memory or skill: you decide, the user never has to. One thing goes to one of them, never both.',

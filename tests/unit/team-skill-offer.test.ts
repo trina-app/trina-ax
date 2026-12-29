@@ -7,9 +7,9 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { API, type Step } from '@mycel/shared/api'
 import { ask, startHarness, type Harness, type TestSocket } from '../lib/b-harness'
-import { takeTeamMark, takeTeamMarkLines } from '../../server/src/skills/personal-guard'
+import { takeTeamMark } from '../../server/src/skills/personal-guard'
 import { originAuto } from '../../server/src/chat/personal-skills'
-import { teamOfferFor } from '../../server/src/chat/team-skill-offer'
+import { recordTeamOffer, teamOfferFor } from '../../server/src/chat/team-skill-offer'
 import { autoSkillRule, TEAM_SKILL_MARK } from '../../server/src/chat/prompt'
 
 setDefaultTimeout(30_000)
@@ -29,7 +29,6 @@ describe('the mark', () => {
     // only in the header: the steps may say it
     const plain = md('x', 'team: suggest is just words here', '')
     expect(takeTeamMark(plain)).toEqual({ text: plain, team: false })
-    expect(takeTeamMarkLines('metadata:\n  team: suggest\n  title: x')).toEqual({ text: 'metadata:\n  title: x', team: true })
   })
   test('the rule tells the AI when, and when never', () => {
     expect(autoSkillRule('users/alice/skills')).toContain(TEAM_SKILL_MARK)
@@ -83,10 +82,25 @@ describe('in a turn', () => {
     clean()
     await ask(h, alice, 'alice', await newChat(), fake(write('order-match', md('order-match', STEPS, '  title: Order match\n'))))
     const r = await ask(h, alice, 'alice', await newChat(), fake({ tool: 'read', args: { file_path: rel('order-match') } },
-      { tool: 'edit', args: { file_path: rel('order-match'), old_string: '  title: Order match', new_string: '  title: Order match\n  team: suggest' }, sayResult: true }))
+      { tool: 'edit', args: { file_path: rel('order-match'), old_string: '  title: Order match\n---\n\n1. Export the', new_string: '  title: Order match\n  team: suggest\n---\n\n1. Export all the' }, sayResult: true }))
     expect(skillStep(r)?.skill?.change).toBe('fixed')
     expect(skillStep(r)?.skill?.teamOffer).toBe('open')
-    expect(read('order-match')).not.toContain('team: suggest')
+    // the header exactly as before plus the edit: no mark, no blank line left behind (review of #1583)
+    expect(read('order-match')!.replace(/\n  origin: auto/, '')).toBe(md('order-match', STEPS.replace('1. Export the', '1. Export all the'), '  title: Order match\n'))
+  })
+
+  test('an edit that only adds the mark changes nothing and offers nothing; the offer is recorded once it is on the step', async () => {
+    clean()
+    await ask(h, alice, 'alice', await newChat(), fake(write('only-mark', md('only-mark', STEPS, '  title: Only\n'))))
+    const before = read('only-mark')
+    const r = await ask(h, alice, 'alice', await newChat(), fake({ tool: 'read', args: { file_path: rel('only-mark') } },
+      { tool: 'edit', args: { file_path: rel('only-mark'), old_string: '  title: Only\n', new_string: '  title: Only\n  team: suggest\n' }, sayResult: true }))
+    expect(r.done.content).toContain('goes only with a real change')
+    expect(read('only-mark')).toBe(before)
+    expect(skillStep(r)?.skill).toBeUndefined()
+    expect(db().query("SELECT COUNT(*) n FROM audit_log WHERE action = 'skill.team_offer' AND target = ?").get(rel('only-mark'))).toEqual({ n: 0 })
+    await ask(h, alice, 'alice', await newChat(), fake(write('marked-now')))
+    expect(db().query("SELECT COUNT(*) n FROM audit_log WHERE action = 'skill.team_offer' AND target = ?").get(rel('marked-now'))).toEqual({ n: 1 })
   })
 
   test('no mark, or a save the person asked for: no offer', async () => {
@@ -133,7 +147,8 @@ describe('in a turn', () => {
 
 describe('the gate itself', () => {
   const ctx = () => h.ctx
-  const offer = (who: string, r: string, text = md('x')) => teamOfferFor(ctx(), who, { rel: r, name: 'x', text, turnId: 't-' + crypto.randomUUID() })
+  /** the check, then the record as the step's patch makes it */
+  const offer = (who: string, r: string, text = md('x')) => { const ok = teamOfferFor(ctx(), who, { rel: r, name: 'x', text }); if (ok) recordTeamOffer(ctx(), who, r, 't-' + crypto.randomUUID()); return ok }
   test('once per skill and person; a guest never; already sent from Drive never; at the waiting limit never', () => {
     clean()
     expect(offer('alice', rel('one'))).toBe(true)

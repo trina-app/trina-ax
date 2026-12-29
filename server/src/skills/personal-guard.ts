@@ -84,9 +84,3 @@ export function takeTeamMark(text: string): { text: string; team: boolean } {
   head = head.replace(/^metadata:[ \t]*\r?\n(?![ \t])/gm, '').replace(/(?:^|\r?\n)metadata:[ \t]*$/, '').replace(/\r?\n$/, '')
   return { text: h[1] + head + h[3] + text.slice(h[0].length), team: true }
 }
-
-/** An edit's new text with the mark taken out (an edit never leaves it in the file), and whether it held one. */
-export function takeTeamMarkLines(s: string): { text: string; team: boolean } {
-  const out = s.replace(TEAM_LINE, '')
-  return { text: out, team: out !== s }
-}
