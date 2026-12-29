@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-29 05:57
 - Branch: `fix/chrome-popup-team-connect`
-- Status: in progress
+- Status: done
 - Where: chrome-extension. Why: the popup is the extension's own screen (see docs/REPOSITORY-RULES.md)
 - Version impact: patch (extension only), a bug fix with no new setting
 
@@ -40,3 +40,7 @@ Only the popup's choice of screen. No permission, protocol or migration change.
 
 ## Result
 
+Built as planned (extension 0.20.8). The new e2e test fails on the 0.20.7 popup (back on the local screen) and passes
+with the fix. The four older tests in `tests/e2e/chrome-connect-errors.test.ts` fail before and after this change: they
+wait for the address field on the first screen, which has been the Claude Code · Codex choice since standalone mode. Not
+touched here.
