@@ -66,3 +66,27 @@ export function withOrigin(text: string, auto: boolean): string {
   if (originAuto(out) !== auto) throw new Error('origin line not changed')
   return out
 }
+
+// ---------------- team: suggest (the AI's mark for a team-worthy skill) ----------------
+
+/** The AI's mark in a personal skill's header (`metadata:` → `team: suggest`, docs/decisions/20261229-team-skill-offer.md):
+ * this skill is a way of working teammates would repeat too. Never kept in the file: the server takes it out and decides
+ * whether the step offers "Suggest to team". A top-level line counts too (the AI misplaces metadata keys, QA of #594). */
+const TEAM_LINE = /^[ \t]*team:[ \t]*["']?suggest["']?[ \t]*(?:\r?\n|$)/gm
+
+/** A text's header with every `team: suggest` line taken out (an emptied `metadata:` goes too), and whether one was
+ * there. Text without a header, or with no such line, comes back as it is. */
+export function takeTeamMark(text: string): { text: string; team: boolean } {
+  const h = HEADER.exec(text)
+  if (!h || !new RegExp(TEAM_LINE.source, 'm').test(h[2]!)) return { text, team: false }
+  let head = h[2]!.replace(TEAM_LINE, '')
+  // a metadata block left with nothing under it
+  head = head.replace(/^metadata:[ \t]*\r?\n(?![ \t])/gm, '').replace(/(?:^|\r?\n)metadata:[ \t]*$/, '').replace(/\r?\n$/, '')
+  return { text: h[1] + head + h[3] + text.slice(h[0].length), team: true }
+}
+
+/** An edit's new text with the mark taken out (an edit never leaves it in the file), and whether it held one. */
+export function takeTeamMarkLines(s: string): { text: string; team: boolean } {
+  const out = s.replace(TEAM_LINE, '')
+  return { text: out, team: out !== s }
+}

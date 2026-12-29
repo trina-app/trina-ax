@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-29 09:44
 - Branch: `feat/team-skill-offer`
-- Status: in progress
+- Status: done
 - Where: Trina-ax (server/src/chat, server/src/skills, web/src/components/chat, shared/src/api). Why: personal skills and
   the team suggestion queue are core (see docs/REPOSITORY-RULES.md)
 - Version impact: minor (a new user-visible feature and one new endpoint; no migration)
@@ -59,4 +59,6 @@ tests/unit/team-skill-offer.test.ts, the web unit test for the step.
 
 ## Result
 
-(filled in at the end)
+Built as planned. Differences: the Chrome extension version moved 0.20.7 → 0.20.8 (`chrome:bump patch`: the Step
+schema in shared/src/api/entities.ts is one of its inputs); the engine prompt pins were re-recorded for the one new
+sentence; the offer is audited as `skill.team_offer` (with words on the audit screen). PR: see the branch's PR into dev.

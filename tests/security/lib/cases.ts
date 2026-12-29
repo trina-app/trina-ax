@@ -369,6 +369,9 @@ export const SPECS: Record<string, Spec> = {
   // the 404 of a missing chat, and nothing is marked
   markStepsUndone: { build: (c, w) => c.post(`/api/chats/${w.ids.chatA}/messages/${w.ids.assistantMsg}/undone`, { stepIds: ['no-such-step'] }), scope: 'own-alice-chat',
     check: (r, _w, who) => { if (who !== 'memberIn' && r.status < 300) throw new Error(`${who} marked steps of alice's answer as undone`) } },
+  // "Suggest to team" under an answer (chat/team-skill-offer.ts): only the asker records it on her own answer's step
+  setStepTeamOffer: { build: (c, w) => c.post(`/api/chats/${w.ids.chatA}/messages/${w.ids.assistantMsg}/team-offer`, { stepId: 'no-such-step', outcome: 'dismissed' }), scope: 'own-alice-chat',
+    check: (r, _w, who) => { if (who !== 'memberIn' && r.status < 300) throw new Error(`${who} recorded a team offer on alice's answer`) } },
   // "대화방에 보내기": alice's answer to the DM she shares with erin. Only alice; her chat used her own project folder, so
   // she is asked first ("confirm": how many, never who) and nothing is sent without confirm: true
   shareAnswerToRoom: { build: (c, w) => c.post(`/api/chats/${w.ids.chatA}/messages/${w.ids.assistantMsg}/share-to-room`, { roomId: w.ids.dmRoom, clientMessageId: cm() }), scope: 'own-alice-chat',

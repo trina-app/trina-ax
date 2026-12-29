@@ -37,7 +37,9 @@ export function suggestFolderWords(folder: string, groups: NonNullable<SkillsOve
   return skillPlaceWords({ targetFolder: folder, ...(group ? { targetGroup: group } : {}) }, t, path)
 }
 
-export default function SuggestSkillDialog({ source, initialName = '', initialContent, onClose }: { source: SkillSuggestionSource; initialName?: string; initialContent?: string; onClose: () => void }) {
+/** `onSent`: after the suggestion (or the edit it became) was sent, before the dialog closes (a skill step's team offer
+ * records it: chat/StepTeamOffer.tsx) */
+export default function SuggestSkillDialog({ source, initialName = '', initialContent, onSent, onClose }: { source: SkillSuggestionSource; initialName?: string; initialContent?: string; onSent?: () => void; onClose: () => void }) {
   const t = useT()
   const locale = useLocale()
   const words = useFolderWords()
@@ -88,6 +90,7 @@ export default function SuggestSkillDialog({ source, initialName = '', initialCo
       await api.call(API.suggestSkillEdit, { body: { path: d.path, baseVersion: d.version, files: [{ path: main.path, text: withBody(main.text, content) }], note: (description.trim() || t('suggest.asEditNote')).slice(0, SKILL_EDIT_LIMITS.line) } })
       toast({ level: 'success', text: t('skillEdit.sent') })
       skillsChanged.emit()
+      onSent?.()
       onClose()
     } catch (e) {
       setError(errorText(e, locale, t('error.network')))
@@ -103,6 +106,7 @@ export default function SuggestSkillDialog({ source, initialName = '', initialCo
       await api.call(API.createSkillSuggestion, { body: { source, targetFolder: folder, name: name.trim(), description: description.trim(), content } })
       toast({ level: 'success', text: t('suggest.sent') })
       skillsChanged.emit()
+      onSent?.()
       onClose()
     } catch (e) {
       setError(errorText(e, locale, t('error.network')))
