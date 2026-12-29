@@ -85,3 +85,27 @@ test('a website that is not a team: "That address is not a team", no pair tab', 
   expect(pairTabs()).toEqual([])
   await p.close()
 })
+
+test('"Connect to your team" with Claude Code connected stays over the redraws of every second; Cancel goes back', async () => {
+  const p = await ctx.newPage()
+  // the worker's own status, with this computer's connector on (none is installed here)
+  await p.addInitScript(() => {
+    const rt = (globalThis as unknown as { chrome: { runtime: { sendMessage(m: unknown): Promise<{ local?: object }> } } }).chrome.runtime
+    const send = rt.sendMessage.bind(rt)
+    rt.sendMessage = async (m) => {
+      const s = await send(m)
+      return s?.local ? { ...s, local: { ...s.local, state: 'ready', clients: [{ id: 'c1', name: 'Claude Code', since: Date.now() }] } } : s
+    }
+  })
+  await p.goto(`chrome-extension://${id}/popup.html`)
+  const title = (text: string) => p.locator('h1', { hasText: text }).waitFor({ timeout: 5000 })
+  await title(MESSAGES.en.localReadyTitle)
+  await p.locator('button.link').last().click()
+  await title(MESSAGES.en.notLinkedTitle)
+  await Bun.sleep(2500)
+  expect(await p.locator('h1').first().textContent()).toBe(MESSAGES.en.notLinkedTitle)
+  expect(await p.locator('#team-address').count()).toBe(1)
+  await p.getByRole('button', { name: MESSAGES.en.cancel, exact: true }).click()
+  await title(MESSAGES.en.localReadyTitle)
+  await p.close()
+})

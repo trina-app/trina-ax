@@ -1,0 +1,1 @@
+- **Trina AX in Chrome**: "Connect to your Trina AX team" in the popup stays open while Claude Code or Codex is connected. It went back to the first screen within a second.

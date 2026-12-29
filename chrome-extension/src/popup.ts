@@ -95,7 +95,8 @@ function render(s: PopupStatus) {
   }
   if (!s.linked && welcome) return renderWelcome(s, welcome)
   const localOn = s.local.state === 'ready' || s.local.state === 'connecting'
-  if (!s.linked && localOn) return renderLocal(s)
+  // (the popup draws again every second: the team screen the person opened from the local one stays)
+  if (!s.linked && localOn && !teamOpen) return renderLocal(s)
   if (!s.linked && !teamOpen && s.pair.state === 'none') return renderChoice(s)
   if (!s.linked) {
     app.append(el('h1', { textContent: t('notLinkedTitle') }), el('p', { textContent: t('notLinkedBody') }))
@@ -105,6 +106,8 @@ function render(s: PopupStatus) {
     if (note) app.append(el('p', { cls: 'error', textContent: note }))
     // the ways to connect, one after another (a way that needs no team can go first here)
     app.append(...teamChoice(s))
+    // opened from the local screen: the way back to it
+    if (localOn) app.append(el('button', { cls: 'link', textContent: t('cancel'), onclick: () => { teamOpen = false; note = ''; render(s) } }))
     return
   }
   app.append(
@@ -229,7 +232,7 @@ function checkFailure(l: LocalStatus): string | null {
 /** Standalone on and nothing linked to a team: the whole popup */
 function renderLocal(s: PopupStatus) {
   app.append(el('h1', { textContent: t('localReadyTitle') }), ...localBlock(s), el('hr'),
-    el('button', { cls: 'link', textContent: t('teamChoice'), onclick: async () => { teamOpen = true; render({ ...s, local: { ...s.local, state: 'off' } }) } }))
+    el('button', { cls: 'link', textContent: t('teamChoice'), onclick: () => { teamOpen = true; render(s) } }))
 }
 
 const hhmm = (ms: number) => new Date(ms).toLocaleTimeString(uiLanguage(), { hour: '2-digit', minute: '2-digit' })
