@@ -47,6 +47,7 @@ import { shareAnswerToRoom } from '../chat/answer-share'
 import { answerRoomThreads } from '../chat/answer-room-threads'
 import { deleteReply, listThread, markRead as markThreadRead, sendReply, threadSummaries } from '../chat/threads'
 import { markStepsUndone } from '../chat/step-undone'
+import { setTeamOffer } from '../chat/team-skill-offer'
 import { roomsOf } from '../rooms/service'
 import { confirmMac } from '../chat/confirm-key'
 import { WIDENING_PAGE } from '../chat/widening'
@@ -790,6 +791,15 @@ export const chatsRoutes: RouteModule = {
       const m = messageInChat(rt, chat.id, params.messageId)
       if (m.role !== 'assistant' || !m.turn_id || rt.store.turnUser(m.turn_id) !== auth.user.id) fail('not_found')
       markStepsUndone(rt, auth.user.id, m.id, body.stepIds)
+    })
+
+    // "Suggest to team" under a skill step of my own answer, sent or closed (chat/team-skill-offer.ts): the asker alone,
+    // as Undone above
+    kit.handle(API.setStepTeamOffer, ({ c, params, body, auth }) => {
+      const chat = chatOf(rt, c, auth, params.id, 'view').row
+      const m = messageInChat(rt, chat.id, params.messageId)
+      if (m.role !== 'assistant' || !m.turn_id || rt.store.turnUser(m.turn_id) !== auth.user.id) fail('not_found')
+      setTeamOffer(rt, auth.user.id, m.id, body.stepId, body.outcome)
     })
 
     // "대화방에 보내기": a finished answer of my own chat to a room I am in, as my message, with the linked files asked

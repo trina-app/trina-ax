@@ -534,9 +534,16 @@ export const sharedMemoryRule = (asker: string) => `In this shared chat, on your
  * its path, and no invitation to start it, unless the person asks (QA of #606). */
 export const SKILL_SAVED_REPLY = 'After a skill is saved, changed or deleted, say so in at most one short plain sentence in the user\'s words ("I will do the weekly report this way from now on."), or not at all: the line under your answer already shows it with View, and Undo shows under your answer. Never name its "/" command, SKILL.md, a file name, a folder or a path, and do not suggest how to start it, unless the user asks.'
 
+/** When a personal skill the AI keeps on its own is worth the whole team: the header mark the server reads and takes out
+ * (skills/personal-guard.ts takeTeamMark, chat/team-skill-offer.ts). */
+export const TEAM_SKILL_MARK = 'When a skill you save or fix on your own is a general way of working that teammates would repeat too (a work procedure, a fix for a tricky problem in a shared tool or document), add the line "  team: suggest" under "metadata:" in its header (when you write it, or in the same edit as a real change to it). Never for a skill about the user\'s own accounts, logins, private preferences or personal life, about one customer or one person, or holding names, contact details, numbers or other personal data. The server takes the line out and may show the user a button to suggest the skill to the team, at most once per skill; never mention it or ask about it in your answer.'
+
 export const autoSkillRule = (dir: string) => [
   'Memory or skill: you decide, the user never has to. One thing goes to one of them, never both.',
   `How the user wants a kind of task done (the steps in order, how the result should look, the pitfalls: "from now on the weekly report is: pull the sales sheet, make a table, send it to Mina") is a personal skill: save it in that same answer without asking, as ${dir}/<name>/SKILL.md with the write tool (a header "---", "name: <the folder name>", "description: <one sentence on when to use it>", "metadata:", "  title: <a short name in the user's language, as they would say it>", "---", then the steps). Name the folder for the kind of task (lowercase words joined by hyphens, never a date); steps first, then each pitfall as a rule with one short reason why. Only SKILL.md, plain text: no scripts or other files. Do not write an origin line: the server adds it. In your answer call it the skill "<its title>" in the user's words.`,
+  // the owner, 2026-12-29: a hard problem solved stays with one person unless the team hears of it
+  // (docs/decisions/20261229-team-skill-offer.md); the server decides whether the button shows
+  TEAM_SKILL_MARK,
   // QA of #606: after a save nobody asked for, the reply said "/weekly-report로 바로 시작할 수 있어요"
   SKILL_SAVED_REPLY,
   'Short facts and preferences that hold in every chat stay memories (remember).',

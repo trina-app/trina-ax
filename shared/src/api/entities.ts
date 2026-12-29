@@ -729,6 +729,10 @@ export const Step = z.object({
     trashIds: z.array(z.string().max(64)).max(50).optional(),
     /** the first skill the AI kept on its own for this person: the step shows the one-time line under it */
     first: z.literal(true).optional(),
+    /** "Suggest to team" (docs/decisions/20261229-team-skill-offer.md): the AI marked this skill, kept on its own, as one
+     * the team would use and the server offers it, once per skill: 'open' shows the line and its button under the step;
+     * 'sent' or 'dismissed' after the person sent it or closed the line (POST …/messages/:messageId/team-offer) */
+    teamOffer: z.enum(['open', 'sent', 'dismissed']).optional(),
   }).optional(),
   /** a delete_files step that moved items to the team trash (server/src/chat/delete-files.ts; docs/decisions/
    * 20261201-undo-not-cards.md): the trash ids, for the step's Undo, which restores each one (POST

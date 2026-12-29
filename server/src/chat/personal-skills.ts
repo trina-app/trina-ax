@@ -20,7 +20,8 @@ import { authorize } from '../policy/authorize'
 import { checkSkill } from './skills'
 import { audit } from '../admin/audit'
 import { editedText, inPersonalSkills } from '../skills/guard'
-import { originAuto, personalSkillName, personalSkillProblem, PERSONAL_SKILL_FILES_REFUSAL, withOrigin } from '../skills/personal-guard'
+import { originAuto, personalSkillName, personalSkillProblem, PERSONAL_SKILL_FILES_REFUSAL, takeTeamMark, withOrigin } from '../skills/personal-guard'
+import { recordTeamOffer, teamOfferFor } from './team-skill-offer'
 export { originAuto, withOrigin }
 import { autoMemoryOn, stripInvisible } from './auto-memory'
 import { askerMessageId } from './asked-in'
@@ -70,7 +71,9 @@ export function asksForSkill(message: string | null | undefined): boolean {
 // ---------------- the gate ----------------
 
 type Exec = Pick<TurnExec, 'rt' | 'spec' | 'shared' | 'restricted' | 'templateRun' | 'autoMemoryPlace' | 'livePrincipal' | 'patchToolStep' | 'askAlways' | 'files'> & Partial<Pick<TurnExec, 'patchStepOf'>>
-type Plan = { name: string; title: string; rel: string; change: 'saved' | 'fixed'; auto: boolean }
+/** `team`: the AI marked the skill team-worthy (`team: suggest`, taken out of the text; chat/team-skill-offer.ts decides
+ * whether the step offers it) */
+type Plan = { name: string; title: string; rel: string; change: 'saved' | 'fixed'; auto: boolean; team: boolean; text: string }
 const PLANS = new WeakMap<object, Plan>()
 
 /** Allowed here (with whether the person explicitly asked and the switch is on), or a refusal for the AI. */
@@ -134,14 +137,31 @@ export async function beforeSkillWrite(exec: Exec, tool: string, args: unknown, 
   if (!place.on && !place.asked) return OFF
   const auto = !place.asked
   let after: string
+  // the AI's team mark never stays in the file (docs/decisions/20261229-team-skill-offer.md)
+  let team = false
   if (tool === 'write') {
     if (typeof a.content !== 'string') return null
+    const marked = takeTeamMark(a.content)
+    team = marked.team
     // the origin: a new skill kept on its own is marked auto, one the person asked for is theirs; a change keeps it
-    after = withOrigin(a.content, before === null ? auto : originAuto(before))
+    after = withOrigin(marked.text, before === null ? auto : originAuto(before))
     a.content = after
   } else {
     if (before === null || typeof a.old_string !== 'string' || typeof a.new_string !== 'string') return null
     after = editedText(before, a.old_string, a.new_string, a.replace_all === true)
+    // the mark added by this edit (in the header only): the edit runs as the whole text without it, so the line leaves
+    // nothing behind (review of #1583: a stripped new_string left a blank header line, or matched old_string)
+    const marked = takeTeamMark(after)
+    // (an edit whose old_string is not there exactly once, without replace_all, stays as it is: the tool refuses it as before)
+    const once = a.replace_all === true || before.split(a.old_string).length === 2
+    if (marked.team && once && !takeTeamMark(before).team) {
+      if (marked.text === before) return 'Nothing was changed: the "team: suggest" line goes only with a real change to the skill, or when you write it. Leave it out here; do not try again for it.'
+      team = true
+      after = marked.text
+      a.old_string = before
+      a.new_string = after
+      a.replace_all = false
+    }
     if (originAuto(after) !== originAuto(before) || withOrigin(after, originAuto(after)) !== after) return 'Nothing was changed: leave the skill\'s "origin" line to the server; do not add, move or remove it.'
   }
   // (a stored connection key never reaches here: write and edit arguments have it hidden first, tools.ts hideKeys)
@@ -154,7 +174,7 @@ export async function beforeSkillWrite(exec: Exec, tool: string, args: unknown, 
   // the person's own skill, and the step's 되돌리기 restores the version before); the file layer still wants an approval
   // for exactly these bytes (skills/guard.ts requireSkillApproval)
   if (theirs) exec.files.skillApprovals.set(r.rel, sha256(Buffer.from(after, 'utf8')))
-  PLANS.set(args, { name, title: titleOf(after, r.rel, name), rel: r.rel, change: before === null ? 'saved' : 'fixed', auto })
+  PLANS.set(args, { name, title: titleOf(after, r.rel, name), rel: r.rel, change: before === null ? 'saved' : 'fixed', auto, team, text: after })
   return null
 }
 
@@ -194,10 +214,13 @@ export function afterSkillWrite(exec: Exec, tool: string, args: unknown, isError
   const version = plan.change === 'fixed' ? (rt.db.query('SELECT id FROM file_versions WHERE path = ? AND turn_id = ? ORDER BY version DESC LIMIT 1').get(plan.rel, spec.turnId) as { id: string } | null)?.id : undefined
   audit(rt.db, { actor: spec.userId, action: 'skill.auto_save', target: plan.rel, detail: { change: plan.change, auto: plan.auto, turnId: spec.turnId } })
   const first = plan.auto && firstAutoSkill(exec)
-  const skill: NonNullable<Step['skill']> = { name: plan.title, path: plan.rel, change: plan.change, ...(version ? { versionId: version } : {}), ...(first ? { first: true as const } : {}) }
+  // "Suggest to team" under the step: the AI's mark on a save it made on its own, and the server's gate (once per skill)
+  const offer = plan.team && plan.auto && !call?.agent.helper && teamOfferFor(rt.ctx, spec.userId, { rel: plan.rel, name: plan.name, text: plan.text })
+  const skill: NonNullable<Step['skill']> = { name: plan.title, path: plan.rel, change: plan.change, ...(version ? { versionId: version } : {}), ...(first ? { first: true as const } : {}), ...(offer ? { teamOffer: 'open' as const } : {}) }
   const patch = { label: tr(plan.change === 'saved' ? 'skillSaved' : 'skillFixed', spec.locale, { name: plan.title }), skill } as Partial<StoredStep>
   if (call?.agent.helper && exec.patchStepOf) exec.patchStepOf({ id: call.id, tool, agent: call.agent }, patch)
-  else exec.patchToolStep(tool, () => patch)
+  // the offer counts as made once it is on the step (review of #1583: recorded before, a step never patched used it up)
+  else exec.patchToolStep(tool, () => { if (offer) recordTeamOffer(rt.ctx, spec.userId, plan.rel, spec.turnId); return patch })
 }
 
 /** delete_files of the person's own skills (each folder holds only its SKILL.md), to the trash with no card. One step "스킬 지움:

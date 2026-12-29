@@ -68,6 +68,7 @@ import ScheduledCard from './ScheduledCard'
 import ConnectCard from './ConnectCard'
 import { SecretWarning, useSecretHold } from './SecretWarning'
 import SuggestSkillDialog from '../SuggestSkillDialog'
+import { StepAnswerScope } from './StepTeamOffer'
 import ProblemReportSheet, { type ReportedAnswer } from '../ProblemReportSheet'
 import ShareToRoom from './ShareToRoom'
 import { openSendToSlack, useSlackLinked } from '../SendToSlack'
@@ -944,6 +945,9 @@ export function AssistantMessage({
   // answer only, once it ended; in sight next to its actions, also on an older answer and on a phone (audit A #4)
   const undoCount = ownAnswer && !streaming && !m.local ? undoableSteps(m.steps).length : 0
   const undoScope = useMemo(() => (undoCount ? { chatId, messageId: m.id, count: undoCount } : null), [chatId, m.id, undoCount])
+  // a skill step's "Suggest to team" (chat/StepTeamOffer.tsx): the person's own answer, once it ended
+  const answerScopeOn = ownAnswer && !streaming && !m.local
+  const answerScope = useMemo(() => (answerScopeOn ? { chatId, messageId: m.id } : null), [chatId, m.id, answerScopeOn])
   const restoredTrash = useRestoredTrash(m.steps, m.id)
   // the files that have their own artifact card in this answer (the same list its cards read, one request): "파일 N개
   // 저장" leaves them out (FileSummary onlyCarded)
@@ -1005,7 +1009,9 @@ export function AssistantMessage({
           <StepPostView.Provider value={sendHere ? (p) => sendHere.onView({ to: p.threadRootId ? 'thread' : 'room', roomId: p.roomId, rootId: p.threadRootId ?? null, messageId: p.messageId, cut: false }) : null}>
             <StepMemoryOwn.Provider value={ownAnswer}>
               <AnswerUndoContext.Provider value={undoScope}>
-                <AnswerImagesShown steps={m.steps}><AnswerFlow m={m} chatId={chatId} streaming={streaming} receipt={m.receipt} between={between} /></AnswerImagesShown>
+                <StepAnswerScope.Provider value={answerScope}>
+                  <AnswerImagesShown steps={m.steps}><AnswerFlow m={m} chatId={chatId} streaming={streaming} receipt={m.receipt} between={between} /></AnswerImagesShown>
+                </StepAnswerScope.Provider>
               </AnswerUndoContext.Provider>
             </StepMemoryOwn.Provider>
           </StepPostView.Provider>

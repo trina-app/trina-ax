@@ -39,6 +39,7 @@ import { chatPlaceWords, enginePrepTool, localizeStep, mediaStepKind, READ_ONLY_
 import type { Message, Step } from '@mycel/shared/api'
 import { useSkillTitle } from '../../lib/skillTitles'
 import { StepUndo } from './stepUndo'
+import { StepTeamOffer } from './StepTeamOffer'
 import { TerminalRunDetail } from './TerminalRunDetail'
 import { useLocale, useT } from '../../i18n'
 import { openExternal, safeHref } from '../../lib/safeLinks'
@@ -408,6 +409,8 @@ function StepRow({ step, live, marks, kids = [], head: runHead = '' }: { step: S
           <button type="button" onClick={() => navigateTo('/settings/memory')} className="touch-hit text-accent-text hover:underline" data-testid="skill-first-open">{t('memory.firstOpen')}</button>
         </p>
       )}
+      {/* "Suggest to team" (docs/decisions/20261229-team-skill-offer.md): the server offered this skill once */}
+      {step.skill?.teamOffer === 'open' && !running && ownMemory && <StepTeamOffer step={step} />}
       {latest && (
         <ul className="ml-6 border-l border-line pl-3" data-testid="subtask-latest">
           <StepRow key={latest.id} step={latest} live={live} marks={marks} />
