@@ -8430,7 +8430,7 @@ export const id: Record<MessageKey, string> = {
   "stepFix.askAdmin": "Minta ke admin",
   "stepFix.askedOwner": "Sudah meminta {owner} membagikan {file}.",
   "stepFix.askedAdmins": "Sudah meminta admin membagikan {file}.",
-  'stepFix.groupOnlyAdmins': "Hanya pemilik dan admin yang bisa membuat atau mengubah departemen.",
+  'stepFix.groupOnlyAdmins': "Hanya pemilik dan admin yang bisa membuat atau mengubah departemen ('{file}').",
   'stepFix.groupAsked': "Sudah meminta {owner} untuk mengurus departemen '{file}'.",
   'stepFix.groupAskedAdmins': "Sudah meminta admin untuk mengurus departemen '{file}'.",
   "stepFix.folderOnlyAdmins": "Hanya admin yang bisa membagikan folder {file}.",

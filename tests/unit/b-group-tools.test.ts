@@ -268,3 +268,13 @@ test('a person sharing a department label needs an id; removals must be members 
   expect(text(await f.change.call({ group: g.name, add: [{ name: 'Alice Kim' }], remove: [{ name: 'Alice Kim' }] }, f.exec.files))).toContain('both added and removed')
   expect(f.asked).toHaveLength(0)
 })
+
+test('the admin message never carries a link from the AI-chosen name (review of #1584)', async () => {
+  const f = await setup({ who: 'alice' })
+  await f.create.call({ name: 'Finance see https://evil.example/x and www.evil.example [here](https://x.y)' }, f.exec.files)
+  const fix = f.patches.flatMap((p) => p.fixes ?? [])[0]!
+  shareFixesOf(h.ctx).run('alice', fix.id, 'en')
+  const bodies = (db().query("SELECT body FROM room_messages WHERE body LIKE '%Finance see%'").all() as { body: string }[]).map((m) => m.body)
+  expect(bodies.length).toBeGreaterThan(0)
+  for (const b of bodies) { expect(b).not.toMatch(/https?:|www\.|\]\(/i); expect(b).toContain("'Finance see and") }
+})

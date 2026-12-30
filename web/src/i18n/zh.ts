@@ -8358,7 +8358,7 @@ export const zh: Record<MessageKey, string> = {
   "stepFix.askAdmin": "请管理员处理",
   "stepFix.askedOwner": "已请 {owner} 共享 {file}。",
   "stepFix.askedAdmins": "已请管理员共享 {file}。",
-  'stepFix.groupOnlyAdmins': "只有所有者和管理员可以创建或修改部门。",
+  'stepFix.groupOnlyAdmins': "只有所有者和管理员可以创建或修改部门（“{file}”）。",
   'stepFix.groupAsked': "已就“{file}”部门向 {owner} 提出请求。",
   'stepFix.groupAskedAdmins': "已就“{file}”部门向管理员提出请求。",
   "stepFix.folderOnlyAdmins": "只有管理员可以共享文件夹 {file}。",

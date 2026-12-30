@@ -8431,7 +8431,7 @@ export const ko = {
   "stepFix.askAdmin": "관리자에게 요청",
   "stepFix.askedOwner": "{owner} 님에게 {file} 파일 공유를 요청했어요.",
   "stepFix.askedAdmins": "관리자에게 {file} 파일 공유를 요청했어요.",
-  'stepFix.groupOnlyAdmins': "부서는 팀장과 관리자만 만들거나 바꿀 수 있어요.",
+  'stepFix.groupOnlyAdmins': "'{file}' 부서는 팀장과 관리자만 만들거나 바꿀 수 있어요.",
   'stepFix.groupAsked': "{owner} 님에게 '{file}' 부서를 부탁했어요.",
   'stepFix.groupAskedAdmins': "관리자에게 '{file}' 부서를 부탁했어요.",
   "stepFix.folderOnlyAdmins": "{file} 폴더는 관리자만 공유할 수 있어요.",

@@ -409,9 +409,10 @@ export const TEXT = {
   membersStep: t('프로젝트 멤버 바꾸기', 'Change project members', 'Ubah anggota proyek', 'プロジェクトのメンバーを変更', 'Cambiar miembros del proyecto', '修改项目成员'),
   /** create_project (chat/create-project-tool.ts): its step ("프로젝트 만들기 · Q1 런치"; not in shared step-labels, which the Chrome extension bundles) */
   createProjectStep: t('프로젝트 만들기', 'Create project', 'Buat proyek', 'プロジェクトを作成', 'Crear proyecto', '创建项目'),
-  /** change_folder_access (chat/folder-access-tool.ts): its step ("폴더 권한 바꾸기 · Reports"; shared step-labels has the same words) */
+  /** create_group, change_group_members (chat/group-tools.ts): their steps ("부서 만들기 · 영업팀"; not in shared step-labels) */
   createGroupStep: t("부서 만들기", "Make a department", "Buat departemen", "部署を作成", "Crear un departamento", "创建部门"),
   groupMembersStep: t("부서 사람 바꾸기", "Change department members", "Ubah anggota departemen", "部署のメンバーを変更", "Cambiar miembros del departamento", "更改部门成员"),
+  /** change_folder_access (chat/folder-access-tool.ts): its step ("폴더 권한 바꾸기 · Reports"; shared step-labels has the same words) */
   folderAccessStep: t('폴더 권한 바꾸기', 'Change folder access', 'Ubah akses folder', 'フォルダのアクセスを変更', 'Cambiar el acceso a la carpeta', '更改文件夹权限'),
   membersShareProject: t('팀 프로젝트로 공유', 'Share as a team project', 'Bagikan sebagai proyek tim', 'チームプロジェクトとして共有', 'Compartir como proyecto del equipo', '共享为团队项目'),
   /** the person's own chat after a room read, in front of the wider-audience card that also asks for the change */

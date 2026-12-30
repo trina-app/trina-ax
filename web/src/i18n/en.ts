@@ -8433,7 +8433,7 @@ export const en: Record<MessageKey, string> = {
   "stepFix.askAdmin": "Ask an admin",
   "stepFix.askedOwner": "Asked {owner} to share {file}.",
   "stepFix.askedAdmins": "Asked an admin to share {file}.",
-  'stepFix.groupOnlyAdmins': "Only the owner and admins can make or change departments.",
+  'stepFix.groupOnlyAdmins': "Only the owner and admins can make or change departments ('{file}').",
   'stepFix.groupAsked': "Asked {owner} about the department '{file}'.",
   'stepFix.groupAskedAdmins': "Asked the admins about the department '{file}'.",
   "stepFix.folderOnlyAdmins": "Only admins can share the folder {file}.",

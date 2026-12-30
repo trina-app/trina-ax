@@ -8386,7 +8386,7 @@ export const ja: Record<MessageKey, string> = {
   "stepFix.askAdmin": "管理者に頼む",
   "stepFix.askedOwner": "{owner} さんに {file} の共有を頼みました。",
   "stepFix.askedAdmins": "管理者に {file} の共有を頼みました。",
-  'stepFix.groupOnlyAdmins': "部署を作成・変更できるのはオーナーと管理者だけです。",
+  'stepFix.groupOnlyAdmins': "部署（「{file}」）を作成・変更できるのはオーナーと管理者だけです。",
   'stepFix.groupAsked': "部署「{file}」について {owner} さんに依頼しました。",
   'stepFix.groupAskedAdmins': "部署「{file}」について管理者に依頼しました。",
   "stepFix.folderOnlyAdmins": "フォルダ {file} を共有できるのは管理者だけです。",

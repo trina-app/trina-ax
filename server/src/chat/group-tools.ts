@@ -248,12 +248,26 @@ function groupTool(exec: GroupExec, create: boolean): Tool {
     }
     const next = [...(g?.memberIds ?? []).filter((id) => !removes.some((p) => p.subjectId === id)), ...adds.map((p) => p.subjectId)]
     const seen: SeenStates = {}
-    const saved = create ? createGroupAs(ctx, me.id, { name, description: 'description' in input ? input.description : undefined, memberIds: next }, 'en', { via: 'ai' })
-      : updateGroupAs(ctx, me.id, g!.id, { memberIds: next }, 'en', { via: 'ai', seen })
-    log({ ...base, outcome: 'done' })
+    // saved when the group is there with exactly these members: a step after the save's own transaction that failed
+    // (afterAccessChange, template offers) must not be reported as "nothing was made" (as change_project_members)
+    const sameSet = (a: readonly string[]) => JSON.stringify([...a].sort()) === JSON.stringify([...next].sort())
+    const savedNow = () => { const id = create ? groupIdByName(ctx, name) : g!.id; const x = id ? getGroup(ctx, id) : null; return x && sameSet(x.memberIds) ? x : null }
+    let saved: NonNullable<ReturnType<typeof savedNow>>
+    let partly = false
+    try {
+      saved = create ? createGroupAs(ctx, me.id, { name, description: 'description' in input ? input.description : undefined, memberIds: next }, 'en', { via: 'ai' })
+        : updateGroupAs(ctx, me.id, g!.id, { memberIds: next }, 'en', { via: 'ai', seen })
+    } catch (e) {
+      const now = savedNow()
+      if (!now) throw e
+      rt.log.warn('department saved, a step after the save failed', { err: e, turn: spec.turnId })
+      saved = now
+      partly = true
+    }
+    log({ ...base, outcome: 'done', ...(partly ? { after: 'failed' } : {}) })
     const text = create ? `Made the department "${ai(saved.name)}" with ${saved.memberIds.length} people: ${adds.map((p) => ai(p.name)).join(', ') || 'none'}. Its folder is ${ai(saved.folder ?? '')} (its people open and edit it).`
       : `Changed the department "${ai(saved.name)}": added ${adds.map((p) => ai(p.name)).join(', ') || 'nobody'}; removed ${removes.map((p) => ai(p.name)).join(', ') || 'nobody'}.${unchanged}`
-    return result(`${text} The user can see it on Admin › Groups (/admin/groups), confirmed by the user on the card.${seen.originKept?.length ? '\n' + originKeptText(seen.originKept) : ''}`, 'done', false)
+    return result(`${text} The user can see it on Admin › Groups (/admin/groups), confirmed by the user on the card.${seen.originKept?.length ? '\n' + originKeptText(seen.originKept) : ''}${partly ? '\nThe department was saved, but a step after the save (updating who opens what, telling people) did not finish; an admin can check the server log.' : ''}`, 'done', false)
   }
   function people(userId: string) { return listPeople(db, new Date(), userId) }
   function subject(p: ReturnType<typeof people>[number]): Subject { return { subjectType: 'user', subjectId: p.id, name: p.name, ...(p.title ? { title: p.title } : {}) } }

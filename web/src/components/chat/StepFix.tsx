@@ -60,7 +60,7 @@ export function fixText(f: StepFix, t: TFunction): string {
   const file = fileOf(f, t)
   if (f.kind === 'share_project') return t('stepFix.chatPrivate')
   if (f.kind === 'ask_admin' && f.reason === 'switch') return t('stepFix.switchOff', { file })
-  if (f.kind === 'ask_admin' && f.reason === 'group') return [t('stepFix.groupOnlyAdmins'), f.owner ? t('stepFix.folderAsk', { owner: f.owner }) : ''].filter(Boolean).join(' ')
+  if (f.kind === 'ask_admin' && f.reason === 'group') return [t('stepFix.groupOnlyAdmins', { file }), f.owner ? t('stepFix.folderAsk', { owner: f.owner }) : ''].filter(Boolean).join(' ')
   if (f.kind === 'ask_admin') return [t('stepFix.folderOnlyAdmins', { file }), f.owner ? t('stepFix.folderAsk', { owner: f.owner }) : ''].filter(Boolean).join(' ')
   const cant = f.people?.length
     ? (f.place ? t('stepFix.cantOpenNamedIn', { who: whoOf(f, t), place: f.place, file }) : t('stepFix.cantOpenNamed', { who: whoOf(f, t), file }))

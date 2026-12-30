@@ -8386,7 +8386,7 @@ export const es: Record<MessageKey, string> = {
   "stepFix.askAdmin": "Pedir a un administrador",
   "stepFix.askedOwner": "Se pidió a {owner} que comparta {file}.",
   "stepFix.askedAdmins": "Se pidió a un administrador que comparta {file}.",
-  'stepFix.groupOnlyAdmins': "Solo el propietario y los administradores pueden crear o cambiar departamentos.",
+  'stepFix.groupOnlyAdmins': "Solo el propietario y los administradores pueden crear o cambiar departamentos («{file}»).",
   'stepFix.groupAsked': "Se ha solicitado a {owner} que gestione el departamento «{file}».",
   'stepFix.groupAskedAdmins': "Se ha solicitado a los administradores que gestionen el departamento «{file}».",
   "stepFix.folderOnlyAdmins": "Solo los administradores pueden compartir la carpeta {file}.",

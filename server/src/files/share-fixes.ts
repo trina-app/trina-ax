@@ -336,7 +336,8 @@ export class ShareFixes {
     if (isStaff(me)) return 0
     let body: string, path: string, people: string[] = []
     if (p.reason === 'group') {
-      path = plainLabel(p.group, 100).replace(/[\[\]()]/g, ' ')
+      // the AI chose this name: no link of any kind reaches the admins in the member's name (review of #1584)
+      path = plainLabel(p.group, 100).replace(/[\[\]()<>]/g, ' ').replace(/\b(?:https?:\/\/|www\.)\S*/gi, ' ').replace(/\s{2,}/g, ' ').trim().slice(0, 60)
       people = p.people.filter((id) => isMember(this.db, id)).map((id) => nameOf(this.ctx, id) ?? '').filter(Boolean)
       const key = p.change === 'create' ? (people.length ? 'fixAskAdminGroupNewPeople' : 'fixAskAdminGroupNew')
         : p.change === 'add' && people.length ? 'fixAskAdminGroupPeople' : 'fixAskAdminGroupChange'
