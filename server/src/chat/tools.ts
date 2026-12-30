@@ -124,6 +124,7 @@ import { LOGO_LOOK, lookFor, TEAM_ICON_AI, TEAM_ICON_REFUSAL } from '../onboardi
 import { mergeTargets, SHARE_MERGE_REFUSAL } from '../skills/share-merge'
 import { deleteFilesTool } from './delete-files'
 import { projectMembersTool } from './project-members'
+import { createGroupTool, groupMembersTool, groupToolsOff } from './group-tools'
 import { createProjectOff, createProjectTool } from './create-project-tool'
 import { folderAccessOff, folderAccessTool } from './folder-access-tool'
 import { readRooms, withoutQuoteLines } from './read-rooms'
@@ -352,6 +353,10 @@ export function buildToolSet(exec: TurnExec): ChatToolSet {
   // 20261213-ai-create-project.md): no card (only the person is in it); people go through change_project_members.
   // Their own chat and a shared one; never a scheduled run, Slack, a confidential, template or restricted run, a guest
   if (!createProjectOff(exec)) add(createProjectTool(exec))
+  // a department made or its people changed by the owner or an admin behind the server's card every time (chat/
+  // group-tools.ts; docs/decisions/20261230-ai-create-group.md): their own chat and a shared one; never a scheduled run,
+  // Slack, a confidential, template or restricted run, a guest. A member gets an "Ask an admin" button
+  if (!groupToolsOff(exec)) { add(createGroupTool(exec)); add(groupMembersTool(exec)) }
   // a team folder's access for one person or group behind the server's card (chat/folder-access-tool.ts): the person's
   // own chat and a shared chat (or one others wrote in) behind that card, under their own Always also their scheduled
   // run (never confidential, Slack, template or restricted, a guest's)

@@ -116,6 +116,8 @@ export const SHARED_TOOLS: ReadonlySet<string> = new Set([
   'set_title', 'move_skill', 'change_project_members', 'change_folder_access', 'skill_files', 'connect_service',
   // a new project made as the asker, which opens nothing to anyone (chat/create-project-tool.ts): no card
   'create_project',
+  // Departments run as the asker, behind their own card every time.
+  'create_group', 'change_group_members',
   'rooms', 'room_read', 'room_file', 'save_room_file', 'shared_with_me', 'looking_at', 'my_folders',
   'drive_search', 'drive_list', 'drive_read',
   // the demo's banner words (tools/demo-banner.ts; offered only on a demo with a banner kit): a local tool like make_file,
@@ -298,6 +300,8 @@ export const PATH_ARGS: readonly string[] = ['file_path', 'path', 'source', 'out
  * (docs/decisions/20261201-no-taint-cards.md).
  */
 export const ROOMS_SEEN_READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
+  // Department tools raise their own card after room reads.
+  'create_group', 'change_group_members',
   ...ROOM_READ_ONLY_TOOLS, 'rooms', 'room_read', 'room_file', 'set_title', 'remember', 'post_to_room', 'share_with_person', 'stop_sharing', 'share_folder', 'change_project_members', 'change_folder_access', 'delete_files', 'who_can_open', 'find_tools', 'service_guide', 'schedule_list', 'drive_search', 'drive_list', 'drive_read',
   // they list names only and change nothing (chat/shared-with-me-tool.ts, chat/looking-at.ts)
   'shared_with_me', 'looking_at',
@@ -331,7 +335,7 @@ export const OWN_CHAT_TEAM_TOOLS: ReadonlySet<string> = new Set([...ROOM_FILE_TO
 export const NO_OUTSIDE_TOOLS: ReadonlySet<string> = new Set([
   'edit_files', 'comment_docx', 'edit_office', 'ask_user', 'todo_write',
   'make_file', 'edit_hwp', 'stamp_pdf', 'edit_pdf', 'merge_pdfs', 'split_pdf', 'resize_images', 'unzip_file', 'make_zip', 'query_data', 'hwp_render', 'move_files', 'copy_files', 'rename_file', 'delete_files', 'share_file', 'artifact',
-  'set_title', 'remember', 'forget', 'post_to_room', 'share_with_person', 'stop_sharing', 'share_folder', 'change_project_members', 'create_project', 'change_folder_access',
+  'set_title', 'remember', 'forget', 'post_to_room', 'share_with_person', 'stop_sharing', 'share_folder', 'change_project_members', 'create_project', 'create_group', 'change_group_members', 'change_folder_access',
   'schedule_create', 'schedule_list', 'schedule_delete', 'move_skill', 'rename_files', 'save_work_file',
   // the app's own docs, read on this server (docs-help/tool.ts)
   'trina_docs',
@@ -349,7 +353,7 @@ export const NO_OUTSIDE_TOOLS: ReadonlySet<string> = new Set([
 export const OWN_WORDS_TOOLS: ReadonlySet<string> = new Set([
   ...Object.keys(FILE_TOOLS), 'edit_files', 'comment_docx', 'edit_office', 'skill', 'ask_user', 'todo_write', 'agent', 'Agent', 'Task',
   'make_file', 'edit_hwp', 'stamp_pdf', 'edit_pdf', 'merge_pdfs', 'split_pdf', 'resize_images', 'unzip_file', 'make_zip', 'query_data', 'hwp_render', 'move_files', 'copy_files', 'rename_file', 'delete_files', 'share_file', 'artifact',
-  'set_title', 'remember', 'forget', 'connect_service', 'post_to_room', 'share_with_person', 'stop_sharing', 'share_folder', 'change_project_members', 'create_project', 'change_folder_access',
+  'set_title', 'remember', 'forget', 'connect_service', 'post_to_room', 'share_with_person', 'stop_sharing', 'share_folder', 'change_project_members', 'create_project', 'create_group', 'change_group_members', 'change_folder_access',
   'schedule_create', 'schedule_list', 'schedule_delete', 'move_skill', 'skill_files', 'generate_video', 'save_promo_video',
   'rename_files',
   // a finished work-folder file put into the team folder (chat/work-file-tool.ts): it only writes

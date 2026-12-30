@@ -293,6 +293,7 @@ const KOREAN_ALLOWED: Record<string, { why: string; also?: RegExp }> = {
   'server/src/skills/share-check.ts': { why: 'Korean words that tell the AI to run a script (matched in a SKILL.md, not screen text)', also: /^\s*\/스크립트\[/ },
   'server/src/connectors/remote-mcp/share.ts': { why: 'the app\'s own name of "스킬로 제안", quoted to Claude Code and to a member it refuses (not screen text of this server)', also: /스킬로 제안/ },
   'shared/src/api/skill-shares.ts': { why: 'the step\'s button names quoted in the API summaries (not screen text)', also: /나중에 하기/ },
+  'server/src/chat/group-tools.ts': { why: 'department card words in GROUP_TEXT (ko next to en/id/ja/es/zh)' },
   'server/src/chat/folder-access-tool.ts': { why: 'change_folder_access\'s card words (ko next to en/id/ja/es/zh)' },
   'server/src/chat/stop-sharing.ts': { why: 'the group and everyone words a name in the person\'s own "stop sharing with …" may carry (word lists the name match strips or reads, not screen text)', also: /^const (GROUP_WORDS|EVERYONE_WORDS) = / },
   'server/src/chat/project-members.ts': { why: 'the members card\'s words (ko next to en/id/ja/es), and the Korean particles that may follow a name in the person\'s own words (a word list the red mark\'s check matches, not screen text), the honorifics and group words a name given may end with (word lists the name match strips, not screen text)', also: /^const (PARTICLE|HONORIFICS|GROUP_WORDS) = / },

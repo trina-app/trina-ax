@@ -92,7 +92,7 @@ async function teamRoom(memberIds: string[], body: string): Promise<string> {
 
 describe('offered in a shared chat', () => {
   test('the tools that were off are in the allowlist; a guest\'s own turn keeps its limits', () => {
-    for (const t of ['set_title', 'move_skill', 'change_project_members', 'change_folder_access', 'skill_files', 'connect_service', 'rooms', 'room_read', 'room_file', 'save_room_file', 'shared_with_me', 'looking_at', 'my_folders', 'drive_search', 'drive_list', 'drive_read', 'delete_files'])
+    for (const t of ['set_title', 'move_skill', 'create_group', 'change_group_members', 'change_project_members', 'change_folder_access', 'skill_files', 'connect_service', 'rooms', 'room_read', 'room_file', 'save_room_file', 'shared_with_me', 'looking_at', 'my_folders', 'drive_search', 'drive_list', 'drive_read', 'delete_files'])
       expect({ t, on: SHARED_TOOLS.has(t) }).toEqual({ t, on: true })
     for (const t of ['set_title', 'remember', 'forget']) expect(SHARED_MEMBER_ONLY_TOOLS.has(t)).toBe(true)
   })
@@ -101,7 +101,7 @@ describe('offered in a shared chat', () => {
     const chat = await newShared()
     const r = await ask('alice', chat.id, fake({ echo: 'tools' }))
     const tools = textOf(r.done)
-    for (const t of ['move_skill', 'rooms', 'room_read', 'room_file', 'save_room_file', 'shared_with_me', 'looking_at', 'my_folders', 'connect_service', 'delete_files', 'change_project_members', 'change_folder_access', 'skill_files'])
+    for (const t of ['move_skill', 'rooms', 'room_read', 'room_file', 'save_room_file', 'shared_with_me', 'looking_at', 'my_folders', 'connect_service', 'delete_files', 'create_group', 'change_group_members', 'change_project_members', 'change_folder_access', 'skill_files'])
       expect({ t, on: tools.includes(t) }).toEqual({ t, on: true })
     const sys = textOf((await ask('alice', chat.id, fake({ echo: 'system' }))).done)
     expect(sys).not.toContain('Not available in a shared chat')
