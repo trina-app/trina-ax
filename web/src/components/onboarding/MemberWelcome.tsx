@@ -34,8 +34,11 @@
 //      the extension (components/chrome/ChromeSetupSheet.tsx), done once a browser profile is linked.
 //   e. this computer's files (optional, not counted), by where the card is seen: the desktop app (useMyWorkFiles)
 //      "Bring work files from this computer", My files' own dialog (done once a file is in My files › From this
-//      computer; Undo makes it not done again); a Mac or Windows browser "Open the desktop app" (/open-app, lib/
-//      open-app.ts openAppLineShown); nothing on a phone or a narrow window.
+//      computer; Undo makes it not done again); the owner in a computer's browser "Open the desktop app" (/open-app,
+//      lib/open-app.ts openAppLineShown); nothing on a phone or a narrow window.
+// - A member or an admin in a computer's browser: "Get the app on this computer" over the rows (AppLine), with Download
+//   and Open app. They joined in the browser, so this is where they get the app
+//   (docs/decisions/20261230-invite-browser-first.md).
 // - Every counted row done: "You're all set" for a few seconds (Close ends it sooner), then gone.
 // An admin's "팀 파일 정리하기" is on Admin › Home now (OrganizeTeamFiles.tsx).
 // Phones (below 768px): the same card without a frame, under the box like Home's other "one thing"; every control is a
@@ -45,7 +48,7 @@ import clsx from 'clsx'
 import { ArrowRight, Check, Loader2 } from 'lucide-react'
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { PRODUCT } from '@mycel/shared'
+import { APP_DOWNLOADS, PRODUCT } from '@mycel/shared'
 import { uuidv7, type MemberWelcome as Welcome } from '@mycel/shared/api'
 import { api, API, errorText } from '../../lib/api'
 import { PHOTO_ACCEPT, squarePhoto } from '../../lib/avatar'
@@ -66,7 +69,7 @@ import { useMyWorkFiles } from './FindWorkFiles'
 import { runFolder } from '../../lib/workFiles'
 import { clientKind } from '../../lib/desktop'
 import { isGuestMe } from '../../lib/guests'
-import { OPEN_APP_PATH, openAppLineShown, pageOrigin } from '../../lib/open-app'
+import { desktopDownloadHref, OPEN_APP_PATH, openAppLineShown, pageOrigin } from '../../lib/open-app'
 import { platform } from '../../lib/pwa'
 import { CardHide } from './CardHide'
 import { MyToolsList } from './MyToolsRow'
@@ -167,6 +170,7 @@ export function MemberWelcomeCard({ welcome }: { welcome: Welcome }) {
         </p>
       </div>
       {setupOpen && <SetupRow />}
+      {!owner && !demo && <AppLine />}
       <p className="mt-4 border-b border-line pb-2 text-xs font-medium text-muted max-md:mt-3 max-md:px-3" data-testid="member-welcome-progress">
         {setupOpen && done === total ? t('memberWelcome.ownerSetupLeft') : t('memberWelcome.progress', { done, total })}
       </p>
@@ -178,7 +182,7 @@ export function MemberWelcomeCard({ welcome }: { welcome: Welcome }) {
         {!aiFirst && <AskRow welcome={welcome} />}
         <PhotoRow done={welcome.steps.photo} />
         {!demo && <ChromeRow />}
-        {!demo && <FilesRow done={!!welcome.steps.files} />}
+        {!demo && <FilesRow done={!!welcome.steps.files} openApp={owner} />}
       </ul>
     </section>
   )
@@ -219,6 +223,30 @@ function SetupRow() {
       <Link to="/welcome" className={buttonClass({ size: 'sm', className: tap })} data-testid="member-welcome-setup-button">
         {t(fresh ? 'memberWelcome.setupStartButton' : 'memberWelcome.setupResumeButton')}
       </Link>
+    </div>
+  )
+}
+
+/** The way from the browser, where a member joined, to the desktop app: Download the app, and Open app (/open-app: the app
+ * opens on this team already signed in). A computer's browser on a team the app can open; not on a narrow window. */
+function AppLine() {
+  const t = useT()
+  const me = useMeStrict()
+  const narrow = useMediaQuery('(max-width: 767.98px)')
+  if (narrow || !openAppLineShown({ platform: platform(), client: clientKind(), origin: pageOrigin(), guest: isGuestMe(me) })) return null
+  const download = desktopDownloadHref(platform(), APP_DOWNLOADS)
+  return (
+    <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg bg-subtle px-3 py-2.5" data-testid="member-welcome-app">
+      <div className="min-w-0 flex-[1_1_14rem]">
+        <p className="text-sm font-medium text-ink">{t('memberWelcome.getApp')}</p>
+        <p className="text-label text-muted">{t('memberWelcome.getAppHint', { button: t('memberWelcome.openAppButton') })}</p>
+      </div>
+      <div className="flex shrink-0 flex-wrap items-center gap-2">
+        {download && (
+          <a href={download} target="_blank" rel="noopener noreferrer" className={buttonClass({ size: 'sm' })} data-testid="member-welcome-download">{t('openApp.download')}</a>
+        )}
+        <Link to={OPEN_APP_PATH} state={{ openAppBack: true }} className={buttonClass({ size: 'sm' })} data-testid="member-welcome-open-app">{t('memberWelcome.openAppButton')}</Link>
+      </div>
     </div>
   )
 }
@@ -365,15 +393,16 @@ function ChromeRow() {
 /** This computer's files (optional, not counted), by where the card is seen. The desktop app: "Bring work files from
  * this computer", My files' own dialog (useMyWorkFiles), the files to My files › From this computer; a new file up
  * marks it at once; closing the dialog, and Undo, read the card again (the server looks in the folder, so Undo makes it
- * not done). A Mac or Windows browser: "Open the desktop app" (/open-app). Nothing on a phone, Linux or an older app. */
-function FilesRow({ done }: { done: boolean }) {
+ * not done). A computer's browser: "Open the desktop app" (/open-app) with `openApp` (the owner; a member has AppLine).
+ * Nothing on a phone or an older app. */
+function FilesRow({ done, openApp }: { done: boolean; openApp: boolean }) {
   const t = useT()
   const me = useMeStrict()
   const mark = useMemberWelcome((s) => s.mark)
   const f = useMyWorkFiles({ onChange: () => void useMemberWelcome.getState().load(), onLanded: () => mark('files') })
   if (!f.available) {
     // a phone-width window too (launch walk, P11): the desktop app is no step to take from there
-    if (f.narrow || !openAppLineShown({ platform: platform(), client: clientKind(), origin: pageOrigin(), guest: isGuestMe(me) })) return null
+    if (!openApp || f.narrow || !openAppLineShown({ platform: platform(), client: clientKind(), origin: pageOrigin(), guest: isGuestMe(me) })) return null
     return (
       <Row id="files" done={false} optional title={t('memberWelcome.openApp')} hint={t('memberWelcome.openAppHint', { app: PRODUCT.displayName })}>
         <Link to={OPEN_APP_PATH} state={{ openAppBack: true }} className={buttonClass({ size: 'sm', className: tap })} data-testid="member-welcome-open-app">{t('memberWelcome.openAppButton')}</Link>

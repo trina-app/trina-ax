@@ -47,6 +47,14 @@ export const openAppLinePaste = (o: Parameters<typeof appComputer>[0] & { guest:
   try { return isLoopbackHost(new URL(o.origin).hostname) } catch { return false }
 }
 
+/** Where Download the app leads on this computer: the edition's store listing for this system, else its download page
+ * (shared/src/app-downloads.ts; the page has the signed Mac dmg, the Windows installer and the Linux packages). An https
+ * address with nothing of this page in it, or null (a build without one: no Download button). */
+export function desktopDownloadHref(platform: Platform, links: { page: string; mac: string; windows: string }): string | null {
+  const href = (platform === 'mac' ? links.mac : platform === 'windows' ? links.windows : '') || links.page
+  return /^https:\/\//.test(href) ? href : null
+}
+
 /** The desktop app's link for a fresh code: `<scheme>://open?url=<origin>/app-signin#c=<code>` (the code only in the
  * fragment, which no server or proxy log sees). null on another system. */
 export function appSignInHref(o: { scheme: string; origin: string; code: string; computer: AppComputer }): string | null {
