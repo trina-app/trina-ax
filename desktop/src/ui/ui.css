@@ -559,8 +559,9 @@ button.ghost:hover {
 /* S0's actions (welcome.ts start): one short list under the teams, in its own voice so it never reads as more teams
    (docs/AGENTS/plan/20261127-1053-team-picker-polish-2.md): 40px rows, a bare line icon in the 28px tile's place (team
    rows have a filled tile), a 14px title (team names are 15px), a faint chevron at the right (team rows have none).
-   The same 12px inset as the team rows, so icons and titles line up with the initials and names above. Create's "+"
-   tile is the screen's one accent; on the first run Create leads with a hairline outline and its short line. */
+   The same 12px inset as the team rows, so icons and titles line up with the initials and names above. The
+   first row's tile is the screen's one accent: Create's under the teams, Join's on the first run, where Join leads with
+   a hairline outline (docs/decisions/20261230-app-join-first.md). */
 .action-rows {
   display: flex;
   flex-direction: column;
@@ -603,7 +604,8 @@ button.action-row:focus-visible {
 .action-row:hover .tile {
   color: var(--text);
 }
-.action-row.icon-plus .tile {
+.action-rows.after-teams .icon-plus .tile,
+.action-row.lead .tile {
   background: var(--accent-soft);
   color: var(--accent-text);
 }
@@ -634,7 +636,7 @@ button.action-row:focus-visible {
 .action-row:hover .go {
   color: var(--text);
 }
-/* the first run's Create: nothing above it to open, so it is the one thing to press; a hairline, not a coloured block */
+/* the first run's Join: nothing above it to open, so it is the one thing to press; a hairline, not a coloured block */
 button.action-row.lead {
   min-height: 60px;
   padding: 9px 11px;
@@ -649,7 +651,7 @@ button.action-row.lead:hover {
   font-size: 15px;
   font-weight: 600;
 }
-/* the create row's short line: may wrap at a narrow window, never clipped */
+/* a first-run row's short line: may wrap at a narrow window, never clipped */
 .action-row .sub-line {
   display: block;
   font-size: 13px;

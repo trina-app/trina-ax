@@ -79,8 +79,10 @@ describe('desktop welcome: quiet help actions and Back', () => {
 describe('desktop S0: create and join are quiet rows like the team rows', () => {
   const s0 = welcome.slice(welcome.indexOf('function actionRow('), welcome.indexOf('function outsideBox('))
   test('two action rows with an icon tile, no orange block and no outlined box', () => {
-    expect(s0).toContain("actionRow({ id: 'create-team', icon: 'plus', title: tr('start.create'), sub: first ? tr('start.createSub') : undefined, lead: first,")
-    expect(s0).toContain("actionRow({ id: 'join-team', icon: 'link', title: tr('start.join')")
+    expect(s0).toContain("actionRow({ id: 'create-team', icon: 'plus', title: tr('start.create'), sub: first ? tr('start.createSub') : undefined, onclick")
+    expect(s0).toContain("actionRow({ id: 'join-team', icon: 'link', title: tr('start.join'), sub: first ? tr('start.joinSub') : undefined, lead: first,")
+    // an invited person who opened the new app by hand sees Join first (docs/decisions/20261230-app-join-first.md)
+    expect(s0).toContain('...(first ? [join, create] : [create, join])')
     expect(welcome).not.toContain("class: 'choice primary'")
     expect(css).not.toContain('button.choice')
     const row = css.slice(css.indexOf('button.action-row {'), css.indexOf('}', css.indexOf('button.action-row {')))
@@ -98,30 +100,34 @@ describe('desktop S0: create and join are quiet rows like the team rows', () => 
     expect(css).toMatch(/\.action-row \.name \{[^}]*font-size: 14px;/)
     expect(css).toMatch(/\.team-row \.name \{[^}]*font-size: 15px;/)
   })
-  test('the first run\'s Create leads with a hairline, not a coloured block', () => {
+  test('the first run\'s Join leads with a hairline, not a coloured block', () => {
     const lead = css.slice(css.indexOf('button.action-row.lead {'), css.indexOf('}', css.indexOf('button.action-row.lead {')))
     expect(lead).toContain('border: 1px solid var(--line)')
     expect(lead).not.toMatch(/accent|background/)
   })
-  test('the first run puts the keyboard on Create without a ring; a redraw keeps the ring as it was', () => {
+  test('the keyboard starts on the first row (Join on the first run) without a ring; a redraw keeps the ring as it was', () => {
     expect(welcome).toContain("el?.focus({ focusVisible: false } as FocusOptions)")
-    expect(welcome).not.toContain("document.getElementById('create-team')?.focus()")
-    expect(welcome.match(/quietFocus\(document\.getElementById\('create-team'\)\)/g)?.length).toBe(2)
+    expect(welcome).toContain("const firstRow = () => (state.teams.length ? 'create-team' : 'join-team')")
+    expect(welcome).not.toContain('document.getElementById(firstRow())?.focus()')
+    expect(welcome.match(/quietFocus\(document\.getElementById\(firstRow\(\)\)\)/g)?.length).toBe(2)
     expect(welcome).toContain("const ring = document.activeElement?.matches(':focus-visible') ?? false")
     expect(welcome).toContain('?.focus({ focusVisible: ring } as FocusOptions)')
   })
-  test('the "+" tile is the one accent among the actions; Join keeps the plain tile', () => {
+  test('the first row\'s tile is the one accent among the actions: Create under the teams, Join on the first run', () => {
     const block = css.slice(css.indexOf('button.action-row {'), css.indexOf('.action-row .sub-line'))
     const accentRules = block.match(/[^}]*\{[^}]*--accent[^}]*\}/g) ?? []
     expect(accentRules.length).toBe(1)
-    expect(accentRules[0]).toContain('.action-row.icon-plus .tile')
+    expect(accentRules[0]).toContain('.action-rows.after-teams .icon-plus .tile,\n.action-row.lead .tile')
   })
   test('the language is a compact control: a globe, the select, "Language" kept for screen readers', () => {
     expect(welcome).toContain("glyph('globe', 14), h('span', { class: 'sr-only' }, tr('welcome.language')), select)")
     expect(css).toContain('field-sizing: content')
   })
-  test('the create line is short in every language', () => {
-    for (const [loc, s] of Object.entries(STRINGS)) expect(s['start.createSub'].length, loc).toBeLessThanOrEqual(48)
+  test('the short lines are short in every language', () => {
+    for (const [loc, s] of Object.entries(STRINGS)) {
+      expect(s['start.createSub'].length, loc).toBeLessThanOrEqual(48)
+      expect(s['start.joinSub'].length, loc).toBeLessThanOrEqual(48)
+    }
   })
   test('the create line does not say "free" again under a title that already says it', () => {
     const free: Record<string, RegExp> = { ko: /무료/, en: /free/i, id: /gratis/i, ja: /無料/, es: /gratis/i, zh: /免费/ }
