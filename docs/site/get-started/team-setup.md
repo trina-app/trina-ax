@@ -42,7 +42,7 @@ Type the company website. The AI reads it and writes one line about the company 
 **Save and continue** saves the profile. It also puts the website's photos and a company intro file into the team's brand folder; the line under the button says so. Nothing else starts by itself.
 
 #### Choose the skills your team will use
-The skills Trina AX prepared, each with **Example**: Company slide deck, Promo cards, Promo video and Natural writing. The first three come ticked when you saved the company profile. The button says what goes in, for example **Add 3 skills**. Nothing goes in until you press it. To bring the skills you use with Claude Code or Codex, use **Team skills › Bring my skills** later ([Team skills](../use/team-skills.md)).
+Six of the skills Trina AX prepared, each with **Example**: Meeting notes, Reports & announcements, Customer replies, Contract review, Natural writing and Company slide deck. All but Contract review and Company slide deck come ticked. Promo cards and Promo video are added later on **Team skills**. The button says what goes in, for example **Add 4 skills**. Nothing goes in until you press it. To bring the skills you use with Claude Code or Codex, use **Team skills › Bring my skills** later ([Team skills](../use/team-skills.md)).
 
 #### Team files
 **Choose a folder** with company documents. The AI suggests the ones the team can use from the file names, folders and dates only, and you tick what goes up. Nothing is uploaded until you press the button. Afterwards the AI can read them and offer folders to sort them into (**Sort them like this?**). One line says who will see the files.

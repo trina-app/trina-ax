@@ -36,24 +36,28 @@ sugerencias**, y un responsable de habilidades la ve en **Por revisar**. Cuando 
 
 ## Habilidades recomendadas
 
-El producto incluye cuatro habilidades ya preparadas, en el idioma del equipo (coreano o inglés; los demás idiomas reciben el texto en inglés). Nada las añade por sí solo: cada una entra solo cuando alguien pulsa un botón que la nombra.
+El producto incluye ocho habilidades ya preparadas. Nada las añade por sí solo: cada una entra solo cuando alguien pulsa un botón que la nombra. El texto entra en el idioma del equipo: las cuatro habilidades de oficina (Actas de reunión, Informes y avisos, Respuestas a clientes, Revisión de contratos) en coreano, inglés, japonés, chino, español o indonesio; Escritura natural y las tres habilidades que se crean a partir del perfil de la empresa, en coreano o inglés (los demás idiomas reciben el texto en inglés). Cada persona ve los nombres de las habilidades en su propio idioma.
 
-| Carpeta | Habilidades | Cómo se añaden |
-|---|---|---|
-| `skills/general/` | Company slide deck, Promo cards, Promo video | El propietario las elige en el paso de configuración **Elija las habilidades que usará su equipo**, o un propietario o administrador las añade después en **Habilidades disponibles** |
-| `skills/work/` | Natural writing | Igual |
+| Carpeta | Habilidad | Qué hace | En el paso de configuración |
+|---|---|---|---|
+| `skills/work/` | Actas de reunión (`/meeting-notes`) | Convierte notas o transcripciones de reuniones en decisiones y tareas con responsable y fecha | Marcada |
+| `skills/work/` | Informes y avisos (`/team-report`) | Redacta informes semanales, avisos al equipo e informes de incidencias con un formato claro de empresa | Marcada |
+| `skills/work/` | Respuestas a clientes (`/customer-reply`) | Redacta borradores de respuestas amables a preguntas y quejas de clientes | Marcada |
+| `skills/work/` | Revisión de contratos (`/contract-review`) | Señala cláusulas de riesgo, lo que falta y qué preguntar en un contrato (no es asesoría legal) | Se ofrece sin marcar |
+| `skills/work/` | Escritura natural (`/humanizer`) | Reescribe textos que suenan a IA para que parezcan escritos por una persona | Marcada |
+| `skills/general/` | Dosier de empresa (`/intro-deck`) | Crea un dosier de empresa de 6 a 10 diapositivas con la información de la empresa | Se ofrece sin marcar |
+| `skills/general/` | Tarjetas promocionales (`/card-news`) | Crea 5 tarjetas cuadradas con la información de la empresa | No aparece: solo en **Habilidades disponibles** |
+| `skills/general/` | Vídeo promocional (`/promo-video`) | Crea un vídeo vertical de 18 segundos con la información de la empresa | No aparece: solo en **Habilidades disponibles** |
 
-- **En los pasos de configuración**, cada habilidad tiene una línea y **Ejemplo**. Company slide deck, Promo cards y Promo video vienen marcadas si se guardó el perfil de la empresa (se crean a partir de él); Natural writing empieza sin marcar. El botón dice cuántas entran, por ejemplo **Añadir 3 habilidades**.
-- **En Habilidades disponibles**, los propietarios y administradores ven una línea plegada bajo la lista, **Habilidades preparadas por Trina AX · 2 más**, con las que el equipo todavía no tiene. Ábrala, marque las que quiera (al principio no hay nada marcado) y pulse **Añadir al equipo**. La línea se oculta mientras busca y desaparece cuando el equipo ya las tiene todas. Una habilidad que llega en una versión posterior solo aumenta el número: no hay ningún aviso.
-- **Ejemplo** muestra lo que crea la habilidad para una empresa inventada, Example Coffee, y de dónde viene la habilidad.
-
-Si el equipo tiene una de ellas al final de los pasos de configuración, la última pantalla ofrece crear un primer resultado con ella (primero Promo cards): al pulsarlo se abre el formulario de la habilidad y nada se ejecuta hasta que pulse **Ejecutar**.
+- **En el paso de configuración Elija las habilidades que usará su equipo**, el propietario ve seis de ellas en el orden de arriba, cada una con su línea y **Ejemplo**; no aparecen las que el equipo ya tiene. Actas de reunión, Informes y avisos, Respuestas a clientes y Escritura natural vienen marcadas; Revisión de contratos y Dosier de empresa empiezan sin marcar. El botón dice lo que entra: una habilidad por su nombre (**Añadir Actas de reunión**), varias por su número (**Añadir 4 habilidades**). No entra nada hasta que lo pulse, y **Hacerlo más tarde** no añade nada. Si vuelve a abrir el paso ya hecho, no hay nada marcado.
+- **En Habilidades disponibles**, los propietarios y administradores ven una línea plegada bajo la lista, **Habilidades preparadas por Trina AX · N más**, con las habilidades preparadas que el equipo todavía no tiene (Tarjetas promocionales y Vídeo promocional se añaden aquí). Ábrala, marque las que quiera (al principio no hay nada marcado) y pulse **Añadir al equipo**. La línea se oculta mientras busca y desaparece cuando el equipo ya las tiene todas. Una habilidad que llega en una versión posterior solo aumenta el número: no hay ningún aviso.
+- **Ejemplo** muestra lo que crea la habilidad para una empresa inventada y de dónde viene la habilidad. Las cuatro habilidades de oficina tienen un ejemplo en cada uno de los seis idiomas, cada uno para una empresa inventada local (Café Ejemplo en español); Dosier de empresa muestra la empresa inventada Soopteum en el idioma del equipo; Escritura natural, Tarjetas promocionales y Vídeo promocional muestran Example Coffee en coreano o inglés.
 
 Son archivos propios de su equipo: los responsables de habilidades pueden editarlas, moverlas o eliminarlas. Volver a añadirlas solo añade lo que falta; una habilidad que usted editó nunca se reemplaza, y se omite una cuyo nombre ya usa otra habilidad del equipo. Una habilidad que eliminó solo vuelve cuando alguien la añade de nuevo por su nombre.
 
-**Natural writing** reescribe un texto que parece escrito por una IA para que suene escrito por una persona, sin cambiar ningún dato. La versión coreana la escribió la empresa y conoce los géneros coreanos (blog, títulos de Shorts, Instagram, propuestas, avisos); la inglesa está adaptada de la habilidad de código abierto "humanizer" (licencia MIT; su aviso está dentro de la habilidad).
+**Escritura natural** reescribe un texto que parece escrito por una IA para que suene escrito por una persona, sin cambiar ningún dato. La versión coreana la escribió la empresa y conoce los géneros coreanos (blog, títulos de Shorts, Instagram, propuestas, avisos); la inglesa está adaptada de la habilidad de código abierto "humanizer" de Siqi Chen (licencia MIT; su aviso está dentro de la habilidad).
 
-Solo se incluyen habilidades de origen conocido. Las versiones anteriores también añadían habilidades para tareas de reuniones, resúmenes de documentos, marketing, trabajo diario y documentos coreanos de RR. HH.; los equipos que las tienen las conservan como archivos propios.
+Solo se incluyen habilidades de origen conocido. Dosier de empresa, Tarjetas promocionales y Vídeo promocional los hizo el equipo de Trina AX. Las cuatro habilidades de oficina están reescritas a partir de habilidades de código abierto de Anthropic con licencia Apache-2.0: Informes y avisos a partir de internal-comms (anthropics/skills); Actas de reunión, Respuestas a clientes y Revisión de contratos a partir de knowledge-work-plugins. Cada SKILL.md termina con sus créditos. Las versiones anteriores también añadían habilidades para tareas de reuniones, resúmenes de documentos, marketing, trabajo diario y documentos coreanos de RR. HH.; los equipos que las tienen las conservan como archivos propios.
 
 ## Dónde viven las habilidades
 
