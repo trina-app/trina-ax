@@ -230,11 +230,11 @@ export const sameNames = (s: Subject, everyone: readonly Subject[]): number => 1
 /** how much of the person's own words the red mark reads (the newest first) */
 export const OWN_WORDS_MAX = 200_000
 /** The person's own words on this branch (their messages up to this answer), "> " quote lines left out (the side chat
- * quotes other people's messages that way). */
-export function ownWords(db: import('bun:sqlite').Database, answerId: string): { text: string } {
+ * quotes other people's messages that way). With userId, only that asker's messages count in a shared chat. */
+export function ownWords(db: import('bun:sqlite').Database, answerId: string, userId?: string): { text: string } {
   const rows = db.query(`WITH RECURSIVE up(id, parent_id, role, depth) AS (SELECT id, parent_id, role, 0 FROM messages WHERE id = ?
       UNION ALL SELECT m.id, m.parent_id, m.role, up.depth + 1 FROM messages m JOIN up ON m.id = up.parent_id WHERE up.depth < 2000)
-    SELECT ${TYPED_COLS('m')} FROM up JOIN messages m ON m.id = up.id WHERE up.role = 'user' ORDER BY up.depth LIMIT 500`).all(answerId) as TypedRow[]
+    SELECT ${TYPED_COLS('m')} FROM up JOIN messages m ON m.id = up.id WHERE up.role = 'user' AND (? IS NULL OR COALESCE(m.author_id, (SELECT user_id FROM chats WHERE id = m.chat_id)) = ?) ORDER BY up.depth LIMIT 500`).all(answerId, userId ?? null, userId ?? null) as TypedRow[]
   const kept: string[] = []
   // the newest words first, at most OWN_WORDS_MAX characters (the red mark's regex runs over them once per name: a
   // member's long messages must not stall the server; leaving older words out only makes more names red)

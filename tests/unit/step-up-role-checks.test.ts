@@ -30,6 +30,8 @@ const ALLOWED: Record<string, number> = {
   // a paste card's "Everyone" and team scope: the role read with mayManageNow, as connect-service.ts does
   'chat/connect-paste.ts': 5,
   'chat/folder-access-tool.ts': 3,
+  // Both department checks follow needsStepUp (at the call and on yes); the role selects the member's admin request.
+  'chat/group-tools.ts': 2,
   'chat/old-projects.ts': 2,
   'chat/people-share.ts': 6,
   'chat/post-to-room.ts': 1,
@@ -54,7 +56,8 @@ const ALLOWED: Record<string, number> = {
   'credentials/store.ts': 1,
   'files/access-routes.ts': 2,
   'files/service.ts': 1,
-  'files/share-fixes.ts': 4,
+  // +1 forGroup: offer eligibility only; staff act themselves. The member's request grants nothing.
+  'files/share-fixes.ts': 5,
   'files/share-undo.ts': 1,
   'files/shares.ts': 5,
   'http/route.ts': 3,

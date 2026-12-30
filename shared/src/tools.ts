@@ -712,6 +712,23 @@ export const ChangeProjectMembersInput = z.strictObject({
   add: z.array(ProjectMemberRef).max(20).default([]).describe('People and groups to add.'),
   remove: z.array(ProjectMemberRef).max(20).default([]).describe('People and groups to take out.'),
 }).refine((x) => x.add.length + x.remove.length > 0, { message: 'name at least one person or group to add or remove', path: ['add'] })
+/** create_group and change_group_members (server/src/chat/group-tools.ts; docs/decisions/20261230-ai-create-group.md): a
+ * department (admin group) made or its people changed after the owner's or an admin's yes on the server's card every
+ * time. People only; an id only from the candidates the tool gave back for that name. */
+const GroupPersonRef = z.strictObject({
+  name: z.string().trim().min(1).max(100).describe('The person as the user wrote it ("Sora Kim").'),
+  id: z.string().trim().min(1).max(64).optional().describe("Only the id the tool gave back among this name's candidates."),
+})
+export const CreateGroupInput = z.strictObject({
+  name: z.string().trim().min(1).max(100).describe('The department\'s name as the user wants it ("Sales").'),
+  description: z.string().trim().max(500).optional(),
+  members: z.array(GroupPersonRef).max(50).default([]).describe('People to put in it (people only, never another department).'),
+})
+export const ChangeGroupMembersInput = z.strictObject({
+  group: z.string().trim().min(1).max(100).describe('The existing department, by its name.'),
+  add: z.array(GroupPersonRef).max(50).default([]),
+  remove: z.array(GroupPersonRef).max(50).default([]),
+}).refine((x) => x.add.length + x.remove.length > 0, { message: 'name at least one person to add or remove', path: ['add'] })
 /** create_project in a person's own chat (server/src/chat/create-project-tool.ts; docs/decisions/
  * 20261213-ai-create-project.md): a new project made as the person, the same way as the app's New project. People are
  * added afterwards with change_project_members, never here. */
@@ -810,6 +827,8 @@ export const OTHER_TOOLS = {
   my_folders: { input: MyFoldersInput, output: TextOutput },
   answer_comments: { input: AnswerCommentsInput, output: TextOutput },
   change_project_members: { input: ChangeProjectMembersInput, output: TextOutput },
+  create_group: { input: CreateGroupInput, output: TextOutput },
+  change_group_members: { input: ChangeGroupMembersInput, output: TextOutput },
   create_project: { input: CreateProjectInput, output: TextOutput },
   who_can_open: { input: WhoCanOpenInput, output: TextOutput },
   change_folder_access: { input: ChangeFolderAccessInput, output: TextOutput },

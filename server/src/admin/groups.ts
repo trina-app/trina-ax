@@ -40,10 +40,10 @@ export function getGroup(ctx: AppContext, id: string): Group | null {
   return g ? toGroup(ctx, g) : null
 }
 
-/** Where a change came from when not the web screens: the remote MCP connector's group tools pass 'connector', and the
+/** Where a change came from when not the web screens: the remote MCP connector passes 'connector', chat cards pass 'ai', and the
  * audit lines of the change (group.*, folder.access_lost) say so. `seen`: filled with the access states before and
  * after when the change ran afterAccessChange (the connector says what changed from them). Nothing else differs. */
-export interface ChangeFrom { via?: 'connector'; seen?: SeenStates }
+export interface ChangeFrom { via?: 'connector' | 'ai'; seen?: SeenStates }
 const viaOf = (o: ChangeFrom) => (o.via ? { via: o.via } : {})
 const byOf = (actor: string, target: string, o: ChangeFrom) => ({ actor, target, ...viaOf(o), ...(o.seen ? { seen: o.seen } : {}) })
 

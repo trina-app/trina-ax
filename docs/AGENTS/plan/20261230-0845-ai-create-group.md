@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-30 08:45
 - Branch: `feat/ai-create-group`
-- Status: in progress
+- Status: done
 - Where: Team AX core, `server/src/chat/` (a chat tool next to `change_project_members`). Why: chat and permissions
   are core (see docs/REPOSITORY-RULES.md).
 - Version impact: minor. A new thing the AI can do in chat (a new card), backward compatible; no migration, no API
@@ -78,4 +78,9 @@ lines.
 
 ## Result
 
-(filled in at the end)
+Built as planned in `server/src/chat/group-tools.ts` (`create_group`, `change_group_members`), saving through
+`admin/groups.ts` with `via: 'ai'`. Differences: `ownWords` (project-members) takes an optional asker id so the red mark
+in a shared chat reads only the asker's messages; the StepFix `group` reason is in `shared/src/api/entities.ts`, which
+the Chrome extension bundles, so its version moved to 0.20.9 (`bun run chrome:bump patch`, the repo's guard). Code
+written by Codex (gpt-6-astra) from a brief; reviewed and fixed by hand (demo allow-list, no escaped Korean in server
+code, comments). PR: see the PR that links this plan.

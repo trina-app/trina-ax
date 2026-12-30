@@ -50,6 +50,7 @@ interface FileOf { share: string; people: string[] }
 type Payload =
   | { kind: 'let_view' | 'ask_owner'; files: FileOf[]; roomId?: string }
   | { kind: 'ask_admin'; reason?: 'folder'; folder: string; people: string[]; admins: string[] }
+  | { kind: 'ask_admin'; reason: 'group'; group: string; people: string[]; change: 'create' | 'add' | 'change'; admins: string[] }
   // the team turned off members' file sharing: ask to turn it on, for the person's own file (by its link id)
   | { kind: 'ask_admin'; reason: 'switch'; share: string; admins: string[] }
   | { kind: 'share_project'; projectId: string }
@@ -216,6 +217,19 @@ export class ShareFixes {
     return { id, kind: 'ask_admin', reason: 'folder', file: plainLabel(baseName(folder), 200), count: who.length, ...(who.length ? { people: this.names(who) } : {}), owner: plainLabel(listWords(admins.map((a) => nameOf(this.ctx, a) ?? '').filter(Boolean), L), 200), state: 'open' }
   }
 
+  /** Ask about a department without looking it up: a member learns no hidden group names or membership. */
+  forGroup(userId: string, chatId: string, group: string, people: readonly string[], change: 'create' | 'add' | 'change', L: Locale = 'en'): StepFix | null {
+    const me = loadPrincipal(this.db, userId)
+    if (!me || me.role === 'guest' || isStaff(me)) return null
+    const admins = this.admins(userId)
+    if (!admins.length) return null
+    const who = [...new Set(people)].filter((id) => isMember(this.db, id)).slice(0, FIX_PEOPLE_MAX)
+    const id = this.save(userId, chatId, { kind: 'ask_admin', reason: 'group', group, people: who, change, admins })
+    return { id, kind: 'ask_admin', reason: 'group', file: plainLabel(group, 200), count: who.length,
+      ...(who.length ? { people: this.names(who) } : {}),
+      owner: plainLabel(listWords(admins.map((a) => nameOf(this.ctx, a) ?? '').filter(Boolean), L), 200), state: 'open' }
+  }
+
   /** "Ask an admin" when the team turned off members' file sharing and the person's own file could not be shared:
    * the admins get the person's 1:1 message asking to turn it back on, naming the file. Null: nothing to ask (the
    * switch is on, the person is an admin, it is not their file, no admin to ask). */
@@ -321,7 +335,13 @@ export class ShareFixes {
     const me = loadPrincipal(this.db, userId)!
     if (isStaff(me)) return 0
     let body: string, path: string, people: string[] = []
-    if (p.reason === 'switch') {
+    if (p.reason === 'group') {
+      path = plainLabel(p.group, 100).replace(/[\[\]()]/g, ' ')
+      people = p.people.filter((id) => isMember(this.db, id)).map((id) => nameOf(this.ctx, id) ?? '').filter(Boolean)
+      const key = p.change === 'create' ? (people.length ? 'fixAskAdminGroupNewPeople' : 'fixAskAdminGroupNew')
+        : p.change === 'add' && people.length ? 'fixAskAdminGroupPeople' : 'fixAskAdminGroupChange'
+      body = tr(key, L, { group: path, people: people.join(', ') })
+    } else if (p.reason === 'switch') {
       // still worth asking: the switch is still off and the file is still theirs (else nothing to do)
       const s = fileSharesOf(this.ctx).row(p.share)
       if (!s || s.state !== 'live' || s.owner_id !== userId || getTeamSettings(this.db).memberFileShares !== false) return 0

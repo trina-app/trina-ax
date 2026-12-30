@@ -82,6 +82,8 @@ describe('the step-up helpers', () => {
 describe('management-gated tools answer the step-up, not "not found"', () => {
   // [tool, args, the summary a member (bob) gets]
   const cases: { name: string; tool: string; args: unknown; member: RegExp }[] = [
+    { name: 'create_group', tool: 'create_group', args: { name: 'Sales' }, member: /needs_admin/ },
+    { name: 'change_group_members', tool: 'change_group_members', args: { group: 'Sales', add: [{ name: 'Erin Yoo' }] }, member: /needs_admin/ },
     { name: 'change_project_members by name', tool: 'change_project_members', args: { project: 'Wren', add: [{ name: 'Erin Yoo' }] }, member: /refused: project_not_found/ },
     { name: 'change_folder_access', tool: 'change_folder_access', args: { folder: 'shared', action: 'add', who: { name: 'Erin Yoo' }, access: 'view' }, member: /needs admin/ },
     { name: 'connect_service for the team', tool: 'connect_service', args: { name: 'Zap', kind: 'mcp', url: 'https://mcp.zap.example/mcp', auth: 'none', scope: 'team' }, member: /team needs an admin/ },

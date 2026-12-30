@@ -85,6 +85,8 @@ export const CARD_LATER_TOOLS: ReadonlySet<string> = new Set(['delete_files', 's
   // since docs/decisions/20261122-late-card-answer-resumes.md: each asks before it changes anything (a room post, members,
   // folder access, a skill's files or place, a scheduled task, a memory). A connected service's tools join by their
   // provider (chat/tools.ts: every tool of the integrations provider but connection_result and find_tools)
+  // Department tools ask before they change anything.
+  'create_group', 'change_group_members',
   'post_to_room', 'change_project_members', 'change_folder_access', 'skill_files', 'move_skill', 'schedule_create', 'remember',
   // since docs/decisions/20261123-fewer-asks-b5.md: the file tools whose every card (the shared read or save card, the
   // card after a room read, a skill's, the wider-audience card) comes before they write anything. Not with arguments

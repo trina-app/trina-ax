@@ -60,6 +60,7 @@ export function fixText(f: StepFix, t: TFunction): string {
   const file = fileOf(f, t)
   if (f.kind === 'share_project') return t('stepFix.chatPrivate')
   if (f.kind === 'ask_admin' && f.reason === 'switch') return t('stepFix.switchOff', { file })
+  if (f.kind === 'ask_admin' && f.reason === 'group') return [t('stepFix.groupOnlyAdmins'), f.owner ? t('stepFix.folderAsk', { owner: f.owner }) : ''].filter(Boolean).join(' ')
   if (f.kind === 'ask_admin') return [t('stepFix.folderOnlyAdmins', { file }), f.owner ? t('stepFix.folderAsk', { owner: f.owner }) : ''].filter(Boolean).join(' ')
   const cant = f.people?.length
     ? (f.place ? t('stepFix.cantOpenNamedIn', { who: whoOf(f, t), place: f.place, file }) : t('stepFix.cantOpenNamed', { who: whoOf(f, t), file }))
@@ -76,6 +77,7 @@ export function fixDone(f: StepFix, t: TFunction): string {
   const file = fileOf(f, t)
   if (f.kind === 'share_project') return t('stepFix.chatShared', { file: f.file })
   if (f.kind === 'ask_admin' && f.reason === 'switch') return f.owner ? t('stepFix.switchAsked', { owner: f.owner }) : t('stepFix.switchAskedAdmins')
+  if (f.kind === 'ask_admin' && f.reason === 'group') return f.owner ? t('stepFix.groupAsked', { owner: f.owner, file }) : t('stepFix.groupAskedAdmins', { file })
   if (f.kind === 'ask_admin') return f.owner ? t('stepFix.folderAsked', { owner: f.owner, file }) : t('stepFix.askedAdmins', { file })
   if (f.kind === 'ask_owner') return f.owner ? t('stepFix.askedOwner', { owner: f.owner, file }) : t('stepFix.askedAdmins', { file })
   return [t('stepFix.viewDone', { n: f.doneCount ?? f.count, file }), f.left ? t('stepFix.left', { n: f.left }) : ''].filter(Boolean).join(' ')

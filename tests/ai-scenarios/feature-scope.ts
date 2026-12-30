@@ -169,7 +169,7 @@ export const FEATURE_SCOPE: Record<string, Scope> = {
   'admin.google-sign-in': { reach: 'explains' },
   'admin.invites': { reach: 'explains' },
   'admin.guests': { reach: 'explains' },
-  'admin.groups': { reach: 'explains' },
+  'admin.groups': { reach: 'acts', tools: ['create_group', 'change_group_members'] },
   'admin.folders': { reach: 'explains' },
   'admin.plugins': { reach: 'explains' },
   'admin.usage': { reach: 'explains' },
