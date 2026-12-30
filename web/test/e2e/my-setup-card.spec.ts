@@ -44,7 +44,7 @@ async function withGoogle(page: Page) {
 }
 /** "Let Trina use your Chrome" (optional): on a computer only (docs/decisions/20261130-chrome-extension-guide.md) */
 const chromeRow = (width: number) => (width === 1440 ? ['member-welcome-chrome'] : [])
-/** This computer's files (optional): a computer only; a phone-width window has no desktop-app step (launch walk P11,
+/** The owner's row for this computer's files (optional): a computer only; a phone-width window has no desktop-app step (launch walk P11,
  * MemberWelcome.tsx FilesRow) */
 const filesRow = (width: number) => (width === 1440 ? ['member-welcome-files'] : [])
 const rows = (page: Page) => page.getByTestId('member-welcome-rows').locator(':scope > li').evaluateAll((els) => els.map((e) => e.getAttribute('data-testid')))
@@ -179,7 +179,9 @@ for (const width of [1440, 390] as const) {
       await expect(page.getByTestId('member-welcome-line')).toHaveText("Olga Berg invited you · 4 people are here · You're in Everyone")
       await expect(page.getByTestId('member-welcome-rooms')).toHaveAttribute('href', '/rooms')
       await expect(page.getByTestId('member-welcome-progress')).toHaveText('Get started · 0 of 3 required')
-      expect(await rows(page)).toEqual(['member-welcome-tools', 'member-welcome-hi', 'member-welcome-ask', 'member-welcome-photo', ...chrome, ...files])
+      expect(await rows(page)).toEqual(['member-welcome-tools', 'member-welcome-hi', 'member-welcome-ask', 'member-welcome-photo', ...chrome])
+      // a member's way to the app is the line over the rows (a computer only), in place of the last row
+      await expect(page.getByTestId('member-welcome-app')).toHaveCount(width === 1440 ? 1 : 0)
       // every tool has its own Connect (or says it is connected)
       const items = page.getByTestId('my-tools-item')
       await expect(items.first()).toBeVisible()

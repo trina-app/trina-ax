@@ -18,7 +18,7 @@ const PORT = Number(process.env.MOCK_PORT ?? 19143)
 const ORIGIN = `http://localhost:${PORT}`
 test.use({
   baseURL: ORIGIN,
-  storageState: { cookies: [], origins: [{ origin: ORIGIN, localStorage: [{ name: 'mycel.joinInBrowser', value: '1' }] }] },
+  storageState: { cookies: [], origins: [] },
 })
 
 type StepUp = NonNullable<Me['session']['stepUp']>

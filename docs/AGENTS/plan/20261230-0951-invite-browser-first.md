@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-30 09:51
 - Branch: `feat/invite-browser-first`
-- Status: in progress
+- Status: done
 - Where: `web/src`. Why: the join pages and the "My setup" card are the web app's (see docs/REPOSITORY-RULES.md)
 - Version impact: minor, the default flow of the join pages changes; no API or data change
 
@@ -43,4 +43,5 @@ pages, the card and `/open-app`.
 
 ## Result
 
-To be filled in.
+Built as planned. The web unit tests, the typecheck, the i18n and docs checks and the web e2e specs for the join pages,
+the card, `/open-app`, the first run and guests pass. Not tried: a real install from the download page, and Windows.

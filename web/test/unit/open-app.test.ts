@@ -2,7 +2,7 @@
 // after setup and the files line, the link the button opens, and the code read from /app-signin's address.
 import { describe, expect, test } from 'bun:test'
 import { appLinkOpens } from '@mycel/shared/team-link'
-import { afterSetupPath, APP_SETUP_PATH, appComputer, appSignInHref, openAppLinePaste, openAppLineShown, readAppSetupClaim, readAppSignInCode, takeAppSetupClaim, type AppSetupClaimStore } from '../../src/lib/open-app'
+import { afterSetupPath, APP_SETUP_PATH, appComputer, appSignInHref, desktopDownloadHref, openAppLinePaste, openAppLineShown, readAppSetupClaim, readAppSignInCode, takeAppSetupClaim, type AppSetupClaimStore } from '../../src/lib/open-app'
 import { openInAppHref, pageOpenInAppHref } from '../../src/lib/team-link'
 
 const HTTPS = 'https://acme.trina.app'
@@ -126,5 +126,18 @@ describe('the link and the code', () => {
     box.kept = 'not a claim'
     expect(takeAppSetupClaim('', store)).toBeNull()
     expect(takeAppSetupClaim('#c=short', store)).toBeNull()
+  })
+})
+
+describe('Download the app', () => {
+  const links = { page: 'https://ax.trina.app/download', mac: '', windows: '' }
+  test('the edition\'s store listing for this system, else its download page', () => {
+    for (const platform of ['mac', 'windows', 'linux'] as const) expect(desktopDownloadHref(platform, links)).toBe(links.page)
+    expect(desktopDownloadHref('windows', { ...links, windows: 'https://apps.microsoft.com/detail/x' })).toBe('https://apps.microsoft.com/detail/x')
+    expect(desktopDownloadHref('linux', { ...links, mac: 'https://apps.apple.com/app/x' })).toBe(links.page)
+  })
+  test('no https address: none', () => {
+    expect(desktopDownloadHref('mac', { page: '', mac: '', windows: '' })).toBeNull()
+    expect(desktopDownloadHref('mac', { page: 'http://plain.example.com', mac: '', windows: '' })).toBeNull()
   })
 })

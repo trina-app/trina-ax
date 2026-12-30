@@ -1,7 +1,7 @@
 # An invite or team link opened in a computer's browser opens the desktop app first
 
 - Date: 2026-11-25
-- Status: accepted
+- Status: superseded by [20261230-invite-browser-first](20261230-invite-browser-first.md)
 - Supersedes: none. Builds on docs/DECISIONS.md "First run, phase 2: a tapped link opens the app, behind screen ④";
   on computers its "앱에서 열기" line under the form becomes this page.
 - Branch: feat/invite-open-app-first (the owner, 2026-11-25)
