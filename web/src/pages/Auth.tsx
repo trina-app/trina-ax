@@ -866,7 +866,7 @@ function SignInInstead() {
 
 /** "앱에서 열기": the same join page in the desktop or phone app (its screen ④ asks first). Web browsers on the apps'
  * systems only. On Android, without the app, Chrome opens the "Get the app" address instead. `ask`: "Already have the
- * app?" before it (under the form, so someone without the app does not press it). */
+ * app?" before it (under the form on a computer, so someone without the app does not press it). */
 function OpenInApp({ path, ask = false }: { path: string; ask?: boolean }) {
   const t = useT()
   const href = openInAppHref({ scheme: PRODUCT.linkScheme, origin: pageOrigin(), path, platform: platform(), androidPackage: APP_LINKS.androidPackage, androidFallback: getAppHref('android', clientKind(), APP_DOWNLOADS) })
@@ -908,7 +908,7 @@ function JoinChoices({ path, children, lean = false, browser = false }: { path: 
       <>
         {children}
         {!lean && <HaveAccount />}
-        {!lean && <OpenInApp path={path} ask />}
+        {!lean && <OpenInApp path={path} ask={!store} />}
       </>
     )
   // this page's own link (the team link's token from memory: the address bar no longer has it), for the person's own

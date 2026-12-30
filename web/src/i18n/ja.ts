@@ -7357,7 +7357,7 @@ export const ja: Record<MessageKey, string> = {
   "memberWelcome.openAppHint": "任意 · {app} アプリでは、このコンピューターの仕事のファイルを取り込めます",
   "memberWelcome.openAppButton": "アプリを開く",
   "memberWelcome.getApp": "このコンピューターにアプリを入れましょう",
-  "memberWelcome.getAppHint": "ダウンロードしてインストールしたら、ここで「{button}」を押してください。サインイン済みで開きます。",
+  "memberWelcome.getAppHint": "ダウンロードしてインストールしたら、ここで「{button}」を押してください。ログイン済みで開きます。",
   "myTools.team": "チームで接続済み",
   "myTools.signingIn": "サインイン中…",
   "myTools.failed": "サインインできませんでした",
