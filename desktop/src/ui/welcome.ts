@@ -1,5 +1,5 @@
-// The first-run screen: S0 (the remembered teams, then "Create a team for free" and "Join with an invite link", and
-// "Just look around first"), S1 = ① (one box for an invite link, a team link or a team address) with its help view
+// The first-run screen: S0 (on the first run "Join with an invite link" leads, then "Create a team for free"; under
+// remembered teams Create comes first; then "Just look around first"), S1 = ① (one box for an invite link, a team link or a team address) with its help view
 // (②: no address), the create screens (S2 sign in, S3 name your team, S4 starting, and the state lines: ./create.ts),
 // the one-time question for an address the hosted service does not run, screen ④ for a link from outside, and the
 // "cannot reach the team server" screen. docs/DECISIONS.md "First run: one box" and "First run, phase 2";
@@ -71,11 +71,14 @@ function render() {
   if (focused) document.getElementById(focused)?.focus({ focusVisible: ring } as FocusOptions)
 }
 
+/** S0's first row, where the keyboard starts: Join on the first run, Create under remembered teams (start()) */
+const firstRow = () => (state.teams.length ? 'create-team' : 'join-team')
+
 function show(next: typeof view) {
   view = next
   render()
   // the new view's own first control, so a keyboard user lands on it (Esc goes back)
-  document.querySelector<HTMLElement>(next === 'unknown' ? '[data-autofocus]' : next === 'start' && rows() ? '#create-team' : '#address')?.focus()
+  document.querySelector<HTMLElement>(next === 'unknown' ? '[data-autofocus]' : next === 'start' && rows() ? `#${firstRow()}` : '#address')?.focus()
 }
 
 addEventListener('keydown', (e: KeyboardEvent) => {
@@ -286,13 +289,16 @@ function actionRow(o: { id: string; icon: 'plus' | 'link' | 'compass'; title: st
 
 /**
  * S0: the remembered teams first (opening one is the usual thing here), then, under a hairline, the actions as one
- * short list: "Create a team for free" (its "+" tile is the screen's one accent), "Join with an invite link" (S1, the
- * box) and "Just look around first" (the demo, muted), then the foot line (Back, the language). On the first run Create
- * leads (outlined, with its short line); with teams listed the short line is left out
+ * short list: "Create a team for free", "Join with an invite link" (S1, the box) and "Just look around first" (the demo,
+ * muted), then the foot line (Back, the language). On the first run Join comes first and leads (outlined, the screen's
+ * one accent tile): someone who was invited and opened the new app by hand has no other sign of their invite here
+ * (docs/decisions/20261230-app-join-first.md). With teams listed Create comes first and the short lines are left out
  * (docs/AGENTS/plan/20261127-1053-team-picker-polish-2.md, after docs/AGENTS/plan/20261127-1028-team-picker-actions-redesign.md).
  */
 function start() {
   const first = !state.teams.length
+  const create = actionRow({ id: 'create-team', icon: 'plus', title: tr('start.create'), sub: first ? tr('start.createSub') : undefined, onclick: () => ui.create.start() })
+  const join = actionRow({ id: 'join-team', icon: 'link', title: tr('start.join'), sub: first ? tr('start.joinSub') : undefined, lead: first, onclick: () => show('join') })
   return h(
     'section',
     { class: 'card', 'aria-labelledby': first ? 'start-title' : 'teams-title', 'data-testid': 'start' },
@@ -301,8 +307,7 @@ function start() {
     h(
       'div',
       { class: first ? 'action-rows' : 'action-rows after-teams' },
-      actionRow({ id: 'create-team', icon: 'plus', title: tr('start.create'), sub: first ? tr('start.createSub') : undefined, lead: first, onclick: () => ui.create.start() }),
-      actionRow({ id: 'join-team', icon: 'link', title: tr('start.join'), onclick: () => show('join') }),
+      ...(first ? [join, create] : [create, join]),
       actionRow({ id: 'demo', icon: 'compass', title: tr('start.demo'), quiet: true, out: true, onclick: () => ui.welcome.openLink('demo') }),
     ),
     footLine(),
@@ -618,8 +623,8 @@ ui.welcome.onState((s) => {
   render()
   // a create screen came or changed: the keyboard goes to its first control
   if (s.create && createKey(s.create) !== screen) focusCreate(s.create)
-  // S0's rows appeared after the console answered: the keyboard to "Create a team for free" when nothing has it
-  else if (offerBefore === 'checking' && rows() && !creating() && view === 'start' && !state.teams.length && document.activeElement === document.body) quietFocus(document.getElementById('create-team'))
+  // S0's rows appeared after the console answered: the keyboard to the first row when nothing has it
+  else if (offerBefore === 'checking' && rows() && !creating() && view === 'start' && !state.teams.length && document.activeElement === document.body) quietFocus(document.getElementById(firstRow()))
   else if (offerBefore === 'checking' && !rows() && !creating() && !state.teams.length && document.activeElement === document.body) document.getElementById('address')?.focus()
   // ④ appeared: the safe answer has the focus
   if (asked) document.getElementById('link-cancel')?.focus()
@@ -627,11 +632,11 @@ ui.welcome.onState((s) => {
 void ui.welcome.state().then((s) => {
   if (s) takeState(s)
   render()
-  // no saved team: the box (or S0's create row), ready to use. Saved teams: nothing is focused (no ring on a row the
+  // no saved team: the box (or S0's first row), ready to use. Saved teams: nothing is focused (no ring on a row the
   // person did not pick); Tab reaches the first row
   if (creating()) focusCreate(state.create!)
   else if (!state.teams.length) {
-    if (rows() && view === 'start') quietFocus(document.getElementById('create-team'))
+    if (rows() && view === 'start') quietFocus(document.getElementById(firstRow()))
     else document.getElementById('address')?.focus()
   }
 })
