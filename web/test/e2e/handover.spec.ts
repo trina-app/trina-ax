@@ -78,6 +78,7 @@ test('flag an invite, the lead joins, the card, ✕ keeps the Inbox notice, hand
   await p2.getByTestId('invite-username').fill('minjun')
   await p2.getByTestId('invite-password').fill('another password 1')
   await p2.getByTestId('invite-submit').click()
+  await p2.getByTestId('joined-browser').click()
   await expect(p2.getByTestId('composer-input').or(p2.getByTestId('rooms-page'))).toBeVisible()
 
   // the owner's Home: the card is the one thing at the top, with the owner's words and the account's facts

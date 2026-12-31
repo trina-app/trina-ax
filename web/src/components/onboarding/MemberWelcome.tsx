@@ -37,7 +37,7 @@
 //      computer; Undo makes it not done again); the owner in a computer's browser "Open the desktop app" (/open-app,
 //      lib/open-app.ts openAppLineShown); nothing on a phone or a narrow window.
 // - A member or an admin in a computer's browser: "Get the app on this computer" over the rows (AppLine), with Download
-//   and Open app. They joined in the browser, so this is where they get the app
+//   (the main button) and Open app. They joined in the browser, so this is where they get the app
 //   (docs/decisions/20261230-invite-browser-first.md).
 // - Every counted row done: "You're all set" for a few seconds (Close ends it sooner), then gone.
 // An admin's "팀 파일 정리하기" is on Admin › Home now (OrganizeTeamFiles.tsx).
@@ -248,7 +248,7 @@ function AppLine() {
       </div>
       <div className="flex shrink-0 flex-wrap items-center gap-2">
         {download && (
-          <a href={download} target="_blank" rel="noopener noreferrer" className={buttonClass({ size: 'sm' })} data-testid="member-welcome-download">{t('openApp.download')}</a>
+          <a href={download} target="_blank" rel="noopener noreferrer" className={buttonClass({ variant: 'primary', size: 'sm' })} data-testid="member-welcome-download">{t('openApp.download')}</a>
         )}
         <Button size="sm" busy={busy} onClick={() => void open()} data-testid="member-welcome-open-app">{t('memberWelcome.openAppButton')}</Button>
       </div>

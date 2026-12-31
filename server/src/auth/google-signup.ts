@@ -148,8 +148,9 @@ async function joinReturn(c: Context<AppEnv>, ctx: AppContext, google: NewCreden
   if ('invite' in done) afterInviteJoin(ctx, done.invite, done.id, done.groups)
   else afterLinkJoin(ctx, done.createdBy, done.id, done.groups)
   a.signIn(c, done.id, 'web', 'cookie')
-  // a new member lands on Home and its welcome card, as after a password join
-  return { next: '/' }
+  // a new member lands on the web's page right after joining, then Home, as after a password join (web/src/lib/team-link.ts
+  // JOINED_PATH)
+  return { next: '/joined' }
 }
 
 /** GET /api/setup: googleSignUp only while this visitor is told setup is needed (accounts.ts setupStatusFor: never to the

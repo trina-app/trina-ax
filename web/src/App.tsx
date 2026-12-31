@@ -60,6 +60,7 @@ import { StatusDialogHost } from './components/StatusMessage'
 import { StepUpDialogHost } from './components/stepup/StepUpDialog'
 import { AcceptInvite, ForcedPassword, GoogleReturn, InviteGoogleBack, InviteWhileSignedIn, Login, ResetPassword, Setup, signedInHome, TeamJoin } from './pages/Auth'
 import { AppSetup, AppSignIn, OpenApp } from './pages/OpenApp'
+import { Joined } from './pages/Joined'
 import { ConnectChrome, ConnectChromeDone } from './pages/ConnectChrome'
 import Home from './pages/Home'
 import SettingsDialog from './components/settings/SettingsDialog'
@@ -71,7 +72,7 @@ import { resumePath } from './lib/workFilesResume'
 import { safeNext } from './lib/nav'
 import { isOldConnectorsPath, oldConnectorsTarget } from './lib/connectors'
 import { useLogoutTo } from './lib/logout'
-import { afterJoinSet, afterJoinTarget, clearAfterJoin, readJoinToken } from './lib/team-link'
+import { JOINED_PATH, afterJoinSet, afterJoinTarget, clearAfterJoin, readJoinToken } from './lib/team-link'
 import { resetOptimistic } from './lib/optimistic'
 import { toast } from './store/ui'
 import { afterSetupTarget, clearAfterSetup, LANDING_STATE } from './lib/welcome'
@@ -525,6 +526,8 @@ function Gate() {
         {/* a reset link opened while someone is signed in (a shared computer): using it signs that person in instead */}
         <Route path="/reset-password/:token" element={<ResetPassword />} />
         {/* after setup in a Mac or Windows browser: continue in the desktop app, or in the browser (pages/OpenApp.tsx) */}
+        {/* right after a member joined in a browser: they are in, and the way to the app (pages/Joined.tsx) */}
+        <Route path={JOINED_PATH} element={<NotForGuests><Joined /></NotForGuests>} />
         <Route path="/open-app" element={<NotForGuests><OpenApp /></NotForGuests>} />
         {/* the <app> extension's Connect in Chrome (pages/ConnectChrome.tsx): the AI's browser in this Chrome */}
         <Route path="/connect-chrome" element={<NotForGuests><ConnectChrome /></NotForGuests>} />

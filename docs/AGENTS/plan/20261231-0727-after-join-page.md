@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-31 07:28
 - Branch: `feat/after-join-page` (on `feat/open-app-one-press`, PR 1587: it uses its `useOpenApp`)
-- Status: in progress
+- Status: review
 - Where: web (one page, the join pages' landing, Home's card), server (where Google's sign-up returns). Why: this is the
   team's own web page (see docs/REPOSITORY-RULES.md)
 - Version impact: minor (a new page after joining; nothing removed)
@@ -40,4 +40,5 @@ out is one route and three `/joined`.
 
 ## Result
 
-(filled in at the end)
+Built as planned. The page shows for the invite link, the team link and Google's sign-up; guests and places with no app to
+offer go Home as before. Four older e2e specs that joined and expected Home now press "Continue in the browser" first.

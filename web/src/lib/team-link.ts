@@ -85,6 +85,9 @@ export function teamLinkMessage(t: (key: MessageKey, params?: Params) => string,
  * while the router's own navigation is a transition and would arrive after it.
  */
 let afterJoin: string | null = null
+/** Where a member who just joined lands: pages/Joined.tsx, which goes on to Home where it has no app to offer. Google's
+ * return lands there too (server/src/auth/google-signup.ts). */
+export const JOINED_PATH = '/joined'
 export const setAfterJoin = (next: string) => { afterJoin = next }
 export const afterJoinTarget = (): string => afterJoin ?? '/'
 /** The join page set where to go: someone just joined (not a team link opened while already signed in). */
