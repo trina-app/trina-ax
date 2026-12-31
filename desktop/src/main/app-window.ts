@@ -64,6 +64,8 @@ export interface WelcomeState {
   offline: { address: string; auto: boolean } | null
   /** a kit build's team address, filled in on the first-run screen while no team is remembered (common/kit.ts) */
   suggested: string | null
+  /** the team the installer was downloaded for (./team-signin.ts): "Sign in" names it on the first run */
+  installerTeam: string | null
   /** the console offers "Create a team for free" (GET /api/app/v1/me answered 401; 404: an older hosting service, the
    * first-run screen stays as it was). `checking`: not known yet */
   offer: CreateOffer | 'checking'
@@ -110,6 +112,8 @@ export interface AppWindowOptions {
   classifier: HostClassifier
   /** a kit build's team address (common/kit.ts), or null */
   suggestedTeam?: string | null
+  /** the team the installer was downloaded for, once known (./team-signin.ts) */
+  installerTeam?: () => string | null
   /** the app answers the team page's file input with its own dialog (common/file-chooser.ts answersFileChoosers) */
   answerFileChoosers?: boolean
   /** the Mac App Store build: no create row and no plans on the first-run screen (common/create-team.ts createLinks) */
@@ -497,6 +501,7 @@ export class AppWindow {
       canGoBack: Boolean(this.team && this.app),
       offline: this.mode === 'offline' && this.team ? { address: this.team.origin, auto: this.offlineWatching } : null,
       suggested: this.teamList().length ? null : (this.o.suggestedTeam ?? null),
+      installerTeam: this.teamList().length ? null : (this.o.installerTeam?.() ?? null),
       offer: this.o.createOffer?.() ?? 'no',
       store: this.o.macAppStore === true,
       create: this.o.createView?.() ?? { screen: 'off' },
@@ -656,6 +661,11 @@ export class AppWindow {
   }
 
   /** The create screens changed: the first-run screen shows them (over a team that is open: Back on them returns) */
+  /** the installer's team was found after the first screen was drawn */
+  installerTeamFound() {
+    this.sendWelcome()
+  }
+
   createChanged(shown: boolean) {
     if (shown && this.mode !== 'welcome') this.showWelcome()
     else this.sendWelcome()
@@ -721,8 +731,9 @@ export class AppWindow {
   }
 
   /** `linkPath`: the page of a link screen ④ confirmed (answerLink), already read by readDesktopLink; else the page of
-   * what was typed. */
-  async addTeam(address: string, confirmed = false, linkPath?: string): Promise<AddTeamResult> {
+   * what was typed. `connect`: "Sign in" (./team-signin.ts), once the team may be added: the page to open in its place; undefined:
+   * that same page (a team server without /connect-app, `appConnect`); null: the person stopped, nothing is added. */
+  async addTeam(address: string, confirmed = false, linkPath?: string, connect?: (origin: string, appConnect: boolean) => Promise<string | null | undefined>): Promise<AddTeamResult> {
     this.linkError = null
     const parsed = parseTeamAddress(address)
     const L = this.o.locale()
@@ -770,9 +781,15 @@ export class AppWindow {
     // the person sees the new address before it is remembered
     if (origin !== p.origin && !known) return { ok: false, error: 'renamed', message: t(L, 'err.renamed', { host: hostOf(origin) }), host: hostOf(origin), next: origin + retypablePath(p.entryPath) }
     if (asksOutside({ hosted: p.hosted, dev: p.dev, known: Boolean(known), confirmed })) return { ok: false, error: 'confirmOutside', message: t(L, 'outside.body'), host: hostOf(origin) }
+    let page = p.entryPath
+    if (connect) {
+      const got = await connect(origin, c.appConnect === true)
+      if (got === null) return { ok: false, error: 'cancelled', message: '' }
+      page = got ?? page
+    }
     const r = addTeam(this.teams, origin, teamLabel(origin), this.o.store.newTeamId(), new Date().toISOString())
     if (!r.existed) this.saveTeams(r.file)
-    await this.openTeam(r.team.id, p.entryPath)
+    await this.openTeam(r.team.id, page)
     return { ok: true, teamId: r.team.id }
   }
 
@@ -2390,12 +2407,15 @@ function fetchHealth(origin: string): Promise<HealthAnswer> {
         clearTimeout(timer)
         const header = res.headers['x-relay-error']
         let bodyOk = false
+        let appConnect = false
         try {
-          bodyOk = size <= 65_536 && Health.safeParse(JSON.parse(Buffer.concat(chunks).toString('utf8'))).success
+          const body = size <= 65_536 ? Health.safeParse(JSON.parse(Buffer.concat(chunks).toString('utf8'))) : null
+          bodyOk = body?.success === true
+          appConnect = body?.data?.appConnect === true
         } catch {
           bodyOk = false
         }
-        resolve({ status: res.statusCode, location: null, relayError: (Array.isArray(header) ? header[0] : header) ?? null, bodyOk })
+        resolve({ status: res.statusCode, location: null, relayError: (Array.isArray(header) ? header[0] : header) ?? null, bodyOk, appConnect })
       })
       res.on('error', (e: Error) => {
         clearTimeout(timer)

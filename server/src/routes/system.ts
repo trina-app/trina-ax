@@ -149,7 +149,7 @@ export const systemRoutes: RouteModule = {
       // from the internet, signed out (the office internet address, or <team>.<domain> through the relay): liveness
       // only, no build fingerprint (attack review finding 1). This server, the office LAN and signed-in people keep it.
       const info = c.get('info')
-      if (!auth && (fromOutside(info) || info.via === 'relay')) return { ok: dbOk, time: new Date().toISOString() }
+      if (!auth && (fromOutside(info) || info.via === 'relay')) return { ok: dbOk, time: new Date().toISOString(), appConnect: true }
       return {
         ok: dbOk,
         version: ctx.version,
@@ -157,6 +157,7 @@ export const systemRoutes: RouteModule = {
         schema: { applied, readerLevel: SCHEMA_READER_LEVEL },
         uptimeSec: Math.round((Date.now() - ctx.startedAt) / 1000),
         time: new Date().toISOString(),
+        appConnect: true,
       }
     })
 

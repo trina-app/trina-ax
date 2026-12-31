@@ -47,8 +47,8 @@ The API serves the Trina AX apps. It is not yet a stable public API for other pr
 | `GET` | `/api/invites/:token` | Anyone | What an invite link is for (team name, role, still valid?). |
 | `GET` | `/api/password-resets/:token` | Anyone | What a password reset link is for (whose account, still valid?). |
 | `POST` | `/api/password-resets/:token` | Anyone | Set a new password with a one-time reset link; ends every other session and signs in. |
-| `POST` | `/api/auth/app-signin` | Signed in | Make a one-time code (3 minutes) that signs the desktop app in as me. Cookie sessions only; rate-limited; my earlier codes stop working. |
-| `POST` | `/api/auth/app-signin/redeem` | Anyone | Sign in with a one-time code from appSignIn (once, within 3 minutes). Sets the session cookie. |
+| `POST` | `/api/auth/app-signin` | Signed in | Make a one-time code (3 minutes) that signs the desktop app in as me. With a PKCE challenge only the app that holds its verifier can use it. Cookie sessions only; rate-limited; my earlier codes stop working. |
+| `POST` | `/api/auth/app-signin/redeem` | Anyone | Sign in with a one-time code from appSignIn (once, within 3 minutes; with the verifier when the code was made with a challenge). Sets the session cookie. |
 | `POST` | `/api/invites/:token/accept` | Anyone | Create the account from an invite link and sign in. |
 | `POST` | `/api/auth/google/start` | Anyone | Start signing in with a connected Google account: Google's address to open. Rate-limited per IP. |
 | `POST` | `/api/auth/google/redeem` | Anyone | Sign the desktop or phone app in with the one-time code from a Google sign-in (once, within 5 minutes, only with the app's secret). Sets the session cookie. |

@@ -19,7 +19,7 @@ export function useOpenApp(computer: AppComputer | null) {
     setBusy(true)
     setError(null)
     try {
-      const r = await api.call(API.appSignIn)
+      const r = await api.call(API.appSignIn, { body: {} })
       const href = appSignInHref({ scheme: PRODUCT.linkScheme, origin: pageOrigin(), code: r.code, computer })
       setPressed(true)
       // the app answers the link (its screen ④ asks first); without the app the browser shows nothing or its own note

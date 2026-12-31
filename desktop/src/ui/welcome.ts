@@ -1,4 +1,4 @@
-// The first-run screen: S0 (on the first run "Join with an invite link" leads, then "Create a team for free"; under
+// The first-run screen: S0 (on the first run "Sign in" leads, then "Join with an invite link", then "Create a team for free"; under
 // remembered teams Create comes first; then "Just look around first"), S1 = ① (one box for an invite link, a team link or a team address) with its help view
 // (②: no address), the create screens (S2 sign in, S3 name your team, S4 starting, and the state lines: ./create.ts),
 // the one-time question for an address the hosted service does not run, screen ④ for a link from outside, and the
@@ -16,7 +16,7 @@ let error = ''
 let confirming: string | null = null
 /** a question before an address is remembered: the hosted service does not run it (asked once), or the team was
  * renamed at its relay (the new address, `address`, is the one connected to) */
-let outside: { kind: 'outside' | 'renamed'; host: string; address: string } | null = null
+let outside: { kind: 'outside' | 'renamed'; host: string; address: string; signIn?: boolean } | null = null
 let draft = ''
 /** S0 the first screen, S1 = ① the box, ② no address */
 let view: 'start' | 'join' | 'unknown' = 'start'
@@ -71,8 +71,8 @@ function render() {
   if (focused) document.getElementById(focused)?.focus({ focusVisible: ring } as FocusOptions)
 }
 
-/** S0's first row, where the keyboard starts: Join on the first run, Create under remembered teams (start()) */
-const firstRow = () => (state.teams.length ? 'create-team' : 'join-team')
+/** S0's first row, where the keyboard starts: Sign in on the first run, Create under remembered teams (start()) */
+const firstRow = () => (state.teams.length ? 'create-team' : 'sign-in')
 
 function show(next: typeof view) {
   view = next
@@ -277,7 +277,7 @@ function checking() {
  * "+" keeps the accent tile, the screen's one accent), a 14px title, a faint chevron at the right (the demo opens
  * outside: an arrow). `lead`: the first run's Create, outlined (nothing above it to open). `quiet`: the demo, muted.
  */
-function actionRow(o: { id: string; icon: 'plus' | 'link' | 'compass'; title: string; sub?: string; lead?: boolean; quiet?: boolean; out?: boolean; onclick: () => void }) {
+function actionRow(o: { id: string; icon: 'plus' | 'link' | 'compass' | 'login'; title: string; sub?: string; lead?: boolean; quiet?: boolean; out?: boolean; onclick: () => void }) {
   return h(
     'button',
     { type: 'button', class: `action-row icon-${o.icon}${o.lead ? ' lead' : ''}${o.quiet ? ' quiet' : ''}`, id: o.id, 'data-testid': o.id, onclick: o.onclick },
@@ -290,15 +290,40 @@ function actionRow(o: { id: string; icon: 'plus' | 'link' | 'compass'; title: st
 /**
  * S0: the remembered teams first (opening one is the usual thing here), then, under a hairline, the actions as one
  * short list: "Create a team for free", "Join with an invite link" (S1, the box) and "Just look around first" (the demo,
- * muted), then the foot line (Back, the language). On the first run Join comes first and leads (outlined, the screen's
- * one accent tile): someone who was invited and opened the new app by hand has no other sign of their invite here
- * (docs/decisions/20261230-app-join-first.md). With teams listed Create comes first and the short lines are left out
+ * muted), then the foot line (Back, the language). On the first run "Sign in" comes first and leads (outlined, the
+ * screen's one accent tile), with the team this app was downloaded for under it when that is known
+ * (docs/decisions/20261231-app-sign-in.md); then Join: someone who was invited and opened the new app by hand has no other
+ * sign of their invite here (docs/decisions/20261230-app-join-first.md). With teams listed Create comes first and the short lines are left out
  * (docs/AGENTS/plan/20261127-1053-team-picker-polish-2.md, after docs/AGENTS/plan/20261127-1028-team-picker-actions-redesign.md).
  */
+let signing = 0
+/** "Sign in" in the person's browser (main/team-signin.ts); pressed again it starts over. `address`: the yes to the
+ * question about an address the hosted service does not run, or a team that moved. */
+async function signIn(address?: string) {
+  const run = ++signing
+  error = ''
+  outside = null
+  view = 'start'
+  render()
+  const r = await ui.welcome.signIn(address, address !== undefined).catch(() => null)
+  if (run !== signing) return
+  signing = 0
+  if (r && !r.result.ok && r.result.error !== 'cancelled') {
+    draft = r.address
+    view = 'join'
+    if (r.result.error === 'confirmOutside') outside = { kind: 'outside', host: r.result.host ?? '', address: r.address, signIn: true }
+    else if (r.result.error === 'renamed' && r.result.next) outside = { kind: 'renamed', host: r.result.host ?? '', address: r.result.next, signIn: true }
+    else error = r.result.message
+  }
+  render()
+  if (outside) document.getElementById('outside-cancel')?.focus()
+}
+
 function start() {
   const first = !state.teams.length
   const create = actionRow({ id: 'create-team', icon: 'plus', title: tr('start.create'), sub: first ? tr('start.createSub') : undefined, onclick: () => ui.create.start() })
-  const join = actionRow({ id: 'join-team', icon: 'link', title: tr('start.join'), sub: first ? tr('start.joinSub') : undefined, lead: first, onclick: () => show('join') })
+  const join = actionRow({ id: 'join-team', icon: 'link', title: tr('start.join'), sub: first ? tr('start.joinSub') : undefined, onclick: () => show('join') })
+  const signin = actionRow({ id: 'sign-in', icon: 'login', title: tr('start.signIn'), sub: signing ? tr('start.signInWait') : state.installerTeam ? tr('start.signInTeam', { host: state.installerTeam }) : tr('start.signInSub'), lead: true, onclick: () => void signIn() })
   return h(
     'section',
     { class: 'card', 'aria-labelledby': first ? 'start-title' : 'teams-title', 'data-testid': 'start' },
@@ -307,7 +332,7 @@ function start() {
     h(
       'div',
       { class: first ? 'action-rows' : 'action-rows after-teams' },
-      ...(first ? [join, create] : [create, join]),
+      ...(first ? [signin, join, create] : [create, join]),
       actionRow({ id: 'demo', icon: 'compass', title: tr('start.demo'), quiet: true, out: true, onclick: () => ui.welcome.openLink('demo') }),
     ),
     footLine(),
@@ -316,7 +341,7 @@ function start() {
 
 /** The question before an address is remembered: the hosted service does not run it (once), or the team moved to a
  * new address at its relay (that address is shown and connected to). [취소] has the focus. */
-function outsideBox(o: { kind: 'outside' | 'renamed'; host: string; address: string }) {
+function outsideBox(o: NonNullable<typeof outside>) {
   return h(
     'div',
     { class: 'confirm', role: 'alertdialog', 'aria-labelledby': 'outside-host', 'aria-describedby': 'outside-body', 'data-testid': 'outside-confirm' },
@@ -326,7 +351,7 @@ function outsideBox(o: { kind: 'outside' | 'renamed'; host: string; address: str
       'div',
       { class: 'row' },
       h('button', { type: 'button', id: 'outside-cancel', onclick: () => { outside = null; render(); document.getElementById('address')?.focus() } }, tr('welcome.cancel')),
-      h('button', { type: 'button', class: 'primary', 'data-testid': 'outside-connect', onclick: () => { draft = o.address; void submit(true) } }, tr('outside.connect')),
+      h('button', { type: 'button', class: 'primary', 'data-testid': 'outside-connect', onclick: () => { draft = o.address; if (o.signIn) void signIn(o.address); else void submit(true) } }, tr('outside.connect')),
     ),
   )
 }
@@ -431,14 +456,15 @@ function languagePicker() {
 const shortOrigin = (origin: string) => origin.replace(/^https?:\/\//, '')
 
 const SVG = 'http://www.w3.org/2000/svg'
-/** small line icons (lucide's check, ellipsis, plus, link, globe, compass, chevron-right, arrow-up-right), drawn in the text colour */
-const GLYPHS: Record<'check' | 'more' | 'plus' | 'link' | 'globe' | 'compass' | 'chevron' | 'external', [string, Record<string, string>][]> = {
+/** small line icons (lucide's check, ellipsis, plus, link, globe, compass, log-in, chevron-right, arrow-up-right), drawn in the text colour */
+const GLYPHS: Record<'check' | 'more' | 'plus' | 'link' | 'globe' | 'compass' | 'login' | 'chevron' | 'external', [string, Record<string, string>][]> = {
   check: [['path', { d: 'M20 6 9 17l-5-5' }]],
   more: [['circle', { cx: '5', cy: '12', r: '1' }], ['circle', { cx: '12', cy: '12', r: '1' }], ['circle', { cx: '19', cy: '12', r: '1' }]],
   plus: [['path', { d: 'M5 12h14' }], ['path', { d: 'M12 5v14' }]],
   link: [['path', { d: 'M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71' }], ['path', { d: 'M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71' }]],
   globe: [['circle', { cx: '12', cy: '12', r: '10' }], ['path', { d: 'M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20' }], ['path', { d: 'M2 12h20' }]],
   compass: [['circle', { cx: '12', cy: '12', r: '10' }], ['path', { d: 'm16.24 7.76-2.12 6.36-6.36 2.12 2.12-6.36z' }]],
+  login: [['path', { d: 'm10 17 5-5-5-5' }], ['path', { d: 'M15 12H3' }], ['path', { d: 'M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4' }]],
   chevron: [['path', { d: 'm9 18 6-6-6-6' }]],
   external: [['path', { d: 'M7 7h10v10' }], ['path', { d: 'M7 17 17 7' }]],
 }

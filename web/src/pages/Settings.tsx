@@ -22,6 +22,7 @@ import { lazy, useEffect, useId, useRef, useState } from 'react'
 import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import { type Effort, type EngineId, type Memory, type Session } from '@mycel/shared/api'
 import { APP_DOWNLOADS, PROFILE_TITLE_MAX } from '@mycel/shared'
+import { downloadHrefForTeam } from '@mycel/shared/installer-team'
 import { api, API, errorText, isApiError } from '../lib/api'
 import ProblemReportSheet from '../components/ProblemReportSheet'
 import { formatDateTime } from '../lib/format'
@@ -76,6 +77,7 @@ import { Appearance } from '../components/settings/Appearance'
 import { MenuButton } from '../components/rooms/MenuButton'
 import { useDevicePick, type DevicePick } from '../components/DevicePick'
 import { useGoBack } from '../lib/back'
+import { pageOrigin } from '../lib/open-app'
 import MyUsage from '../components/settings/MyUsage'
 
 /** Connectors and the pages under it (a connector's), loaded when the section opens */
@@ -1123,7 +1125,7 @@ function Apps() {
         </PhoneSection>
       ) : (
       <Section title={t('apps.desktopTitle')} desc={t('apps.desktopDesc')}>
-        <ComputerApps links={APP_DOWNLOADS} client={client} downloads={downloads} owner={me.user.role === 'owner'}
+        <ComputerApps links={{ ...APP_DOWNLOADS, page: downloadHrefForTeam(APP_DOWNLOADS.page, pageOrigin()) }} client={client} downloads={downloads} owner={me.user.role === 'owner'}
           server={downloadsSourceOf(me.server)} installHere={installGuideShown() && !isStandalone() && canInstallIn(browser())} />
       </Section>
       )}

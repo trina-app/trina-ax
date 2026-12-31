@@ -117,10 +117,10 @@ describe('health', () => {
   }
   test('signed out through the relay: liveness only, no version / schema / uptime (the relay is the internet)', async () => {
     const relayed = await health('relay', { ip: '203.0.113.7' })
-    expect(Object.keys(relayed).sort()).toEqual(['ok', 'time'])
+    expect(Object.keys(relayed).sort()).toEqual(['appConnect', 'ok', 'time'])
     expect(relayed.ok).toBe(true)
     // a relay that reports a loopback client (a relay on this machine) is still the relay
-    expect(Object.keys(await health('relay', { ip: '127.0.0.1' })).sort()).toEqual(['ok', 'time'])
+    expect(Object.keys(await health('relay', { ip: '127.0.0.1' })).sort()).toEqual(['appConnect', 'ok', 'time'])
   })
   test('this server and the office network, signed out: the full answer as before (bootstrap, installers, menubar)', async () => {
     for (const [via, ip] of [['direct', '127.0.0.1'], ['direct', '192.168.1.50'], ['local', '127.0.0.1']] as const) {

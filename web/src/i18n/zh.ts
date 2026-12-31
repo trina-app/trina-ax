@@ -38,6 +38,8 @@ export const zh: Record<MessageKey, string> = {
   "appSignIn.otherTitle": "这里已有其他人登录",
   "appSignIn.gone": "请在浏览器中再按一次按钮，或用密码登录。",
   "appSignIn.signIn": "用密码登录",
+  "connectApp.title": "登录 {product} 应用？",
+  "connectApp.only": "仅当你刚刚在这台电脑的应用中点按了“登录”时才继续。如果这个链接是别人发给你的，请关闭此页面。不要把下一个页面的地址发给任何人。",
   "appSetup.welcome": "欢迎来到 {team}，{name}",
   "appSetup.password": "设置密码",
   "appSetup.passwordHint": "在手机和其他电脑上登录时使用。至少 8 个字符。",

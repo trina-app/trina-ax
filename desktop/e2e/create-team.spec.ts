@@ -49,11 +49,13 @@ test('S0 → S5 for a Google owner: one sign-in in the browser, a name, the wait
     // S0: two rows and the demo link, no box yet
     await expect(w.getByTestId('create-team')).toContainText('Create a team for free')
     await expect(w.getByTestId('create-team')).toContainText('No card · ready in a minute or two')
-    // Join leads on the first run and the keyboard starts there (docs/decisions/20261230-app-join-first.md)
+    // Sign in leads on the first run and the keyboard starts there (docs/decisions/20261231-app-sign-in.md), then Join
+    await expect(w.getByTestId('sign-in')).toContainText('Sign in')
+    await expect(w.getByTestId('sign-in')).toContainText('Opens your browser')
     await expect(w.getByTestId('join-team')).toContainText('Join with an invite link')
     await expect(w.getByTestId('join-team')).toContainText('Paste the link your team sent you')
-    expect(await w.locator('button.action-row').evaluateAll((rows) => rows.map((r) => r.id))).toEqual(['join-team', 'create-team', 'demo'])
-    await expect(w.getByTestId('join-team')).toBeFocused()
+    expect(await w.locator('button.action-row').evaluateAll((rows) => rows.map((r) => r.id))).toEqual(['sign-in', 'join-team', 'create-team', 'demo'])
+    await expect(w.getByTestId('sign-in')).toBeFocused()
     await expect(w.locator('#address')).toHaveCount(0)
     await expect(w.getByText('Install it yourself')).toHaveCount(0)
     await w.getByTestId('demo').click()

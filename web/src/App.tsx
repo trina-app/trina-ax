@@ -60,6 +60,7 @@ import { StatusDialogHost } from './components/StatusMessage'
 import { StepUpDialogHost } from './components/stepup/StepUpDialog'
 import { AcceptInvite, ForcedPassword, GoogleReturn, InviteGoogleBack, InviteWhileSignedIn, Login, ResetPassword, Setup, signedInHome, TeamJoin } from './pages/Auth'
 import { AppSetup, AppSignIn, OpenApp } from './pages/OpenApp'
+import { ConnectApp } from './pages/ConnectApp'
 import { Joined } from './pages/Joined'
 import { ConnectChrome, ConnectChromeDone } from './pages/ConnectChrome'
 import Home from './pages/Home'
@@ -526,6 +527,8 @@ function Gate() {
         {/* a reset link opened while someone is signed in (a shared computer): using it signs that person in instead */}
         <Route path="/reset-password/:token" element={<ResetPassword />} />
         {/* after setup in a Mac or Windows browser: continue in the desktop app, or in the browser (pages/OpenApp.tsx) */}
+        {/* the desktop app's "Sign in", opened in the person's own browser (pages/ConnectApp.tsx) */}
+        <Route path="/connect-app" element={<NotForGuests><ConnectApp /></NotForGuests>} />
         {/* right after a member joined in a browser: they are in, and the way to the app (pages/Joined.tsx) */}
         <Route path="/joined" element={<NotForGuests><Joined /></NotForGuests>} />
         <Route path="/open-app" element={<NotForGuests><OpenApp /></NotForGuests>} />

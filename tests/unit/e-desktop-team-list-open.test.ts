@@ -80,9 +80,11 @@ describe('desktop S0: create and join are quiet rows like the team rows', () => 
   const s0 = welcome.slice(welcome.indexOf('function actionRow('), welcome.indexOf('function outsideBox('))
   test('two action rows with an icon tile, no orange block and no outlined box', () => {
     expect(s0).toContain("actionRow({ id: 'create-team', icon: 'plus', title: tr('start.create'), sub: first ? tr('start.createSub') : undefined, onclick")
-    expect(s0).toContain("actionRow({ id: 'join-team', icon: 'link', title: tr('start.join'), sub: first ? tr('start.joinSub') : undefined, lead: first,")
-    // an invited person who opened the new app by hand sees Join first (docs/decisions/20261230-app-join-first.md)
-    expect(s0).toContain('...(first ? [join, create] : [create, join])')
+    expect(s0).toContain("actionRow({ id: 'join-team', icon: 'link', title: tr('start.join'), sub: first ? tr('start.joinSub') : undefined, onclick")
+    // the first run: Sign in leads, then Join (docs/decisions/20261231-app-sign-in.md, 20261230-app-join-first.md)
+    expect(s0).toContain("actionRow({ id: 'sign-in', icon: 'login', title: tr('start.signIn'),")
+    expect(s0).toContain('lead: true, onclick: () => void signIn() })')
+    expect(s0).toContain('...(first ? [signin, join, create] : [create, join])')
     expect(welcome).not.toContain("class: 'choice primary'")
     expect(css).not.toContain('button.choice')
     const row = css.slice(css.indexOf('button.action-row {'), css.indexOf('}', css.indexOf('button.action-row {')))
@@ -100,14 +102,14 @@ describe('desktop S0: create and join are quiet rows like the team rows', () => 
     expect(css).toMatch(/\.action-row \.name \{[^}]*font-size: 14px;/)
     expect(css).toMatch(/\.team-row \.name \{[^}]*font-size: 15px;/)
   })
-  test('the first run\'s Join leads with a hairline, not a coloured block', () => {
+  test('the first run\'s Sign in leads with a hairline, not a coloured block', () => {
     const lead = css.slice(css.indexOf('button.action-row.lead {'), css.indexOf('}', css.indexOf('button.action-row.lead {')))
     expect(lead).toContain('border: 1px solid var(--line)')
     expect(lead).not.toMatch(/accent|background/)
   })
-  test('the keyboard starts on the first row (Join on the first run) without a ring; a redraw keeps the ring as it was', () => {
+  test('the keyboard starts on the first row (Sign in on the first run) without a ring; a redraw keeps the ring as it was', () => {
     expect(welcome).toContain("el?.focus({ focusVisible: false } as FocusOptions)")
-    expect(welcome).toContain("const firstRow = () => (state.teams.length ? 'create-team' : 'join-team')")
+    expect(welcome).toContain("const firstRow = () => (state.teams.length ? 'create-team' : 'sign-in')")
     expect(welcome).not.toContain('document.getElementById(firstRow())?.focus()')
     expect(welcome.match(/quietFocus\(document\.getElementById\(firstRow\(\)\)\)/g)?.length).toBe(2)
     expect(welcome).toContain("const ring = document.activeElement?.matches(':focus-visible') ?? false")

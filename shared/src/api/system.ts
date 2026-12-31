@@ -18,6 +18,8 @@ export const Health = z.object({
   schema: z.object({ applied: z.number().int(), readerLevel: z.number().int() }).optional(),
   uptimeSec: z.number().nonnegative().optional(),
   time: IsoTime,
+  /** this team has /connect-app: the desktop app's "Sign in" can use the browser (absent on older servers) */
+  appConnect: z.boolean().optional(),
 })
 export type Health = z.infer<typeof Health>
 

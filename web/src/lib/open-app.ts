@@ -4,6 +4,7 @@
 // only in the Mac and Windows app; people who stay in the browser see one quiet line in the files step and in My files
 // (components/OpenAppLine.tsx). Pure rules here, unit-tested in web/test/unit/open-app.test.ts.
 import { OWNER_CLAIM_SETUP_PATH, readOwnerClaimFragment } from '@mycel/shared/cloud-protocol/owner-claim'
+import { downloadHrefForTeam } from '@mycel/shared/installer-team'
 import { isLoopbackHost } from '@mycel/shared/team-link'
 import { appLinkOffered, openInAppHref } from './team-link'
 import { desktopPlatform, type DesktopPlatform, type Platform } from './pwa'
@@ -49,9 +50,11 @@ export const openAppLinePaste = (o: Parameters<typeof appComputer>[0] & { guest:
 
 /** Where Download the app leads on this computer: the edition's store listing for this system, else its download page
  * (shared/src/app-downloads.ts; the page has the signed Mac dmg, the Windows installer and the Linux packages). An https
- * address with nothing of this page in it, or null (a build without one: no Download button). */
-export function desktopDownloadHref(platform: Platform, links: { page: string; mac: string; windows: string }): string | null {
-  const href = (platform === 'mac' ? links.mac : platform === 'windows' ? links.windows : '') || links.page
+ * address, or null (a build without one: no Download button). The download page is told this team's host name, so the
+ * downloaded app knows which team to sign in to (shared/src/installer-team.ts); nothing else of this page is in it. */
+export function desktopDownloadHref(platform: Platform, links: { page: string; mac: string; windows: string }, origin = pageOrigin()): string | null {
+  const store = platform === 'mac' ? links.mac : platform === 'windows' ? links.windows : ''
+  const href = store || downloadHrefForTeam(links.page, origin)
   return /^https:\/\//.test(href) ? href : null
 }
 
@@ -61,10 +64,26 @@ export function appSignInHref(o: { scheme: string; origin: string; code: string;
   return openInAppHref({ scheme: o.scheme, origin: o.origin, path: `${APP_SIGNIN_PATH}#c=${o.code}`, platform: o.computer, androidPackage: '' })
 }
 
-/** The code in /app-signin's address (`#c=<43 characters>`), or null. */
-export function readAppSignInCode(hash: string): string | null {
-  return /^#c=([A-Za-z0-9_-]{43})$/.exec(hash)?.[1] ?? null
+/** The code in /app-signin's address (`#c=<43 characters>`), with the app's own secret when the app asked for the code
+ * itself (`&v=<43 characters>`, /connect-app; the app opens that address, a link from outside never has it), or null. */
+export function readAppSignInCode(hash: string): { code: string; verifier?: string } | null {
+  const m = /^#c=([A-Za-z0-9_-]{43})(?:&v=([A-Za-z0-9_-]{43}))?$/.exec(hash)
+  return m ? { code: m[1]!, ...(m[2] ? { verifier: m[2] } : {}) } : null
 }
+
+export const CONNECT_APP_PATH = '/connect-app'
+export interface ConnectAppAsk { state: string; port: number; challenge: string }
+/** /connect-app's address read strictly (the desktop app made it, desktop/src/main/team-signin.ts), or null. */
+export function readConnectApp(search: string): ConnectAppAsk | null {
+  const q = new URLSearchParams(search)
+  const state = q.get('state') ?? '', challenge = q.get('challenge') ?? '', port = q.get('port') ?? ''
+  const b64 = /^[A-Za-z0-9_-]{43}$/
+  if ([...q.keys()].length !== 3 || !b64.test(state) || !b64.test(challenge) || !/^[1-9]\d{3,4}$/.test(port) || Number(port) > 65535) return null
+  return { state, port: Number(port), challenge }
+}
+/** Where the browser takes the code: that app's own address on this computer, never another host. `team`: this page's
+ * host, so the app never takes one team's code for another's (desktop/src/common/team-return.ts). */
+export const connectAppReturn = (a: ConnectAppAsk, code: string, team: string): string => `http://127.0.0.1:${a.port}/app-callback?${new URLSearchParams({ state: a.state, code, team })}`
 
 /** A hosted team made from the desktop app (docs/decisions/20261126-desktop-create-team.md): the app opens
  * `/app-setup#c=<claim>` from the hosting console; the page makes the owner (pages/OpenApp.tsx AppSetup). */

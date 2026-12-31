@@ -18,6 +18,7 @@ contextBridge.exposeInMainWorld('mycelUi', {
     state: () => ipcRenderer.invoke('ui:welcome-state'),
     onState: on('ui:welcome-state'),
     add: (address: string, confirmed?: boolean) => ipcRenderer.invoke('ui:add-team', String(address), confirmed === true),
+    signIn: (address?: string, confirmed?: boolean) => ipcRenderer.invoke('ui:sign-in', address ?? null, confirmed === true),
     openLink: (kind: string) => ipcRenderer.send('ui:open-link', String(kind)),
     answerLink: (yes: boolean, host: string) => ipcRenderer.invoke('ui:link-answer', yes === true, String(host)),
     linkShown: (id: number) => ipcRenderer.send('ui:link-shown', Number(id)),
