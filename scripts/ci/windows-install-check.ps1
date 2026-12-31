@@ -132,6 +132,7 @@ Signature $New
 # 2. silent install, of the file as a team's download names it (docs/decisions/20261231-app-sign-in.md)
 $named = Join-Path (Split-Path -Parent $Old) "$([IO.Path]::GetFileNameWithoutExtension($Old))--acme.trina.app.exe"
 Copy-Item -LiteralPath $Old -Destination $named
+Copy-Item -LiteralPath $New -Destination (Join-Path $LogDir "$([IO.Path]::GetFileNameWithoutExtension($New))--qa.trina.app.exe")
 Run-Installer $named @('/S')
 Check (Wait-Until { (Get-Entries).Count -eq 1 } 60 'the uninstall entry') 'one uninstall entry after the install'
 $entry = (Get-Entries)[0]
