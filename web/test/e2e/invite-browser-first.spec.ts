@@ -1,6 +1,6 @@
 // A computer's join pages: joining in the browser first (docs/decisions/20261230-invite-browser-first.md). A member invite and
 // the team link show the form at once with a quiet "Already have the app? Open in the app" under it, and nothing tries the
-// app by itself. Once in, Home's card leads to the app: Download, and Open app (/open-app, already signed in). A guest
+// app by itself. Once in, Home's card leads to the app: Download, and Open app (the app opens already signed in). A guest
 // invite has neither. SHOT_DIR=<folder> saves light and dark screenshots at 1440 and 390.
 import path from 'node:path'
 import { expect, test, type Browser, type Page } from '@playwright/test'
@@ -92,7 +92,7 @@ test('the join page and the card after joining at 1440 and 390, light and dark: 
   for (const colorScheme of ['light', 'dark'] as const) {
     for (const width of [1440, 390]) {
       const { token } = await post(page, '/api/admin/invites', { role: 'member', groupIds: [] })
-      const { ctx, p } = await computer(browser, { width, colorScheme })
+      const { ctx, p, tries } = await computer(browser, { width, colorScheme })
       const fits = () => p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)
       await p.goto(`/invite/${token}`)
       await expect(p.getByTestId('open-in-app')).toBeVisible()
@@ -112,12 +112,20 @@ test('the join page and the card after joining at 1440 and 390, light and dark: 
       expect(await fits()).toBe(true)
       await shot(p, `card-${width}-${colorScheme}`)
       if (width === 1440) {
+        // a code that cannot be made: said in the line, the app not tried
+        await p.route('**/api/auth/app-signin', (r) => r.abort())
         await p.getByTestId('member-welcome-open-app').click()
-        await expect(p).toHaveURL(/\/open-app$/)
-        await expect(p.getByTestId('open-app-button')).toBeVisible()
-        // "Continue in the browser" comes back to the card
-        await p.getByTestId('open-app-browser').click()
-        await expect(line).toBeVisible()
+        await expect(p.getByTestId('member-welcome-app-error')).toBeVisible()
+        expect(tries).toEqual([])
+        await p.unroute('**/api/auth/app-signin')
+        // one press opens the app's sign-in link; the page stays and says what to do if nothing opened
+        await p.getByTestId('member-welcome-open-app').click()
+        await expect.poll(() => tries.length).toBe(1)
+        expect(decodeURIComponent(tries[0]!)).toMatch(/^trina-ax:\/\/open\?url=http:\/\/127\.0\.0\.1:\d+\/app-signin#c=[A-Za-z0-9_-]{43}$/)
+        await expect(p.getByTestId('member-welcome-app-hint')).toHaveText(ko('openApp.notOpened'))
+        await expect(p.getByTestId('member-welcome-app-error')).toHaveCount(0)
+        await expect(p).toHaveURL(/\/$/)
+        await shot(p, `card-pressed-${width}-${colorScheme}`)
       }
       await ctx.close()
     }

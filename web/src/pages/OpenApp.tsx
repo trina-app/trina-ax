@@ -12,14 +12,15 @@
 import { useEffect, useRef, useState } from 'react'
 import { Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { ExternalLink, Loader2 } from 'lucide-react'
-import { APP_DOWNLOADS, PRODUCT } from '@mycel/shared'
+import { APP_DOWNLOADS } from '@mycel/shared'
 import type { ConsoleSetupPreview, LoginResponse, Me } from '@mycel/shared/api'
 import { api, API, errorText, isApiError } from '../lib/api'
 import { signedOutPick, useLocale, useT } from '../i18n'
 import { useSession } from '../store/session'
 import { clientKind, desktop, storeApp } from '../lib/desktop'
 import { platform } from '../lib/pwa'
-import { appComputer, appSignInHref, desktopDownloadHref, pageOrigin, readAppSetupClaim, readAppSignInCode, sessionClaimStore, takeAppSetupClaim } from '../lib/open-app'
+import { appComputer, desktopDownloadHref, pageOrigin, readAppSetupClaim, readAppSignInCode, sessionClaimStore, takeAppSetupClaim } from '../lib/open-app'
+import { useOpenApp } from '../lib/useOpenApp'
 import { LANDING_STATE } from '../lib/welcome'
 import { useLogoutTo } from '../lib/logout'
 import { Button, Field, inputCls } from '../components/ui'
@@ -30,31 +31,13 @@ const quietLink = 'font-medium text-ink underline decoration-line-strong underli
 /** /open-app: continue in the desktop app, or in the browser. */
 export function OpenApp() {
   const t = useT()
-  const locale = useLocale()
   const navigate = useNavigate()
   // from the files line (components/onboarding/OpenAppLine.tsx): "Continue in the browser" goes back there
   const fromLine = (useLocation().state as { openAppBack?: boolean } | null)?.openAppBack === true
   // a phone or our own apps never get here from setup; opened anyway, the welcome steps as usual
   const computer = appComputer({ platform: platform(), client: clientKind(), origin: pageOrigin() })
-  const [busy, setBusy] = useState(false)
-  const [pressed, setPressed] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const { open, busy, pressed, error } = useOpenApp(computer)
   if (!computer) return fromLine ? <Navigate to="/" replace /> : <Navigate to="/welcome" replace />
-  const open = async () => {
-    setBusy(true)
-    setError(null)
-    try {
-      const r = await api.call(API.appSignIn, { body: {} })
-      const href = appSignInHref({ scheme: PRODUCT.linkScheme, origin: pageOrigin(), code: r.code, computer })
-      setPressed(true)
-      // the app answers the link (its screen ④ asks first); without the app the browser shows nothing or its own note
-      if (href) window.location.href = href
-    } catch (e) {
-      setError(errorText(e, locale, t('error.network')))
-    } finally {
-      setBusy(false)
-    }
-  }
   return (
     // Linux: no Find work files there (docs/decisions/20261119-linux-desktop-app.md "Off on Linux"), so its own reason
     <AuthFrame title={t('openApp.title')} sub={t(computer === 'linux' ? 'openApp.whyLinux' : 'openApp.why')} switcher={false}>

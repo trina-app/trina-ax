@@ -56,6 +56,8 @@ test('make the team link, copy the message, join with it, land on Home; a revoke
   await p2.getByTestId('invite-password-show').click()
   await expect(p2.getByTestId('invite-password')).toHaveAttribute('type', 'text')
   await p2.getByTestId('invite-submit').click()
+  // the page after joining (joined.spec.ts), then Home
+  await p2.getByTestId('joined-browser').click()
   // Home: nothing opens by itself
   await expect(p2.getByTestId('composer-input')).toBeVisible()
   await expect(p2).toHaveURL(/\/$/)

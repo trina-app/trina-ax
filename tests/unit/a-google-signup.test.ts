@@ -158,7 +158,7 @@ describe('joining with Google', () => {
       expect((await back(h, o)).headers.get('location')).toContain('google=wrong_domain')
       // the listed domain's hd: in
       const ok = await startInvite(inv.token, 'hana', { sub: 'g-hana', email: 'hana@acme.example', hd: 'acme.example' }, '10.0.4.3')
-      expect((await back(h, ok)).headers.get('location')).toBe('/')
+      expect((await back(h, ok)).headers.get('location')).toBe('/joined')
       expect(userRow(h, 'hana')).not.toBeNull()
     } finally { await owner.call('PATCH', '/api/admin/settings', { googleSignInDomains: [] }) }
   })
@@ -184,7 +184,7 @@ describe('joining with Google', () => {
     // a second flow of the same invite, another Google account
     const t = await startInvite(inv.token, 'mona', { sub: 'g-mona', email: 'mona@acme.example' }, '10.0.1.2')
     const res = await back(h, s)
-    expect(res.headers.get('location')).toBe('/')
+    expect(res.headers.get('location')).toBe('/joined')
     expect(await meOf(h, res)).toMatchObject({ username: 'mina', name: 'MINA', email: 'mina@acme.example', role: 'member', localeChoice: 'ja' })
     const u = userRow(h, 'mina')!
     expect(u.password_hash).toBeNull()
@@ -230,7 +230,7 @@ describe('joining with Google', () => {
     expect((await h.client().try('POST', '/api/invites/google', { token: inv.token, username: 'NICO', name: 'Nico' })).status).toBe(409)
     // then with another one it works
     const again = await startInvite(inv.token, 'nico.g', { sub: 'g-nico', email: 'nico@acme.example' })
-    expect((await back(h, again)).headers.get('location')).toBe('/')
+    expect((await back(h, again)).headers.get('location')).toBe('/joined')
     expect(userRow(h, 'nico.g')!.password_hash).toBeNull()
   })
 
@@ -262,7 +262,7 @@ describe('joining with Google', () => {
     const s = await started(await h.client({ ip: '10.0.2.1' }).raw('POST', '/api/team-link/google', { token: l.token, username: 'rosa', name: 'Rosa' }), { sub: 'g-rosa', email: 'rosa@acme.example', name: 'Not Used' })
     expect(linkAttempts(l.id)).toBe(1)
     const res = await back(h, s)
-    expect(res.headers.get('location')).toBe('/')
+    expect(res.headers.get('location')).toBe('/joined')
     const u = userRow(h, 'rosa')!
     expect(u).toMatchObject({ name: 'Rosa', role: 'member', password_hash: null })
     expect(h.ctx.db.query('SELECT 1 FROM group_members WHERE group_id = ? AND user_id = ?').get(group.id, u.id)).toBeTruthy()
@@ -279,7 +279,7 @@ describe('joining with Google', () => {
     await addMember(h, owner, { username: 'tom' })
     expect((await back(h, c, '10.0.3.3')).headers.get('location')).toBe('/join?google=username_taken')
     expect((h.ctx.db.query('SELECT uses FROM team_links WHERE id = ?').get(l.id) as { uses: number }).uses).toBe(0)
-    expect((await back(h, a, '10.0.3.1')).headers.get('location')).toBe('/')
+    expect((await back(h, a, '10.0.3.1')).headers.get('location')).toBe('/joined')
     expect((await back(h, b, '10.0.3.2')).headers.get('location')).toBe('/join?google=gone')
     expect(userRow(h, 'sue')).toBeNull()
     // refused returns keep their count on the link's limit
@@ -304,14 +304,14 @@ describe('joining with Google', () => {
     // the pages send only the token and the language now
     const s = await started(await h.client({ ip: '10.0.5.1' }).raw('POST', '/api/invites/google', { token: inv.token, locale: 'ko' }), { sub: 'g-vera', email: 'Vera+work@acme.example', name: 'Vera Lind' })
     const res = await back(h, s, '10.0.5.1')
-    expect(res.headers.get('location')).toBe('/')
+    expect(res.headers.get('location')).toBe('/joined')
     expect(await meOf(h, res)).toMatchObject({ username: 'vera-2', name: 'Vera Lind', email: 'Vera+work@acme.example', role: 'member', localeChoice: 'ko' })
     expect(userRow(h, 'vera-2')!.password_hash).toBeNull()
     expect(used(inv.id)).toBeTruthy()
     // no name from Google: the username stands in
     const inv2 = await invite()
     const t = await started(await h.client({ ip: '10.0.5.2' }).raw('POST', '/api/invites/google', { token: inv2.token }), { sub: 'g-wim', email: 'wim@acme.example' })
-    expect((await back(h, t, '10.0.5.2')).headers.get('location')).toBe('/')
+    expect((await back(h, t, '10.0.5.2')).headers.get('location')).toBe('/joined')
     expect(userRow(h, 'wim')).toMatchObject({ name: 'wim', password_hash: null })
   })
 
@@ -319,12 +319,12 @@ describe('joining with Google', () => {
     const l = await link({ maxUses: 3 })
     await addMember(h, owner, { username: 'xena' })
     const s = await started(await h.client({ ip: '10.0.6.1' }).raw('POST', '/api/team-link/google', { token: l.token }), { sub: 'g-xena', email: 'xena+team@acme.example', name: 'Xena Ott' })
-    expect((await back(h, s, '10.0.6.1')).headers.get('location')).toBe('/')
+    expect((await back(h, s, '10.0.6.1')).headers.get('location')).toBe('/joined')
     expect(userRow(h, 'xena-2')).toMatchObject({ name: 'Xena Ott', role: 'member', password_hash: null })
     expect((h.ctx.db.query('SELECT uses FROM team_links WHERE id = ?').get(l.id) as { uses: number }).uses).toBe(1)
     // a second person with the same address part gets the next free one
     const t = await started(await h.client({ ip: '10.0.6.2' }).raw('POST', '/api/team-link/google', { token: l.token }), { sub: 'g-xena-b', email: 'xena@other.example', name: 'Xena B' })
-    expect((await back(h, t, '10.0.6.2')).headers.get('location')).toBe('/')
+    expect((await back(h, t, '10.0.6.2')).headers.get('location')).toBe('/joined')
     expect(userRow(h, 'xena-3')?.name).toBe('Xena B')
   })
 
