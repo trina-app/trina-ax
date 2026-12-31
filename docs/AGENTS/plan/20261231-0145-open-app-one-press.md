@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-31 01:45
 - Branch: `feat/open-app-one-press`
-- Status: in progress
+- Status: done
 - Where: `web/src`. Why: the card and `/open-app` are the web app's (see docs/REPOSITORY-RULES.md)
 - Version impact: patch, one press less on an existing button; no API or data change
 
@@ -37,4 +37,4 @@ same code, and the app still asks.
 
 ## Result
 
-To be filled in.
+Built as planned. Typecheck, i18n and docs checks, web unit tests and the listed e2e specs pass.
