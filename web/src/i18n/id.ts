@@ -33,6 +33,8 @@ export const id: Record<MessageKey, string> = {
   "appSignIn.otherTitle": "Orang lain sedang masuk di sini",
   "appSignIn.gone": "Tekan lagi tombolnya di browser, atau masuk dengan kata sandi.",
   "appSignIn.signIn": "Masuk dengan kata sandi",
+  "connectApp.title": "Masuk ke aplikasi {product}?",
+  "connectApp.only": "Lanjutkan hanya jika Anda baru saja menekan Masuk di aplikasi pada komputer ini.",
   "appSetup.welcome": "Selamat datang di {team}, {name}",
   "appSetup.password": "Pilih kata sandi",
   "appSetup.passwordHint": "Untuk ponsel dan komputer lain. Minimal 8 karakter.",

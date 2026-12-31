@@ -1,7 +1,8 @@
 // Component A: the desktop app's one-time sign-in code ("Continue in the Mac app" after setup, server/src/auth/app-signin.ts;
 // docs/decisions/20261116-desktop-first-onboarding.md): made by a cookie session, spent once within 3 minutes by the app's
 // /app-signin page, one live code per person, gone with a password change, a disabled account or a sign-out.
-import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
+import { afterAll, beforeAll, beforeEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
+import { createHash, randomBytes } from 'node:crypto'
 import { DEFAULT_LIMITS } from '../../server/src/auth/rate-limit'
 import { APP_SIGNIN_TTL_MS } from '../../server/src/auth/app-signin'
 import { sweep } from '../../server/src/auth/sweeper'
@@ -87,6 +88,41 @@ describe('app sign-in codes', () => {
     expect((await owner.try('POST', MINT, undefined, { 'x-mycel-csrf': '' })).status).toBe(403)
     // still unused after those
     expect((await h.client().try('POST', REDEEM, { code })).status).toBe(200)
+  })
+
+  // "Sign in" in the app itself (docs/decisions/20261231-app-sign-in.md): the code goes back through a loopback address
+  describe('a code the app asked for is bound to that app (PKCE S256)', () => {
+    const pair = () => { const verifier = randomBytes(32).toString('base64url'); return { verifier, challenge: createHash('sha256').update(verifier).digest('base64url') } }
+    // (the earlier tests made codes for olga within the window)
+    beforeEach(() => { h.ctx.db.query("DELETE FROM login_attempts WHERE key = 'app-code:olga'").run() })
+    const bound = async (challenge: string): Promise<string> => (await owner.call('POST', MINT, { challenge })).code
+
+    test('the app with the verifier is signed in, once', async () => {
+      const { verifier, challenge } = pair()
+      const code = await bound(challenge)
+      const app = h.client()
+      expect((await app.call('POST', REDEEM, { code, verifier })).me.user.id).toBe('olga')
+      expect((await h.client().try('POST', REDEEM, { code, verifier })).status).toBe(410)
+    })
+    test('no verifier, or another one: refused, and the code is spent for the real app too', async () => {
+      for (const wrong of [undefined, pair().verifier, 'short']) {
+        const { verifier, challenge } = pair()
+        const code = await bound(challenge)
+        const c = h.client({ ip: '10.9.9.7' })
+        expect((await c.try('POST', REDEEM, { code, ...(wrong ? { verifier: wrong } : {}) })).status).toBe(410)
+        expect((await h.client().try('POST', REDEEM, { code, verifier })).status).toBe(410)
+      }
+      // each wrong try counts against the caller's address
+      expect((h.ctx.db.query("SELECT COUNT(*) AS n FROM login_attempts WHERE key = 'token-ip:10.9.9.7'").get() as { n: number }).n).toBe(3)
+    })
+    test('the challenge itself is no verifier; a verifier for a code made without a challenge is refused', async () => {
+      const { challenge, verifier } = pair()
+      expect((await h.client().try('POST', REDEEM, { code: await bound(challenge), verifier: challenge })).status).toBe(410)
+      expect((await h.client().try('POST', REDEEM, { code: await mint(), verifier })).status).toBe(410)
+    })
+    test('a malformed challenge makes no code', async () => {
+      for (const challenge of ['short', 'A'.repeat(44), `${'A'.repeat(42)}!`]) expect((await owner.try('POST', MINT, { challenge })).status).toBe(400)
+    })
   })
 
   test('making codes is rate-limited per person', async () => {

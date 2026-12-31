@@ -18,6 +18,8 @@ export interface WelcomeState {
   offline: { address: string; auto?: boolean } | null
   /** a kit build's team address to fill in on the first run */
   suggested?: string | null
+  /** the team the installer was downloaded for: "Sign in" names it */
+  installerTeam?: string | null
   /** the console offers "Create a team for free"; `checking`: not known yet */
   offer?: CreateOffer | 'checking'
   /** the Mac App Store build: no create row, no plans */
@@ -70,6 +72,8 @@ export interface MycelUi {
     onState(cb: (s: WelcomeState) => void): () => void
     /** `confirmed`: the person said yes to an address the hosted service does not run (error 'confirmOutside') */
     add(address: string, confirmed?: boolean): Promise<AddTeamResult | null>
+    /** "Sign in" in the person's browser: to `address`, else to the installer's team, else the browser asks which */
+    signIn(address?: string, confirmed?: boolean): Promise<{ address: string; result: AddTeamResult } | null>
     /** the first-run and create screens' links; the main process picks the address */
     openLink(kind: 'demo' | 'contact' | 'console' | 'terms' | 'privacy' | 'consoleTerms' | 'consolePrivacy'): void
     /** screen ④'s answer for the host it showed: the connect result, or null (nothing done) */

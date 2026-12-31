@@ -62,6 +62,7 @@ import { debug } from './debug'
 import { AppTray, keepsRunningInTray } from './tray'
 import { HostClassifier } from './pane/classify'
 import { openExternal } from './security'
+import { readInstallerTeam, TeamSignIn } from './team-signin'
 import { asSiteAccess } from '../common/site-permissions'
 import { TeamsStore } from './teams-store'
 import { DesktopUpdater } from './updater'
@@ -395,6 +396,14 @@ function startOfferWatch(signin: ConsoleSignIn) {
 /** "Create a team for free" (main/create-team.ts): made when the app is ready (its user data folder) */
 let consoleSignIn: ConsoleSignIn | undefined
 let createTeam: CreateTeam | undefined
+/** the team this app's installer was downloaded for (./team-signin.ts readInstallerTeam), once it is known */
+let installerTeamHost: string | null = null
+const teamSignIn = new TeamSignIn({
+  addTeam: async (address, confirmed, connect) => (win ? win.addTeam(address, confirmed, undefined, connect) : { ok: false, error: 'cancelled', message: '' }),
+  openExternal,
+  locale: () => locale(),
+  words: { done: () => t(locale(), 'create.browserDone'), back: () => t(locale(), 'signin.back') },
+})
 /** the Mac App Store build's first-run and create screens (a development run may ask for them: MYCEL_DESKTOP_TEST_STORE) */
 const storeScreens = process.mas === true || (dev && process.env.MYCEL_DESKTOP_TEST_STORE === '1')
 // the AI's runs on this computer (main/terminal.ts): off in the store builds (a sandboxed app has no real login shell)
@@ -625,6 +634,17 @@ function registerIpc() {
   // welcome / team list
   ipcMain.handle('ui:welcome-state', (e) => (fromShell(e) ? win!.welcomeState() : null))
   ipcMain.handle('ui:add-team', (e, address: string, confirmed: unknown) => (fromShell(e) ? win!.addTeam(String(address), confirmed === true) : null))
+  // "Sign in" on the first screen (./team-signin.ts); `address`: the team the screen just asked about
+  ipcMain.handle('ui:sign-in', async (e, address: unknown, confirmed: unknown) => {
+    if (!fromShell(e) || !win) return null
+    const r = await teamSignIn.start(typeof address === 'string' && address ? address : installerTeamHost, confirmed === true)
+    // the browser is in front: the app comes back with the team, or with its question
+    if (win && !(r.result.ok === false && r.result.error === 'cancelled')) {
+      win.win.show()
+      app.focus({ steal: true })
+    }
+    return r
+  })
   // the first-run and create screens' links: the address is the app's own (common/create-team.ts createLinks, the Free
   // plan's terms as the console sent them), the screen only names which
   ipcMain.on('ui:open-link', (e, kind: unknown) => {
@@ -1222,6 +1242,7 @@ async function createWindow() {
     appVersion: app.getVersion(),
     classifier: new HostClassifier(testPublic, testMapped),
     suggestedTeam: kit.team,
+    installerTeam: () => installerTeamHost,
     answerFileChoosers: answersFileChoosers(process.mas === true, app.isPackaged, process.env.MYCEL_DESKTOP_TEST_FILE_CHOOSER),
     macAppStore: storeScreens,
     createView: () => create.view(),
@@ -1243,7 +1264,14 @@ async function createWindow() {
     lastTeam = win?.team?.id ?? lastTeam
     win = undefined
     signInReturn.close()
+    teamSignIn.cancel()
   })
+  // the first run only: which team this app was downloaded for (not awaited: the window does not wait for it)
+  if (!store.load().teams.length && !kit.team)
+    void readInstallerTeam({ userData: app.getPath('userData'), platform: process.platform, mas: storeScreens, execPath: process.execPath }).then((host) => {
+      installerTeamHost = host
+      if (host) win?.installerTeamFound()
+    })
   buildMenu()
   const initial = dev ? process.env.MYCEL_DESKTOP_TEAM : undefined
   // set by the developer for this run: no "not run by us" question

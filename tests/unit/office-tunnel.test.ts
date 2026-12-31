@@ -198,7 +198,7 @@ describe('the app through the tunnel path', () => {
     const pub = await (await send('/api/health', { ip: '203.0.113.5' })).json() as Record<string, unknown>
     expect(pub.ok).toBe(true)
     expect(typeof pub.time).toBe('string')
-    expect(Object.keys(pub).sort()).toEqual(['ok', 'time'])
+    expect(Object.keys(pub).sort()).toEqual(['appConnect', 'ok', 'time'])
     // the Mac itself and the office LAN keep the full answer (menubar, update check)
     const local = await (await send('/api/health', { host: 'localhost:47830' })).json() as Record<string, unknown>
     expect(typeof local.version).toBe('string')

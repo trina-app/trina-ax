@@ -2,7 +2,7 @@
 // after setup and the files line, the link the button opens, and the code read from /app-signin's address.
 import { describe, expect, test } from 'bun:test'
 import { appLinkOpens } from '@mycel/shared/team-link'
-import { afterSetupPath, APP_SETUP_PATH, appComputer, appSignInHref, desktopDownloadHref, openAppLinePaste, openAppLineShown, readAppSetupClaim, readAppSignInCode, takeAppSetupClaim, type AppSetupClaimStore } from '../../src/lib/open-app'
+import { afterSetupPath, APP_SETUP_PATH, appComputer, appSignInHref, connectAppReturn, desktopDownloadHref, openAppLinePaste, openAppLineShown, readAppSetupClaim, readAppSignInCode, readConnectApp, takeAppSetupClaim, type AppSetupClaimStore } from '../../src/lib/open-app'
 import { openInAppHref, pageOpenInAppHref } from '../../src/lib/team-link'
 
 const HTTPS = 'https://acme.trina.app'
@@ -97,9 +97,25 @@ describe('the link and the code', () => {
     // the sign-in hand-back on Linux (QA TC-5072): the same link, answered by the .deb's link handler
     expect(appSignInHref({ scheme: 'trina-ax', origin: HTTPS, code: CODE, computer: 'linux' })).toBe(href)
   })
-  test('/app-signin reads exactly #c=<43 characters>', () => {
-    expect(readAppSignInCode(`#c=${CODE}`)).toBe(CODE)
-    for (const h of ['', '#', `#c=${CODE}x`, `#c=${CODE.slice(1)}`, `#c=${CODE}&x=1`, `#x=1&c=${CODE}`, `#c=${CODE.slice(0, 42)}!`]) expect(readAppSignInCode(h)).toBeNull()
+  test('/app-signin reads exactly #c=<43 characters>, with &v=<43 characters> when the app asked itself', () => {
+    expect(readAppSignInCode(`#c=${CODE}`)).toEqual({ code: CODE })
+    expect(readAppSignInCode(`#c=${CODE}&v=${CODE}`)).toEqual({ code: CODE, verifier: CODE })
+    for (const h of [`#c=${CODE}&v=`, `#c=${CODE}&v=${CODE}x`, `#v=${CODE}&c=${CODE}`, `#c=${CODE}&v=${CODE}&x=1`, '', '#', `#c=${CODE}x`, `#c=${CODE.slice(1)}`, `#c=${CODE}&x=1`, `#x=1&c=${CODE}`, `#c=${CODE.slice(0, 42)}!`]) expect(readAppSignInCode(h)).toBeNull()
+  })
+  test('/connect-app reads exactly the app\'s state, port and challenge; the code goes only to this computer', () => {
+    const q = (o: Record<string, string>) => `?${new URLSearchParams({ state: CODE, port: '50123', challenge: CODE, ...o })}`
+    const ask = readConnectApp(q({}))!
+    expect(ask).toEqual({ state: CODE, port: 50123, challenge: CODE })
+    for (const bad of [q({ port: '80' }), q({ port: '70000' }), q({ port: '5012x' }), q({ port: '050123' }), q({ state: 'x' }), q({ challenge: '' }), q({ x: '1' }), `${q({})}&port=50124`, `?state=${CODE}&port=50123`, '']) expect(readConnectApp(bad)).toBeNull()
+    const u = new URL(connectAppReturn(ask, CODE))
+    expect([u.origin, u.pathname, u.searchParams.get('code'), u.searchParams.get('state')]).toEqual(['http://127.0.0.1:50123', '/app-callback', CODE, CODE])
+  })
+  test('the download page is told the team, a store listing is not', () => {
+    const links = { page: 'https://ax.trina.app/download', mac: '', windows: '' }
+    expect(desktopDownloadHref('mac', links, HTTPS)).toBe('https://ax.trina.app/download?team=acme.trina.app')
+    expect(desktopDownloadHref('mac', { ...links, mac: 'https://apps.apple.com/x' }, HTTPS)).toBe('https://apps.apple.com/x')
+    expect(desktopDownloadHref('mac', links, 'http://192.168.0.10')).toBe(links.page)
+    expect(desktopDownloadHref('mac', { ...links, page: '' }, HTTPS)).toBeNull()
   })
   test('/app-setup (a team made from the desktop app) reads exactly #c=<43 characters>', () => {
     expect(APP_SETUP_PATH).toBe('/app-setup')

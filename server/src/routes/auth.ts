@@ -106,7 +106,7 @@ export const authRoutes: RouteModule = {
     })
 
     // "Continue in the Mac app" (web /open-app): a one-time code for the desktop app, and its redeem there
-    kit.handle(API.appSignIn, ({ c }) => mintAppSignIn(c, ctx))
+    kit.handle(API.appSignIn, ({ c, body }) => mintAppSignIn(c, ctx, body))
     kit.handle(API.redeemAppSignIn, ({ c, body }) => redeemAppSignIn(c, ctx, body))
 
     // Sign in with Google (auth/google-login.ts): connect in Settings › Security with the current password, then sign in

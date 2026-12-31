@@ -33,6 +33,8 @@ export const es: Record<MessageKey, string> = {
   "appSignIn.otherTitle": "Aquí hay otra persona con la sesión iniciada",
   "appSignIn.gone": "Vuelva a pulsar el botón en su navegador o inicie sesión con su contraseña.",
   "appSignIn.signIn": "Iniciar sesión con contraseña",
+  "connectApp.title": "¿Iniciar sesión en la app {product}?",
+  "connectApp.only": "Continúe solo si acaba de pulsar Iniciar sesión en la app de este ordenador.",
   "appSetup.welcome": "Le damos la bienvenida a {team}, {name}",
   "appSetup.password": "Elija una contraseña",
   "appSetup.passwordHint": "Para su teléfono y otros ordenadores. Al menos 8 caracteres.",

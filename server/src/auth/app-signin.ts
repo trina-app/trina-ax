@@ -18,17 +18,23 @@
 //   (RateLimiter 'app-code'); spending is POST only and counts failures per client IP (tokenGuard), like invite links;
 // - it travels only in the URL fragment (never sent to a server or written to a proxy log) and is never logged here:
 //   the audit rows carry the person and the IP, not the code.
+//
+// A code the app itself asked for ("Sign in" on its first screen, web /connect-app, docs/decisions/20261231-app-sign-in.md)
+// goes back to the app's own 127.0.0.1 address in a query, and is bound to that app (PKCE S256, RFC 7636): it is made
+// with the app's challenge and spent only with its verifier. A wrong or missing verifier spends the code for nobody; a
+// verifier sent for a code made without a challenge is refused too.
+import { createHash } from 'node:crypto'
 import type { Context } from 'hono'
 import type { Database } from 'bun:sqlite'
 import type { z } from 'zod'
-import type { AppSignInCode, LoginResponse, RedeemAppSignInBody } from '@mycel/shared/api'
+import type { AppSignInBody, AppSignInCode, LoginResponse, RedeemAppSignInBody } from '@mycel/shared/api'
 import type { AppContext } from '../context'
 import { newId } from '../db'
 import type { AppEnv } from '../http/env'
 import { fail } from '../http/errors'
 import { audit } from '../admin/audit'
 import { msg } from './messages'
-import { hashToken, newToken } from './passwords'
+import { hashToken, newToken, safeEqual } from './passwords'
 import { appCodeKey } from './rate-limit'
 import { authOf } from './service'
 import { tokenGuard, viaOf } from './accounts'
@@ -49,7 +55,7 @@ export function sweepAppSignInCodes(db: Database, now: number): number {
 }
 
 /** POST /api/auth/app-signin: a new code for the signed-in person; the ones before stop working. */
-export function mintAppSignIn(c: Context<AppEnv>, ctx: AppContext): AppSignInCode {
+export function mintAppSignIn(c: Context<AppEnv>, ctx: AppContext, b: z.output<typeof AppSignInBody>): AppSignInCode {
   const a = authOf(ctx)
   const auth = c.get('auth')!
   // the browser's own session only: an app's or a script's bearer token is not the person at this browser
@@ -62,11 +68,17 @@ export function mintAppSignIn(c: Context<AppEnv>, ctx: AppContext): AppSignInCod
   ctx.db.transaction(() => {
     // one live code per person: the button pressed again makes the earlier code useless
     voidAppSignInCodes(ctx.db, auth.user.id)
-    ctx.db.query('INSERT INTO app_signin_codes (id, user_id, session_id, token_hash, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(newId(), auth.user.id, auth.session.id, hashToken(code), new Date(now).toISOString(), expiresAt)
+    ctx.db.query('INSERT INTO app_signin_codes (id, user_id, session_id, token_hash, created_at, expires_at, challenge) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(newId(), auth.user.id, auth.session.id, hashToken(code), new Date(now).toISOString(), expiresAt, b.challenge ?? null)
     audit(ctx.db, { actor: auth.user.id, action: 'auth.app_signin_code', target: auth.user.id, detail: { ip: c.get('info').ip, expiresAt } })
   }).immediate()
   return { code, expiresAt }
+}
+
+/** Whether the redeem comes from the app the code was made for: PKCE S256, or no secret on either side. */
+function provesApp(challenge: string | null, verifier: string | undefined): boolean {
+  if (challenge === null) return verifier === undefined
+  return verifier !== undefined && APP_SIGNIN_CODE.test(verifier) && safeEqual(createHash('sha256').update(verifier, 'ascii').digest('base64url'), challenge)
 }
 
 /** POST /api/auth/app-signin/redeem: spend a code and sign in (cookie). Expired, used or unknown: 410 gone. */
@@ -90,9 +102,14 @@ export function redeemAppSignIn(c: Context<AppEnv>, ctx: AppContext, b: z.output
   const userId = ctx.db.transaction(() => {
     const now = new Date(a.now()).toISOString()
     // unspent, in its time, and the browser sign-in that made it still there
-    const found = ctx.db.query(`SELECT c.id, c.user_id, s.proved_at FROM app_signin_codes c JOIN sessions s ON s.id = c.session_id
-      WHERE c.token_hash = ? AND c.used_at IS NULL AND c.expires_at > ? AND s.expires_at > ?`).get(hashToken(b.code), now, now) as { id: string; user_id: string; proved_at: string | null } | null
+    const found = ctx.db.query(`SELECT c.id, c.user_id, c.challenge, s.proved_at FROM app_signin_codes c JOIN sessions s ON s.id = c.session_id
+      WHERE c.token_hash = ? AND c.used_at IS NULL AND c.expires_at > ? AND s.expires_at > ?`).get(hashToken(b.code), now, now) as { id: string; user_id: string; challenge: string | null; proved_at: string | null } | null
     if (!found) return null
+    // only the app that asked: anything else that holds the code spends it for nobody
+    if (!provesApp(found.challenge, b.verifier)) {
+      ctx.db.query('UPDATE app_signin_codes SET used_at = ? WHERE id = ?').run(now, found.id)
+      return null
+    }
     provedAt = found.proved_at
     if (current && current.user.id !== found.user_id) fail('conflict', msg('appSignInOtherPerson', locale), { params: { reason: 'signed_in_as_other' } })
     // spent here or not at all: two redeems at once cannot both pass (used_at IS NULL), nor one after its time

@@ -6,7 +6,9 @@
 //   press the button again, as Zoom does. Each press makes a new code; the one before stops working.
 // - /app-signin, the page that link opens inside the app: takes the code out of the address first (the app keeps page
 //   addresses to reopen after an update), spends it (POST /api/auth/app-signin/redeem) and says who is signed in to which
-//   team, with Continue and a quiet "This isn't me" (signs out). Opened in a plain browser it spends nothing.
+//   team, with Continue and a quiet "This isn't me" (signs out). Opened in a plain browser it spends nothing. A code the
+//   app asked for itself (/connect-app, pages/ConnectApp.tsx) comes with the app's secret: who and which team were
+//   confirmed in the browser a moment ago, so the app goes straight in.
 import { useEffect, useRef, useState } from 'react'
 import { Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { ExternalLink, Loader2 } from 'lucide-react'
@@ -17,7 +19,7 @@ import { signedOutPick, useLocale, useT } from '../i18n'
 import { useSession } from '../store/session'
 import { clientKind, desktop, storeApp } from '../lib/desktop'
 import { platform } from '../lib/pwa'
-import { appComputer, appSignInHref, pageOrigin, readAppSetupClaim, readAppSignInCode, sessionClaimStore, takeAppSetupClaim } from '../lib/open-app'
+import { appComputer, appSignInHref, desktopDownloadHref, pageOrigin, readAppSetupClaim, readAppSignInCode, sessionClaimStore, takeAppSetupClaim } from '../lib/open-app'
 import { LANDING_STATE } from '../lib/welcome'
 import { useLogoutTo } from '../lib/logout'
 import { Button, Field, inputCls } from '../components/ui'
@@ -42,7 +44,7 @@ export function OpenApp() {
     setBusy(true)
     setError(null)
     try {
-      const r = await api.call(API.appSignIn)
+      const r = await api.call(API.appSignIn, { body: {} })
       const href = appSignInHref({ scheme: PRODUCT.linkScheme, origin: pageOrigin(), code: r.code, computer })
       setPressed(true)
       // the app answers the link (its screen ④ asks first); without the app the browser shows nothing or its own note
@@ -66,7 +68,7 @@ export function OpenApp() {
           <p>{t('openApp.notOpened')}</p>
           {/* a line of its own: a full-height touch target on a narrow window without stretching the sentence above */}
           <p>
-            <a href={APP_DOWNLOADS.page || undefined} target="_blank" rel="noopener noreferrer" className={`${quietLink} inline-flex items-center gap-1`} data-testid="open-app-download">
+            <a href={desktopDownloadHref('other', APP_DOWNLOADS) ?? undefined} target="_blank" rel="noopener noreferrer" className={`${quietLink} inline-flex items-center gap-1`} data-testid="open-app-download">
               {t('openApp.download')} <ExternalLink size={13} aria-hidden />
             </a>
           </p>
@@ -86,8 +88,9 @@ export function OpenApp() {
 
 /** The code of this page load: read once and taken out of the address before anything else (the desktop app saves page
  * addresses to reopen after an update, and history keeps them). */
-let taken: { code: string | null } | null = null
-function takeCode(): string | null {
+type AppCode = NonNullable<ReturnType<typeof readAppSignInCode>>
+let taken: { code: AppCode | null } | null = null
+function takeCode(): AppCode | null {
   if (!taken) {
     taken = { code: readAppSignInCode(window.location.hash) }
     if (window.location.hash) window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search)
@@ -96,8 +99,8 @@ function takeCode(): string | null {
 }
 /** One redeem per code, whatever re-renders or remounts (the session switch remounts the page). */
 let redeeming: { code: string; result: Promise<LoginResponse> } | null = null
-const redeemOnce = (code: string) => {
-  if (redeeming?.code !== code) redeeming = { code, result: api.call(API.redeemAppSignIn, { body: { code, client: 'desktop', tokenMode: 'cookie' } }) }
+const redeemOnce = ({ code, verifier }: AppCode) => {
+  if (redeeming?.code !== code) redeeming = { code, result: api.call(API.redeemAppSignIn, { body: { code, ...(verifier ? { verifier } : {}), client: 'desktop', tokenMode: 'cookie' } }) }
   return redeeming.result
 }
 /** Continue was pressed: the page signed in with this answer lands where a sign-in lands, after the session switch. */
@@ -123,7 +126,12 @@ export function AppSignIn() {
     // only inside the desktop app: a code opened in a plain browser is left unspent (it dies in 3 minutes)
     if (inApp && code) {
       redeemOnce(code).then(
-        (r) => { if (live.current) setState({ s: 'done', me: r.me }) },
+        (r) => {
+          if (!live.current) return
+          if (!code.verifier) return setState({ s: 'done', me: r.me })
+          landing = true
+          signedIn(r.me)
+        },
         // 409: this app is signed in as someone else on this team; the code never replaces that (server/src/auth/app-signin.ts)
         (e) => { if (live.current) setState(isApiError(e) && e.status === 410 ? { s: 'gone' } : isApiError(e) && e.status === 409 ? { s: 'other', text: errorText(e, locale, t('error.network')) } : { s: 'error', text: errorText(e, locale, t('error.network')) }) },
       )

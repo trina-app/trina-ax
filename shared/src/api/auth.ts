@@ -335,10 +335,15 @@ export const CompletePasswordResetBody = z.object({
  * the app's page redeems it. 32 random bytes (base64url, 43 characters), 3 minutes, one use, one live code per person. */
 export const AppSignInCode = z.object({ code: z.string(), expiresAt: IsoTime })
 export type AppSignInCode = z.infer<typeof AppSignInCode>
+/** The mint's body. `challenge`: the PKCE S256 challenge of the desktop app that asked ("Sign in" on its first screen, web
+ * /connect-app): only that app's `verifier` spends the code. Absent: "Continue in the Mac app", where the app did not ask. */
+export const AppSignInBody = z.object({ challenge: z.string().regex(/^[A-Za-z0-9_-]{43}$/).optional() })
 /** The body of the redeem, shaped like the sign-in's. Cookie only: the desktop app keeps its session in a cookie; and
  * always a desktop session (a code lifted off the link makes no session that passes for a browser or a phone). */
 export const RedeemAppSignInBody = z.object({
   code: z.string().min(1).max(200),
+  /** the secret of the app that asked for the code (AppSignInBody.challenge); absent for a code made without one */
+  verifier: z.string().min(1).max(200).optional(),
   client: z.literal('desktop').default('desktop'),
   tokenMode: z.enum(['cookie']).default('cookie'),
 })
@@ -611,8 +616,8 @@ export const AUTH = {
   completePasswordReset: endpoint({ method: 'POST', path: '/api/password-resets/:token', auth: 'public', owner: 'A', body: CompletePasswordResetBody, response: LoginResponse, summary: 'Set a new password with a one-time reset link; ends every other session and signs in.' }),
   // "Continue in the Mac app" after setup (web /open-app): the browser's cookie session makes a one-time code, the
   // desktop app's /app-signin page spends it (server/src/auth/app-signin.ts). Never a GET: the code is a sign-in
-  appSignIn: endpoint({ method: 'POST', path: '/api/auth/app-signin', auth: 'user', owner: 'A', response: AppSignInCode, summary: 'Make a one-time code (3 minutes) that signs the desktop app in as me. Cookie sessions only; rate-limited; my earlier codes stop working.' }),
-  redeemAppSignIn: endpoint({ method: 'POST', path: '/api/auth/app-signin/redeem', auth: 'public', owner: 'A', body: RedeemAppSignInBody, response: LoginResponse, summary: 'Sign in with a one-time code from appSignIn (once, within 3 minutes). Sets the session cookie.' }),
+  appSignIn: endpoint({ method: 'POST', path: '/api/auth/app-signin', auth: 'user', owner: 'A', body: AppSignInBody, response: AppSignInCode, summary: 'Make a one-time code (3 minutes) that signs the desktop app in as me. With a PKCE challenge only the app that holds its verifier can use it. Cookie sessions only; rate-limited; my earlier codes stop working.' }),
+  redeemAppSignIn: endpoint({ method: 'POST', path: '/api/auth/app-signin/redeem', auth: 'public', owner: 'A', body: RedeemAppSignInBody, response: LoginResponse, summary: 'Sign in with a one-time code from appSignIn (once, within 3 minutes; with the verifier when the code was made with a challenge). Sets the session cookie.' }),
   acceptInvite: endpoint({ method: 'POST', path: '/api/invites/:token/accept', auth: 'public', owner: 'A', status: 201, body: AcceptInviteBody, response: LoginResponse, summary: 'Create the account from an invite link and sign in.' }),
   // Sign in with Google (server/src/auth/google-login.ts): the start sets a short binding cookie; Google returns to the
   // server's registered address (routes/drive.ts looks the state up here first). Never a GET: each start is a row

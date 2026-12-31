@@ -161,10 +161,10 @@ export function linkFromArgv(argv: readonly string[], scheme = LINK_SCHEME): str
 }
 
 /** One answer of GET /api/health, read without following redirects (main/app-window.ts fetchHealth). */
-export interface HealthAnswer { status: number; location: string | null; relayError: string | null; bodyOk: boolean }
+export interface HealthAnswer { status: number; location: string | null; relayError: string | null; bodyOk: boolean; /** the team has /connect-app (shared Health.appConnect) */ appConnect?: boolean }
 /** What the app does with it: connect, follow a relay rename once (to `rename`), or say why not. */
 export type HealthVerdict =
-  | { ok: true }
+  | { ok: true; appConnect?: true }
   | { ok: false; rename: string }
   | { ok: false; error: 'unreachable' | 'notTeamServer' | 'teamUnknown' | 'suspended' | 'asleep' }
 
@@ -187,12 +187,12 @@ export function healthVerdict(origin: string, r: HealthAnswer): HealthVerdict {
   // a tunnel / relay error page (e.g. Cloudflare 530 while the office's Mac is off) is "cannot reach", not "not a team server"
   if (answer === 'offline' || isGatewayDown(r.status)) return { ok: false, error: 'unreachable' }
   if (r.status < 200 || r.status > 299 || !r.bodyOk) return { ok: false, error: 'notTeamServer' }
-  return { ok: true }
+  return r.appConnect ? { ok: true, appConnect: true } : { ok: true }
 }
 
 /** What the add-team check found: the team's origin (after a relay rename) and how it answered. */
 export type TeamCheck =
-  | { ok: true; origin: string }
+  | { ok: true; origin: string; appConnect?: true }
   | { ok: false; error: 'unreachable' | 'notTeamServer' | 'teamUnknown' | 'suspended' | 'wakeTimeout' }
 export interface TeamCheckIo extends Omit<WakeSteps, 'wake'> {
   health: (origin: string) => Promise<HealthAnswer>
@@ -223,7 +223,7 @@ export async function checkTeam(origin: string, io: TeamCheckIo): Promise<TeamCh
     if (!v.ok && ('rename' in v || v.error === 'asleep')) return { ok: false, error: 'unreachable' }
   }
   if (!v.ok) return { ok: false, error: 'error' in v && v.error !== 'asleep' ? v.error : 'notTeamServer' }
-  return { ok: true, origin }
+  return v.appConnect ? { ok: true, origin, appConnect: true } : { ok: true, origin }
 }
 
 /**

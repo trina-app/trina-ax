@@ -83,3 +83,20 @@
     Pop $0
   ${endIf}
 !macroend
+
+; "Sign in" knows the team (docs/decisions/20261231-app-sign-in.md): the website names the installer
+; Trina-AX-Setup-<version>-win-x64--acme.trina.app.exe; the app cannot see that name, so the installer writes it next to
+; the app (desktop/src/main/team-signin.ts INSTALLER_NAME_FILE), before it starts the app. Only the name, no path. Not on
+; an update: that installer has no team in its name.
+!macro customInstall
+  ${ifNot} ${isUpdated}
+    Push $0
+    ClearErrors
+    FileOpen $0 "$INSTDIR\installer-name.txt" w
+    ${ifNot} ${Errors}
+      FileWrite $0 "$EXEFILE"
+      FileClose $0
+    ${endIf}
+    Pop $0
+  ${endIf}
+!macroend

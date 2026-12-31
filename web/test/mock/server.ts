@@ -70,6 +70,7 @@
 // passwords in a row: 429 rate_limited and the owner's reauth_locked notice. POST /__test/handover {flag?, recovery?,
 // connections?: [{owner, kind, id, label, provider, account}], race?: true (the next transfer answers 409 owner_changed,
 // as when the owner changed meanwhile)} until the next reset; signing in sets lastSeenAt (the ··· menu needs it).
+import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import type { DriveShare as MockDriveShare, DriveShareFolder as MockDriveFolder } from '@mycel/shared/api'
 import type { LocalSpeechTool } from '@mycel/shared/api'
@@ -406,7 +407,7 @@ export class MockServer {
   /** people whose latest sign-in used a temporary password (Me.session.tempLogin while they must change it) */
   tempLogins = new Set<string>()
   /** the desktop app's one-time sign-in codes (server/src/auth/app-signin.ts): code → who and until when; spent on redeem */
-  appCodes = new Map<string, { userId: string; until: number }>()
+  appCodes = new Map<string, { userId: string; until: number; challenge: string | null }>()
   /** Sign in with Google (server/src/auth/google-login.ts): POST /__test/google-login */
   googleLogin = MockServer.freshGoogleLogin()
   /** `client`: where this server's Google client returns to: 'here' (this page's own address, so it is offered),
@@ -3535,7 +3536,7 @@ export class MockServer {
       for (const [k, v] of this.appCodes) if (v.userId === c.user.id) this.appCodes.delete(k)
       const code = (uuidv7() + uuidv7()).replace(/-/g, '').slice(0, 43)
       const until = Date.now() + 3 * 60_000
-      this.appCodes.set(code, { userId: c.user.id, until })
+      this.appCodes.set(code, { userId: c.user.id, until, challenge: c.body?.challenge ?? null })
       return { code, expiresAt: new Date(until).toISOString() }
     },
     redeemAppSignIn: (c) => {
@@ -3543,7 +3544,9 @@ export class MockServer {
       // like the server: never in place of another person's sign-in, and the code stays unspent
       if (a && a.until > Date.now() && c.user && c.user.id !== a.userId) fail('conflict', 409, 'This app is signed in as someone else on this team. Sign out first, then press the button in your browser again.', undefined, { reason: 'signed_in_as_other' })
       this.appCodes.delete(c.body.code)
-      const u = a && a.until > Date.now() ? this.users.find((x) => x.id === a.userId && x.status === 'active') : undefined
+      // a code the app asked for (/connect-app): only with that app's secret (PKCE S256)
+      const proof = c.body.verifier ? createHash('sha256').update(c.body.verifier).digest('base64url') : null
+      const u = a && a.until > Date.now() && proof === a.challenge ? this.users.find((x) => x.id === a.userId && x.status === 'active') : undefined
       if (!u) fail('gone', 410, 'This link has expired. Press the button in your browser again, or sign in with your password.')
       return { cookie: this.startSession(u!), body: { me: this.me(u!, '') } }
     },
