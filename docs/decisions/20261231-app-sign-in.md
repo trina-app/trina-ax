@@ -36,5 +36,6 @@
 - **Left out:** phones, an installer per team (a build and a signature each), typing the team in the app (the first screen's
   invite box still takes a link or an address).
 - **Tests:** tests/unit/a-app-signin.test.ts, tests/unit/e-desktop-team-signin.test.ts, web/test/unit/open-app.test.ts,
-  web/test/e2e/connect-app.spec.ts, desktop/e2e/team-signin.spec.ts. The Windows installer's part needs one try on a PC.
+  web/test/e2e/connect-app.spec.ts, desktop/e2e/team-signin.spec.ts. The Windows installer's name:
+  scripts/ci/windows-install-check.ps1; the browser's part on Windows needs one try on a PC.
 - **Version impact:** minor (a new way to sign in, an additive migration, nothing removed).

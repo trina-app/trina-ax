@@ -8,7 +8,7 @@
 #   1. nothing of the app is installed (a fresh runner profile)
 #   2. silent install (/S): the uninstall entry (version, quiet uninstall), the app files, the Start menu and desktop
 #      shortcuts; both exes' signature status is reported (NotSigned on a pull request, Valid in a signed release;
-#      a broken signature fails)
+#      a broken signature fails). The file has a team's name in it, which the installer writes next to the app
 #   3. the app starts, keeps running, writes its data folder (%APPDATA%\<DataDir>, the runner's own throw-away profile)
 #      and the <Scheme>:// link handler that points at the installed exe; then it is stopped
 #   4. install over it the way the updater does (electron-updater NsisUpdater: --updated /S --force-run): one uninstall
@@ -129,8 +129,10 @@ Check (-not (Get-Link)) "no ${Scheme}:// handler before the install"
 Signature $Old
 Signature $New
 
-# 2. silent install
-Run-Installer $Old @('/S')
+# 2. silent install, of the file as a team's download names it (docs/decisions/20261231-app-sign-in.md)
+$named = Join-Path (Split-Path -Parent $Old) "$([IO.Path]::GetFileNameWithoutExtension($Old))--acme.trina.app.exe"
+Copy-Item -LiteralPath $Old -Destination $named
+Run-Installer $named @('/S')
 Check (Wait-Until { (Get-Entries).Count -eq 1 } 60 'the uninstall entry') 'one uninstall entry after the install'
 $entry = (Get-Entries)[0]
 $entry | Format-List | Out-String | Write-Host
@@ -149,12 +151,18 @@ Ok "exe product version $((Get-Item $exe).VersionInfo.ProductVersion)"
 $asar = Join-Path $dir 'resources\app.asar'
 $v = Asar-Version $asar
 Check ($v -eq $OldVersion) "the installed app's version $v (expected $OldVersion)"
+$note = Join-Path $dir 'installer-name.txt'
+$got = if (Test-Path $note) { (Get-Content -LiteralPath $note -Raw).Trim() } else { 'no file' }
+Check ($got -eq (Split-Path -Leaf $named)) "the installer wrote its own name next to the app: $got"
 Get-ChildItem $dir | Out-String | Write-Host
 
 # 3. it starts (a window, no team), keeps running, writes its data and the link handler
 $app = Start-Process -FilePath $exe -PassThru
 Check (Wait-Until { (Get-ChildItem $data -Force -ErrorAction SilentlyContinue).Count -gt 0 } 60 'the app to write its data folder') "the app writes its data folder ($data)"
 Check (Wait-Until { (Get-Link) -like "*$exe*" } 30 'the link handler') "${Scheme}:// handler: $(Get-Link)"
+# what "Sign in" names: read out of the installer's name and kept in the app's data (desktop/src/main/team-signin.ts)
+$kept = Join-Path $data 'installer-team.json'
+Check (Wait-Until { (Test-Path $kept) -and (Get-Content -LiteralPath $kept -Raw) -like '*"acme.trina.app"*' } 30 'the team out of the installer name') 'the app knows the team its installer was named for'
 Start-Sleep -Seconds 5
 Check (-not $app.HasExited) "the app is still running after start (pid $($app.Id))"
 Stop-App $dir
