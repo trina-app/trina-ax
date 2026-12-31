@@ -731,9 +731,9 @@ export class AppWindow {
   }
 
   /** `linkPath`: the page of a link screen ④ confirmed (answerLink), already read by readDesktopLink; else the page of
-   * what was typed. `connect`: "Sign in" (./team-signin.ts): once the team may be added, and has /connect-app, the page to
-   * open in its place; null: the person stopped. */
-  async addTeam(address: string, confirmed = false, linkPath?: string, connect?: (origin: string) => Promise<string | null>): Promise<AddTeamResult> {
+   * what was typed. `connect`: "Sign in" (./team-signin.ts), once the team may be added: the page to open in its place; undefined:
+   * that same page (a team server without /connect-app, `appConnect`); null: the person stopped, nothing is added. */
+  async addTeam(address: string, confirmed = false, linkPath?: string, connect?: (origin: string, appConnect: boolean) => Promise<string | null | undefined>): Promise<AddTeamResult> {
     this.linkError = null
     const parsed = parseTeamAddress(address)
     const L = this.o.locale()
@@ -782,10 +782,10 @@ export class AppWindow {
     if (origin !== p.origin && !known) return { ok: false, error: 'renamed', message: t(L, 'err.renamed', { host: hostOf(origin) }), host: hostOf(origin), next: origin + retypablePath(p.entryPath) }
     if (asksOutside({ hosted: p.hosted, dev: p.dev, known: Boolean(known), confirmed })) return { ok: false, error: 'confirmOutside', message: t(L, 'outside.body'), host: hostOf(origin) }
     let page = p.entryPath
-    if (connect && c.appConnect) {
-      const got = await connect(origin)
-      if (!got) return { ok: false, error: 'cancelled', message: '' }
-      page = got
+    if (connect) {
+      const got = await connect(origin, c.appConnect === true)
+      if (got === null) return { ok: false, error: 'cancelled', message: '' }
+      page = got ?? page
     }
     const r = addTeam(this.teams, origin, teamLabel(origin), this.o.store.newTeamId(), new Date().toISOString())
     if (!r.existed) this.saveTeams(r.file)

@@ -87,19 +87,20 @@ describe('the way back from the browser', () => {
   let r: TeamReturn | null = null
   afterEach(() => { r?.close(); r = null })
 
-  test('the query: the state and one of code or team, once each', () => {
+  test('the query: the state and the team, with a code or without, once each', () => {
     const state = newState()
-    expect(teamCallback(`/app-callback?state=${state}&code=${CODE}`)).toEqual({ state, code: CODE })
+    expect(teamCallback(`/app-callback?state=${state}&code=${CODE}&team=acme.trina.app`)).toEqual({ state, code: CODE, team: 'acme.trina.app' })
     expect(teamCallback(`/app-callback?team=Acme.trina.app&state=${state}`)).toEqual({ state, team: 'acme.trina.app' })
-    for (const q of [`state=${state}`, `code=${CODE}`, `state=${state}&code=short`, `state=${state}&code=${CODE}&team=acme.trina.app`, `state=${state}&code=${CODE}&code=${CODE}`, `state=${state}&team=localhost`, `state=${state}&team=https://acme.trina.app`])
+    for (const q of [`state=${state}`, `code=${CODE}`, `state=${state}&code=short`, `state=${state}&code=${CODE}`, `state=${state}&code=short&team=acme.trina.app`, `state=${state}&code=${CODE}&code=${CODE}`, `state=${state}&code=${CODE}&team=acme.trina.app&x=1`, `state=${state}&team=localhost`, `state=${state}&team=https://acme.trina.app`])
       expect(teamCallback(`/app-callback?${q}`)).toBeNull()
     expect(teamCallback(`/console-callback?state=${state}&code=${CODE}`)).toBeNull()
   })
   test('a code with the right state, once; everything else is 404 and uses nothing up', async () => {
     const state = newState()
     r = (await TeamReturn.open({ state, asksTeam: false, words }))!
-    const good = `/app-callback?state=${state}&code=${CODE}`
-    for (const [path, headers, method] of [[`/app-callback?state=${newState()}&code=${CODE}`], [good, { host: 'evil.example' }], [good, { 'sec-fetch-mode': 'cors' }], [good, { 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'iframe' }], [good, {}, 'POST'],
+    r.from = 'acme.trina.app'
+    const good = `/app-callback?state=${state}&code=${CODE}&team=acme.trina.app`
+    for (const [path, headers, method] of [[`/app-callback?state=${newState()}&code=${CODE}&team=acme.trina.app`], [`/app-callback?state=${state}&code=${CODE}`], [good, { host: 'evil.example' }], [good, { 'sec-fetch-mode': 'cors' }], [good, { 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'iframe' }], [good, {}, 'POST'],
       // the team is known: nobody gets to name another
       [`/app-callback?state=${state}&team=evil.example.com`]] as [string, Record<string, string>?, string?][])
       expect((await get(r.port, path, headers, method)).status).toBe(404)
@@ -113,16 +114,25 @@ describe('the way back from the browser', () => {
     const state = newState()
     r = (await TeamReturn.open({ state, asksTeam: true, words }))!
     // no code before a team
-    expect((await get(r.port, `/app-callback?state=${state}&code=${CODE}`)).status).toBe(404)
+    expect((await get(r.port, `/app-callback?state=${state}&code=${CODE}&team=acme.trina.app`)).status).toBe(404)
     const tab = get(r.port, `/app-callback?state=${state}&team=acme.trina.app`)
     const w = (await r.team)!
     expect(w.team).toBe('acme.trina.app')
+    r.from = w.team
     w.go('https://acme.trina.app/connect-app?x')
     w.end()
     expect(await tab).toMatchObject({ status: 302, location: 'https://acme.trina.app/connect-app?x' })
     expect((await get(r.port, `/app-callback?state=${state}&team=beta.trina.app`)).status).toBe(404)
-    expect((await get(r.port, `/app-callback?state=${state}&code=${CODE}`)).status).toBe(200)
+    expect((await get(r.port, `/app-callback?state=${state}&code=${CODE}&team=acme.trina.app`)).status).toBe(200)
     expect(await r.code).toBe(CODE)
+  })
+  test('a code of another team than the one asked ends the sign-in, and nobody gets it', async () => {
+    const state = newState()
+    r = (await TeamReturn.open({ state, asksTeam: false, words }))!
+    r.from = 'evil.example.com'
+    const res = await get(r.port, `/app-callback?state=${state}&code=${CODE}&team=acme.trina.app`)
+    expect(res.body).toContain('back words')
+    expect(await r.code).toBeNull()
   })
   test('closed while a tab waits: it is told to go back to the app; the timeout closes too', async () => {
     const state = newState()
@@ -146,12 +156,12 @@ describe('Sign in', () => {
   const opened = async (urls: URL[], n: number) => { for (let i = 0; urls.length < n && i < 200; i++) await Bun.sleep(5); return urls[n - 1]! }
 
   test('a known team: its page with the challenge; the app\'s own page gets the code and the verifier', async () => {
-    let page: string | null = ''
-    const { s, urls } = setup(async (a, confirmed, connect) => { expect([a, confirmed]).toEqual(['acme.trina.app', false]); page = await connect('https://acme.trina.app'); return { ok: true, teamId: 't' } })
+    let page: string | null | undefined = ''
+    const { s, urls } = setup(async (a, confirmed, connect) => { expect([a, confirmed]).toEqual(['acme.trina.app', false]); page = await connect('https://acme.trina.app', true); return { ok: true, teamId: 't' } })
     const done = s.start('acme.trina.app')
     const u = await opened(urls, 1)
     expect(u.origin + u.pathname).toBe('https://acme.trina.app/connect-app')
-    await get(Number(u.searchParams.get('port')), `/app-callback?state=${u.searchParams.get('state')}&code=${CODE}`)
+    await get(Number(u.searchParams.get('port')), `/app-callback?state=${u.searchParams.get('state')}&code=${CODE}&team=acme.trina.app`)
     expect(await done).toEqual({ address: 'acme.trina.app', result: { ok: true, teamId: 't' } })
     const m = /^\/app-signin#c=([\w-]{43})&v=([\w-]{43})$/.exec(page!)!
     expect(m[1]).toBe(CODE)
@@ -171,7 +181,7 @@ describe('Sign in', () => {
     expect(urls.length).toBe(1)
   })
   test('pressed again: the one before ends as cancelled', async () => {
-    const { s, urls } = setup(async (_a, _c, connect) => ((await connect('https://acme.trina.app')) ? { ok: true, teamId: 't' } : { ok: false, error: 'cancelled', message: '' }))
+    const { s, urls } = setup(async (_a, _c, connect) => ((await connect('https://acme.trina.app', true)) ? { ok: true, teamId: 't' } : { ok: false, error: 'cancelled', message: '' }))
     const first = s.start('acme.trina.app')
     await opened(urls, 1)
     const second = s.start('acme.trina.app')
@@ -179,5 +189,24 @@ describe('Sign in', () => {
     await opened(urls, 2)
     s.cancel()
     expect((await second).result).toMatchObject({ error: 'cancelled' })
+  })
+  test('pressed again while the team is being checked: the first opens no page and adds nothing', async () => {
+    let answer = () => {}
+    const got: unknown[] = []
+    const { s, urls } = setup(async (_a, _c, connect) => { await new Promise<void>((r) => (answer = r)); got.push(await connect('https://acme.trina.app', got.length === 0)); return { ok: false, error: 'cancelled', message: '' } })
+    const first = s.start('acme.trina.app')
+    while (!s['cur']) await Bun.sleep(1)
+    await Bun.sleep(5)
+    const release = answer
+    const second = s.start('acme.trina.app')
+    await Bun.sleep(20)
+    release()
+    await first
+    expect(got).toEqual([null])
+    // a team server without the page: its own sign-in page, no browser
+    answer()
+    await second
+    expect(got).toEqual([null, undefined])
+    expect(urls).toEqual([])
   })
 })

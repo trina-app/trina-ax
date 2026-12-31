@@ -34,7 +34,7 @@ export const ja: Record<MessageKey, string> = {
   "appSignIn.gone": "ブラウザーでもう一度ボタンを押すか、パスワードでログインしてください。",
   "appSignIn.signIn": "パスワードでログイン",
   "connectApp.title": "{product}アプリにログインしますか？",
-  "connectApp.only": "このコンピューターのアプリで「サインイン」を押した直後の場合だけ、続けてください。",
+  "connectApp.only": "このコンピューターのアプリで「サインイン」を押した直後の場合だけ、続けてください。誰かからこのリンクが送られてきた場合は、このページを閉じてください。次に表示されるページのアドレスは誰にも送らないでください。",
   "appSetup.welcome": "{team}へようこそ、{name}さん",
   "appSetup.password": "パスワードを決める",
   "appSetup.passwordHint": "スマホやほかのパソコンでログインするときに使います。8文字以上です。",

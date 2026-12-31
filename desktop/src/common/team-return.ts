@@ -4,8 +4,9 @@
 // - `GET /app-callback?state&team=<host>`: only while the app does not know the team: the website's /connect page says
 //   which one (remembered from the download, or typed). The browser's request is kept waiting: the app checks the team and
 //   sends the same tab on to it (`go`), or ends it with words (`end`).
-// - `GET /app-callback?state&code`: the team's /connect-app page after "Continue": the one-time sign-in code. Worth
-//   nothing without the app's verifier.
+// - `GET /app-callback?state&code&team=<host>`: the team's /connect-app page after "Continue": the one-time sign-in code,
+//   worth nothing without the app's verifier, and the page's own host. A code of another team than the app asked
+//   (`from`) ends the sign-in and is never handed on (the mix-up attack, RFC 9207).
 //
 // Each once, from its own Host, as a page load, the state compared in constant time; anything else is 404 and uses nothing
 // up. It closes after the code, after TEAM_RETURN_TTL_MS, or when the app closes it. Pure apart from node:http.
@@ -18,17 +19,18 @@ export const TEAM_CALLBACK_PATH = '/app-callback'
 export const TEAM_RETURN_TTL_MS = 10 * 60_000
 const B64URL43 = /^[A-Za-z0-9_-]{43}$/
 
-/** The query read strictly: `state` and one of `code` or `team`, each once, nothing else; null otherwise. */
-export function teamCallback(url: string | undefined): { state: string; code: string } | { state: string; team: string } | null {
+/** The query read strictly: `state` and `team`, or those and `code`, each once, nothing else; null otherwise. With a code
+ * `team` is the page's host as the browser has it (a port too), only ever compared. */
+export function teamCallback(url: string | undefined): { state: string; code: string; team: string } | { state: string; code?: undefined; team: string } | null {
   if (!url || url.length > 1024) return null
   const q = url.indexOf('?')
   if (q < 0 || url.slice(0, q) !== TEAM_CALLBACK_PATH) return null
   const p = [...new URLSearchParams(url.slice(q + 1))]
   const get = (k: string) => p.find(([x]) => x === k)?.[1]
   const state = get('state'), code = get('code'), team = get('team')
-  if (p.length !== 2 || !state || !B64URL43.test(state)) return null
-  if (code !== undefined) return B64URL43.test(code) ? { state, code } : null
-  const host = team !== undefined ? installerTeamHost(team) : null
+  if (!state || !B64URL43.test(state) || !team || p.length !== (code === undefined ? 2 : 3)) return null
+  if (code !== undefined) return B64URL43.test(code) ? { state, code, team } : null
+  const host = installerTeamHost(team)
   return host ? { state, team: host } : null
 }
 
@@ -37,6 +39,8 @@ export interface WaitingTab { team: string; go: (url: string) => void; end: () =
 
 export class TeamReturn {
   readonly port: number
+  /** the host whose code is taken: the team the browser was sent to, set before it is */
+  from: string | null = null
   /** the website's answer, or null (closed, or nothing came in time) */
   readonly team: Promise<WaitingTab | null>
   /** the team's answer, or null (closed, or nothing came in time) */
@@ -84,12 +88,13 @@ export class TeamReturn {
 
   private answer(req: IncomingMessage, res: ServerResponse) {
     const q = ownPageLoad(req, this.port) ? teamCallback(req.url) : null
-    if (!q || !sameState(q.state, this.o.state) || ('team' in q ? 'team' : 'code') !== this.stage) {
+    if (!q || !sameState(q.state, this.o.state) || (q.code !== undefined ? 'code' : 'team') !== this.stage) {
       res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store', Connection: 'close' })
       res.end('Not found')
       return
     }
-    if ('code' in q) {
+    if (q.code !== undefined) {
+      if (q.team !== this.from) return this.page(res, this.o.words.back(), () => this.close())
       this.gotCode(q.code)
       this.page(res, this.o.words.done(), () => this.close())
       return

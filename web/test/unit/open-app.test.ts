@@ -107,8 +107,8 @@ describe('the link and the code', () => {
     const ask = readConnectApp(q({}))!
     expect(ask).toEqual({ state: CODE, port: 50123, challenge: CODE })
     for (const bad of [q({ port: '80' }), q({ port: '70000' }), q({ port: '5012x' }), q({ port: '050123' }), q({ state: 'x' }), q({ challenge: '' }), q({ x: '1' }), `${q({})}&port=50124`, `?state=${CODE}&port=50123`, '']) expect(readConnectApp(bad)).toBeNull()
-    const u = new URL(connectAppReturn(ask, CODE))
-    expect([u.origin, u.pathname, u.searchParams.get('code'), u.searchParams.get('state')]).toEqual(['http://127.0.0.1:50123', '/app-callback', CODE, CODE])
+    const u = new URL(connectAppReturn(ask, CODE, 'acme.trina.app'))
+    expect([u.origin, u.pathname, Object.fromEntries(u.searchParams)]).toEqual(['http://127.0.0.1:50123', '/app-callback', { state: CODE, code: CODE, team: 'acme.trina.app' }])
   })
   test('the download page is told the team, a store listing is not', () => {
     const links = { page: 'https://ax.trina.app/download', mac: '', windows: '' }

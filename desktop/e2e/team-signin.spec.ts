@@ -98,7 +98,7 @@ test('no team known: the browser says which; another address is asked about firs
     await expect.poll(async () => (await opened(app)).length).toBe(2)
     const c = new URL((await opened(app))[1]!)
     expect(c.origin + c.pathname).toBe(`https://${OUTSIDE}/connect-app`)
-    expect((await back(c, { code: CODE })).status).toBe(200)
+    expect((await back(c, { code: CODE, team: c.host })).status).toBe(200)
     await inTeam(app, OUTSIDE, c)
   } finally {
     await close(app)
@@ -115,7 +115,7 @@ test('no team known, one the hosted service runs: the same tab goes on to it, no
     expect(r.status).toBe(302)
     const c = new URL(r.location!)
     expect(c.origin + c.pathname).toBe(`https://${HOSTED}/connect-app`)
-    expect((await back(c, { code: CODE })).status).toBe(200)
+    expect((await back(c, { code: CODE, team: c.host })).status).toBe(200)
     await inTeam(app, HOSTED, c)
     expect((await opened(app)).length).toBe(1)
   } finally {

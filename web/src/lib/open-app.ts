@@ -81,8 +81,9 @@ export function readConnectApp(search: string): ConnectAppAsk | null {
   if ([...q.keys()].length !== 3 || !b64.test(state) || !b64.test(challenge) || !/^[1-9]\d{3,4}$/.test(port) || Number(port) > 65535) return null
   return { state, port: Number(port), challenge }
 }
-/** Where the browser takes the code: that app's own address on this computer, never another host. */
-export const connectAppReturn = (a: ConnectAppAsk, code: string): string => `http://127.0.0.1:${a.port}/app-callback?${new URLSearchParams({ state: a.state, code })}`
+/** Where the browser takes the code: that app's own address on this computer, never another host. `team`: this page's
+ * host, so the app never takes one team's code for another's (desktop/src/common/team-return.ts). */
+export const connectAppReturn = (a: ConnectAppAsk, code: string, team: string): string => `http://127.0.0.1:${a.port}/app-callback?${new URLSearchParams({ state: a.state, code, team })}`
 
 /** A hosted team made from the desktop app (docs/decisions/20261126-desktop-create-team.md): the app opens
  * `/app-setup#c=<claim>` from the hosting console; the page makes the owner (pages/OpenApp.tsx AppSetup). */

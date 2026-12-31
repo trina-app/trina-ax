@@ -5,7 +5,8 @@
 // 2. The team is checked like a typed address (AppWindow.addTeam): it answers, it is not renamed or suspended, and one the
 //    hosted service does not run is asked about on the app's own screen before any sign-in page opens.
 // 3. The browser opens <team>/connect-app with the state, the challenge and this app's port; "Continue" there comes back
-//    to 127.0.0.1 with the code (../common/team-return.ts).
+//    to 127.0.0.1 with the code and the team it is for (../common/team-return.ts), which must be the team asked: another
+//    server could send the browser on to the person's own team and get that team's code opened on its own page.
 // 4. The app opens <team>/app-signin#c=<code>&v=<verifier> in its own window, which spends the code. The verifier never
 //    leaves the app before that. An older team server has no /connect-app: its own sign-in page opens in the app instead.
 import { execFile } from 'node:child_process'
@@ -61,8 +62,9 @@ export async function readInstallerTeam(o: { userData: string; platform: NodeJS.
 }
 
 export interface TeamSignInOptions {
-  /** AppWindow.addTeam: `connect` runs once the team answered and was not refused; its page opens, null stops */
-  addTeam: (address: string, confirmed: boolean, connect: (origin: string) => Promise<string | null>) => Promise<AddTeamResult>
+  /** AppWindow.addTeam: `connect` runs once the team answered and was not refused; its page opens (undefined: the team's
+   * own), null stops */
+  addTeam: (address: string, confirmed: boolean, connect: (origin: string, appConnect: boolean) => Promise<string | null | undefined>) => Promise<AddTeamResult>
   openExternal: (url: string) => void
   locale: () => string
   words: { done: () => string; back: () => string }
@@ -106,7 +108,11 @@ export class TeamSignIn {
         if (!tab) return cancelled()
       }
       const address = team ?? tab!.team
-      const result = await this.o.addTeam(address, confirmed, async (origin) => {
+      const result = await this.o.addTeam(address, confirmed, async (origin, appConnect) => {
+        // started again or closed while the team was checked: no page opens and nothing is added
+        if (this.cur !== ret) return null
+        if (!appConnect) return undefined
+        ret.from = new URL(origin).host
         const url = `${origin}/connect-app?${new URLSearchParams({ state, port: String(ret.port), challenge })}`
         if (tab) tab.go(url)
         else this.o.openExternal(url)

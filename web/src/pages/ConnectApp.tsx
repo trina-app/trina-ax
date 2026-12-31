@@ -33,7 +33,7 @@ export function ConnectApp() {
     try {
       const { code } = await api.call(API.appSignIn, { body: { challenge: ask.challenge } })
       // replace: Back never comes to this page again with a spent request
-      window.location.replace(connectAppReturn(ask, code))
+      window.location.replace(connectAppReturn(ask, code, window.location.host))
     } catch (e) {
       setError(errorText(e, locale, t('error.network')))
       setBusy(false)

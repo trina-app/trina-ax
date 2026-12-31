@@ -35,10 +35,12 @@ for (const width of [1440, 390]) test(`signed in: who and which team, one press,
   await expect(page.getByTestId('connect-app-who')).toContainText(new URL(page.url()).host)
   await shot(page, `${width}-connect-app`)
   expect(got.length).toBe(0)
+  const host = new URL(page.url()).host
   await page.getByTestId('connect-app-continue').click()
   await expect(page.locator('body')).toContainText('back in the app')
   const back = got.find((u) => u.pathname === '/app-callback')!
-  expect([...back.searchParams.keys()].sort()).toEqual(['code', 'state'])
+  expect([...back.searchParams.keys()].sort()).toEqual(['code', 'state', 'team'])
+  expect(back.searchParams.get('team')).toBe(host)
   expect(back.searchParams.get('state')).toBe(a.state)
   const code = back.searchParams.get('code')!
   // another program that saw the code cannot use it, and the code is then dead for everyone

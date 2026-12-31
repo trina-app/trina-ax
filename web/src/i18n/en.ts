@@ -34,7 +34,7 @@ export const en: Record<MessageKey, string> = {
   "appSignIn.gone": "Press the button in your browser again, or sign in with your password.",
   "appSignIn.signIn": "Sign in with your password",
   "connectApp.title": "Sign in to the {product} app?",
-  "connectApp.only": "Continue only if you just pressed Sign in in the app on this computer.",
+  "connectApp.only": "Continue only if you just pressed Sign in in the app on this computer. If someone sent you this link, close this page, and never send anyone the address of the page that comes next.",
   "appSetup.welcome": "Welcome to {team}, {name}",
   "appSetup.password": "Choose a password",
   "appSetup.passwordHint": "For your phone and other computers. At least 8 characters.",

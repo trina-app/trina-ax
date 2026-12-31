@@ -33,7 +33,7 @@ export const ko = {
   "appSignIn.gone": "브라우저에서 버튼을 다시 누르거나 비밀번호로 로그인해 주세요.",
   "appSignIn.signIn": "비밀번호로 로그인",
   "connectApp.title": "{product} 앱에 로그인할까요?",
-  "connectApp.only": "방금 이 컴퓨터의 앱에서 로그인을 눌렀을 때만 계속하세요.",
+  "connectApp.only": "방금 이 컴퓨터의 앱에서 로그인을 눌렀을 때만 계속하세요. 누가 이 링크를 보냈다면 이 페이지를 닫으세요. 다음에 나오는 페이지의 주소는 누구에게도 보내지 마세요.",
   "appSetup.welcome": "{team}에 오신 걸 환영해요, {name}님",
   "appSetup.password": "비밀번호 정하기",
   "appSetup.passwordHint": "휴대폰과 다른 컴퓨터에서 로그인할 때 써요. 8자 이상이에요.",
