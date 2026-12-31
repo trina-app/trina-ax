@@ -5,7 +5,7 @@ import { Loader2 } from 'lucide-react'
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { APP_DOWNLOADS, PRODUCT } from '@mycel/shared'
-import { GUEST_LIMIT, guestPlacePath, inviteDeadReason, inviteGuest, joinLineKey, type GuestPlaceView } from '../lib/guests'
+import { GUEST_LIMIT, guestPlacePath, inviteDeadReason, inviteGuest, isGuestMe, joinLineKey, type GuestPlaceView } from '../lib/guests'
 import { type InviteInfo, type Locale, type Me, type PasswordResetInfo, type TeamLinkInfo } from '@mycel/shared/api'
 import { api, API, errorText, isApiError } from '../lib/api'
 import { formatUntil } from '../lib/format'
@@ -23,7 +23,7 @@ import { googleResultOf, keepGoogleSignUp, pendingGoogleSignUp } from '../lib/go
 import { setAfterSetup } from '../lib/welcome'
 import { afterSetupPath, pageOrigin } from '../lib/open-app'
 import { landingPath } from '../lib/tabs'
-import { forgetJoinToken, getAppHref, openInAppHref, openInAppShown, setAfterJoin, tabJoinToken } from '../lib/team-link'
+import { JOINED_PATH, forgetJoinToken, getAppHref, openInAppHref, openInAppShown, setAfterJoin, tabJoinToken } from '../lib/team-link'
 import { safeNext } from '../lib/nav'
 import { platform } from '../lib/pwa'
 import { copyInTap } from '../lib/copy-in-tap'
@@ -1149,7 +1149,7 @@ export function AcceptInvite() {
         const r = await api.call(API.acceptInvite, { params: { token: token! }, body: { ...v, locale: joinChoice(locale), client: clientKind(), tokenMode: 'cookie' } })
         signedIn(r.me)
         // a guest opens straight into their one place (components/GuestView.tsx)
-        navigate(guestPlacePath(r.me) ?? '/', { replace: true })
+        navigate(guestPlacePath(r.me) ?? (isGuestMe(r.me) ? '/' : JOINED_PATH), { replace: true })
       } catch (e) { pageRefusal(e) }
     })
   // Continue with Google (never for a guest invite): the token only in the body, no username (the server picks one from
@@ -1309,12 +1309,12 @@ export function TeamJoin() {
   const submit = (v: JoinValues) =>
     void run(async () => {
       const r = await api.call(API.joinTeamLink, { body: { token: link.token!, ...v, locale: joinChoice(locale), client: clientKind(), tokenMode: 'cookie' } })
-      // Home and its welcome card, also when the link names a skill (an older server's `next` is not followed):
+      // the page after joining, then Home and its welcome card, also when the link names a skill (an older server's `next` is not followed):
       // nothing opens by itself (docs/DECISIONS.md "A new member lands on Home")
       forgetJoinToken()
-      setAfterJoin('/')
+      setAfterJoin(JOINED_PATH)
       signedIn(r.me)
-      navigate('/', { replace: true })
+      navigate(JOINED_PATH, { replace: true })
     })
   // Continue with Google: the token only in the body, no username (the server picks one from the Google address);
   // Google's return signs in on Home, or comes back here (/join), where this tab still has the link's token

@@ -124,6 +124,7 @@ test('회사 소개 saves the profile and puts the brand materials in, starting 
   await p2.getByTestId('invite-username').fill('minji')
   await p2.getByTestId('invite-password').fill('another password 1')
   await p2.getByTestId('invite-submit').click()
+  await p2.getByTestId('joined-browser').click()
   await expect(p2.getByTestId('composer-input')).toBeVisible()
   await expect(p2).toHaveURL(/\/$/)
   await expect(p2.getByTestId('skill-form')).toHaveCount(0)

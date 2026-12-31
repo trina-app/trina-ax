@@ -351,7 +351,7 @@ describe('on screen', () => {
       await m!.click('invite-submit')
       await m!.until(() => m!.find('where'), 'the next page')
       // an older server's skill form is not followed (docs/DECISIONS.md "A new member lands on Home")
-      expect(m!.get('where').textContent).toBe('/')
+      expect(m!.get('where').textContent).toBe('/joined')
       // no request carries the token in its address (a health check may run beside them)
       for (const c of calls) expect(c.key.includes(TOKEN)).toBe(false)
       const ours = calls.filter((c) => c.key.includes('/team-link'))

@@ -85,7 +85,7 @@ test('join with a link that names a skill: Home, not its form, and the join page
     await m.type('invite-password', 'tulip meadow 2026')
     await m.click('invite-submit')
     await m.until(() => m!.find('where'), 'the next page', 3000)
-    expect(m.get('where').textContent).toBe('/')
+    expect(m.get('where').textContent).toBe('/joined')
     expect(m.find('skill-form')).toBeNull()
     expect(m.html()).not.toContain('광고 문구')
   } finally { await m?.unmount() }

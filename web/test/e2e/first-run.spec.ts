@@ -82,7 +82,7 @@ test('both join forms end with "이미 가입했어요? 로그인"; a used-up te
   await p.getByTestId('invite-username').fill('first')
   await p.getByTestId('invite-password').fill('another password 1')
   await p.getByTestId('invite-submit').click()
-  await expect(p).not.toHaveURL(/\/join/)
+  await expect(p).toHaveURL(/\/joined$/)
   const late = await (await browser.newContext({ locale: 'ko-KR' })).newPage()
   await late.goto(url.pathname + url.hash)
   await expect(late.getByTestId('join-problem')).toBeVisible()
