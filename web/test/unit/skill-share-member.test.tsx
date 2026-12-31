@@ -94,7 +94,7 @@ describe('a member and a team skill someone made', () => {
       await m.type('invite-password', 'tulip meadow 2026')
       await m.click('invite-submit')
       await m.until(() => m.find('where'), 'the next page')
-      expect(m.get('where').textContent).toBe('/')
+      expect(m.get('where').textContent).toBe('/joined')
     } finally {
       await m.unmount()
       delete routes['POST /api/team-link/info']
