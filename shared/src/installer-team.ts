@@ -1,4 +1,4 @@
-// The team an installer was downloaded for, carried in its file name: `Trina-AX-1.2.3-mac-universal--acme.trina.app.dmg`
+// The team an installer was downloaded for, carried in its file name: `<name>-1.2.3-mac-universal--acme.trina.app.dmg`
 // (docs/decisions/20261231-app-sign-in.md). The team's pages add their host name to the download link (`?team=`), the website
 // names the file, the desktop app reads the name. The file itself is the same for every team.
 //
@@ -14,7 +14,7 @@ export function installerTeamHost(host: string): string | null {
   return HOST.test(h) ? h : null
 }
 
-/** The team's host out of an installer's file name or path, or null. `base`: the product's artifact name (Trina-AX). A
+/** The team's host out of an installer's file name or path, or null. `base`: the product's artifact name. A
  * second download of the same file keeps it: Chrome and Edge add " (1)", Firefox "(1)", Safari "-2". */
 export function installerTeam(file: string, base: string): string | null {
   const name = file.split(/[\\/]/).pop() ?? ''
