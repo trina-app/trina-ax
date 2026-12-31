@@ -72,7 +72,7 @@ import { resumePath } from './lib/workFilesResume'
 import { safeNext } from './lib/nav'
 import { isOldConnectorsPath, oldConnectorsTarget } from './lib/connectors'
 import { useLogoutTo } from './lib/logout'
-import { JOINED_PATH, afterJoinSet, afterJoinTarget, clearAfterJoin, readJoinToken } from './lib/team-link'
+import { afterJoinSet, afterJoinTarget, clearAfterJoin, readJoinToken } from './lib/team-link'
 import { resetOptimistic } from './lib/optimistic'
 import { toast } from './store/ui'
 import { afterSetupTarget, clearAfterSetup, LANDING_STATE } from './lib/welcome'
@@ -527,7 +527,7 @@ function Gate() {
         <Route path="/reset-password/:token" element={<ResetPassword />} />
         {/* after setup in a Mac or Windows browser: continue in the desktop app, or in the browser (pages/OpenApp.tsx) */}
         {/* right after a member joined in a browser: they are in, and the way to the app (pages/Joined.tsx) */}
-        <Route path={JOINED_PATH} element={<NotForGuests><Joined /></NotForGuests>} />
+        <Route path="/joined" element={<NotForGuests><Joined /></NotForGuests>} />
         <Route path="/open-app" element={<NotForGuests><OpenApp /></NotForGuests>} />
         {/* the <app> extension's Connect in Chrome (pages/ConnectChrome.tsx): the AI's browser in this Chrome */}
         <Route path="/connect-chrome" element={<NotForGuests><ConnectChrome /></NotForGuests>} />
