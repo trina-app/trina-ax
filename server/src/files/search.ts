@@ -1268,7 +1268,8 @@ export async function grepFiles(d: SearchDeps, baseSegs: string[], baseIsFile: b
   const started = Date.now()
   // strictTime: one deadline for the whole search; a pass that has no time left is not run (timedOut)
   const deadline = started + d.timeoutMs
-  const stopped = () => ({ text: (out.join('\n') || 'No matches') + '\n... (search stopped after the time limit)', truncated: true, timedOut: true, stats, files, hits, big: [] as string[] })
+  const stoppedNote = '\n... (search stopped after the time limit)'
+  const stopped = () => ({ text: (out.join('\n') || 'No matches') + stoppedNote, truncated: true, timedOut: true, stats, files, hits, big: [] as string[] })
   let virtualDir: string | null = null
   try {
   // pass 0: the virtual files (file lists) first, so their lines lead the result: written for this one search into a
@@ -1370,6 +1371,8 @@ export async function grepFiles(d: SearchDeps, baseSegs: string[], baseIsFile: b
   let text = out.join('\n') || 'No matches'
   if (admissionLimited) text += '\n' + (d.fx.quarantine ? safeText(d.fx.quarantine.db, d.user.id, 'searchLimit') : SAFE_OPS_TEXT.searchLimit.en)
   else if (truncated) text += cutNote()
+  // the pass over the document text ran out of time: said as in the passes before it, or the AI reads "No matches" as complete
+  if (timedOut) text += stoppedNote
   if (stats.officePending) text += `\n(${stats.officePending} office documents are still being indexed; search again in a minute for complete results)`
   if (stats.officeNotQueued) text += `\n(${stats.officeNotQueued} office documents were not searched; they are not in the index queue yet; search again later)`
   if (stats.officeRetryLater) text += `\n(${stats.officeRetryLater} office documents were not searched: reading their text took too long (a busy server or a very complex file); search again in a few minutes)`

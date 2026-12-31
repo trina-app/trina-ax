@@ -268,6 +268,19 @@ describe('tool outputs (read, grep)', () => {
     expect(got.find((e) => e.path === 'shared/예산.xlsx')).toEqual({ path: 'shared/예산.xlsx', via: ['grep', 'read'], locs: [{ kind: 'sheet', sheet: '매출', range: 'A4:B4' }] })
     if (pdftotext) expect(got.find((e) => e.path === 'shared/long.pdf')?.locs).toEqual([{ kind: 'page', page: 3 }])
   })
+  test('grep says so when the pass over the document text ran out of time (before, "No matches" and the AI took the text for missing)', async () => {
+    // a ripgrep that never ends its pass over the text cache (--glob *.txt); the passes before it run as they are
+    const W = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'slow-rg-'))
+    const slow = path.join(W, 'rg')
+    fs.writeFileSync(slow, `#!/bin/sh\ncase " $* " in *' *.txt '*) exec sleep 30;; esac\nexec '${A.ctx.files.cfg.rg}' "$@"\n`, { mode: 0o755 })
+    const cfg = A.ctx.files.cfg as { rg: string; grepTimeoutMs: number }
+    const was = { ...cfg }
+    Object.assign(cfg, { rg: slow, grepTimeoutMs: 500 })
+    try {
+      const r = await call('grep', { pattern: 'GREP-SUM-ROW', path: 'shared', output_mode: 'content' })
+      expect(r.text).toBe('No matches\n... (search stopped after the time limit)')
+    } finally { Object.assign(cfg, { rg: was.rg, grepTimeoutMs: was.grepTimeoutMs }); fs.rmSync(W, { recursive: true, force: true }) }
+  })
 })
 
 describe('the text cache of the previous format (0.2.16) is kept and made again in the background', () => {

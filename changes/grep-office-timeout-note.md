@@ -1,0 +1,1 @@
+- A search by the AI that ran out of time while reading the text of documents (PDF, Word, Excel) now says the search was stopped. It answered "No matches" as if it had searched everything.
