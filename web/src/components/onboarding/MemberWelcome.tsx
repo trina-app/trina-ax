@@ -69,8 +69,9 @@ import { useMyWorkFiles } from './FindWorkFiles'
 import { runFolder } from '../../lib/workFiles'
 import { clientKind } from '../../lib/desktop'
 import { isGuestMe } from '../../lib/guests'
-import { desktopDownloadHref, OPEN_APP_PATH, openAppLineShown, pageOrigin } from '../../lib/open-app'
+import { appComputer, desktopDownloadHref, OPEN_APP_PATH, openAppLineShown, pageOrigin } from '../../lib/open-app'
 import { platform } from '../../lib/pwa'
+import { useOpenApp } from '../../lib/useOpenApp'
 import { CardHide } from './CardHide'
 import { MyToolsList } from './MyToolsRow'
 import { greetName } from '../../lib/greetName'
@@ -227,25 +228,29 @@ function SetupRow() {
   )
 }
 
-/** The way from the browser, where a member joined, to the desktop app: Download the app, and Open app (/open-app: the app
- * opens on this team already signed in). A computer's browser on a team the app can open; not on a narrow window. */
+/** The way from the browser, where a member joined, to the desktop app: Download the app, and Open app, which opens it on
+ * this team already signed in at the first press (docs/decisions/20261231-open-app-one-press.md). After a press the line says
+ * what to do if nothing opened, whatever happened. A computer's browser on a team the app can open; not on a narrow window. */
 function AppLine() {
   const t = useT()
   const me = useMeStrict()
   const narrow = useMediaQuery('(max-width: 767.98px)')
-  if (narrow || !openAppLineShown({ platform: platform(), client: clientKind(), origin: pageOrigin(), guest: isGuestMe(me) })) return null
+  const at = { platform: platform(), client: clientKind(), origin: pageOrigin() }
+  const { open, busy, pressed, error } = useOpenApp(appComputer(at))
+  if (narrow || !openAppLineShown({ ...at, guest: isGuestMe(me) })) return null
   const download = desktopDownloadHref(platform(), APP_DOWNLOADS)
   return (
     <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg bg-subtle px-3 py-2.5" data-testid="member-welcome-app">
       <div className="min-w-0 flex-[1_1_14rem]">
         <p className="text-sm font-medium text-ink">{t('memberWelcome.getApp')}</p>
-        <p className="text-label text-muted">{t('memberWelcome.getAppHint', { button: t('memberWelcome.openAppButton') })}</p>
+        <p role="status" className="text-label text-muted" data-testid="member-welcome-app-hint">{pressed ? t('openApp.notOpened') : t('memberWelcome.getAppHint', { button: t('memberWelcome.openAppButton') })}</p>
+        {error && <p role="alert" className="text-label text-danger" data-testid="member-welcome-app-error">{error}</p>}
       </div>
       <div className="flex shrink-0 flex-wrap items-center gap-2">
         {download && (
           <a href={download} target="_blank" rel="noopener noreferrer" className={buttonClass({ size: 'sm' })} data-testid="member-welcome-download">{t('openApp.download')}</a>
         )}
-        <Link to={OPEN_APP_PATH} state={{ openAppBack: true }} className={buttonClass({ size: 'sm' })} data-testid="member-welcome-open-app">{t('memberWelcome.openAppButton')}</Link>
+        <Button size="sm" busy={busy} onClick={() => void open()} data-testid="member-welcome-open-app">{t('memberWelcome.openAppButton')}</Button>
       </div>
     </div>
   )

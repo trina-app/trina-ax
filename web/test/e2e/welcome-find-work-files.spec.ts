@@ -50,7 +50,7 @@ test('a browser: no row; the line over the rows leads to the desktop app instead
   await expect(row(page)).toHaveCount(0)
   await expect(page.getByTestId('member-welcome-app')).toContainText('이 컴퓨터에 앱을 설치하세요')
   await expect(page.getByTestId('member-welcome-files-button')).toHaveCount(0)
-  await expect(page.getByTestId('member-welcome-open-app')).toHaveAttribute('href', '/open-app')
+  await expect(page.getByTestId('member-welcome-open-app')).toBeVisible()
   await expect(page.getByTestId('member-welcome-progress')).toContainText('1')
   await expect(page.getByTestId('member-welcome-progress')).toContainText('3')
 })
