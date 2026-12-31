@@ -245,7 +245,7 @@ describe('the Tailscale listener: peers, Host, and requests from outside the off
 
   test('signed out: health says only "alive"; the first-run setup is refused even with the token; the Mac still can', async () => {
     const health = await (await ts('/api/health')).json() as Record<string, unknown>
-    expect(Object.keys(health).sort()).toEqual(['ok', 'time'])
+    expect(Object.keys(health).sort()).toEqual(['appConnect', 'ok', 'time'])
     const body = { setupToken: SETUP_TOKEN, teamName: 'Office', locale: 'ko', owner: { username: 'director', name: 'Dr', password: OWNER_PW } }
     const r = await ts('/api/setup', { method: 'POST', origin: ORIGIN, body })
     expect(r.status).toBe(403)

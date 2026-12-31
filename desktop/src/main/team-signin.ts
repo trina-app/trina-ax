@@ -12,7 +12,7 @@
 import { execFile } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { APP_DOWNLOADS } from '@mycel/shared'
+import { APP_DOWNLOADS } from '@mycel/shared/app-downloads'
 import { installerTeam } from '@mycel/shared/installer-team'
 import { PRODUCT } from '@mycel/shared/product'
 import { parseTeamAddress } from '../common/address'

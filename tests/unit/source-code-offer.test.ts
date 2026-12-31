@@ -91,6 +91,7 @@ test('anonymous office tunnel health remains liveness-only even with configured 
     const serve = directFetch(h.ctx.config, (req, env) => h.app.fetch(req, env), ip => ip ?? null)
     const response = await serve(new Request(`http://${host}/api/health`, { headers: { host } }), { requestIP: () => ({ address: '127.0.0.1' }), port: 47830 })
     expect(response.status).toBe(200)
-    expect(Object.keys(await response.json()).sort()).toEqual(['ok', 'time'])
+    // appConnect: always true, says only that /connect-app exists (docs/decisions/20261231-app-sign-in.md)
+    expect(Object.keys(await response.json()).sort()).toEqual(['appConnect', 'ok', 'time'])
   } finally { await h.close() }
 })
