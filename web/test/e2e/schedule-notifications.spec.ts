@@ -300,3 +300,17 @@ test('the Scheduled page of a run held back by a sign-in template asks for a sig
     if (process.env.SHOTS_DIR) await page.screenshot({ path: `${process.env.SHOTS_DIR}/scheduled-needs-signin-${width}.png` })
   }
 })
+
+test.describe('team time on narrow schedule cards', () => {
+  test.use({ timezoneId: 'UTC', viewport: { width: 640, height: 720 } })
+  test('the time zone stays visible when the monthly repeat wraps', async ({ page }) => {
+    await reset(page, { teamLocale: 'id', usersFollowTeam: true })
+    await signIn(page)
+    const item: Schedule = { id: 'monthly', title: 'Monthly notes', prompt: 'Summarize my notes', repeat: 'monthly', day: 29, time: '07:15', date: null, weekday: null, projectId: null, enabled: true, nextRunAt: '2027-03-28T22:15:00Z', lastRunAt: null, lastChatId: null, resumeBlockedReason: null }
+    await page.route('**/api/schedules', route => route.fulfill({ json: { items: [item], timeZone: 'Asia/Seoul' } }))
+    await page.goto('/scheduled')
+    const repeat = page.getByTestId('schedule-item').getByText('07:15 (waktu Seoul)')
+    await expect(repeat).toBeVisible()
+    await expect.poll(() => repeat.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)).toBe(true)
+  })
+})

@@ -54,13 +54,13 @@ export function repeatText(s: Schedule, t: T, locale: Locale): string {
 
 /** A task's repeat as the reader's clock shows it (audit 2026-12-02 A3: the card and the list said the team's 11:00
  * where the answer and the created card said 9:00 for a reader in Jakarta): the repeat in the reader's zone, and
- * `note`, the team's time in small print ("11:00 Seoul time"), only when the two zones differ. Without both zones
- * (an older server) it is the repeat as stored. The offsets are taken at the task's next run (a daylight-saving change
- * before it is then right), else now. */
-export function zonedRepeat(s: Schedule, t: T, locale: Locale, teamZone: string | null | undefined, viewerZone: string | null | undefined): { text: string; note: string } {
-  if (!teamZone) return { text: repeatText(s, t, locale), note: '' }
+ * `note`, the team's time when the clocks differ. If the conversion isn't exact, the text keeps the team's
+ * schedule and the note names its zone. Without both zones, show the repeat as stored. Use the offsets at
+ * the next run to account for daylight saving changes, or today's offsets if there is no next run. */
+export function zonedRepeat(s: Schedule, t: T, locale: Locale, teamZone: string | null | undefined, viewerZone: string | null | undefined): { text: string; note: string; exact: boolean } {
+  if (!teamZone) return { text: repeatText(s, t, locale), note: '', exact: true }
   const z = timingInZone(s, teamZone, viewerZone, s.nextRunAt ? new Date(s.nextRunAt) : new Date())
-  return { text: repeatText(z.timing, t, locale), note: teamTimeNote(z, teamZone, locale) }
+  return { text: repeatText(z.timing, t, locale), note: teamTimeNote(z, teamZone, locale), exact: z.exact }
 }
 
 /** Under a form's time field, which edits the team's clock (the time a task is stored and run in): the same time on
@@ -147,8 +147,11 @@ export function lastRunOf(s: Schedule): ScheduleRun | null {
 
 /** The card's dim line, like Claude's: "Paused · Weekdays (Mon–Fri) at 09:00". The last result has its own line under
  *  it (outcomeLabel), so a long repeat never cuts it off. */
-export const cardLine = (s: Schedule, t: T, locale: Locale, zones?: { team: string | null | undefined; viewer: string | null | undefined }) =>
-  [stateLabel(s, t), zones ? zonedRepeat(s, t, locale, zones.team, zones.viewer).text : repeatText(s, t, locale)].filter(Boolean).join(' · ')
+export const cardLine = (s: Schedule, t: T, locale: Locale, zones?: { team: string | null | undefined; viewer: string | null | undefined }) => {
+  const repeat = zonedRepeat(s, t, locale, zones?.team, zones?.viewer)
+  const when = repeat.exact ? repeat.text : `${repeat.text} (${repeat.note})`
+  return { text: [stateLabel(s, t), when].filter(Boolean).join(' · '), exact: repeat.exact }
+}
 
 /** A team path in words for the viewer ("전사 공유 › 주간보고", "내 폴더 › reports": lib/teamPlace.ts useTeamPlace). */
 type Place = (path: string) => string

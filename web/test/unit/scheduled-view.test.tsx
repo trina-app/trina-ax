@@ -148,8 +148,8 @@ describe('scheduled task page', () => {
   })
 
   test('the card line: the state, then the repeat in words', () => {
-    expect(cardLine({ ...base, repeat: 'weekdays', date: null, enabled: false, nextRunAt: null }, t, 'en')).toBe(`${t('schedules.paused')} · ${t('schedules.repeat.weekdays', { time: '04:18' })}`)
-    expect(cardLine({ ...base, repeat: 'daily', date: null }, t, 'en')).toBe(t('schedules.repeat.daily', { time: '04:18' }))
+    expect(cardLine({ ...base, repeat: 'weekdays', date: null, enabled: false, nextRunAt: null }, t, 'en').text).toBe(`${t('schedules.paused')} · ${t('schedules.repeat.weekdays', { time: '04:18' })}`)
+    expect(cardLine({ ...base, repeat: 'daily', date: null }, t, 'en').text).toBe(t('schedules.repeat.daily', { time: '04:18' }))
     expect(scheduleState({ ...base, enabled: false, resumeBlockedReason: 'expired' })).toBe('expired')
   })
 
@@ -292,7 +292,7 @@ test("a one-time task's day reads in the person's language, never shifted (QA TC
   expect(onceDate('soon', 'en')).toBe('soon')
   expect(onceDate(null, 'en')).toBe('')
   const en = (key: MessageKey, params?: Params) => translate('en', key, params)
-  expect(cardLine({ ...base }, en, 'en')).toBe('Once on Oct 29, 2026 at 04:18')
+  expect(cardLine({ ...base }, en, 'en').text).toBe('Once on Oct 29, 2026 at 04:18')
 })
 
 // QA 12-04 NEW-A-5: the AI's line for the person (Schedule.summary, in their app language) under the task's name; an older

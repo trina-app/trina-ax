@@ -367,6 +367,10 @@ export function cardScope(db: Database, userId: string, L: Locale, save: SaveFol
 /** The schedule in the person's language ("매주 월요일 09:00"), for the card: a row, ScheduleInput's fields or a
  * Timing (chat/schedule-timing.ts). */
 export function scheduleWhen(src: TimingSource, L: Locale, zone?: CardZone): string {
+  return scheduleDescription(src, L, zone).text
+}
+
+function scheduleDescription(src: TimingSource, L: Locale, zone?: CardZone) {
   const team = timingOf(src)
   // in the reader's clock, the team's time as a note when the zones differ (shared/src/schedule-zone.ts, audit
   // 2026-12-02 A3: the card said 11:00 where the answer said 9:00 for a person in Jakarta on a Seoul team)
@@ -374,7 +378,7 @@ export function scheduleWhen(src: TimingSource, L: Locale, zone?: CardZone): str
   // no reader zone (the Scheduled page's edit and review cards, whose form edits the team's clock): the zone is named
   const note = z ? teamTimeNote(z, zone!.team, L) : zone ? zoneOnlyNote(zone.team, L) : ''
   const said = whenText(z ? z.timing : team, L)
-  return note ? `${said} (${note})` : said
+  return { text: note ? `${said} (${note})` : said, exact: z?.exact ?? true }
 }
 
 /** The zones a card's time is said in: the team's (the task runs in it) and the reader's (the person's device zone,
@@ -680,8 +684,12 @@ export function registerScheduleTools(ctx: AppContext, reg: ToolRegistry) {
     const p = zonedParts(new Date(iso), zone)
     return `${p.y}-${String(p.m).padStart(2, '0')}-${String(p.d).padStart(2, '0')} ${String(p.h).padStart(2, '0')}:${String(p.min).padStart(2, '0')} (${zone})`
   }
-  // on the person's own clock too when it differs (audit 2026-12-02 A3), as the card and the Scheduled page say it
-  const line = (s: ScheduleRow, viewer?: string) => `- ${s.id}: "${s.title}", ${describeSchedule(s)}${viewer && viewer !== rt.timeZone ? ` (on the user's clock, ${viewer}: ${scheduleWhen(s, 'en', { team: rt.timeZone, viewer, at: s.next_run_at ? new Date(s.next_run_at) : new Date() })}${s.enabled && s.next_run_at ? `, next ${local(s.next_run_at, viewer)}` : ''}; say it that way)` : ''}${s.enabled ? `, next ${local(s.next_run_at)}` : needsReview(s) ? ', paused until the user confirms it again on the Scheduled page (it was made without its card)' : ', off'}${s.last_run_at ? `, last ran ${local(s.last_run_at)}` : ''}\n  prompt: ${s.prompt.replace(/\s+/g, ' ').slice(0, 200)}`
+  // A repeat can stay on the team clock even when the next run is shown in the viewer's zone.
+  const viewerRepeat = (s: ScheduleRow, viewer: string) => {
+    const repeat = scheduleDescription(s, 'en', { team: rt.timeZone, viewer, at: s.next_run_at ? new Date(s.next_run_at) : new Date() })
+    return repeat.exact ? `on the user's clock, ${viewer}: ${repeat.text}` : `team schedule: ${repeat.text}`
+  }
+  const line = (s: ScheduleRow, viewer?: string) => `- ${s.id}: "${s.title}", ${describeSchedule(s)}${viewer && viewer !== rt.timeZone ? ` (${viewerRepeat(s, viewer)}${s.enabled && s.next_run_at ? `, next ${local(s.next_run_at, viewer)}` : ''}; say it that way)` : ''}${s.enabled ? `, next ${local(s.next_run_at)}` : needsReview(s) ? ', paused until the user confirms it again on the Scheduled page (it was made without its card)' : ', off'}${s.last_run_at ? `, last ran ${local(s.last_run_at)}` : ''}\n  prompt: ${s.prompt.replace(/\s+/g, ' ').slice(0, 200)}`
 
   reg.register({
     name: 'schedule_create',
@@ -781,8 +789,14 @@ export function registerScheduleTools(ctx: AppContext, reg: ToolRegistry) {
       const scopeText = scopeNote(ctx.db, t.user.id, save, scope.sources, own, !!scope.save?.create)
       const here = shared ? ' Its runs are turns in this shared chat, as this user: they read this chat\'s messages, post their results here, and skip places some people here cannot open.' : ''
       const quietNote = quiet ? ' It was made without a confirmation card because its runs send and post nothing; the step under your answer shows it with Pause and Delete buttons. Say in one short sentence that it is made, when it first runs, and that they can pause or delete it there.' : ''
-      // the person's own clock first, as the card and the Scheduled page say it, so the answer agrees with them
-      const theirs = zone.viewer && zone.viewer !== rt.timeZone ? ` On the user's clock (${zone.viewer}, as the card and the Scheduled page show it): ${scheduleWhen(s, 'en', { ...zone, at: s.next_run_at ? new Date(s.next_run_at) : zone.at })}, first run ${local(s.next_run_at, zone.viewer)}; say it that way.` : ''
+      let theirs = ''
+      if (zone.viewer && zone.viewer !== rt.timeZone) {
+        const repeat = scheduleDescription(s, 'en', { ...zone, at: s.next_run_at ? new Date(s.next_run_at) : zone.at })
+        const first = local(s.next_run_at, zone.viewer)
+        theirs = repeat.exact
+          ? ` On the user's clock (${zone.viewer}, as the card and the Scheduled page show it): ${repeat.text}, first run ${first}; say it that way.`
+          : ` Tell the user: team schedule: ${repeat.text}, first run ${first}.`
+      }
       return { text: `Scheduled "${s.title}": ${describeSchedule(s)}. First run: ${local(s.next_run_at)}.${theirs} Id ${s.id}. The user can turn it off on the Scheduled page.${quietNote}${here}${blocked}${longQuery}${sendNote}${postNote}${scopeText}`, summary: `schedule_create ${s.id} ${timingOf(s).repeat} ${s.time}${shared ? ' in a shared chat' : ''} (${quiet ? 'asked in the user\'s own words, no card' : 'confirmed by the user'}${sends.length ? `, may send to ${sends.length} connections` : ''}${scope.save ? ', save folder' : ''}${own.length ? `, ${own.length} pinned own connections` : ''}${places.length && !quiet ? `, posts to ${places.length} places` : ''})`, structured: { id: s.id, nextRunAt: s.next_run_at }, stepScheduled: { id: s.id, title: s.title, nextRunAt: s.next_run_at, ...(quiet ? { quiet: true as const } : {}) } }
     },
   })
