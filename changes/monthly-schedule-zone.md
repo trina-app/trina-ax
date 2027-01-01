@@ -1,0 +1,1 @@
+- Monthly tasks now show the team's time zone when converting the date would suggest extra runs. For example, a task set for the 29th in Seoul no longer appears to run on the 28th of every month in UTC.

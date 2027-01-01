@@ -2,7 +2,7 @@
 
 - Date (UTC): 2027-01-01 10:36
 - Branch: `fix/monthly-schedule-zone`
-- Status: in progress
+- Status: done
 - Where: trina-ax/shared/src. Why: the web and server cards share the time zone conversion.
 - Version impact: patch, corrects misleading monthly repeat descriptions.
 
@@ -12,7 +12,7 @@ A Seoul task on the 29th at 07:15 skips February in 2027. UTC readers should see
 
 ## Scope
 
-Change monthly descriptions when a date shift would lose skipped months. Leave execution, storage, translations and next-run timestamps unchanged.
+Show the team's schedule when the local date would imply extra runs. Leave execution, storage, translations and next-run timestamps unchanged.
 
 ## Steps
 
@@ -34,4 +34,4 @@ Run schedule-zone, schedule-timing and schedule-reader-zone tests, typecheck, ch
 
 ## Result
 
-Pending.
+The task now shows the 29th at 07:15 Seoul time. In Chromium set to UTC, ScheduleView showed the next run on March 28 at 22:15. Server tests cover February in both 2027 and 2028. All 27 server and shared tests and 33 web tests passed.

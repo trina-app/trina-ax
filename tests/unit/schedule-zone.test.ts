@@ -54,6 +54,20 @@ describe('timingInZone', () => {
     const mid = timingInZone({ repeat: 'monthly', time: '01:00', day: 15 }, 'Asia/Seoul', 'Asia/Jakarta', AT)
     expect(mid.timing).toMatchObject({ day: 14, time: '23:00' })
   })
+  test('moving a monthly date must preserve which months have a run', () => {
+    const t = { repeat: 'monthly' as const, time: '07:15', day: 29 }
+    const z = timingInZone(t, 'Asia/Seoul', 'UTC', AT)
+    expect(z).toMatchObject({ shifted: true, exact: false, timing: t })
+    expect(scheduleWhen(t, 'ko', { team: 'Asia/Seoul', viewer: 'UTC', at: AT })).toBe('매월 29일 07:15 (29일이 없는 달은 건너뛰어요) (서울 시간)')
+    // A 25-hour offset difference can even move the 30th back to the 28th.
+    const thirtieth = { ...t, time: '00:15', day: 30 }
+    expect(timingInZone(thirtieth, 'Pacific/Kiritimati', 'Pacific/Pago_Pago', AT)).toMatchObject({ exact: false, timing: thirtieth })
+  })
+  test('monthly dates still move when both days always exist or only the clock changes', () => {
+    const t = { repeat: 'monthly', time: '07:15', day: 28 }
+    expect(timingInZone(t, 'Asia/Seoul', 'UTC', AT)).toMatchObject({ exact: true, timing: { day: 27, time: '22:15' } })
+    expect(timingInZone({ ...t, day: 29 }, 'Asia/Seoul', 'Asia/Jakarta', AT)).toMatchObject({ exact: true, timing: { day: 29, time: '05:15' } })
+  })
   test('a half-hour zone', () => {
     const z = timingInZone({ repeat: 'daily', time: '09:00' }, 'Asia/Seoul', 'Asia/Kolkata', AT)
     expect(z.timing.time).toBe('05:30')

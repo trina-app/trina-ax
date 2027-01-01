@@ -31,3 +31,10 @@ test('a form time on the reader clock, with the day when it moves', () => {
   expect(readerTime('11:00', null, 'Asia/Seoul', 'Asia/Seoul', 'en')).toBeNull()
   expect(readerTime('', null, 'Asia/Seoul', 'Asia/Jakarta', 'en')).toBeNull()
 })
+
+test('the 29th in Seoul skips short Februaries even when the next UTC run is on the 28th', () => {
+  for (const nextRunAt of ['2027-03-28T22:15:00.000Z', '2028-02-28T22:15:00.000Z']) {
+    const monthly: Schedule = { ...task, repeat: 'monthly', day: 29, time: '07:15', weekday: null, weekdays: null, nextRunAt }
+    expect(zonedRepeat(monthly, ko, 'ko', 'Asia/Seoul', 'UTC')).toEqual({ text: '매월 29일 07:15', note: '서울 시간' })
+  }
+})

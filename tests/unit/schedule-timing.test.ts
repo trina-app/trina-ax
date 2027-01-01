@@ -42,6 +42,12 @@ describe('the kinds the old columns could not hold', () => {
     expect(runs(t({ repeat: 'monthly', day: 31 }), new Date('2026-10-31T01:00:00Z'), 2)).toEqual(['2026-12-31T00:00:00.000Z', '2027-01-31T00:00:00.000Z'])
   })
 
+  test('the 29th at 07:15 in Seoul skips February only in non-leap years', () => {
+    const monthly = t({ repeat: 'monthly', day: 29, time: '07:15' })
+    expect(iso(nextOf(monthly, new Date('2027-02-01T00:00:00Z'), SEOUL))).toBe('2027-03-28T22:15:00.000Z')
+    expect(iso(nextOf(monthly, new Date('2028-02-01T00:00:00Z'), SEOUL))).toBe('2028-02-28T22:15:00.000Z')
+  })
+
   test('cron: steps, ranges, lists, names, L, macros; day of the month or of the week (either, as cron)', () => {
     // every 15 minutes in working hours on weekdays
     expect(runs(t({ repeat: 'cron', cron: '*/15 9-18 * * 1-5' }), new Date('2026-10-23T09:50:00Z'), 3)).toEqual(['2026-10-26T00:00:00.000Z', '2026-10-26T00:15:00.000Z', '2026-10-26T00:30:00.000Z'])

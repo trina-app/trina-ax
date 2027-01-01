@@ -28,8 +28,8 @@ export interface ZonedTiming {
 
 /** A timing moved to another zone: the same fields, with `time` (and the days, when the time crosses midnight) as the
  * reader's clock shows them. `shifted`: the reader's clock differs from the team's (a note with the team time is due).
- * `exact`: false when the move could not be said in the same kind of schedule (a cron pattern; a monthly day that
- * moves past the start or the end of a month): the timing is then the team's, unchanged, and the reader is told the
+ * `exact`: false when the move could not be said in the same kind of schedule (a cron pattern; a shifted monthly
+ * date that crosses a month boundary or changes which months have a run). Keep the team's timing and name its
  * zone instead. */
 export interface InZone<T> { timing: T; shifted: boolean; exact: boolean; teamTime: string }
 
@@ -73,8 +73,8 @@ export function timingInZone<T extends ZonedTiming>(t: T, teamZone: string, view
     } else if (t.repeat === 'once' || t.repeat === 'interval') {
       if (t.date) Object.assign(next, { date: addDays(t.date, dayShift) })
     } else if (t.repeat === 'monthly') {
-      // day 2–28 moves by a day and stays a day every month has; day 1 back, the last day forward, 28+ do not
-      const day = typeof t.day === 'number' ? t.day + dayShift : null
+      // Both days must exist every month. Moving the 29th to the 28th would imply a run every February.
+      const day = typeof t.day === 'number' && t.day <= 28 ? t.day + dayShift : null
       if (day === null || day < 1 || day > 28) return { timing: t, shifted: true, exact: false, teamTime }
       Object.assign(next, { day })
     } else return { timing: t, shifted: true, exact: false, teamTime }
