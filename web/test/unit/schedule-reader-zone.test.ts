@@ -16,7 +16,7 @@ test('the repeat reads on the reader clock, the team time as a note', () => {
   expect(r.text).not.toContain('11:00')
   expect(r.note).toBe('11:00 Seoul time')
   expect(zonedRepeat(task, ko, 'ko', 'Asia/Seoul', 'Asia/Jakarta').note).toBe('서울 시간 11:00')
-  expect(cardLine(task, en, 'en', { team: 'Asia/Seoul', viewer: 'Asia/Jakarta' })).toContain('09:00')
+  expect(cardLine(task, en, 'en', { team: 'Asia/Seoul', viewer: 'Asia/Jakarta' }).text).toContain('09:00')
 })
 
 test('the same zone, or no team zone (an older server): as stored, no note', () => {
@@ -30,4 +30,20 @@ test('a form time on the reader clock, with the day when it moves', () => {
   expect(readerTime('01:00', 1, 'Asia/Seoul', 'Asia/Jakarta', 'en')).toBe('Sunday 23:00')
   expect(readerTime('11:00', null, 'Asia/Seoul', 'Asia/Seoul', 'en')).toBeNull()
   expect(readerTime('', null, 'Asia/Seoul', 'Asia/Jakarta', 'en')).toBeNull()
+})
+
+test('the 29th in Seoul skips short Februaries even when the next UTC run is on the 28th', () => {
+  for (const nextRunAt of ['2027-03-28T22:15:00.000Z', '2028-02-28T22:15:00.000Z']) {
+    const monthly: Schedule = { ...task, repeat: 'monthly', day: 29, time: '07:15', weekday: null, weekdays: null, nextRunAt }
+    expect(zonedRepeat(monthly, ko, 'ko', 'Asia/Seoul', 'UTC')).toEqual({ text: '매월 29일 07:15', note: '서울 시간', exact: false })
+  }
+})
+
+test('the list names the team zone only when the repeat stays on the team clock', () => {
+  const zones = { team: 'Asia/Seoul', viewer: 'UTC' }
+  const monthly: Schedule = { ...task, repeat: 'monthly', day: 29, time: '07:15', weekday: null, weekdays: null }
+  expect(cardLine(monthly, ko, 'ko', zones).text).toBe('매월 29일 07:15 (서울 시간)')
+  expect(cardLine({ ...monthly, day: 28 }, ko, 'ko', zones).text).toBe('매월 27일 22:15')
+  expect(cardLine(monthly, ko, 'ko', { ...zones, viewer: zones.team }).text).toBe('매월 29일 07:15')
+  expect(cardLine({ ...monthly, repeat: 'cron', day: null, cron: '15 7 * * *' }, en, 'en', zones).text).toBe('Custom schedule: 15 7 * * * (Seoul time)')
 })

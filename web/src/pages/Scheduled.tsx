@@ -188,6 +188,7 @@ function ScheduleCard({ s, tz }: { s: Schedule; tz: string }) {
   const t = useT(), locale = useLocale()
   const place = useTeamPlace()
   const waiting = scheduleState(s) === 'review'
+  const line = cardLine(s, t, locale, { team: tz, viewer: browserTimeZone() })
   return (
     // one column (phones): a plain row of the list (hairlines between rows, no filled card); two columns keep the cards
     // a lapsed save folder: the task opens with its card to check it again ("다시 확인")
@@ -201,7 +202,8 @@ function ScheduleCard({ s, tz }: { s: Schedule; tz: string }) {
           older task: its instruction */}
       {!s.templateId && s.summary && <span className="mt-1 block truncate text-label leading-5 text-ink" data-testid="schedule-card-summary">{s.summary}</span>}
       <span className={clsx('mt-1 text-label leading-5 text-muted', s.summary && !s.templateId ? 'line-clamp-1' : 'line-clamp-2')} data-testid="schedule-card-text">{s.templateId ? schedulePreview(s, place) : <WithRoomNames text={s.prompt} />}</span>
-      <span className={clsx('mt-1.5 block truncate text-xs', waiting ? 'text-warn' : 'text-faint')}>{cardLine(s, t, locale, { team: tz, viewer: browserTimeZone() })}</span>
+      {/* The time zone at the end of a team-time repeat must stay visible on narrow cards. */}
+      <span className={clsx('mt-1.5 block text-xs', line.exact ? 'truncate' : 'wrap-anywhere', waiting ? 'text-warn' : 'text-faint')}>{line.text}</span>
       {/* where its runs may save without asking, like a template's folders; a lapsed one asks to be checked again */}
       {s.saveFolder && (
         <span className={clsx('mt-1 block truncate text-xs', s.saveLapsed ? 'text-warn' : 'text-faint')} data-testid="schedule-card-save" data-lapsed={s.saveLapsed ? 'yes' : undefined}>

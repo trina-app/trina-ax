@@ -40,6 +40,32 @@ async function roomWithMessage(): Promise<string> {
 }
 
 describe("TC-4549: the AI gives times in the person's zone", () => {
+  test('schedule tools keep the Seoul repeat separate from the UTC run time', async () => {
+    const chat = await newChat()
+    const args = { title: 'Monthly notes', prompt: 'Summarize my notes', repeat: 'monthly', day: 29, time: '07:15' }
+    const created = await send(chat, fake({ tool: 'schedule_create', args, sayResult: true }), 'UTC')
+    const list = fake({ tool: 'schedule_list', args: {}, sayResult: true })
+    const listed = await send(chat, list, 'UTC')
+    for (const { content } of [created, listed]) {
+      expect(content).toContain('team schedule: every month on day 29 at 07:15 (skipped in months without a day 29) (Seoul time)')
+      expect(content).toContain('22:15 (UTC)')
+      expect(content).not.toMatch(/on the user's clock[^:]*: every month on day 29/i)
+    }
+    const jakarta = await send(chat, list, 'Asia/Jakarta')
+    expect(jakarta.content).toContain("on the user's clock, Asia/Jakarta: every month on day 29 at 05:15")
+  })
+
+  test('schedule tools keep the original instructions for an exact conversion', async () => {
+    const chat = await newChat()
+    const args = { title: 'Daily notes', prompt: 'Summarize my notes', repeat: 'daily', time: '11:00' }
+    const created = await send(chat, fake({ tool: 'schedule_create', args, sayResult: true }), 'Asia/Jakarta')
+    const listed = await send(chat, fake({ tool: 'schedule_list', args: {}, sayResult: true }), 'Asia/Jakarta')
+    const repeat = 'every day at 09:00 (11:00 Seoul time)'
+    const normalize = (text: string) => text.replace(/\d{4}-\d{2}-\d{2}/g, '<date>')
+    expect(normalize(created.content)).toContain(`On the user's clock (Asia/Jakarta, as the card and the Scheduled page show it): ${repeat}, first run <date> 09:00 (Asia/Jakarta); say it that way.`)
+    expect(normalize(listed.content)).toContain(`(on the user's clock, Asia/Jakarta: ${repeat}, next <date> 09:00 (Asia/Jakarta); say it that way)`)
+  })
+
   test("the time line: the device's zone for every time said, the team setting still named", async () => {
     const chat = await newChat()
     const r = await send(chat, fake({ echo: 'system' }), 'Asia/Jakarta')
